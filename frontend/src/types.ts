@@ -43,6 +43,44 @@ export interface DocumentItem {
   created_at: string;
 }
 
+export interface PdfPackItem {
+  pack_id: string;
+  code_prefix: string;
+  code_hint: string;
+  doc_id: string;
+  title: string;
+  category: string;
+  priority: number;
+  description: string;
+  page_count: number;
+  form_count: number;
+  size_bytes: number;
+  sha256: string;
+  filename: string;
+  download_url: string;
+  updated_at: string;
+  installed?: boolean;
+}
+
+export interface PendingPdfPacksRequest {
+  catalog_url?: string;
+  items: Array<{ pack_id: string; code: string }>;
+}
+
+export interface PdfPackCatalogResponse {
+  ok: boolean;
+  error?: string;
+  catalog_url: string;
+  default_catalog_url: string;
+  updated_at?: string;
+  fallback_local?: boolean;
+  warning?: string;
+  packs: PdfPackItem[];
+  hosted_packs?: PdfPackItem[];
+  pending_installer_request?: PendingPdfPacksRequest | null;
+  gh_available?: boolean;
+}
+
 export interface Citation {
   chunk_id: number;
   doc_id: string;

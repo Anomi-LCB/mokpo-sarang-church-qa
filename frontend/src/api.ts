@@ -21,6 +21,8 @@ import type {
   NetworkSummary,
   Notebook,
   OllamaStatus,
+  PdfPackCatalogResponse,
+  PdfPackItem,
   QuickSearchResult,
   StdBoard,
   StdBoardDetail,
@@ -364,9 +366,79 @@ export const api = {
     );
   },
   getJob: (jobId: string) =>
-    reqJson<{ id: string; status: string; progress: number; message: string; error: string }>(
-      `/api/jobs/${encodeURIComponent(jobId)}`
-    ),
+    reqJson<{
+      id: string;
+      status: string;
+      progress: number;
+      message: string;
+      error: string;
+      results?: Array<{
+        pack_id: string;
+        title: string;
+        status: 'ok' | 'wrong_code' | 'error';
+        error?: string;
+        result?: {
+          doc_id?: string;
+          title?: string;
+          page_count?: number;
+          form_count?: number;
+        };
+      }>;
+    }>(`/api/jobs/${encodeURIComponent(jobId)}`),
+
+  getRemotePdfPacks: (notebookId: string, url = '') => {
+    const q = new URLSearchParams({ notebook_id: notebookId });
+    if (url.trim()) q.set('url', url.trim());
+    return reqJson<PdfPackCatalogResponse>(`/api/packs/remote-catalog?${q.toString()}`);
+  },
+  downloadPdfPacks: (payload: {
+    notebook_id: string;
+    catalog_url?: string;
+    items: Array<{ pack_id: string; code: string }>;
+  }) =>
+    reqJson<{ ok: boolean; job_id: string; status: string }>('/api/packs/download', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  dismissPendingPdfPacks: () =>
+    reqJson<{ ok: boolean }>('/api/packs/pending/dismiss', {
+      method: 'POST',
+    }),
+  updatePdfPackSettings: (catalogUrl: string) =>
+    reqJson<{ ok: boolean; catalog_url: string }>('/api/packs/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ catalog_url: catalogUrl }),
+    }),
+  publishPdfPack: (payload: {
+    pack_id: string;
+    code: string;
+    title?: string;
+    category?: string;
+    priority?: number;
+    description?: string;
+    doc_id?: string;
+    file?: File | null;
+    sync_github?: boolean;
+  }) => {
+    const fd = new FormData();
+    fd.append('pack_id', payload.pack_id);
+    fd.append('code', payload.code);
+    if (payload.title !== undefined) fd.append('title', payload.title);
+    if (payload.category !== undefined) fd.append('category', payload.category);
+    if (payload.priority !== undefined) fd.append('priority', String(payload.priority));
+    if (payload.description !== undefined) fd.append('description', payload.description);
+    if (payload.doc_id) fd.append('doc_id', payload.doc_id);
+    if (payload.file) fd.append('file', payload.file);
+    fd.append('sync_github', payload.sync_github ? 'true' : 'false');
+    return reqJson<{ ok: boolean; entry: PdfPackItem; github_synced: boolean; message: string }>(
+      '/api/packs/publish',
+      { method: 'POST', body: fd }
+    );
+  },
+  deleteHostedPdfPack: (packId: string) =>
+    reqJson<{ ok: boolean }>(`/api/packs/hosted/${encodeURIComponent(packId)}`, {
+      method: 'DELETE',
+    }),
   deleteDocument: (docId: string, adminPin: string) =>
     reqJson<{ ok: boolean }>(`/api/documents/${encodeURIComponent(docId)}`, {
       method: 'DELETE',

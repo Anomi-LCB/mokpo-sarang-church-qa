@@ -13,8 +13,8 @@
 [Setup]
 AppId={{8D6E4921-7C31-4F92-9A0E-C81D2B4F9102}
 AppName=목포사랑의교회 행정Q&A
-AppVersion=4.5.1
-AppVerName=목포사랑의교회 행정Q&A 4.5.1
+AppVersion=4.6.0
+AppVerName=목포사랑의교회 행정Q&A 4.6.0
 AppPublisher=목포사랑의교회 행정·법규 검색 시스템
 DefaultDirName={localappdata}\Programs\목포사랑의교회 행정Q&A
 DefaultGroupName=목포사랑의교회 행정Q&A
@@ -39,15 +39,6 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 #endif
 
-[Types]
-Name: "full"; Description: "표준 설치 (권장 — 개인용 로컬 실행 프로그램 + 4대 법규 기본 자료)"
-Name: "nodata"; Description: "빈 라이브러리 설치 (기본 자료 제외 — 새 문서만 직접 올려서 사용)"
-Name: "custom"; Description: "사용자 지정 설치"; Flags: iscustom
-
-[Components]
-Name: "core"; Description: "목포사랑의교회 행정Q&A 본체 (PC 로컬 오프라인 검색 엔진 + 서식 자동작성)"; Types: full nodata custom; Flags: fixed
-Name: "churchdata"; Description: "목포사랑의교회 4대 법규·행정 기본 자료 (헌법·해설서·정관·시행세칙 919쪽 + 서식 60종)"; Types: full
-
 [Tasks]
 Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; GroupDescription: "추가 작업:"
 Name: "startup"; Description: "Windows 시작 시 백그라운드 자동 실행 (스마트폰 연결용 · 선택)"; GroupDescription: "추가 작업:"; Flags: unchecked
@@ -60,18 +51,18 @@ Name: "{app}\data\exports"
 Name: "{app}\data\backups"
 Name: "{app}\data\updates"
 Name: "{app}\data\models"
+Name: "{app}\data\packs"
 
 [Files]
-Source: "{#ProjectRoot}\dist\목포사랑의교회 행정Q&A\목포사랑의교회 행정Q&A.exe"; DestDir: "{app}"; Components: core; Flags: ignoreversion
-Source: "{#ProjectRoot}\dist\목포사랑의교회 행정Q&A\사용안내.txt"; DestDir: "{app}"; Components: core; Flags: ignoreversion
-Source: "{#ProjectRoot}\dist\목포사랑의교회 행정Q&A\_internal\*"; DestDir: "{app}\_internal"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#ProjectRoot}\dist\목포사랑의교회 행정Q&A\목포사랑의교회 행정Q&A.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\dist\목포사랑의교회 행정Q&A\사용안내.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\dist\목포사랑의교회 행정Q&A\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; Branded Hybrid Offline Android APK (served automatically from [연결] modal)
-Source: "{#ProjectRoot}\dist\목포사랑의교회-행정Q&A.apk"; DestDir: "{app}\data\downloads"; Components: core; Flags: ignoreversion
+Source: "{#ProjectRoot}\dist\목포사랑의교회-행정Q&A.apk"; DestDir: "{app}\data\downloads"; Flags: ignoreversion
 
-; Optional default 4-book church dataset — installed ONLY when user explicitly consents on DataConsentPage
-Source: "{#SeedDir}\church_search.db"; DestDir: "{app}\data"; Components: churchdata; Check: ShouldInstallChurchData; Flags: onlyifdoesntexist
-Source: "{#SeedDir}\notebooks\*"; DestDir: "{app}\data\notebooks"; Components: churchdata; Check: ShouldInstallChurchData; Flags: ignoreversion recursesubdirs createallsubdirs
+; Clean empty SQLite schema DB (preserves existing user DB on upgrade; zero church PDFs baked into installer)
+Source: "{#SeedDir}\church_search.db"; DestDir: "{app}\data"; Flags: onlyifdoesntexist
 
 [Icons]
 Name: "{group}\목포사랑의교회 행정Q&A"; Filename: "{app}\목포사랑의교회 행정Q&A.exe"; AppUserModelID: "MokpoSarangChurch.AdminQA"
@@ -85,20 +76,37 @@ Filename: "{app}\목포사랑의교회 행정Q&A.exe"; Description: "목포사�
 
 [Code]
 var
-  DataConsentPage: TInputOptionWizardPage;
+  PdfSelectPage: TInputOptionWizardPage;
+  PdfCodePage: TInputQueryWizardPage;
   AiModePage: TInputOptionWizardPage;
   ApiProviderPage: TInputOptionWizardPage;
   ApiKeyPage: TInputQueryWizardPage;
 
-function ShouldInstallChurchData: Boolean;
+function HasAnySelectedPdf: Boolean;
+var
+  I: Integer;
 begin
-  Result := (DataConsentPage.SelectedValueIndex = 0) and WizardIsComponentSelected('churchdata');
+  Result := False;
+  for I := 0 to 3 do
+  begin
+    if PdfSelectPage.Values[I] then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
 end;
 
-function NeedsTailscaleInstall: Boolean;
+function PackIdForIndex(Index: Integer): String;
 begin
-  Result := not FileExists(ExpandConstant('{pf64}\Tailscale\tailscale.exe'))
-            and not FileExists(ExpandConstant('{pf32}\Tailscale\tailscale.exe'));
+  case Index of
+    0: Result := 'a1';
+    1: Result := 'a2';
+    2: Result := 'a3';
+    3: Result := 'a4';
+  else
+    Result := 'a1';
+  end;
 end;
 
 procedure KillRunningApp;
@@ -136,20 +144,37 @@ end;
 
 procedure InitializeWizard;
 begin
-  DataConsentPage := CreateInputOptionPage(
+  // Step 1: Optional multi-select PDF pack checklist (ALL unchecked by default = clean empty library option)
+  PdfSelectPage := CreateInputOptionPage(
     wpWelcome,
-    '목포사랑의교회 4대 법규 기본 자료 포함 설치 안내 및 이용 동의',
-    '설치 시 기본 법규·행정 자료(919쪽 · 서식 60종)를 함께 설치할지 선택해 주세요.',
-    '기본 자료(대한예수교장로회 헌법 · 헌법해설서 · 목포사랑의교회 정관 · 2025년 시행세칙 및 공문 서식 60종)는 목포사랑의교회 내부 행정·사역 용도로 제공됩니다.' + #13#10 +
-    '• 동의하고 함께 설치하면 설치 직후 인터넷 없이도 0.05초 원문 검색을 바로 사용할 수 있습니다.' + #13#10 +
-    '• 동의하지 않으시면 기본 자료 파일이 전혀 복사되지 않으며 깨끗한 빈 라이브러리로 시작합니다.' + #13#10 +
-    '• 대화 기록은 항상 빈 상태로 시작하며, 그룹 초대나 공유를 받을 때만 공동 대화가 표시됩니다.',
-    True,
+    'PDF 자료 선택 설치 (코드 잠금 서버 다운로드 · 선택 사항)',
+    '설치 직후 서버에서 내려받을 PDF 자료를 선택해 주세요. 선택하지 않으면 빈 라이브러리로 설치됩니다.',
+    '• 각 PDF 자료는 전용 코드(a1- ~ a4-)로 암호화되어 서버에 보관됩니다.' + #13#10 +
+    '• 원하는 PDF만 체크한 뒤 다음 화면에서 코드를 입력하면 첫 실행 시 자동으로 내려받아 설치됩니다.' + #13#10 +
+    '• 아무것도 체크하지 않고 [다음]을 누르면 빈 라이브러리로 설치되며, 앱 안의 [자료 라이브러리 → 서버 자료 코드 다운로드]에서 언제든 코드를 입력해 받을 수 있습니다.',
+    False,
     False
   );
-  DataConsentPage.Add('동의하고 목포사랑의교회 4대 기본 자료 함께 설치 (권장)');
-  DataConsentPage.Add('동의하지 않음 — 기본 자료 없이 깨끗한 빈 라이브러리로 설치');
-  DataConsentPage.SelectedValueIndex := 0;
+  PdfSelectPage.Add('a1 — 대한예수교장로회 총회헌법 (2000) · 344쪽');
+  PdfSelectPage.Add('a2 — 목포사랑의교회 정관 · 26쪽');
+  PdfSelectPage.Add('a3 — 2025년 사랑의교회 시행세칙 (서식 포함) · 228쪽');
+  PdfSelectPage.Add('a4 — 총회헌법해설서 (2012 · 서식 포함) · 321쪽');
+  PdfSelectPage.Values[0] := False;
+  PdfSelectPage.Values[1] := False;
+  PdfSelectPage.Values[2] := False;
+  PdfSelectPage.Values[3] := False;
+
+  // Step 2: Code input page (automatically skipped when 0 PDFs are checked!)
+  PdfCodePage := CreateInputQueryPage(
+    PdfSelectPage.ID,
+    '선택한 PDF 자료 다운로드 코드 입력',
+    '체크하신 각 PDF의 전용 다운로드 코드를 입력해 주세요.',
+    '각 자료는 고유 코드(예: a1-교회이름-문서명)를 입력해야 복호화됩니다. 미선택 항목은 비활성화됩니다.'
+  );
+  PdfCodePage.Add('a1 총회헌법 코드 (a1-...):', False);
+  PdfCodePage.Add('a2 목포사랑의교회 정관 코드 (a2-...):', False);
+  PdfCodePage.Add('a3 시행세칙 코드 (a3-...):', False);
+  PdfCodePage.Add('a4 총회헌법해설서 코드 (a4-...):', False);
 
   AiModePage := CreateInputOptionPage(
     wpSelectTasks,
@@ -189,14 +214,48 @@ begin
   ApiKeyPage.Add('커스텀 Base URL (선택 — Ollama 예: http://localhost:11434/v1):', False);
 end;
 
+procedure CurPageChanged(CurPageID: Integer);
+var
+  I: Integer;
+begin
+  if CurPageID = PdfCodePage.ID then
+  begin
+    for I := 0 to 3 do
+    begin
+      PdfCodePage.Edits[I].Enabled := PdfSelectPage.Values[I];
+      PdfCodePage.PromptLabels[I].Enabled := PdfSelectPage.Values[I];
+      if not PdfSelectPage.Values[I] then
+        PdfCodePage.Values[I] := '';
+    end;
+  end;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  I: Integer;
+  CodeVal: String;
 begin
   Result := True;
-  if CurPageID = DataConsentPage.ID then
+  if CurPageID = PdfCodePage.ID then
   begin
-    if WizardForm.ComponentsList.Items.Count > 1 then
+    for I := 0 to 3 do
     begin
-      WizardForm.ComponentsList.Checked[1] := (DataConsentPage.SelectedValueIndex = 0);
+      if PdfSelectPage.Values[I] then
+      begin
+        CodeVal := Trim(PdfCodePage.Values[I]);
+        if Length(CodeVal) < 4 then
+        begin
+          MsgBox(
+            '선택하신 ' + PackIdForIndex(I) + ' PDF 자료의 다운로드 코드를 입력해 주세요.' + #13#10 +
+            '(예: ' + PackIdForIndex(I) + '-교회이름-문서명)',
+            mbError,
+            MB_OK
+          );
+          WizardForm.ActiveControl := PdfCodePage.Edits[I];
+          Result := False;
+          Exit;
+        end;
+      end;
     end;
   end;
 end;
@@ -204,7 +263,11 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
-  if (PageID = ApiProviderPage.ID) or (PageID = ApiKeyPage.ID) then
+  if PageID = PdfCodePage.ID then
+  begin
+    Result := not HasAnySelectedPdf;
+  end
+  else if (PageID = ApiProviderPage.ID) or (PageID = ApiKeyPage.ID) then
   begin
     Result := (AiModePage.SelectedValueIndex <> 2);
   end;
@@ -212,10 +275,45 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  ModeStr, ApiProvStr, ApiKeyStr, ApiModelStr, ApiBaseStr, JsonText, OutPath: String;
+  I: Integer;
+  ModeStr, ApiProvStr, ApiKeyStr, ApiModelStr, ApiBaseStr: String;
+  ItemsJson, PendingJson, JsonText, OutPath: String;
+  Utf8Lines: TArrayOfString;
 begin
   if CurStep = ssPostInstall then
   begin
+    // 1) Save selected code-locked PDF download queue as UTF-8 JSON for first-launch automatic download
+    OutPath := ExpandConstant('{app}\data\pending_pdf_packs.json');
+    if HasAnySelectedPdf then
+    begin
+      ItemsJson := '';
+      for I := 0 to 3 do
+      begin
+        if PdfSelectPage.Values[I] and (Trim(PdfCodePage.Values[I]) <> '') then
+        begin
+          if ItemsJson <> '' then
+            ItemsJson := ItemsJson + ',' + #13#10;
+          ItemsJson := ItemsJson +
+            '    {"pack_id": "' + PackIdForIndex(I) + '", "code": "' + JsonEscape(Trim(PdfCodePage.Values[I])) + '"}';
+        end;
+      end;
+      PendingJson := '{' + #13#10 +
+        '  "catalog_url": "",' + #13#10 +
+        '  "items": [' + #13#10 +
+        ItemsJson + #13#10 +
+        '  ]' + #13#10 +
+        '}';
+      SetArrayLength(Utf8Lines, 1);
+      Utf8Lines[0] := PendingJson;
+      SaveStringsToUTF8File(OutPath, Utf8Lines, False);
+    end
+    else
+    begin
+      if FileExists(OutPath) then
+        DeleteFile(OutPath);
+    end;
+
+    // 2) Optional initial AI provider configuration
     if AiModePage.SelectedValueIndex = 1 then
       ModeStr := 'cli'
     else if AiModePage.SelectedValueIndex = 2 then
@@ -247,7 +345,9 @@ begin
         '}';
 
       OutPath := ExpandConstant('{app}\data\initial_ai_config.json');
-      SaveStringToFile(OutPath, JsonText, False);
+      SetArrayLength(Utf8Lines, 1);
+      Utf8Lines[0] := JsonText;
+      SaveStringsToUTF8File(OutPath, Utf8Lines, False);
     end;
   end;
 end;

@@ -7,13 +7,17 @@ from pathlib import Path
 os.environ.setdefault("PYTHONUTF8", "1")
 
 APP_NAME = "목포사랑의교회 행정Q&A"
-APP_VERSION = "4.5.1"
+APP_VERSION = "4.6.0"
 DEFAULT_UPDATE_REPO = "Anomi-LCB/mokpo-sarang-church-qa"
 DEFAULT_UPDATE_MANIFEST_URL = (
     f"https://github.com/{DEFAULT_UPDATE_REPO}/releases/latest/download/update-manifest.json"
 )
 DEFAULT_UPDATE_RELEASES_API = (
     f"https://api.github.com/repos/{DEFAULT_UPDATE_REPO}/releases/latest"
+)
+DEFAULT_PACK_RELEASE_TAG = "pdf-packs"
+DEFAULT_PACK_CATALOG_URL = (
+    f"https://github.com/{DEFAULT_UPDATE_REPO}/releases/download/{DEFAULT_PACK_RELEASE_TAG}/pdf-catalog.json"
 )
 DEFAULT_PORT = 17865
 DEFAULT_NOTEBOOK_ID = "mokpo-sarang-church"
@@ -164,6 +168,12 @@ def get_ocr_cache_dir() -> Path:
 
 def get_downloads_dir() -> Path:
     p = get_data_dir() / "downloads"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def get_packs_dir() -> Path:
+    p = get_data_dir() / "packs"
     p.mkdir(parents=True, exist_ok=True)
     return p
 

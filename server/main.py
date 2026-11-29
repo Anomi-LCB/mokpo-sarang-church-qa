@@ -65,6 +65,7 @@ from server.discovery import DiscoveryResponder
 from server.event_bus import RealtimeEventBus
 from server.groups_routes import router as groups_router
 from server.ollama_manager import OllamaManager
+from server.packs_routes import router as packs_router
 from server.queue_manager import QueryQueueManager
 from server.std_routes import router as std_router
 from server.tunnel import NetworkTunnelManager, probe_url_health
@@ -303,6 +304,7 @@ def create_app(
     app = FastAPI(title=APP_NAME, lifespan=lifespan)
     app.include_router(std_router)
     app.include_router(groups_router)
+    app.include_router(packs_router)
 
     # Hardened CORS: reflect local/LAN/Tailscale/HTTPS origins safely instead of wildcard "*" with credentials
     app.add_middleware(

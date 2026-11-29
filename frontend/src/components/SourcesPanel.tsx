@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CloudDownload,
   Eye,
   FileSpreadsheet,
   FileText,
@@ -45,7 +46,7 @@ interface Props {
   onSelectAll: (all: boolean) => void;
   onToggleUserPin: (docId: string) => void;
   onUnloadFromShelf: (docId: string) => void;
-  onOpenLibrary: () => void;
+  onOpenLibrary: (tab?: 'library' | 'download' | 'publish') => void;
   onOpenGroups: () => void;
   onOpenViewer: (docId: string, pageNo: number) => void;
   onSelectSession: (sessionId: string) => void;
@@ -609,7 +610,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               {sourcesCollapsed ? (
                 <button
                   type="button"
-                  onClick={onOpenLibrary}
+                  onClick={() => onOpenLibrary('library')}
                   title={`자료 라이브러리 열기 (전체 ${allDocumentCount}권)`}
                   aria-label="자료 라이브러리 열기"
                   className="chip-nowrap inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#0f4c81] transition hover:bg-[#0f4c81]/10"
@@ -649,7 +650,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               {/* Prominent Library (서고) Drawer Button */}
               <button
                 type="button"
-                onClick={onOpenLibrary}
+                onClick={() => onOpenLibrary('library')}
                 title="전체 자료 라이브러리(서고) 열기"
                 className="mb-2.5 flex w-full items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-white px-2.5 py-2 text-left transition hover:border-[#0f4c81]/40 hover:bg-[#fafaf9]"
               >
@@ -666,28 +667,38 @@ export const SourcesPanel: React.FC<Props> = memo(({
               {shelfDocs.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-black/[0.12] bg-white/60 p-4 text-center">
                   <p className="text-xs font-medium text-[#71717a]">
-                    {allDocumentCount > 0 ? '작업대에 불러온 자료가 없습니다' : '등록된 자료가 없습니다'}
+                    {allDocumentCount > 0 ? '작업대에 불러온 자료가 없습니다' : '설치된 PDF 자료가 없습니다'}
                   </p>
                   {allDocumentCount > 0 ? (
                     <button
                       type="button"
-                      onClick={onOpenLibrary}
+                      onClick={() => onOpenLibrary('library')}
                       className="chip-nowrap mt-2 inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#27272a]"
                     >
                       <Library className="h-3 w-3" />
                       <span>라이브러리에서 불러오기</span>
                     </button>
                   ) : (
-                    isAdmin && (
+                    <div className="mt-2.5 flex flex-col items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="chip-nowrap mt-2 inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#27272a]"
+                        onClick={() => onOpenLibrary('download')}
+                        className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#0f4c81] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0c3d68]"
                       >
-                        <Upload className="h-3 w-3" />
-                        <span>첫 자료 올리기</span>
+                        <CloudDownload className="h-3 w-3" />
+                        <span>서버에서 PDF 코드로 받기</span>
                       </button>
-                    )
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
+                        >
+                          <Upload className="h-3 w-3" />
+                          <span>내 PC 파일 직접 올리기</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : (

@@ -359,9 +359,9 @@ def main() -> None:
             assert len(hdr_check["strayTextButtons"]) == 0, f"Top bar icon buttons must have zero visible text: {hdr_check['strayTextButtons']}"
             assert 0 < hdr_check["rptLeft"] < 650 and hdr_check["rptLeft"] >= hdr_check["stdRight"] - 4, f"Report button not right of 표준화실: {hdr_check}"
 
-            # Open v3.0 Document Library (서고) Modal & audit uniform fixed height across categories
+            # Open v4.6.0 3-Tab Document Library (서고 / 서버 자료 코드 다운로드 / 서버 자료 발행) & audit uniform fixed height
             dpage.click('aside[data-panel="sidebar"] button:has-text("자료 라이브러리")')
-            dpage.wait_for_selector("text=전체 자료 라이브러리", timeout=6000)
+            dpage.wait_for_selector('div[data-modal="library"]', timeout=6000)
             dpage.wait_for_timeout(200)
             lib_h1 = dpage.locator('div[data-modal="library"]').evaluate("el => Math.round(el.getBoundingClientRect().height)")
             dpage.locator('div[data-modal="library"] button:has-text("교단 헌법")').first.click()
@@ -370,6 +370,22 @@ def main() -> None:
             assert abs(lib_h1 - lib_h2) <= 2, f"Library modal height changed across filter tabs: {lib_h1} vs {lib_h2}"
             audit_geometry(dpage, "Desktop-1440x900-LibraryModal")
             dpage.screenshot(path=str(SHOT_DIR / "audit_desktop_library.png"))
+
+            # Switch to Tab 2: 서버 자료 코드 다운로드 & verify uniform height + zero overflow/overlap
+            dpage.click('div[data-modal="library"] button[data-library-tab="download"]')
+            dpage.wait_for_timeout(800)
+            lib_h3 = dpage.locator('div[data-modal="library"]').evaluate("el => Math.round(el.getBoundingClientRect().height)")
+            assert abs(lib_h1 - lib_h3) <= 2, f"Library modal height changed on download tab: {lib_h1} vs {lib_h3}"
+            audit_geometry(dpage, "Desktop-1440x900-LibraryPacksDownload")
+            dpage.screenshot(path=str(SHOT_DIR / "audit_desktop_library_packs.png"))
+
+            # Switch to Tab 3: 서버 자료 발행 & verify uniform height + zero overflow/overlap
+            dpage.click('div[data-modal="library"] button[data-library-tab="publish"]')
+            dpage.wait_for_timeout(250)
+            lib_h4 = dpage.locator('div[data-modal="library"]').evaluate("el => Math.round(el.getBoundingClientRect().height)")
+            assert abs(lib_h1 - lib_h4) <= 2, f"Library modal height changed on publish tab: {lib_h1} vs {lib_h4}"
+            audit_geometry(dpage, "Desktop-1440x900-LibraryPacksPublish")
+
             dpage.click('div.fixed.inset-0.z-50 button[aria-label="닫기"]')
             dpage.wait_for_timeout(150)
 
@@ -517,7 +533,7 @@ def main() -> None:
                 }"""
             )
             print(f"[AUDIT Engine-v4.5-EXE] {eng_status}", flush=True)
-            assert eng_status.get("version") == "4.5.1", f"Expected v4.5.1, got {eng_status}"
+            assert eng_status.get("version") == "4.6.0", f"Expected v4.6.0, got {eng_status}"
             assert eng_status.get("kiwi_active") is True, f"Kiwi failed to load inside frozen EXE: {eng_status}"
             assert eng_status.get("stats", {}).get("cross_refs", 0) > 500, f"Expected >500 cross_refs: {eng_status}"
             audit_geometry(dpage, "Desktop-1440x900-AiEngineSettings")

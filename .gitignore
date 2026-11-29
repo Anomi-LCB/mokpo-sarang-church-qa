@@ -28,6 +28,8 @@ build/
 *.jks
 *.key
 *.pem
+*.qapack
+*.local.json
 .env
 .env.*
 *.log

@@ -281,7 +281,11 @@ export function App() {
   const [autofillTarget, setAutofillTarget] = useState<FormItem | null>(null);
   const [adminModalTab, setAdminModalTab] = useState<AdminTab | null>(null);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
-  const [showLibraryModal, setShowLibraryModal] = useState(false);
+  const [libraryModal, setLibraryModal] = useState<{
+    open: boolean;
+    tab: 'library' | 'download' | 'publish';
+    autoRunPending: boolean;
+  }>({ open: false, tab: 'library', autoRunPending: false });
   const [showGroupsModal, setShowGroupsModal] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [shelf, setShelf] = useState<ShelfState>(() => loadShelfState('mokpo-sarang-church'));
@@ -594,6 +598,26 @@ export function App() {
       void loadGroups();
     }
   }, [auth?.authenticated, isOfflineMode, loadNotebooks, loadGroups]);
+
+  // Check if Windows installer queued user-selected code-locked PDF packs for first-launch download
+  const checkedPendingPacksRef = useRef(false);
+  useEffect(() => {
+    if (!auth?.authenticated || isOfflineMode || checkedPendingPacksRef.current) return;
+    checkedPendingPacksRef.current = true;
+    const timer = window.setTimeout(() => {
+      void api
+        .getRemotePdfPacks(activeNbIdRef.current)
+        .then((res) => {
+          if (res.pending_installer_request?.items?.length) {
+            setLibraryModal({ open: true, tab: 'download', autoRunPending: true });
+          }
+        })
+        .catch(() => {
+          // ignore offline/network errors silently
+        });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [auth?.authenticated, isOfflineMode]);
 
   // Handle ?join=INVITE_CODE auto-join from shared invite link / QR
   useEffect(() => {
@@ -1460,7 +1484,9 @@ export function App() {
             onSelectAll={handleSelectAllDocs}
             onToggleUserPin={handleToggleUserPin}
             onUnloadFromShelf={handleUnloadFromShelf}
-            onOpenLibrary={() => setShowLibraryModal(true)}
+            onOpenLibrary={(tab) =>
+              setLibraryModal({ open: true, tab: tab || 'library', autoRunPending: false })
+            }
             onOpenGroups={() => setShowGroupsModal(true)}
             onOpenViewer={(docId, pageNo) => setViewerTarget({ docId, pageNo })}
             onSelectSession={(sid) => void loadSessionMessages(sid, activeNbId)}
@@ -1502,6 +1528,9 @@ export function App() {
             onSend={(q) => void handleSend(q)}
             onUpgradeWithAi={(msgId, q) => void handleUpgradeMessageWithAi(msgId, q)}
             onOpenAiSettings={() => setAdminModalTab('cli')}
+            onOpenPackDownload={() =>
+              setLibraryModal({ open: true, tab: 'download', autoRunPending: false })
+            }
             onOpenViewer={(docId, pageNo, highlightText) =>
               setViewerTarget({ docId, pageNo, highlightText })
             }
@@ -1583,19 +1612,21 @@ export function App() {
           />
         )}
 
-        {showLibraryModal && (
+        {libraryModal.open && (
           <LibraryModal
             notebookId={activeNbId}
             documents={documents}
             shelf={shelf}
             shelfDocIds={shelfDocIds}
             isAdmin={isAdmin}
+            initialTab={libraryModal.tab}
+            autoRunPending={libraryModal.autoRunPending}
             onToggleUserPin={handleToggleUserPin}
             onToggleShelfLoad={handleToggleShelfLoad}
             onBatchLoadToShelf={handleBatchLoadToShelf}
             onOpenViewer={(docId, pageNo) => setViewerTarget({ docId, pageNo })}
             onRefresh={() => void loadNotebooks(activeNbId, false)}
-            onClose={() => setShowLibraryModal(false)}
+            onClose={() => setLibraryModal({ open: false, tab: 'library', autoRunPending: false })}
           />
         )}
 
@@ -1648,7 +1679,7 @@ export function App() {
                 handleNewChat();
               } else if (action === 'library') {
                 setWorkspace('qa');
-                setShowLibraryModal(true);
+                setLibraryModal({ open: true, tab: 'library', autoRunPending: false });
               } else if (action === 'groups') {
                 setShowGroupsModal(true);
               } else if (action === 'std') {

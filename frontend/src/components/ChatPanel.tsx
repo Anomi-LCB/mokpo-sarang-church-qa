@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CloudDownload,
   Copy,
   Download,
   ExternalLink,
@@ -50,6 +51,7 @@ interface Props {
   onSend: (query: string) => void;
   onUpgradeWithAi?: (msgId: string, query: string) => void;
   onOpenAiSettings?: () => void;
+  onOpenPackDownload?: () => void;
   onOpenViewer: (docId: string, pageNo: number, highlightText?: string) => void;
   onOpenAutofill: (form: FormItem) => void;
 }
@@ -196,6 +198,7 @@ export const ChatPanel: React.FC<Props> = memo(({
   onSend,
   onUpgradeWithAi,
   onOpenAiSettings,
+  onOpenPackDownload,
   onOpenViewer,
   onOpenAutofill,
 }) => {
@@ -319,6 +322,28 @@ export const ChatPanel: React.FC<Props> = memo(({
                   헌법 · 정관 · 시행세칙 · 해설서 원문 근거로 답변하고 공문 서식을 바로 작성합니다.
                 </p>
               </div>
+
+              {totalDocCount === 0 && !isOfflineMode && onOpenPackDownload && (
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#0f4c81]/25 bg-[#0f4c81]/[0.04] p-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[#0f4c81]">
+                      빈 라이브러리로 시작되었습니다 — 필요한 PDF만 코드로 내려받으세요
+                    </p>
+                    <p className="mt-1 text-[11.5px] leading-relaxed text-[#52525b]">
+                      전용 코드(<code className="rounded bg-white px-1 text-[#18181b]">a1-</code> ~{' '}
+                      <code className="rounded bg-white px-1 text-[#18181b]">a4-</code> 등)를 입력하면 서버에서 원하는 교회 PDF만 안전하게 설치할 수 있습니다.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenPackDownload}
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#0c3d68]"
+                  >
+                    <CloudDownload className="h-3.5 w-3.5" />
+                    <span>서버에서 PDF 코드로 내려받기</span>
+                  </button>
+                </div>
+              )}
 
               {/* Refined Editorial Hairline Quick Prompts (No boxy ChatGPT starter cards) */}
               <div className="divide-y divide-black/[0.06] border-y border-black/[0.06]">

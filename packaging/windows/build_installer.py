@@ -4,9 +4,15 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core.database import Database
+
 BUILD_SEED = ROOT / "build" / "installer_seed"
 APP_EXEC_NAME = "목포사랑의교회 행정Q&A"
 
@@ -26,131 +32,36 @@ def _find_iscc() -> Path:
     raise FileNotFoundError("Inno Setup 6 (ISCC.exe)를 찾을 수 없습니다.")
 
 
-def _optimize_scanned_pdf_copy(src: Path, dst: Path, max_width: int = 1150, quality: int = 68) -> None:
-    """Crisp high-readability grayscale recompression for large scanned-book seed PDFs (>10 MB).
+def _prepare_clean_empty_seed() -> Path:
+    """Create an ultra-slim, clean empty SQLite schema DB (~120 KB, zero church PDFs baked into installer).
 
-    Preserves exact page count & page aspect ratio so every citation p.N matches 100%,
-    while trimming ~60% off uncompressed scanned book JPEGs without touching original files.
+    Users choose 0..4 code-locked PDFs during installation (or anytime inside Library -> Server Code Download),
+    keeping the Windows installer under ~170 MB and never bundling private PDFs inside the public setup binary.
     """
-    if src.suffix.lower() != ".pdf" or src.stat().st_size < 10 * 1024 * 1024:
-        shutil.copy2(src, dst)
-        return
-
-    import io
-    import pymupdf
-    from PIL import Image
-
-    orig = pymupdf.open(str(src))
-    try:
-        # Only recompress image-scanned PDFs (skip vector-text PDFs)
-        sample_idx = min(10, len(orig) - 1)
-        if not orig[sample_idx].get_images(full=True):
-            shutil.copy2(src, dst)
-            return
-
-        out = pymupdf.open()
-        try:
-            for page in orig:
-                rect = page.rect
-                scale = max_width / max(1.0, float(rect.width))
-                mat = pymupdf.Matrix(scale, scale)
-                pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csGRAY, alpha=False)
-                img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
-                buf = io.BytesIO()
-                img.save(buf, format="JPEG", quality=quality, optimize=True)
-                new_page = out.new_page(width=rect.width, height=rect.height)
-                new_page.insert_image(rect, stream=buf.getvalue())
-            assert len(out) == len(orig), f"Page count mismatch optimizing {src.name}"
-            out.save(str(dst), garbage=4, deflate=True)
-        finally:
-            out.close()
-
-        # Keep original if optimized wasn't meaningfully smaller
-        if dst.stat().st_size >= src.stat().st_size * 0.9:
-            shutil.copy2(src, dst)
-        else:
-            print(
-                f"[installer-seed] optimized {src.name}: "
-                f"{src.stat().st_size / (1024*1024):.1f} MB -> {dst.stat().st_size / (1024*1024):.1f} MB "
-                f"({len(orig)}p crisp grayscale)",
-                flush=True,
-            )
-    finally:
-        orig.close()
-
-
-def _prepare_sanitized_seed() -> Path:
-    """Create a clean, portable church dataset seed (all 919p OCR + 60 forms, zero personal chats/logs/feedback)."""
     if BUILD_SEED.exists():
         shutil.rmtree(BUILD_SEED)
     BUILD_SEED.mkdir(parents=True, exist_ok=True)
 
-    src_db = ROOT / "data" / "church_search.db"
-    if not src_db.exists():
-        raise FileNotFoundError(f"기본 색인 DB가 없습니다: {src_db}")
-
     dst_db = BUILD_SEED / "church_search.db"
-    src_conn = sqlite3.connect(str(src_db))
-    dst_conn = sqlite3.connect(str(dst_db))
-    try:
-        src_conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
-        src_conn.close()
+    db = Database(db_path=dst_db)
+    db.ensure_default_notebook()
+    db.close_pooled_connections()
 
+    # Compact into a single clean non-WAL file
     conn = sqlite3.connect(str(dst_db))
     try:
-        conn.execute("DELETE FROM chat_messages")
-        conn.execute("DELETE FROM chat_sessions")
-        conn.execute("DELETE FROM audit_logs")
-        conn.execute("DELETE FROM feedback_reports")
-        for tbl in (
-            "std_votes",
-            "std_proposal_options",
-            "std_proposals",
-            "std_comments",
-            "std_cross_memory",
-            "std_publications",
-            "std_submissions",
-            "std_boards",
-            "collab_group_members",
-            "collab_groups",
-            "member_directory",
-        ):
-            try:
-                conn.execute(f"DELETE FROM {tbl}")
-            except sqlite3.OperationalError:
-                pass
-        conn.execute("DELETE FROM app_settings")
-        try:
-            conn.execute("UPDATE documents SET is_pinned_default = 1 WHERE priority >= 70")
-        except sqlite3.OperationalError:
-            pass
-        rows = conn.execute("SELECT id, notebook_id, stored_path FROM documents").fetchall()
-        for doc_id, nb_id, stored in rows:
-            fname = Path(stored).name
-            portable_rel = f"notebooks/{nb_id}/docs/{fname}"
-            conn.execute("UPDATE documents SET stored_path = ? WHERE id = ?", (portable_rel, doc_id))
-        conn.commit()
+        conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("VACUUM")
     finally:
         conn.close()
 
-    conn_r = sqlite3.connect(str(dst_db))
-    active_names = {Path(r[0]).name for r in conn_r.execute("SELECT stored_path FROM documents").fetchall()}
-    conn_r.close()
-
-    src_nb = ROOT / "data" / "notebooks" / "mokpo-sarang-church" / "docs"
-    dst_nb = BUILD_SEED / "notebooks" / "mokpo-sarang-church" / "docs"
-    dst_nb.mkdir(parents=True, exist_ok=True)
-    copied = 0
-    for f in src_nb.iterdir():
-        if f.is_file() and f.name in active_names:
-            _optimize_scanned_pdf_copy(f, dst_nb / f.name)
-            copied += 1
+    for suffix in ("-wal", "-shm"):
+        p = Path(str(dst_db) + suffix)
+        if p.exists():
+            p.unlink(missing_ok=True)
 
     print(
-        f"[installer-seed] sanitized DB ({dst_db.stat().st_size / (1024*1024):.2f} MB) + {copied} docs ready",
+        f"[installer-seed] ultra-slim clean empty DB ready: {dst_db.stat().st_size / 1024:.1f} KB (0 bundled PDFs)",
         flush=True,
     )
     return BUILD_SEED
@@ -166,7 +77,7 @@ def main() -> None:
         raise FileNotFoundError(f"{apk_path} 가 없습니다. 먼저 android/build_apk.py 를 실행하세요.")
 
     iscc = _find_iscc()
-    _prepare_sanitized_seed()
+    _prepare_clean_empty_seed()
 
     # Ensure UTF-8 BOM on installer.iss so Korean renders crisply in Inno Setup UI
     iss_path = ROOT / "packaging" / "windows" / "installer.iss"
