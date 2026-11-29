@@ -158,11 +158,54 @@ def test_windows_installer_is_uac_free_personal_app_and_launcher_exits_cleanly()
     launcher = (root / "packaging" / "windows" / "launcher.py").read_text(encoding="utf-8")
     assert "--server-worker" in launcher
     assert "_patch_edgechromium_deadlock_free" in launcher
+    assert "_clean_stale_webview_service_worker" in launcher
     assert "RemoveWebResourceRequestedFilter" in launcher
     assert "win.events.loaded" not in launcher
     assert "_show_startup_failed_dialog" in launcher
     assert "timeout_graceful_shutdown=2" in launcher
     assert "_request_worker_shutdown" in launcher
+
+    main_tsx = (root / "frontend" / "src" / "main.tsx").read_text(encoding="utf-8")
+    assert "isLocalHost" in main_tsx
+    assert "r.unregister()" in main_tsx
+
+
+def test_clean_stale_webview_service_worker_preserves_user_settings(tmp_path: Path) -> None:
+    import importlib.util
+
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("launcher_sw_test", root / "packaging" / "windows" / "launcher.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    prof = tmp_path / "webview2_profile"
+    default_dir = prof / "EBWebView" / "Default"
+    sw_file = default_dir / "Service Worker" / "ScriptCache" / "stale.bin"
+    ls_file = default_dir / "Local Storage" / "leveldb" / "CURRENT"
+    idb_file = default_dir / "IndexedDB" / "data.bin"
+    for f in (sw_file, ls_file, idb_file):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"ok")
+
+    mod._clean_stale_webview_service_worker(prof)
+    assert not (default_dir / "Service Worker").exists()
+    assert ls_file.exists(), "Local Storage (user profile / theme) MUST be preserved!"
+    assert idb_file.exists(), "IndexedDB MUST be preserved!"
+
+    # Verify loopback /sw.js returns self-unregistering script & / returns no-store header
+    app = create_app(db_path=tmp_path / "sw_check.db")
+    with TestClient(app, client=("127.0.0.1", 51450)) as local:
+        root_r = local.get("/")
+        assert "no-store" in (root_r.headers.get("cache-control") or "").lower()
+        sw_r = local.get("/sw.js")
+        assert sw_r.status_code == 200
+        assert "unregister" in sw_r.text
+        assert "no-store" in (sw_r.headers.get("cache-control") or "").lower()
+    with TestClient(app, client=("192.168.0.50", 51451)) as remote:
+        sw_rem = remote.get("/sw.js")
+        assert sw_rem.status_code == 200
+        assert "church-search-shell" in sw_rem.text
 
 
 def test_internal_desktop_prefs_and_shutdown_loopback_only(tmp_path: Path, monkeypatch) -> None:

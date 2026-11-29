@@ -182,6 +182,25 @@ def _pick_port_or_existing(preferred_port: int, span: int = 25) -> tuple[int, bo
     raise RuntimeError(f"사용 가능한 포트를 찾을 수 없습니다 ({preferred_port}~{preferred_port + span - 1}).")
 
 
+def _clean_stale_webview_service_worker(profile_dir: Path) -> None:
+    """
+    Remove ONLY Chromium's Service Worker cache from the desktop WebView2 profile before boot.
+    - Preserves 100% of Local Storage (내 기본 정보, 다크 모드, 토큰 절약 설정), IndexedDB, and Cookies.
+    - Permanently heals wedged/corrupted Service Worker registrations left by prior versions or WebView2 runtime upgrades
+      that otherwise hang `on_navigation_start` on a solid #121212 blank screen.
+    """
+    import shutil
+
+    default_dir = profile_dir / "EBWebView" / "Default"
+    for target_name in ("Service Worker", "Code Cache", "Cache"):
+        target = default_dir / target_name
+        if target.exists():
+            try:
+                shutil.rmtree(target, ignore_errors=True)
+            except Exception:
+                pass
+
+
 def _get_webview_storage_dir() -> Path:
     """Dedicated persistent WebView2 profile directory (keeps local settings, 내 기본 정보, dark mode)."""
     local_app = os.environ.get("LOCALAPPDATA")
@@ -190,6 +209,7 @@ def _get_webview_storage_dir() -> Path:
     else:
         prof = get_data_dir() / "webview2_profile"
     prof.mkdir(parents=True, exist_ok=True)
+    _clean_stale_webview_service_worker(prof)
     return prof
 
 

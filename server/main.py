@@ -2459,13 +2459,44 @@ def create_app(
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
         @app.get("/{full_path:path}")
-        def serve_spa(full_path: str):
+        def serve_spa(full_path: str, request: Request):
             if full_path.startswith("api/") or full_path.startswith("downloads/"):
                 raise HTTPException(status_code=404, detail="Not found")
+            if full_path == "sw.js":
+                if _is_direct_loopback(request):
+                    # Desktop local app serves straight from SSD; return a self-destructing SW so any
+                    # legacy cached registration on 127.0.0.1 immediately unregisters and wipes caches.
+                    kill_sw = (
+                        "self.addEventListener('install', () => self.skipWaiting());\n"
+                        "self.addEventListener('activate', (e) => {\n"
+                        "  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.map((k) => caches.delete(k))))"
+                        ".then(() => self.registration.unregister()));\n"
+                        "});\n"
+                    )
+                    return Response(
+                        content=kill_sw,
+                        media_type="application/javascript",
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                    )
+                sw_file = dist_dir / "sw.js"
+                if sw_file.exists():
+                    return FileResponse(
+                        str(sw_file),
+                        media_type="application/javascript",
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                    )
             candidate = dist_dir / full_path
             if full_path and candidate.exists() and candidate.is_file():
+                if candidate.name == "index.html":
+                    return FileResponse(
+                        str(candidate),
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                    )
                 return FileResponse(str(candidate))
-            return FileResponse(str(dist_dir / "index.html"))
+            return FileResponse(
+                str(dist_dir / "index.html"),
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            )
     else:
         @app.get("/")
         def root_placeholder() -> HTMLResponse:
