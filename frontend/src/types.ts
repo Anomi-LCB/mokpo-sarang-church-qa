@@ -408,6 +408,13 @@ export interface NetworkSummary {
   apk_connect_qr?: string;
   smart_connect_url?: string;
   smart_connect_qr?: string;
+  windows_startup?: {
+    supported: boolean;
+    enabled: boolean;
+    path?: string;
+  };
+  keep_tray_on_close?: boolean;
+  tailscale_download_page?: string;
 }
 
 export interface StructuredFormDraft {

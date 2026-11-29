@@ -343,3 +343,59 @@ def test_no_plaintext_unlock_codes_committed_and_installer_v460_ready() -> None:
     assert "SaveStringsToUTF8File" in iss_src
     assert "pending_pdf_packs.json" in iss_src
     assert "notebooks\\*" not in iss_src
+
+
+def test_mobile_host_startup_toggle_and_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from server.tunnel import get_windows_startup_status, set_windows_startup_enabled
+
+    fake_appdata = tmp_path / "roaming"
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+
+    st0 = get_windows_startup_status()
+    assert st0["supported"] is True
+    assert st0["enabled"] is False
+
+    # Simulate Inno Setup .lnk already existing -> detected and cleanly removed when toggled off
+    startup_dir = fake_appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    startup_dir.mkdir(parents=True, exist_ok=True)
+    fake_lnk = startup_dir / "목포사랑의교회 행정Q&A.lnk"
+    fake_lnk.write_bytes(b"lnk")
+    assert get_windows_startup_status()["enabled"] is True
+
+    off_res = set_windows_startup_enabled(False)
+    assert off_res["ok"] is True
+    assert off_res["enabled"] is False
+    assert not fake_lnk.exists()
+
+    # Toggle ON via FastAPI endpoint /api/admin/network/mobile-host
+    data_dir = tmp_path / "mobile_host_data"
+    data_dir.mkdir()
+    monkeypatch.setenv("CHURCH_SEARCH_DATA_DIR", str(data_dir))
+    test_db = Database(db_path=data_dir / "church_search.db")
+    test_db.ensure_default_notebook()
+    old_db = getattr(app.state, "db", None)
+    try:
+        with TestClient(app) as client:
+            app.state.db = test_db
+            assert client.post("/api/auth/login", json={"pin": "0000", "label": "관리자"}).status_code == 200
+            r_on = client.put(
+                "/api/admin/network/mobile-host",
+                json={"windows_startup": True, "keep_tray_on_close": True},
+            )
+            assert r_on.status_code == 200
+            body = r_on.json()
+            assert body["windows_startup"]["enabled"] is True
+            assert body["keep_tray_on_close"] is True
+            assert (startup_dir / "목포사랑의교회 행정Q&A.vbs").exists()
+
+            r_off = client.put(
+                "/api/admin/network/mobile-host",
+                json={"windows_startup": False, "keep_tray_on_close": False},
+            )
+            assert r_off.status_code == 200
+            assert r_off.json()["windows_startup"]["enabled"] is False
+            assert r_off.json()["keep_tray_on_close"] is False
+    finally:
+        if old_db is not None:
+            app.state.db = old_db
+        test_db.close_pooled_connections()

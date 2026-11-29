@@ -687,6 +687,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ kind }),
     }),
+  updateMobileHostSettings: (payload: { windows_startup?: boolean; keep_tray_on_close?: boolean }) =>
+    reqJson<{
+      ok: boolean;
+      windows_startup: { supported: boolean; enabled: boolean };
+      keep_tray_on_close: boolean;
+      message: string;
+    }>('/api/admin/network/mobile-host', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  installTailscale: () =>
+    reqJson<{ ok: boolean; message: string; path?: string; download_page?: string }>(
+      '/api/admin/network/tailscale/install',
+      { method: 'POST' }
+    ),
 
   // ---- Groups, Invites, Member Permissions, Recovery & Quick Search ----
   listGroups: () => reqJson<GroupsResponse>('/api/groups'),

@@ -9,16 +9,18 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 import qrcode
 from qrcode.constants import ERROR_CORRECT_M
 
-from core.config import get_data_dir
+from core.config import APP_VERSION, get_data_dir
 
 _TRYCF_RE = re.compile(r"https://[a-zA-Z0-9\-]+\.trycloudflare\.com")
 _TS_APPROVAL_URL_RE = re.compile(r"https://login\.tailscale\.com/[^\s\"'<>]+")
@@ -32,6 +34,122 @@ _VIRTUAL_ADAPTER_RE = re.compile(
 CLOUDFLARED_WIN64_URL = (
     "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
 )
+TAILSCALE_WIN_SETUP_URL = "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe"
+TAILSCALE_DOWNLOAD_PAGE = "https://tailscale.com/download/windows"
+_STARTUP_BASENAME = "목포사랑의교회 행정Q&A"
+
+
+def _windows_startup_dir() -> Path | None:
+    if sys.platform != "win32":
+        return None
+    appdata = os.environ.get("APPDATA", "").strip()
+    if not appdata:
+        return None
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+
+
+def get_windows_startup_status() -> dict[str, Any]:
+    """Check whether Windows auto-start on login is enabled (supports both Inno Setup .lnk and tray .vbs)."""
+    st_dir = _windows_startup_dir()
+    if st_dir is None:
+        return {"supported": False, "enabled": False, "path": ""}
+    for ext in (".lnk", ".vbs"):
+        cand = st_dir / f"{_STARTUP_BASENAME}{ext}"
+        if cand.exists():
+            return {"supported": True, "enabled": True, "path": str(cand)}
+    return {"supported": True, "enabled": False, "path": ""}
+
+
+def set_windows_startup_enabled(enabled: bool) -> dict[str, Any]:
+    """Enable or disable Windows background auto-start for smartphone server access."""
+    st_dir = _windows_startup_dir()
+    if st_dir is None:
+        return {"ok": False, "supported": False, "enabled": False, "message": "Windows 환경에서만 설정할 수 있습니다."}
+    st_dir.mkdir(parents=True, exist_ok=True)
+    lnk_path = st_dir / f"{_STARTUP_BASENAME}.lnk"
+    vbs_path = st_dir / f"{_STARTUP_BASENAME}.vbs"
+
+    if not enabled:
+        lnk_path.unlink(missing_ok=True)
+        vbs_path.unlink(missing_ok=True)
+        return {
+            "ok": True,
+            "supported": True,
+            "enabled": False,
+            "message": "Windows 시작 시 자동 실행을 껐습니다. (필요할 때 직접 아이콘을 눌러 실행하세요.)",
+        }
+
+    # Remove any prior Inno Setup .lnk to prevent duplicate launches, then write clean silent .vbs launcher
+    lnk_path.unlink(missing_ok=True)
+    if getattr(sys, "frozen", False):
+        target_exe = Path(sys.executable).resolve()
+        vbs_cmd = f'"""{target_exe}"" --headless"'
+    else:
+        launcher_py = Path(__file__).resolve().parent.parent / "packaging" / "windows" / "launcher.py"
+        vbs_cmd = f'"""{sys.executable}"" ""{launcher_py}"" --headless"'
+    vbs = f'Set WshShell = CreateObject("WScript.Shell")\nWshShell.Run {vbs_cmd}, 0, False\n'
+    vbs_path.write_text(vbs, encoding="utf-8")
+    return {
+        "ok": True,
+        "supported": True,
+        "enabled": True,
+        "message": "Windows 시작 시 백그라운드 자동 실행이 켜졌습니다. (PC를 켜면 스마트폰 연결 서버가 자동 시작됩니다.)",
+    }
+
+
+def download_and_launch_tailscale_installer(downloads_dir: Path | None = None, launch: bool = True) -> dict[str, Any]:
+    """Download official Tailscale Windows installer on demand and launch its GUI wizard."""
+    if sys.platform != "win32":
+        return {
+            "ok": False,
+            "message": "Windows 전용 자동 설치 기능입니다. 공식 다운로드 페이지를 이용해 주세요.",
+            "download_page": TAILSCALE_DOWNLOAD_PAGE,
+        }
+    dl_dir = downloads_dir or (get_data_dir() / "downloads")
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    dst = dl_dir / "tailscale-setup-latest.exe"
+    tmp = dl_dir / "tailscale-setup-latest.exe.part"
+
+    try:
+        timeout = httpx.Timeout(connect=12.0, read=120.0, write=15.0, pool=12.0)
+        headers = {"User-Agent": f"MokpoSarangChurchQA/{APP_VERSION}"}
+        with httpx.Client(timeout=timeout, follow_redirects=True, headers=headers) as client:
+            with client.stream("GET", TAILSCALE_WIN_SETUP_URL) as resp:
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"HTTP {resp.status_code}")
+                with tmp.open("wb") as fh:
+                    for chunk in resp.iter_bytes(chunk_size=128 * 1024):
+                        fh.write(chunk)
+        header = tmp.read_bytes()[:2]
+        if header != b"MZ" or tmp.stat().st_size < 1_000_000:
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError("다운로드된 설치 파일 형식이 올바르지 않습니다.")
+        tmp.replace(dst)
+    except Exception as exc:
+        tmp.unlink(missing_ok=True)
+        return {
+            "ok": False,
+            "message": f"Tailscale 설치 파일 다운로드에 실패했습니다({exc}). 아래 공식 페이지에서 직접 내려받아 설치해 주세요.",
+            "download_page": TAILSCALE_DOWNLOAD_PAGE,
+        }
+
+    if launch:
+        try:
+            os.startfile(str(dst))  # type: ignore[attr-defined]
+        except Exception as exc:
+            return {
+                "ok": False,
+                "path": str(dst),
+                "message": f"설치 파일은 저장되었으나 자동 실행하지 못했습니다({exc}). 폴더에서 직접 실행해 주세요: {dst}",
+                "download_page": TAILSCALE_DOWNLOAD_PAGE,
+            }
+
+    return {
+        "ok": True,
+        "path": str(dst),
+        "download_page": TAILSCALE_DOWNLOAD_PAGE,
+        "message": "Tailscale 공식 설치 마법사를 실행했습니다! 설치와 로그인을 마친 뒤 아래 [설치 확인] 버튼을 눌러 주세요.",
+    }
 
 
 def _is_tailscale_cgnat(ip_str: str) -> bool:
@@ -529,4 +647,6 @@ class NetworkTunnelManager:
             "apk_connect_qr": make_qr_data_uri(apk_connect_url),
             "smart_connect_url": smart_connect_url,
             "smart_connect_qr": make_qr_data_uri(smart_connect_url),
+            "windows_startup": get_windows_startup_status(),
+            "tailscale_download_page": TAILSCALE_DOWNLOAD_PAGE,
         }

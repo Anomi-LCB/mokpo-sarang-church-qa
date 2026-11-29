@@ -431,22 +431,28 @@ def _show_startup_failed_dialog(detail: str) -> None:
 
 def _toggle_startup_shortcut() -> str:
     startup_dir = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup"
-    lnk_path = startup_dir / "목포사랑의교회 행정Q&A.vbs"
-    if lnk_path.exists():
+    lnk_path = startup_dir / "목포사랑의교회 행정Q&A.lnk"
+    vbs_path = startup_dir / "목포사랑의교회 행정Q&A.vbs"
+    if lnk_path.exists() or vbs_path.exists():
         lnk_path.unlink(missing_ok=True)
+        vbs_path.unlink(missing_ok=True)
         return "removed"
+    startup_dir.mkdir(parents=True, exist_ok=True)
     if getattr(sys, "frozen", False):
         vbs_cmd = f'"""{sys.executable}"" --headless"'
     else:
         vbs_cmd = f'"""{sys.executable}"" ""{Path(__file__).resolve()}"" --headless"'
     vbs = f'Set WshShell = CreateObject("WScript.Shell")\nWshShell.Run {vbs_cmd}, 0, False\n'
-    lnk_path.write_text(vbs, encoding="utf-8")
+    vbs_path.write_text(vbs, encoding="utf-8")
     return "added"
 
 
 def _has_startup_shortcut() -> bool:
     startup_dir = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup"
-    return (startup_dir / "목포사랑의교회 행정Q&A.vbs").exists()
+    return (
+        (startup_dir / "목포사랑의교회 행정Q&A.lnk").exists()
+        or (startup_dir / "목포사랑의교회 행정Q&A.vbs").exists()
+    )
 
 
 def _is_pid_alive(pid: int) -> bool:

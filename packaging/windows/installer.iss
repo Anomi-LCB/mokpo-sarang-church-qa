@@ -13,8 +13,8 @@
 [Setup]
 AppId={{8D6E4921-7C31-4F92-9A0E-C81D2B4F9102}
 AppName=목포사랑의교회 행정Q&A
-AppVersion=4.6.0
-AppVerName=목포사랑의교회 행정Q&A 4.6.0
+AppVersion=4.6.1
+AppVerName=목포사랑의교회 행정Q&A 4.6.1
 AppPublisher=목포사랑의교회 행정·법규 검색 시스템
 DefaultDirName={localappdata}\Programs\목포사랑의교회 행정Q&A
 DefaultGroupName=목포사랑의교회 행정Q&A
@@ -41,7 +41,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; GroupDescription: "추가 작업:"
-Name: "startup"; Description: "Windows 시작 시 백그라운드 자동 실행 (스마트폰 연결용 · 선택)"; GroupDescription: "추가 작업:"; Flags: unchecked
+Name: "startup"; Description: "Windows 시작 시 백그라운드 자동 실행 (교회 서버 PC용 · 개인 PC는 미체크 권장, 앱 내 [연결]에서 언제든 변경 가능)"; GroupDescription: "추가 작업:"; Flags: unchecked
 
 [Dirs]
 Name: "{app}\data"

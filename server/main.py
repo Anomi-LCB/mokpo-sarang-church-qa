@@ -68,7 +68,13 @@ from server.ollama_manager import OllamaManager
 from server.packs_routes import router as packs_router
 from server.queue_manager import QueryQueueManager
 from server.std_routes import router as std_router
-from server.tunnel import NetworkTunnelManager, probe_url_health
+from server.tunnel import (
+    NetworkTunnelManager,
+    download_and_launch_tailscale_installer,
+    get_windows_startup_status,
+    probe_url_health,
+    set_windows_startup_enabled,
+)
 from server.updater import UpdateManager, get_local_releases_dir, get_updates_dir
 from core.std_store import StandardizationStore
 
@@ -2147,11 +2153,13 @@ def create_app(
         custom_url = db.get_setting("custom_public_url", "") or ""
         saved_lan = db.get_setting("preferred_lan_ip", "") or ""
         apk = _find_apk_path()
-        return tunnel.get_network_summary(
+        summary = tunnel.get_network_summary(
             custom_public_url=custom_url,
             apk_available=bool(apk),
             preferred_lan_ip=lan_ip.strip() or saved_lan,
         )
+        summary["keep_tray_on_close"] = db.get_setting("keep_tray_on_close", "0") == "1"
+        return summary
 
     @app.put("/api/admin/network/lan-ip")
     def set_preferred_lan_ip(body: dict[str, str], request: Request, _: AuthUser = Depends(require_admin)) -> dict[str, Any]:
@@ -2161,11 +2169,76 @@ def create_app(
         db.set_setting("preferred_lan_ip", chosen)
         custom_url = db.get_setting("custom_public_url", "") or ""
         apk = _find_apk_path()
-        return tunnel.get_network_summary(
+        summary = tunnel.get_network_summary(
             custom_public_url=custom_url,
             apk_available=bool(apk),
             preferred_lan_ip=chosen,
         )
+        summary["keep_tray_on_close"] = db.get_setting("keep_tray_on_close", "0") == "1"
+        return summary
+
+    @app.put("/api/admin/network/mobile-host")
+    def update_mobile_host_settings(
+        body: dict[str, Any],
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        """Toggle Windows auto-startup and/or tray keep-alive right inside the app (no reinstall needed)."""
+        db: Database = request.app.state.db
+        messages: list[str] = []
+        startup_res = get_windows_startup_status()
+        if "windows_startup" in body and body["windows_startup"] is not None:
+            want_startup = bool(body["windows_startup"])
+            startup_res = set_windows_startup_enabled(want_startup)
+            if startup_res.get("message"):
+                messages.append(str(startup_res["message"]))
+            db.log_audit(
+                "settings_updated",
+                user.role,
+                user.label,
+                get_client_ip(request),
+                f"Windows 자동 실행 변경: {'켜짐' if want_startup else '꺼짐'}",
+            )
+        if "keep_tray_on_close" in body and body["keep_tray_on_close"] is not None:
+            want_tray = bool(body["keep_tray_on_close"])
+            db.set_setting("keep_tray_on_close", "1" if want_tray else "0")
+            messages.append(
+                "창 닫기(×) 시 백그라운드 서버 유지가 켜졌습니다."
+                if want_tray
+                else "창 닫기(×) 시 일반 프로그램처럼 완전히 종료되도록 설정되었습니다."
+            )
+            db.log_audit(
+                "settings_updated",
+                user.role,
+                user.label,
+                get_client_ip(request),
+                f"백그라운드 트레이 유지 변경: {'켜짐' if want_tray else '꺼짐'}",
+            )
+        return {
+            "ok": True,
+            "windows_startup": {
+                "supported": bool(startup_res.get("supported", False)),
+                "enabled": bool(startup_res.get("enabled", False)),
+            },
+            "keep_tray_on_close": db.get_setting("keep_tray_on_close", "0") == "1",
+            "message": " ".join(messages) or "모바일 연결 설정이 저장되었습니다.",
+        }
+
+    @app.post("/api/admin/network/tailscale/install")
+    async def install_tailscale_route(
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        """Download official Tailscale Windows installer on demand and launch its wizard."""
+        res = await asyncio.to_thread(download_and_launch_tailscale_installer)
+        request.app.state.db.log_audit(
+            "tailscale_install_requested",
+            user.role,
+            user.label,
+            get_client_ip(request),
+            f"Tailscale 앱 내 설치 실행 ok={res.get('ok')}",
+        )
+        return res
 
     @app.get("/api/admin/network/test")
     async def test_network_reachability(request: Request, _: AuthUser = Depends(require_user)) -> dict[str, Any]:

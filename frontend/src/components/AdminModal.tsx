@@ -843,6 +843,51 @@ export const AdminModal: React.FC<Props> = ({
   const [testingReach, setTestingReach] = useState(false);
   const [reachResult, setReachResult] = useState<NetworkReachability | null>(null);
   const [tunnelBusyKind, setTunnelBusyKind] = useState<'tailscale' | 'cloudflare' | ''>('');
+  const [installingTs, setInstallingTs] = useState(false);
+  const [tsFallbackPage, setTsFallbackPage] = useState('');
+  const [savingMobileHost, setSavingMobileHost] = useState(false);
+
+  const handleInstallTailscale = async () => {
+    setInstallingTs(true);
+    setMsg('');
+    setTsFallbackPage('');
+    try {
+      const res = await api.installTailscale();
+      setMsg(res.message);
+      if (!res.ok && res.download_page) {
+        setTsFallbackPage(res.download_page);
+      }
+      await loadAll();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Tailscale 설치 파일 다운로드에 실패했습니다.');
+      setTsFallbackPage(network?.tailscale_download_page || 'https://tailscale.com/download/windows');
+    } finally {
+      setInstallingTs(false);
+    }
+  };
+
+  const handleToggleMobileHost = async (patch: { windows_startup?: boolean; keep_tray_on_close?: boolean }) => {
+    setSavingMobileHost(true);
+    setMsg('');
+    try {
+      const res = await api.updateMobileHostSettings(patch);
+      setMsg(res.message);
+      setKeepTrayOnClose(res.keep_tray_on_close);
+      setNetwork((prev) =>
+        prev
+          ? {
+              ...prev,
+              windows_startup: res.windows_startup,
+              keep_tray_on_close: res.keep_tray_on_close,
+            }
+          : prev
+      );
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : '모바일 연결 설정 변경에 실패했습니다.');
+    } finally {
+      setSavingMobileHost(false);
+    }
+  };
 
   const handleTunnel = async (action: 'start' | 'stop', kind: 'tailscale' | 'cloudflare') => {
     setBusyAction(true);
@@ -1404,10 +1449,10 @@ export const AdminModal: React.FC<Props> = ({
                         <p className="mt-0.5 truncate text-[11px] text-[#71717a]">
                           {network.tailscale.installed
                             ? network.tailscale.suggested_funnel_url || 'Tailscale 로그인 후 평생 바뀌지 않는 고정 주소 사용'
-                            : 'Tailscale 미설치 (설치 마법사에서 함께 설치 가능)'}
+                            : 'Tailscale 미설치 — 아래 버튼으로 공식 설치 파일을 바로 내려받아 설치할 수 있습니다'}
                         </p>
                       </div>
-                      {network.tailscale.installed && (
+                      {network.tailscale.installed ? (
                         <div className="flex shrink-0 gap-1.5">
                           <button
                             type="button"
@@ -1429,8 +1474,48 @@ export const AdminModal: React.FC<Props> = ({
                             </button>
                           )}
                         </div>
+                      ) : (
+                        <div className="flex shrink-0 flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={installingTs || busyAction}
+                            onClick={() => void handleInstallTailscale()}
+                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-50"
+                          >
+                            {installingTs ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" />
+                            )}
+                            <span>{installingTs ? '설치 파일 받는 중...' : 'Tailscale 다운로드 · 설치'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={installingTs || busyAction}
+                            onClick={() => void loadAll()}
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#3f3f46] hover:bg-black/[0.04]"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>설치 확인</span>
+                          </button>
+                        </div>
                       )}
                     </div>
+
+                    {tsFallbackPage && !network.tailscale.installed && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[11px] text-[#3f3f46]">
+                        <span>직접 다운로드가 차단된 경우 공식 홈페이지에서 설치 파일을 받으실 수 있습니다.</span>
+                        <a
+                          href={tsFallbackPage}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#18181b] px-2.5 py-1 font-semibold text-white hover:bg-[#27272a]"
+                        >
+                          <span>공식 다운로드 열기</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    )}
 
                     {tsApprovalUrl && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
@@ -1447,6 +1532,69 @@ export const AdminModal: React.FC<Props> = ({
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+
+              {/* PC Background Host Settings for Always-On Mobile Access (replaces needing installer checkbox!) */}
+              {isAdmin && (
+                <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
+                  <div>
+                    <h4 className="text-xs font-semibold text-[#18181b]">
+                      PC 상시 모바일 연결 설정 (설치 시 체크 안 했어도 여기서 언제든 켜고 끌 수 있음)
+                    </h4>
+                    <p className="mt-0.5 text-[11px] text-[#71717a]">
+                      <strong>개인 PC</strong>는 둘 다 끄고(기본값) 필요할 때만 실행하시는 편이 가볍습니다.{' '}
+                      <strong>교회 사무실 공용 PC</strong>처럼 스마트폰에서 언제든 접속해야 하는 PC만 켜 두세요.
+                    </p>
+                  </div>
+
+                  {network.windows_startup?.supported && (
+                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-[#fafaf9] px-3.5 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-[#18181b]">
+                            Windows 시작 시 백그라운드 자동 실행
+                          </span>
+                          <span className="chip-nowrap rounded-full bg-black/[0.06] px-2 py-0.5 text-[10px] font-semibold text-[#52525b]">
+                            {network.windows_startup.enabled ? '자동 실행 켜짐' : '미사용 (개인 PC 권장)'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#71717a]">
+                          PC 전원을 켜면 앱 창 없이 백그라운드 서버만 조용히 시작되어 스마트폰이 즉시 연결됩니다.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(network.windows_startup.enabled)}
+                        disabled={savingMobileHost}
+                        onChange={(e) => void handleToggleMobileHost({ windows_startup: e.target.checked })}
+                        className="h-4 w-4 shrink-0 accent-[#0f4c81]"
+                      />
+                    </label>
+                  )}
+
+                  <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-[#fafaf9] px-3.5 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-[#18181b]">
+                          창을 닫아도(×) 백그라운드 서버 유지
+                        </span>
+                        <span className="chip-nowrap rounded-full bg-black/[0.06] px-2 py-0.5 text-[10px] font-semibold text-[#52525b]">
+                          {keepTrayOnClose ? '트레이 유지 중' : '완전 종료 모드 (개인 PC 권장)'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[#71717a]">
+                        켜면 프로그램 창을 닫아도 우측 하단 트레이에서 서버가 살아 있어 스마트폰 접속이 끊기지 않습니다.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={keepTrayOnClose}
+                      disabled={savingMobileHost}
+                      onChange={(e) => void handleToggleMobileHost({ keep_tray_on_close: e.target.checked })}
+                      className="h-4 w-4 shrink-0 accent-[#0f4c81]"
+                    />
+                  </label>
                 </div>
               )}
 
