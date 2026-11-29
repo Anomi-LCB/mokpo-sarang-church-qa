@@ -26,6 +26,59 @@ def _find_iscc() -> Path:
     raise FileNotFoundError("Inno Setup 6 (ISCC.exe)를 찾을 수 없습니다.")
 
 
+def _optimize_scanned_pdf_copy(src: Path, dst: Path, max_width: int = 1150, quality: int = 68) -> None:
+    """Crisp high-readability grayscale recompression for large scanned-book seed PDFs (>10 MB).
+
+    Preserves exact page count & page aspect ratio so every citation p.N matches 100%,
+    while trimming ~60% off uncompressed scanned book JPEGs without touching original files.
+    """
+    if src.suffix.lower() != ".pdf" or src.stat().st_size < 10 * 1024 * 1024:
+        shutil.copy2(src, dst)
+        return
+
+    import io
+    import pymupdf
+    from PIL import Image
+
+    orig = pymupdf.open(str(src))
+    try:
+        # Only recompress image-scanned PDFs (skip vector-text PDFs)
+        sample_idx = min(10, len(orig) - 1)
+        if not orig[sample_idx].get_images(full=True):
+            shutil.copy2(src, dst)
+            return
+
+        out = pymupdf.open()
+        try:
+            for page in orig:
+                rect = page.rect
+                scale = max_width / max(1.0, float(rect.width))
+                mat = pymupdf.Matrix(scale, scale)
+                pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csGRAY, alpha=False)
+                img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=quality, optimize=True)
+                new_page = out.new_page(width=rect.width, height=rect.height)
+                new_page.insert_image(rect, stream=buf.getvalue())
+            assert len(out) == len(orig), f"Page count mismatch optimizing {src.name}"
+            out.save(str(dst), garbage=4, deflate=True)
+        finally:
+            out.close()
+
+        # Keep original if optimized wasn't meaningfully smaller
+        if dst.stat().st_size >= src.stat().st_size * 0.9:
+            shutil.copy2(src, dst)
+        else:
+            print(
+                f"[installer-seed] optimized {src.name}: "
+                f"{src.stat().st_size / (1024*1024):.1f} MB -> {dst.stat().st_size / (1024*1024):.1f} MB "
+                f"({len(orig)}p crisp grayscale)",
+                flush=True,
+            )
+    finally:
+        orig.close()
+
+
 def _prepare_sanitized_seed() -> Path:
     """Create a clean, portable church dataset seed (all 919p OCR + 60 forms, zero personal chats/logs/feedback)."""
     if BUILD_SEED.exists():
@@ -93,7 +146,7 @@ def _prepare_sanitized_seed() -> Path:
     copied = 0
     for f in src_nb.iterdir():
         if f.is_file() and f.name in active_names:
-            shutil.copy2(f, dst_nb / f.name)
+            _optimize_scanned_pdf_copy(f, dst_nb / f.name)
             copied += 1
 
     print(
@@ -111,10 +164,6 @@ def main() -> None:
     apk_path = ROOT / "dist" / "목포사랑의교회-행정Q&A.apk"
     if not apk_path.exists():
         raise FileNotFoundError(f"{apk_path} 가 없습니다. 먼저 android/build_apk.py 를 실행하세요.")
-
-    tailscale_msi = ROOT / "packaging" / "windows" / "redist" / "tailscale-setup-amd64.msi"
-    if not tailscale_msi.exists():
-        raise FileNotFoundError(f"오프라인 Tailscale MSI가 없습니다: {tailscale_msi}")
 
     iscc = _find_iscc()
     _prepare_sanitized_seed()

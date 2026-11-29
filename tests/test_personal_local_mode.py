@@ -149,11 +149,9 @@ def test_windows_installer_is_uac_free_personal_app_and_launcher_exits_cleanly()
     assert "InitializeUninstall" in iss
     assert "{userstartup}" in iss
     assert "{commonstartup}" not in iss
-    # Tailscale must be custom-only so standard personal Windows install never touches system VPN/UAC
-    assert 'Name: "tailscale";' in iss
-    for line in iss.splitlines():
-        if 'Name: "tailscale";' in line:
-            assert "Types: custom" in line and "full" not in line
+    # Heavy 37MB offline Tailscale MSI must NOT bloat the personal Windows installer
+    assert "tailscale-setup-amd64.msi" not in iss
+    assert "Compression=lzma2/max" in iss
 
     launcher = (root / "packaging" / "windows" / "launcher.py").read_text(encoding="utf-8")
     assert "--server-worker" in launcher

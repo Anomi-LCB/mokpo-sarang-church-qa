@@ -23,7 +23,7 @@ OutputDir={#ProjectRoot}\dist
 OutputBaseFilename=목포사랑의교회 행정Q&A 설치
 SetupIconFile={#ProjectRoot}\packaging\windows\app_icon.ico
 UninstallDisplayIcon={app}\목포사랑의교회 행정Q&A.exe
-Compression=lzma2/normal
+Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
@@ -42,12 +42,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Types]
 Name: "full"; Description: "표준 설치 (권장 — 개인용 로컬 실행 프로그램 + 4대 법규 기본 자료)"
 Name: "nodata"; Description: "빈 라이브러리 설치 (기본 자료 제외 — 새 문서만 직접 올려서 사용)"
-Name: "custom"; Description: "사용자 지정 설치 (외부 스마트폰 원격 접속 도구 포함 가능)"; Flags: iscustom
+Name: "custom"; Description: "사용자 지정 설치"; Flags: iscustom
 
 [Components]
 Name: "core"; Description: "목포사랑의교회 행정Q&A 본체 (PC 로컬 오프라인 검색 엔진 + 서식 자동작성)"; Types: full nodata custom; Flags: fixed
 Name: "churchdata"; Description: "목포사랑의교회 4대 법규·행정 기본 자료 (헌법·해설서·정관·시행세칙 919쪽 + 서식 60종)"; Types: full
-Name: "tailscale"; Description: "Tailscale 원격 연결 도구 (선택 — 외부 스마트폰 HTTPS 접속용 · 관리자 권한 필요)"; Types: custom
 
 [Tasks]
 Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; GroupDescription: "추가 작업:"
@@ -69,14 +68,10 @@ Source: "{#ProjectRoot}\dist\목포사랑의교회 행정Q&A\_internal\*"; DestD
 
 ; Branded Hybrid Offline Android APK (served automatically from [연결] modal)
 Source: "{#ProjectRoot}\dist\목포사랑의교회-행정Q&A.apk"; DestDir: "{app}\data\downloads"; Components: core; Flags: ignoreversion
-Source: "{#ProjectRoot}\dist\목포사랑의교회-행정Q&A.apk"; DestDir: "{app}\data\downloads"; DestName: "church-search.apk"; Components: core; Flags: ignoreversion
 
 ; Optional default 4-book church dataset — installed ONLY when user explicitly consents on DataConsentPage
 Source: "{#SeedDir}\church_search.db"; DestDir: "{app}\data"; Components: churchdata; Check: ShouldInstallChurchData; Flags: onlyifdoesntexist
 Source: "{#SeedDir}\notebooks\*"; DestDir: "{app}\data\notebooks"; Components: churchdata; Check: ShouldInstallChurchData; Flags: ignoreversion recursesubdirs createallsubdirs
-
-; Bundled 100% offline Tailscale 64-bit Windows MSI
-Source: "{#ProjectRoot}\packaging\windows\redist\tailscale-setup-amd64.msi"; DestDir: "{tmp}"; Components: tailscale; Flags: deleteafterinstall
 
 [Icons]
 Name: "{group}\목포사랑의교회 행정Q&A"; Filename: "{app}\목포사랑의교회 행정Q&A.exe"; AppUserModelID: "MokpoSarangChurch.AdminQA"
@@ -86,7 +81,6 @@ Name: "{autodesktop}\목포사랑의교회 행정Q&A"; Filename: "{app}\목포�
 Name: "{userstartup}\목포사랑의교회 행정Q&A"; Filename: "{app}\목포사랑의교회 행정Q&A.exe"; Parameters: "--headless"; AppUserModelID: "MokpoSarangChurch.AdminQA"; Tasks: startup
 
 [Run]
-Filename: "msiexec.exe"; Parameters: "/i ""{tmp}\tailscale-setup-amd64.msi"" /qb /norestart"; StatusMsg: "Tailscale 원격 연결 도구를 설치하고 있습니다..."; Components: tailscale; Check: NeedsTailscaleInstall; Flags: waituntilterminated
 Filename: "{app}\목포사랑의교회 행정Q&A.exe"; Description: "목포사랑의교회 행정Q&A 지금 실행"; Flags: nowait postinstall skipifsilent
 
 [Code]

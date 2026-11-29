@@ -94,13 +94,29 @@ def main() -> None:
         "pptx.oxml",
         "--collect-data",
         "pptx",
+        "--exclude-module",
+        "hf_xet",
+        "--exclude-module",
+        "pymupdf.layout",
         str(ROOT / "packaging" / "windows" / "launcher.py"),
     ]
     print("Running PyInstaller:", " ".join(cmd), flush=True)
     subprocess.run(cmd, cwd=str(ROOT), check=True)
 
-    # Copy pre-indexed data/ (DB, PDFs, exports, APK) next to the .exe for instant portable startup
+    # Prune 100% unused heavy runtime bloat (~58 MB: PyMuPDF C++ dev libs, unused layout ONNX, hf_xet)
     out_app_dir = dist_dir / APP_EXEC_NAME
+    internal_dir = out_app_dir / "_internal"
+    for rel_prune in (
+        Path("pymupdf") / "layout",
+        Path("pymupdf") / "mupdf-devel",
+        Path("hf_xet"),
+    ):
+        target = internal_dir / rel_prune
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+            print(f"[slim] Removed unused {rel_prune}", flush=True)
+
+    # Copy pre-indexed data/ (DB, PDFs, exports, APK) next to the .exe for instant portable startup
     src_data = ROOT / "data"
     dst_data = out_app_dir / "data"
     if src_data.exists():
@@ -113,13 +129,15 @@ def main() -> None:
         )
         print(f"Copied pre-indexed data/ to {dst_data}", flush=True)
 
-    # Ensure branded APK is inside data/downloads/
+    # Ensure single branded APK copy is inside data/downloads/
     apk_src = dist_dir / "목포사랑의교회-행정Q&A.apk"
     if apk_src.exists():
         dl_dir = dst_data / "downloads"
         dl_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(apk_src, dl_dir / "목포사랑의교회-행정Q&A.apk")
-        shutil.copy2(apk_src, dl_dir / "church-search.apk")
+        legacy_dup = dl_dir / "church-search.apk"
+        if legacy_dup.exists():
+            legacy_dup.unlink(missing_ok=True)
 
     readme = out_app_dir / "사용안내.txt"
     readme.write_text(
