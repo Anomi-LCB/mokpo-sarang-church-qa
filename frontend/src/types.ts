@@ -31,6 +31,8 @@ export interface DocumentItem {
   file_type: string;
   category: string;
   priority: number;
+  folder_id?: string;
+  sort_order?: number;
   page_count: number;
   ocr_pages: number;
   total_chars: number;
@@ -41,6 +43,28 @@ export interface DocumentItem {
   status: string;
   error_msg: string;
   created_at: string;
+}
+
+export interface LibraryFolder {
+  id: string;
+  notebook_id: string;
+  parent_id: string;
+  name: string;
+  sort_order: number;
+  recursive_include: boolean;
+  inherit_rules: boolean;
+  default_category: string;
+  default_priority: number | null;
+  auto_pin: boolean | null;
+  exclude_patterns: string;
+  max_depth: number;
+  depth: number;
+  path: string;
+  child_count: number;
+  direct_doc_count: number;
+  recursive_doc_count: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface PdfPackItem {

@@ -6,22 +6,14 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
-  Eye,
-  FileSpreadsheet,
   FileText,
   KeyRound,
-  Layers,
   Library,
   Loader2,
   Lock,
-  Pin,
-  PinOff,
-  Plus,
   RefreshCw,
   RotateCcw,
-  Search,
   Server,
-  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -30,6 +22,7 @@ import { api } from '../api';
 import type { ShelfState } from '../libraryStore';
 import type { DocumentItem, PdfPackCatalogResponse, PdfPackItem } from '../types';
 import { AdminPinConfirmModal } from './AdminPinConfirmModal';
+import { LibraryFolderManager } from './LibraryFolderManager';
 import { UpdateDocumentModal } from './UpdateDocumentModal';
 
 export type LibraryModalTab = 'library' | 'download' | 'publish';
@@ -75,20 +68,9 @@ export const LibraryModal: React.FC<Props> = ({
     initialTab === 'publish' && !isAdmin ? 'download' : initialTab
   );
 
-  // --- Tab 1: My Shelf / Library State ---
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('전체');
-  const [sortBy, setSortBy] = useState<'priority' | 'recent' | 'title'>('priority');
-  const [uploadState, setUploadState] = useState<{ running: boolean; progress: number; message: string }>({
-    running: false,
-    progress: 0,
-    message: '',
-  });
-  const [err, setErr] = useState('');
+  // --- Tab 1: Edit/Delete Modals ---
   const [updateTarget, setUpdateTarget] = useState<DocumentItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null);
-  const [busyDocId, setBusyDocId] = useState('');
 
   // --- Tab 2: Remote Code-Locked PDF Pack Download State ---
   const [catalogData, setCatalogData] = useState<PdfPackCatalogResponse | null>(null);
@@ -129,33 +111,6 @@ export const LibraryModal: React.FC<Props> = ({
   const [pubMsg, setPubMsg] = useState('');
   const [pubErr, setPubErr] = useState('');
   const [deletingHostedId, setDeletingHostedId] = useState('');
-
-  const categories = useMemo(() => {
-    const s = new Set<string>(['전체']);
-    documents.forEach((d) => s.add(d.category || '일반 자료'));
-    return Array.from(s);
-  }, [documents]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = documents.filter((d) => {
-      if (category !== '전체' && (d.category || '일반 자료') !== category) return false;
-      if (!q) return true;
-      return (
-        d.title.toLowerCase().includes(q) ||
-        (d.category || '').toLowerCase().includes(q) ||
-        (d.original_filename || '').toLowerCase().includes(q) ||
-        (d.tags || []).some((t) => t.toLowerCase().includes(q))
-      );
-    });
-    return [...list].sort((a, b) => {
-      if (sortBy === 'title') return a.title.localeCompare(b.title, 'ko');
-      if (sortBy === 'recent') return (b.created_at || '').localeCompare(a.created_at || '');
-      const pinDiff = Number(Boolean(b.is_pinned_default)) - Number(Boolean(a.is_pinned_default));
-      if (pinDiff !== 0) return pinDiff;
-      return (b.priority || 0) - (a.priority || 0);
-    });
-  }, [documents, query, category, sortBy]);
 
   const runPackDownload = useCallback(
     async (items: Array<{ pack_id: string; code: string }>, catalogUrlOverride = '') => {
@@ -265,46 +220,6 @@ export const LibraryModal: React.FC<Props> = ({
       }
     }
   }, [activeTab, autoRunPending, catalogData, catalogLoading, loadRemoteCatalog]);
-
-  const handleUploadFiles = async (files: FileList | null) => {
-    if (!files || !files.length || !isAdmin) return;
-    setErr('');
-    setUploadState({ running: true, progress: 8, message: `${files.length}개 파일 서고에 등록 중...` });
-    try {
-      const { job_id } = await api.uploadDocuments(notebookId, Array.from(files));
-      while (true) {
-        await new Promise((r) => setTimeout(r, 900));
-        const st = await api.getJob(job_id);
-        setUploadState({ running: st.status === 'running', progress: st.progress, message: st.message });
-        if (st.status === 'done') {
-          onRefresh();
-          setTimeout(() => setUploadState({ running: false, progress: 0, message: '' }), 1800);
-          break;
-        }
-        if (st.status === 'error') {
-          setErr(st.error || '색인 중 오류가 발생했습니다.');
-          setUploadState({ running: false, progress: 0, message: '' });
-          break;
-        }
-      }
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : '업로드 실패');
-      setUploadState({ running: false, progress: 0, message: '' });
-    }
-  };
-
-  const handleToggleAdminPin = async (doc: DocumentItem) => {
-    if (!isAdmin || busyDocId) return;
-    setBusyDocId(doc.id);
-    try {
-      await api.updateDocumentLibrary(doc.id, { is_pinned_default: !doc.is_pinned_default });
-      onRefresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : '필수 고정 변경 실패');
-    } finally {
-      setBusyDocId('');
-    }
-  };
 
   const selectedPacksList = useMemo(() => {
     return (catalogData?.packs || []).filter((p) => selectedPackIds[p.pack_id]);
@@ -440,53 +355,30 @@ export const LibraryModal: React.FC<Props> = ({
     >
       <div
         data-modal="library"
-        className="flex h-[min(88dvh,740px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        className="flex h-[min(90dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#eceae4] bg-[#fbfbf9] px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81] text-white">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2f3437] text-white">
               <Library className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="truncate text-sm font-semibold text-[#18181b]">
-                자료 라이브러리 · 서버 PDF 코드 다운로드
+              <h3 className="truncate text-sm font-bold text-[#191919]">
+                자료 라이브러리 · 폴더 및 재귀 관리
               </h3>
-              <p className="truncate text-[11px] text-[#71717a]">
-                내 서고({documents.length}권)를 관리하거나, 전용 코드로 서버에서 필요한 PDF만 골라 내려받을 수 있습니다.
+              <p className="truncate text-[11px] text-[#787774]">
+                내 서고({documents.length}권)를 다단계 폴더·순서 변경·재귀 규칙으로 정리하거나 서버에서 PDF를 내려받습니다.
               </p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {isAdmin && activeTab === 'library' && (
-              <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept=".pdf,.zip,.txt,.md,.docx,.hwpx,.xlsx"
-                  className="hidden"
-                  onChange={(e) => {
-                    void handleUploadFiles(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#27272a]"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>내 PC 파일 추가</span>
-                </button>
-              </>
-            )}
             <button
               type="button"
               onClick={onClose}
               aria-label="닫기"
-              className="rounded-lg p-1.5 text-[#71717a] hover:bg-black/[0.06]"
+              className="rounded-md p-1.5 text-[#787774] hover:bg-[#efeee9] hover:text-[#191919]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -494,29 +386,29 @@ export const LibraryModal: React.FC<Props> = ({
         </div>
 
         {/* 3-Tab Switcher Bar */}
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-black/[0.07] bg-white px-5 py-2">
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#eceae4] bg-white px-5 py-2">
           <button
             type="button"
             data-library-tab="library"
             onClick={() => setActiveTab('library')}
-            className={`chip-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            className={`chip-nowrap inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === 'library'
-                ? 'bg-[#18181b] text-white'
-                : 'text-[#52525b] hover:bg-[#f4f4f2] hover:text-[#18181b]'
+                ? 'bg-[#2f3437] text-white'
+                : 'text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]'
             }`}
           >
             <Library className="h-3.5 w-3.5" />
-            <span>내 서고 ({documents.length}권)</span>
+            <span>내 서고 · 폴더 ({documents.length}권)</span>
           </button>
 
           <button
             type="button"
             data-library-tab="download"
             onClick={() => setActiveTab('download')}
-            className={`chip-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            className={`chip-nowrap inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === 'download'
-                ? 'bg-[#0f4c81] text-white'
-                : 'text-[#52525b] hover:bg-[#f4f4f2] hover:text-[#18181b]'
+                ? 'bg-[#2f3437] text-white'
+                : 'text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]'
             }`}
           >
             <CloudDownload className="h-3.5 w-3.5" />
@@ -533,10 +425,10 @@ export const LibraryModal: React.FC<Props> = ({
               type="button"
               data-library-tab="publish"
               onClick={() => setActiveTab('publish')}
-              className={`chip-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`chip-nowrap inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'publish'
-                  ? 'bg-[#18181b] text-white'
-                  : 'text-[#52525b] hover:bg-[#f4f4f2] hover:text-[#18181b]'
+                  ? 'bg-[#2f3437] text-white'
+                  : 'text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]'
               }`}
             >
               <CloudUpload className="h-3.5 w-3.5" />
@@ -545,250 +437,23 @@ export const LibraryModal: React.FC<Props> = ({
           )}
         </div>
 
-        {/* ================= TAB 1: MY LIBRARY ================= */}
+        {/* ================= TAB 1: MY LIBRARY (FOLDERS, ORDERING & RECURSIVE LOGIC) ================= */}
         {activeTab === 'library' && (
-          <>
-            <div className="shrink-0 space-y-2.5 border-b border-black/[0.07] bg-white px-5 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[200px] flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#a1a1aa]" />
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="문서 제목, 분류, 파일명, 태그로 검색..."
-                    className="w-full rounded-lg border border-black/[0.1] bg-[#fafaf9] py-2 pr-3 pl-8.5 text-xs text-[#18181b] outline-none focus:border-[#18181b] focus:bg-white"
-                  />
-                </div>
-
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as 'priority' | 'recent' | 'title')}
-                  className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-xs text-[#3f3f46]"
-                >
-                  <option value="priority">중요도 · 고정 우선</option>
-                  <option value="recent">최신 등록순</option>
-                  <option value="title">가나다순</option>
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => onBatchLoadToShelf(filtered.map((d) => d.id), false)}
-                  disabled={filtered.length === 0}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-[#0f4c81]/30 bg-[#0f4c81]/[0.06] px-2.5 py-2 text-xs font-semibold text-[#0f4c81] hover:bg-[#0f4c81]/[0.12] disabled:opacity-40"
-                >
-                  <Layers className="h-3.5 w-3.5" />
-                  <span>현재 목록 작업대로 불러오기 ({filtered.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onBatchLoadToShelf([], true)}
-                  title="필수 고정 문서만 남기고 나머지 임시 불러온 문서를 작업대에서 내립니다"
-                  className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-xs font-medium text-[#52525b] hover:bg-[#f7f7f5]"
-                >
-                  고정 문서만 남기기
-                </button>
-              </div>
-
-              <div className="flex gap-1 overflow-x-auto pb-0.5">
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategory(cat)}
-                    className={`chip-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                      category === cat
-                        ? 'bg-[#18181b] text-white'
-                        : 'bg-[#f7f7f5] text-[#52525b] hover:bg-[#ededeb]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-
-              {(uploadState.message || err) && (
-                <div className="space-y-1.5">
-                  {uploadState.message && (
-                    <div className="flex items-center gap-2 rounded-lg border border-black/[0.08] bg-[#fafaf9] px-3 py-2 text-xs text-[#18181b]">
-                      {uploadState.running && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0f4c81]" />}
-                      <span className="flex-1">{uploadState.message}</span>
-                      <span className="font-semibold text-[#0f4c81]">{uploadState.progress}%</span>
-                    </div>
-                  )}
-                  {err && (
-                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">{err}</div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="settings-scroll flex-1 overflow-y-auto p-4 sm:p-5">
-              {filtered.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center">
-                  <p className="text-xs font-medium text-[#71717a]">
-                    {documents.length === 0
-                      ? '아직 서고에 설치된 PDF 자료가 없습니다.'
-                      : '조건에 맞는 문서가 서고에 없습니다.'}
-                  </p>
-                  {documents.length === 0 && (
-                    <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('download')}
-                        className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68]"
-                      >
-                        <CloudDownload className="h-3.5 w-3.5" />
-                        <span>서버에서 PDF 코드로 내려받기</span>
-                      </button>
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3.5 py-2 text-xs font-semibold text-[#18181b] hover:bg-[#f7f7f5]"
-                        >
-                          <Upload className="h-3.5 w-3.5" />
-                          <span>내 PC 파일 직접 올리기</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {filtered.map((doc) => {
-                    const isAdminPin = Boolean(doc.is_pinned_default);
-                    const isUserPin = shelf.pinnedIds.includes(doc.id);
-                    const onShelf = shelfDocIds.has(doc.id);
-                    return (
-                      <div
-                        key={doc.id}
-                        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 transition ${
-                          onShelf
-                            ? 'border-[#0f4c81]/30 bg-[#0f4c81]/[0.03]'
-                            : 'border-black/[0.08] bg-white hover:bg-[#fafaf9]'
-                        }`}
-                      >
-                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                          <div
-                            className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                              onShelf ? 'bg-[#0f4c81] text-white' : 'bg-[#f4f4f2] text-[#71717a]'
-                            }`}
-                          >
-                            {doc.file_type === 'xlsx' ? (
-                              <FileSpreadsheet className="h-4 w-4" />
-                            ) : (
-                              <FileText className="h-4 w-4" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-xs font-semibold text-[#18181b]">{doc.title}</span>
-                              {isAdminPin && (
-                                <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-[#0f4c81]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
-                                  <ShieldCheck className="h-2.5 w-2.5" />
-                                  필수 고정
-                                </span>
-                              )}
-                              {isUserPin && !isAdminPin && (
-                                <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-[#18181b] px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                                  <Pin className="h-2.5 w-2.5" />
-                                  내 고정
-                                </span>
-                              )}
-                              {onShelf && !isAdminPin && !isUserPin && (
-                                <span className="chip-nowrap rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                                  작업대 올라감
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 truncate text-[11px] text-[#71717a]">
-                              {doc.category} · {doc.page_count}쪽 · {doc.original_filename}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onToggleUserPin(doc.id)}
-                            title={isUserPin ? '내 고정 해제' : '왼쪽 작업대 최상단에 고정(Pin)'}
-                            className={`chip-nowrap inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                              isUserPin
-                                ? 'border-[#18181b] bg-[#18181b] text-white'
-                                : 'border-black/[0.1] bg-white text-[#3f3f46] hover:bg-[#f7f7f5]'
-                            }`}
-                          >
-                            {isUserPin ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
-                            <span>{isUserPin ? '고정 해제' : '고정'}</span>
-                          </button>
-
-                          {!isAdminPin && !isUserPin && (
-                            <button
-                              type="button"
-                              onClick={() => onToggleShelfLoad(doc.id)}
-                              className={`chip-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                                onShelf
-                                  ? 'border border-black/[0.1] bg-white text-[#52525b] hover:bg-amber-50 hover:text-amber-800'
-                                  : 'bg-[#0f4c81] text-white hover:bg-[#0c3d68]'
-                              }`}
-                            >
-                              {onShelf ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                              <span>{onShelf ? '작업대에서 내리기' : '작업대 불러오기'}</span>
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => onOpenViewer(doc.id, 1)}
-                            title="원본 보기"
-                            className="rounded-lg border border-black/[0.08] bg-white p-1.5 text-[#52525b] hover:bg-[#f7f7f5] hover:text-[#18181b]"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                          </button>
-
-                          {isAdmin && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busyDocId === doc.id}
-                                onClick={() => void handleToggleAdminPin(doc)}
-                                title={isAdminPin ? '전체 팀원 필수 고정 해제' : '전체 팀원 왼쪽 작업대에 필수 고정'}
-                                className={`chip-nowrap rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
-                                  isAdminPin
-                                    ? 'border-[#0f4c81] bg-[#0f4c81]/10 text-[#0f4c81]'
-                                    : 'border-black/[0.08] bg-white text-[#71717a] hover:text-[#18181b]'
-                                }`}
-                              >
-                                {isAdminPin ? '필수 해제' : '필수 고정'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setUpdateTarget(doc)}
-                                title="파일 교체 · 메타 수정"
-                                className="rounded-lg border border-black/[0.08] bg-white p-1.5 text-[#52525b] hover:bg-[#f7f7f5]"
-                              >
-                                <RefreshCw className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteTarget(doc)}
-                                title="서고에서 완전 삭제 (관리자 PIN 필요)"
-                                className="rounded-lg border border-black/[0.08] bg-white p-1.5 text-[#8a8a8e] hover:bg-red-50 hover:text-red-600"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </>
+          <LibraryFolderManager
+            notebookId={notebookId}
+            documents={documents}
+            shelf={shelf}
+            shelfDocIds={shelfDocIds}
+            isAdmin={isAdmin}
+            onToggleUserPin={onToggleUserPin}
+            onToggleShelfLoad={onToggleShelfLoad}
+            onBatchLoadToShelf={onBatchLoadToShelf}
+            onOpenViewer={onOpenViewer}
+            onOpenDownloadTab={() => setActiveTab('download')}
+            onEditDocument={(doc) => setUpdateTarget(doc)}
+            onDeleteDocument={(doc) => setDeleteTarget(doc)}
+            onRefresh={onRefresh}
+          />
         )}
 
         {/* ================= TAB 2: SERVER CODE-LOCKED PDF DOWNLOAD ================= */}

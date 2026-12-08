@@ -65,6 +65,7 @@ from server.discovery import DiscoveryResponder
 from server.event_bus import RealtimeEventBus
 from server.groups_routes import router as groups_router
 from server.lecture_routes import router as lecture_router
+from server.library_folder_routes import router as library_folder_router
 from server.ollama_manager import OllamaManager
 from server.packs_routes import router as packs_router
 from server.phase2_routes import router as phase2_router
@@ -318,6 +319,7 @@ def create_app(
     app.include_router(groups_router)
     app.include_router(packs_router)
     app.include_router(lecture_router)
+    app.include_router(library_folder_router)
     app.include_router(phase2_router)
 
     # Hardened CORS: reflect local/LAN/Tailscale/HTTPS origins safely instead of wildcard "*" with credentials
@@ -669,6 +671,7 @@ def create_app(
         files: list[UploadFile] = File(...),
         category: str = Form("일반 자료"),
         priority: int = Form(50),
+        folder_id: str = Form(""),
         user: AuthUser = Depends(require_admin),
     ) -> dict[str, Any]:
         db: Database = request.app.state.db
@@ -731,6 +734,21 @@ def create_app(
                         priority=priority,
                         progress_cb=_cb,
                     )
+                    if folder_id.strip():
+                        from core.library_folders import move_documents_to_folder
+
+                        doc_ids = [str(d["id"]) for d in ingested if d.get("id")]
+                        if doc_ids:
+                            try:
+                                move_documents_to_folder(
+                                    db=db,
+                                    notebook_id=notebook_id,
+                                    doc_ids=doc_ids,
+                                    folder_id=folder_id.strip(),
+                                    apply_folder_rules=True,
+                                )
+                            except ValueError:
+                                pass
                     all_docs.extend(ingested)
                 if neural_engine.is_embed_installed():
                     job_state["message"] = "로컬 신경망 벡터 색인 갱신 중..."

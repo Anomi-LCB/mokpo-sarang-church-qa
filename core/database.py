@@ -52,6 +52,27 @@ CREATE TABLE IF NOT EXISTS notebooks (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS library_folders (
+    id TEXT PRIMARY KEY,
+    notebook_id TEXT NOT NULL,
+    parent_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    recursive_include INTEGER NOT NULL DEFAULT 1,
+    inherit_rules INTEGER NOT NULL DEFAULT 0,
+    default_category TEXT NOT NULL DEFAULT '',
+    default_priority INTEGER,
+    auto_pin INTEGER,
+    exclude_patterns TEXT NOT NULL DEFAULT '',
+    max_depth INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (notebook_id) REFERENCES notebooks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_library_folders_nb_parent
+    ON library_folders(notebook_id, parent_id, sort_order);
+
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,
     notebook_id TEXT NOT NULL,
@@ -61,6 +82,8 @@ CREATE TABLE IF NOT EXISTS documents (
     file_type TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT '일반 자료',
     priority INTEGER NOT NULL DEFAULT 50,
+    folder_id TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
     page_count INTEGER NOT NULL DEFAULT 0,
     ocr_pages INTEGER NOT NULL DEFAULT 0,
     total_chars INTEGER NOT NULL DEFAULT 0,
@@ -409,6 +432,22 @@ class Database:
                 conn.execute("UPDATE documents SET is_pinned_default = 1 WHERE priority >= 70")
             if "tags_json" not in doc_cols:
                 conn.execute("ALTER TABLE documents ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
+            if "folder_id" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN folder_id TEXT NOT NULL DEFAULT ''")
+            if "sort_order" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+                # Seed sequential sort_order per notebook preserving priority/created order
+                nb_rows = conn.execute("SELECT DISTINCT notebook_id FROM documents").fetchall()
+                for nbr in nb_rows:
+                    d_rows = conn.execute(
+                        "SELECT id FROM documents WHERE notebook_id = ? ORDER BY priority DESC, created_at ASC",
+                        (nbr["notebook_id"],),
+                    ).fetchall()
+                    for idx, dr in enumerate(d_rows):
+                        conn.execute(
+                            "UPDATE documents SET sort_order = ? WHERE id = ?",
+                            ((idx + 1) * 10, dr["id"]),
+                        )
             sess_cols = {r["name"] for r in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
             if "owner_id" not in sess_cols:
                 conn.execute("ALTER TABLE chat_sessions ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
@@ -554,12 +593,33 @@ class Database:
     # ---- Documents ----
     def upsert_document(self, doc: dict[str, Any]) -> None:
         with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT folder_id, sort_order FROM documents WHERE id = ?",
+                (doc["id"],),
+            ).fetchone()
+            folder_id = (
+                str(doc["folder_id"])
+                if "folder_id" in doc and doc["folder_id"] is not None
+                else (str(existing["folder_id"]) if existing else "")
+            )
+            if "sort_order" in doc and doc["sort_order"] is not None:
+                sort_order = int(doc["sort_order"])
+            elif existing is not None:
+                sort_order = int(existing["sort_order"] or 0)
+            else:
+                mx = conn.execute(
+                    "SELECT COALESCE(MAX(sort_order), 0) AS mx FROM documents WHERE notebook_id = ?",
+                    (doc["notebook_id"],),
+                ).fetchone()
+                sort_order = int(mx["mx"] or 0) + 10
+
             conn.execute(
                 """
                 INSERT INTO documents(
                     id, notebook_id, title, original_filename, stored_path, file_type,
-                    category, priority, page_count, ocr_pages, total_chars, status, error_msg, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    category, priority, folder_id, sort_order, page_count, ocr_pages,
+                    total_chars, status, error_msg, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title=excluded.title,
                     original_filename=excluded.original_filename,
@@ -567,6 +627,8 @@ class Database:
                     file_type=excluded.file_type,
                     category=excluded.category,
                     priority=excluded.priority,
+                    folder_id=excluded.folder_id,
+                    sort_order=excluded.sort_order,
                     page_count=excluded.page_count,
                     ocr_pages=excluded.ocr_pages,
                     total_chars=excluded.total_chars,
@@ -582,6 +644,8 @@ class Database:
                     doc["file_type"],
                     doc.get("category", "일반 자료"),
                     doc.get("priority", 50),
+                    folder_id,
+                    sort_order,
                     doc.get("page_count", 0),
                     doc.get("ocr_pages", 0),
                     doc.get("total_chars", 0),
@@ -600,7 +664,7 @@ class Database:
                        (SELECT COUNT(*) FROM forms_catalog f WHERE f.doc_id = d.id) AS form_count
                 FROM documents d
                 WHERE d.notebook_id = ?
-                ORDER BY d.priority DESC, d.created_at ASC
+                ORDER BY d.sort_order ASC, d.priority DESC, d.created_at ASC
                 """,
                 (notebook_id,),
             ).fetchall()
@@ -610,6 +674,8 @@ class Database:
                 d["stored_path"] = resolve_stored_path(d.get("stored_path", ""), d.get("notebook_id"))
                 d["tags"] = json.loads(d.pop("tags_json", "[]") or "[]")
                 d["is_pinned_default"] = int(d.get("is_pinned_default", 0) or 0)
+                d["folder_id"] = str(d.get("folder_id", "") or "")
+                d["sort_order"] = int(d.get("sort_order", 0) or 0)
                 out.append(d)
             return out
 
@@ -622,6 +688,8 @@ class Database:
             d["stored_path"] = resolve_stored_path(d.get("stored_path", ""), d.get("notebook_id"))
             d["tags"] = json.loads(d.pop("tags_json", "[]") or "[]")
             d["is_pinned_default"] = int(d.get("is_pinned_default", 0) or 0)
+            d["folder_id"] = str(d.get("folder_id", "") or "")
+            d["sort_order"] = int(d.get("sort_order", 0) or 0)
             return d
 
     def update_document_library_meta(

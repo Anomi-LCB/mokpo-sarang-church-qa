@@ -23,6 +23,7 @@ import type {
   LectureHymnRec,
   LectureMetaResponse,
   LecturePlan,
+  LibraryFolder,
   MeetingQuorumAudit,
   MeetingRecord,
   MemberDirectoryItem,
@@ -341,13 +342,132 @@ export const api = {
     const bundle = (await res.json()) as Omit<OfflineBundle, 'synced_at'>;
     return { notModified: false, etag: res.headers.get('ETag') || '', bundle };
   },
-  uploadDocuments: (notebookId: string, files: File[], category = '일반 자료', priority = 50) => {
+  uploadDocuments: (
+    notebookId: string,
+    files: File[],
+    category = '일반 자료',
+    priority = 50,
+    folderId = ''
+  ) => {
     const fd = new FormData();
     files.forEach((f) => fd.append('files', f));
     fd.append('category', category);
     fd.append('priority', String(priority));
+    if (folderId) fd.append('folder_id', folderId);
     return reqJson<{ job_id: string; status: string }>(
       `/api/notebooks/${encodeURIComponent(notebookId)}/documents/upload`,
+      { method: 'POST', body: fd }
+    );
+  },
+
+  // ---- Library Folders, Reordering & Recursive Logic ----
+  listFolders: (notebookId: string) =>
+    reqJson<LibraryFolder[]>(`/api/notebooks/${encodeURIComponent(notebookId)}/folders`),
+  createFolder: (
+    notebookId: string,
+    payload: {
+      name: string;
+      parent_id?: string;
+      recursive_include?: boolean;
+      inherit_rules?: boolean;
+      default_category?: string;
+      default_priority?: number | null;
+      auto_pin?: boolean | null;
+      exclude_patterns?: string;
+      max_depth?: number;
+    }
+  ) =>
+    reqJson<LibraryFolder>(`/api/notebooks/${encodeURIComponent(notebookId)}/folders`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateFolder: (
+    folderId: string,
+    payload: {
+      name?: string;
+      parent_id?: string;
+      recursive_include?: boolean;
+      inherit_rules?: boolean;
+      default_category?: string;
+      default_priority?: number | null;
+      clear_default_priority?: boolean;
+      auto_pin?: boolean | null;
+      clear_auto_pin?: boolean;
+      exclude_patterns?: string;
+      max_depth?: number;
+    }
+  ) =>
+    reqJson<LibraryFolder>(`/api/folders/${encodeURIComponent(folderId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteFolder: (folderId: string, mode: 'move_to_parent' | 'delete_recursive' = 'move_to_parent') =>
+    reqJson<{ ok: boolean; mode: string; deleted_folders: number; moved_docs?: number; deleted_docs?: number }>(
+      `/api/folders/${encodeURIComponent(folderId)}?mode=${encodeURIComponent(mode)}`,
+      { method: 'DELETE' }
+    ),
+  reorderFolders: (notebookId: string, parentId: string, orderedFolderIds: string[]) =>
+    reqJson<LibraryFolder[]>(`/api/notebooks/${encodeURIComponent(notebookId)}/folders/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ parent_id: parentId, ordered_folder_ids: orderedFolderIds }),
+    }),
+  reorderDocuments: (notebookId: string, orderedDocIds: string[]) =>
+    reqJson<DocumentItem[]>(`/api/notebooks/${encodeURIComponent(notebookId)}/documents/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ ordered_doc_ids: orderedDocIds }),
+    }),
+  moveDocuments: (
+    notebookId: string,
+    docIds: string[],
+    folderId: string,
+    applyFolderRules = true
+  ) =>
+    reqJson<{ ok: boolean; moved: number; folder_id: string }>(
+      `/api/notebooks/${encodeURIComponent(notebookId)}/documents/move`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          doc_ids: docIds,
+          folder_id: folderId,
+          apply_folder_rules: applyFolderRules,
+        }),
+      }
+    ),
+  applyFolderRulesRecursive: (folderId: string, includeSubfolders = true, maxDepth = 0) =>
+    reqJson<{
+      ok: boolean;
+      folder_id: string;
+      target_folders: number;
+      folders_updated: number;
+      docs_updated: number;
+    }>(`/api/folders/${encodeURIComponent(folderId)}/apply-recursive`, {
+      method: 'POST',
+      body: JSON.stringify({ include_subfolders: includeSubfolders, max_depth: maxDepth }),
+    }),
+  uploadFolderRecursive: (
+    notebookId: string,
+    files: File[],
+    relativePaths: string[],
+    opts: {
+      baseFolderId?: string;
+      createSubfolders?: boolean;
+      maxDepth?: number;
+      excludePatterns?: string;
+      category?: string;
+      priority?: number;
+    } = {}
+  ) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append('files', f));
+    fd.append('relative_paths_json', JSON.stringify(relativePaths));
+    fd.append('base_folder_id', opts.baseFolderId || '');
+    fd.append('create_subfolders', String(opts.createSubfolders ?? true));
+    fd.append('max_depth', String(opts.maxDepth ?? 0));
+    fd.append('exclude_patterns', opts.excludePatterns || '');
+    fd.append('category', opts.category || '일반 자료');
+    fd.append('priority', String(opts.priority ?? 50));
+    return reqJson<{ job_id: string; status: string; queued: number; skipped_count: number }>(
+      `/api/notebooks/${encodeURIComponent(notebookId)}/documents/upload-folder`,
       { method: 'POST', body: fd }
     );
   },
