@@ -4,7 +4,9 @@ import type {
   AuditLogItem,
   AuthState,
   BackupItem,
+  BookBlueprint,
   ChatSession,
+  ChurchProfile,
   Citation,
   CliSettings,
   CollabGroup,
@@ -16,14 +18,23 @@ import type {
   FeedbackStatus,
   FormItem,
   GroupsResponse,
+  LectureBookSummary,
+  LectureCourse,
+  LectureHymnRec,
+  LectureMetaResponse,
+  LecturePlan,
+  MeetingQuorumAudit,
+  MeetingRecord,
   MemberDirectoryItem,
   NetworkReachability,
   NetworkSummary,
   Notebook,
+  OcrCleanReport,
   OllamaStatus,
   PdfPackCatalogResponse,
   PdfPackItem,
   QuickSearchResult,
+  RegulationDiffResponse,
   StdBoard,
   StdBoardDetail,
   StdComment,
@@ -925,5 +936,222 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ notebook_id: notebookId }),
       }
+    ),
+
+  // ---- Lecture Preparation Studio v5.0 ----
+  lectureGetMeta: () => reqJson<LectureMetaResponse>('/api/lecture/meta'),
+  lectureListBooks: (notebookId = 'mokpo-sarang-church') =>
+    reqJson<{ books: LectureBookSummary[] }>(`/api/lecture/books?notebook_id=${encodeURIComponent(notebookId)}`),
+  lectureGetBlueprint: (docId: string) =>
+    reqJson<{ blueprint: BookBlueprint }>(`/api/lecture/books/${encodeURIComponent(docId)}/blueprint`),
+  lectureAnalyzeBook: (
+    docId: string,
+    payload: {
+      mode: 'quick' | 'chapter' | 'hybrid' | 'full';
+      chapter_indices?: number[];
+      page_start?: number;
+      page_end?: number;
+      use_ai?: boolean;
+    }
+  ) =>
+    reqJson<{ blueprint: BookBlueprint }>(`/api/lecture/books/${encodeURIComponent(docId)}/analyze`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  lectureListCourses: (groupId = '') =>
+    reqJson<{ courses: LectureCourse[] }>(
+      `/api/lecture/courses${groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''}`
+    ),
+  lectureGenerateCourse: (payload: {
+    doc_id: string;
+    title?: string;
+    total_weeks: number;
+    audience_preset: string;
+    duration_minutes: number;
+    group_id?: string;
+    is_shared?: boolean;
+    use_ai?: boolean;
+  }) =>
+    reqJson<{ course: LectureCourse }>('/api/lecture/courses/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  lectureDeleteCourse: (courseId: string) =>
+    reqJson<{ ok: boolean }>(`/api/lecture/courses/${encodeURIComponent(courseId)}`, { method: 'DELETE' }),
+  lectureListPlans: (params?: { scope?: string; course_id?: string; doc_id?: string; group_id?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.scope) qs.set('scope', params.scope);
+    if (params?.course_id) qs.set('course_id', params.course_id);
+    if (params?.doc_id) qs.set('doc_id', params.doc_id);
+    if (params?.group_id) qs.set('group_id', params.group_id);
+    const s = qs.toString();
+    return reqJson<{ plans: LecturePlan[] }>(`/api/lecture/plans${s ? `?${s}` : ''}`);
+  },
+  lectureGeneratePlan: (payload: {
+    doc_id: string;
+    chapter_index?: number;
+    page_start?: number;
+    page_end?: number;
+    prep_mode: 'sos_5min' | 'standard' | 'deep';
+    audience_preset: string;
+    duration_minutes: number;
+    custom_focus?: string;
+    course_id?: string;
+    week_no?: number;
+    group_id?: string;
+    is_shared?: boolean;
+    use_ai?: boolean;
+  }) =>
+    reqJson<{ plan: LecturePlan }>('/api/lecture/plans/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  lectureUpdatePlan: (planId: string, payload: Record<string, unknown>) =>
+    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  lectureClonePlan: (planId: string) =>
+    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}/clone`, { method: 'POST' }),
+  lectureDeletePlan: (planId: string) =>
+    reqJson<{ ok: boolean }>(`/api/lecture/plans/${encodeURIComponent(planId)}`, { method: 'DELETE' }),
+  lectureGetInfographicHtml: (planId: string, template?: string, palette = 'navy') => {
+    const qs = new URLSearchParams();
+    if (template) qs.set('template', template);
+    if (palette) qs.set('palette', palette);
+    return reqJson<{ html: string }>(`/api/lecture/plans/${encodeURIComponent(planId)}/infographic/html?${qs.toString()}`);
+  },
+  lectureGenerateIllustration: (planId: string) =>
+    reqJson<{ ok: boolean; has_illustration: boolean; message: string }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/illustrate`,
+      { method: 'POST' }
+    ),
+  lectureGetHandoutHtml: (planId: string, variant = 'teacher') =>
+    reqJson<{ html: string }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/handout/html?variant=${encodeURIComponent(variant)}`
+    ),
+  lectureDownloadExport: async (
+    planId: string,
+    opts: { format: string; variant?: string; template?: string; palette?: string; filenameFallback?: string }
+  ) => {
+    const qs = new URLSearchParams({ format: opts.format });
+    if (opts.variant) qs.set('variant', opts.variant);
+    if (opts.template) qs.set('template', opts.template);
+    if (opts.palette) qs.set('palette', opts.palette);
+    const resp = await fetch(`/api/lecture/plans/${encodeURIComponent(planId)}/export?${qs.toString()}`, {
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      throw new Error(`파일 내보내기 실패 (${resp.status})`);
+    }
+    const blob = await resp.blob();
+    let filename = opts.filenameFallback || `lecture.${opts.format === 'infographic_pdf' ? 'pdf' : opts.format}`;
+    const cd = resp.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/i);
+    if (m?.[1]) {
+      try {
+        filename = decodeURIComponent(m[1]);
+      } catch {
+        // fallback
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 15000);
+  },
+  lectureSearchHymns: (q = '', audience = 'discipleship') =>
+    reqJson<{ hymns: LectureHymnRec[]; custom_hymns: LectureHymnRec[]; total_catalog: number }>(
+      `/api/lecture/hymns?q=${encodeURIComponent(q)}&audience=${encodeURIComponent(audience)}`
+    ),
+  lectureAddCustomHymn: (payload: {
+    kind: string;
+    number?: string;
+    title: string;
+    artist?: string;
+    themes?: string[];
+    mood?: string;
+    timing?: string;
+    note?: string;
+  }) =>
+    reqJson<{ hymn: LectureHymnRec }>('/api/lecture/hymns/custom', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  lectureDeleteCustomHymn: (hymnId: string) =>
+    reqJson<{ ok: boolean }>(`/api/lecture/hymns/custom/${encodeURIComponent(hymnId)}`, { method: 'DELETE' }),
+
+  // ---- Phase 2: Church Profile, OCR Auto-Cleaner, Admin Meeting & Diff OS ----
+  getChurchProfile: () => reqJson<{ profile: ChurchProfile }>('/api/profile'),
+  saveChurchProfile: (payload: Partial<ChurchProfile> & { sync_default_notebook?: boolean }) =>
+    reqJson<{ ok: boolean; profile: ChurchProfile }>('/api/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  resetChurchProfile: () => reqJson<{ ok: boolean; profile: ChurchProfile }>('/api/profile/reset', { method: 'POST' }),
+  cleanOcrAll: (notebookId = 'mokpo-sarang-church') =>
+    reqJson<{ ok: boolean; total_fixes: number; reports: OcrCleanReport[] }>(
+      `/api/admin/ocr-clean-all?notebook_id=${encodeURIComponent(notebookId)}`,
+      { method: 'POST' }
+    ),
+  cleanOcrDoc: (docId: string) =>
+    reqJson<{ ok: boolean; report: OcrCleanReport }>(`/api/admin/ocr-clean/${encodeURIComponent(docId)}`, {
+      method: 'POST',
+    }),
+  listMeetings: () =>
+    reqJson<{ meeting_types: Array<{ id: string; label: string; quorum_rule: string; notice_rule: string }>; meetings: MeetingRecord[] }>(
+      '/api/admin-os/meetings'
+    ),
+  auditMeetingQuorum: (payload: {
+    meeting_type: string;
+    total_members: number;
+    present_members: number;
+    proxy_members: number;
+    resolution_kind: string;
+    notebook_id?: string;
+  }) =>
+    reqJson<{ audit: MeetingQuorumAudit }>('/api/admin-os/quorum-audit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createMeeting: (payload: Record<string, unknown>) =>
+    reqJson<{ meeting: MeetingRecord }>('/api/admin-os/meetings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMeeting: (id: string, payload: Record<string, unknown>) =>
+    reqJson<{ meeting: MeetingRecord }>(`/api/admin-os/meetings/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteMeeting: (id: string) =>
+    reqJson<{ ok: boolean }>(`/api/admin-os/meetings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  publishMeetingToQa: (id: string, notebookId = 'mokpo-sarang-church') =>
+    reqJson<{ ok: boolean; meeting: MeetingRecord; doc_id: string }>(
+      `/api/admin-os/meetings/${encodeURIComponent(id)}/publish-qa?notebook_id=${encodeURIComponent(notebookId)}`,
+      { method: 'POST' }
+    ),
+  downloadMeetingDocx: async (id: string, titleFallback = '회의록') => {
+    const resp = await fetch(`/api/admin-os/meetings/${encodeURIComponent(id)}/export-docx`, {
+      headers: authHeaders(),
+    });
+    if (!resp.ok) throw new Error(`다운로드 실패 (${resp.status})`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${titleFallback}.docx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  },
+  compareRegulations: (oldDocId: string, newDocId: string) =>
+    reqJson<{ diff: RegulationDiffResponse }>(
+      `/api/admin-os/diff?old_doc_id=${encodeURIComponent(oldDocId)}&new_doc_id=${encodeURIComponent(newDocId)}`
     ),
 };

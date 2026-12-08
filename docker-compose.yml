@@ -1,0 +1,17 @@
+services:
+  church-qa-os:
+    build: .
+    container_name: church-qa-os
+    restart: unless-stopped
+    ports:
+      - "17865:17865"
+    environment:
+      - PYTHONUTF8=1
+      - CHURCH_SEARCH_PORT=17865
+      - CHURCH_SEARCH_DATA_DIR=/app/data
+      # Optional: connect API keys or local Ollama running on host
+      # - GEMINI_API_KEY=
+      # - ANTHROPIC_API_KEY=
+      # - OPENAI_API_KEY=
+    volumes:
+      - ./data:/app/data

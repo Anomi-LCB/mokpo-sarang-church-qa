@@ -533,7 +533,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
         setDragging(false);
         void handleFiles(e.dataTransfer.files);
       }}
-      className="relative flex h-full min-h-0 flex-col bg-[#f7f7f5] select-none"
+      className="relative flex h-full min-h-0 flex-col bg-[#f7f6f3] select-none"
     >
       {isAdmin && (
         <input

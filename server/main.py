@@ -64,8 +64,10 @@ from server.cli_providers import (
 from server.discovery import DiscoveryResponder
 from server.event_bus import RealtimeEventBus
 from server.groups_routes import router as groups_router
+from server.lecture_routes import router as lecture_router
 from server.ollama_manager import OllamaManager
 from server.packs_routes import router as packs_router
+from server.phase2_routes import router as phase2_router
 from server.queue_manager import QueryQueueManager
 from server.std_routes import router as std_router
 from server.tunnel import (
@@ -76,6 +78,8 @@ from server.tunnel import (
     set_windows_startup_enabled,
 )
 from server.updater import UpdateManager, get_local_releases_dir, get_updates_dir
+from core.lecture_store import LectureStore
+from core.meeting_os import MeetingStore
 from core.std_store import StandardizationStore
 
 
@@ -289,6 +293,8 @@ def create_app(
 
         app.state.db = db
         app.state.std_store = StandardizationStore(db_path=db.db_path)
+        app.state.lecture_store = LectureStore(db_path=db.db_path)
+        app.state.meeting_store = MeetingStore(db_path=db.db_path)
         app.state.auth = auth
         app.state.queue = queue_mgr
         app.state.tunnel = tunnel_mgr
@@ -311,6 +317,8 @@ def create_app(
     app.include_router(std_router)
     app.include_router(groups_router)
     app.include_router(packs_router)
+    app.include_router(lecture_router)
+    app.include_router(phase2_router)
 
     # Hardened CORS: reflect local/LAN/Tailscale/HTTPS origins safely instead of wildcard "*" with credentials
     app.add_middleware(

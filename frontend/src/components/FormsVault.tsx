@@ -219,12 +219,12 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col bg-[#fafaf9]"
+      className="flex h-full min-h-0 flex-col bg-[#fbfbf9]"
       onClick={() => {
         if (activeFormId) setActiveFormId(null);
       }}
     >
-      <div className="space-y-2.5 border-b border-black/[0.07] px-3.5 py-3">
+      <div className="space-y-2.5 border-b border-[#eceae4] px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <h2 className="text-[12px] font-semibold tracking-tight text-[#18181b]">서식 · 표</h2>
@@ -267,7 +267,7 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
       </div>
 
       {/* Calm hairline list with click-to-reveal frosted 5-button overlay */}
-      <div className="flex-1 divide-y divide-black/[0.06] overflow-y-auto px-2 py-1">
+      <div className="flex-1 divide-y divide-[#f1f0ec] overflow-y-auto px-2 py-1">
         {filtered.length === 0 ? (
           <div className="p-8 text-center text-xs text-[#8a8a8e]">검색 결과와 일치하는 서식이 없습니다.</div>
         ) : (

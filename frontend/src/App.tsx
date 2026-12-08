@@ -6,6 +6,7 @@ import {
   Flag,
   FolderKanban,
   FolderOpen,
+  GraduationCap,
   LogOut,
   MessageSquareText,
   Moon,
@@ -13,6 +14,7 @@ import {
   PanelRight,
   PlusSquare,
   QrCode,
+  Scale,
   Search,
   Server,
   Share,
@@ -39,6 +41,7 @@ import { applyThemeMode, loadThemeMode, resolveIsDark, type ThemeMode } from './
 
 // Lazy-loaded heavy modals & secondary workspace for 2x faster cold boot
 const AdminModal = lazy(() => import('./components/AdminModal').then((m) => ({ default: m.AdminModal })));
+const AdminOsModal = lazy(() => import('./components/AdminOsModal').then((m) => ({ default: m.AdminOsModal })));
 const AutofillModal = lazy(() => import('./components/AutofillModal').then((m) => ({ default: m.AutofillModal })));
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
@@ -51,6 +54,9 @@ const PageViewerModal = lazy(() =>
 );
 const StandardizationWorkspace = lazy(() =>
   import('./components/StandardizationWorkspace').then((m) => ({ default: m.StandardizationWorkspace }))
+);
+const LectureWorkspace = lazy(() =>
+  import('./components/LectureWorkspace').then((m) => ({ default: m.LectureWorkspace }))
 );
 const UpdateModal = lazy(() => import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal })));
 import {
@@ -67,6 +73,7 @@ import type {
   AuthState,
   ChatMessage,
   ChatSession,
+  ChurchProfile,
   CollabGroup,
   DocumentItem,
   FormItem,
@@ -280,6 +287,8 @@ export function App() {
   } | null>(null);
   const [autofillTarget, setAutofillTarget] = useState<FormItem | null>(null);
   const [adminModalTab, setAdminModalTab] = useState<AdminTab | null>(null);
+  const [showAdminOsModal, setShowAdminOsModal] = useState(false);
+  const [churchProfile, setChurchProfile] = useState<ChurchProfile | null>(null);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [libraryModal, setLibraryModal] = useState<{
     open: boolean;
@@ -291,9 +300,10 @@ export function App() {
   const [shelf, setShelf] = useState<ShelfState>(() => loadShelfState('mokpo-sarang-church'));
   const [groups, setGroups] = useState<CollabGroup[]>([]);
   const [stdRefreshTick, setStdRefreshTick] = useState(0);
+  const [lectureRefreshTick, setLectureRefreshTick] = useState(0);
   const [stdInitialBoardId, setStdInitialBoardId] = useState('');
   const [globalNotice, setGlobalNotice] = useState('');
-  const [workspace, setWorkspace] = useState<'qa' | 'std'>('qa');
+  const [workspace, setWorkspace] = useState<'qa' | 'std' | 'lecture'>('qa');
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [localSkippedVer, setLocalSkippedVer] = useState<string>(() => {
@@ -324,6 +334,22 @@ export function App() {
       // ignore
     }
   }, []);
+
+  const loadChurchProfile = useCallback(async () => {
+    try {
+      const res = await api.getChurchProfile();
+      setChurchProfile(res.profile);
+      if (res.profile?.app_title && typeof document !== 'undefined') {
+        document.title = res.profile.app_title;
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadChurchProfile();
+  }, [loadChurchProfile]);
 
   // Global Ctrl+K / Cmd+K Quick Command Palette
   useEffect(() => {
@@ -689,10 +715,15 @@ export function App() {
                 }
               } else if (evName === 'std_updated') {
                 setStdRefreshTick((t) => t + 1);
+              } else if (evName === 'lecture_updated') {
+                setLectureRefreshTick((t) => t + 1);
+              } else if (evName === 'profile_updated') {
+                void loadChurchProfile();
               } else if (evName === 'group_updated') {
                 void loadGroups();
                 void refreshSessions(activeNbIdRef.current);
                 setStdRefreshTick((t) => t + 1);
+                setLectureRefreshTick((t) => t + 1);
               }
             } catch {
               // ignore malformed SSE chunk
@@ -1100,8 +1131,8 @@ export function App() {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-white">
-      {/* Bespoke Editorial Window Toolbar (48px — crisp solid surface, zero GPU blur lag) */}
-      <header className="safe-top relative z-30 flex min-h-[48px] shrink-0 items-center justify-between gap-1.5 border-b border-black/[0.075] bg-white px-2.5 py-1 sm:gap-2 sm:px-4">
+      {/* Notion-style Minimal Top Chrome (46px) */}
+      <header className="safe-top relative z-30 flex min-h-[46px] shrink-0 items-center justify-between gap-1.5 border-b border-[#eceae4] bg-white px-2.5 py-1 sm:gap-2 sm:px-4">
         {/* Left: Sidebar Toggle + Minimal Brand + Workspace Switcher + Group + Report + Notebook */}
         <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 lg:flex-1">
           {workspace === 'qa' && (
@@ -1123,18 +1154,18 @@ export function App() {
             </ToolbarTip>
           )}
 
-          <ToolbarTip label="목포사랑의교회 행정Q&A" align="left" className="hidden sm:inline-flex">
+          <ToolbarTip label={churchProfile?.app_title || '목포사랑의교회 행정Q&A'} align="left" className="hidden sm:inline-flex">
             <div
-              aria-label="목포사랑의교회 행정Q&A"
+              aria-label={churchProfile?.app_title || '목포사랑의교회 행정Q&A'}
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#18181b] text-white"
             >
               <BookOpen className="h-3.5 w-3.5" strokeWidth={2} />
             </div>
           </ToolbarTip>
 
-          {/* 2-Workspace Primary Switcher: 행정 Q&A | 표준화실 */}
+          {/* 3-Workspace Primary Switcher: 행정 Q&A | 표준화실 | 강의 준비실 */}
           {!isOfflineMode && (
-            <div className="inline-flex shrink-0 rounded-lg bg-[#f0f0ee] p-0.5">
+            <div className="inline-flex shrink-0 rounded-lg bg-[#f7f6f3] p-0.5 ring-1 ring-[#eceae4]">
               <ToolbarTip label="교회 법규·행정 원문 검색 및 질문" align="left">
                 <button
                   type="button"
@@ -1152,14 +1183,28 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setWorkspace('std')}
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] font-semibold transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] font-semibold transition ${
                     workspace === 'std'
-                      ? 'bg-white text-[#0f4c81] shadow-[0_1px_2px_rgba(0,0,0,0.07)]'
+                      ? 'bg-white text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.07)]'
                       : 'text-[#71717a] hover:text-[#18181b]'
                   }`}
                 >
                   <FolderKanban className="hidden h-3 w-3 sm:inline" />
                   <span>표준화실</span>
+                </button>
+              </ToolbarTip>
+              <ToolbarTip label="책 PDF 저자 의도 해부 · 강의안 · 학습지 · 인포그래픽" align="left">
+                <button
+                  type="button"
+                  onClick={() => setWorkspace('lecture')}
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] font-semibold transition ${
+                    workspace === 'lecture'
+                      ? 'bg-white text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.07)]'
+                      : 'text-[#71717a] hover:text-[#18181b]'
+                  }`}
+                >
+                  <GraduationCap className="hidden h-3.5 w-3.5 sm:inline" />
+                  <span>강의 준비실</span>
                 </button>
               </ToolbarTip>
             </div>
@@ -1235,9 +1280,13 @@ export function App() {
                 </div>
               ))}
             </div>
+          ) : workspace === 'lecture' ? (
+            <span className="text-[12.5px] font-medium text-[#787774]">
+              강의 준비실 · 도서 해부 · 접이식 블록 강의안 · 학습지 · 인포그래픽
+            </span>
           ) : (
-            <span className="text-xs font-semibold text-[#52525b]">
-              행정 표준화실 · 파일 수집 · 투표 합의 · 전문가 PDF 편찬
+            <span className="text-[12.5px] font-medium text-[#787774]">
+              행정 표준화실 · 파일 수집 · 투표 합의 · 정규 PDF 편찬
             </span>
           )}
         </div>
@@ -1294,6 +1343,17 @@ export function App() {
                   className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
                 >
                   <Search className="h-4 w-4" />
+                </button>
+              </ToolbarTip>
+
+              <ToolbarTip label="행정 OS · 회의록 · 규정 비교 · 교회 프로필 · OCR 정제" align="right">
+                <button
+                  type="button"
+                  onClick={() => setShowAdminOsModal(true)}
+                  aria-label="행정 OS 회의록 및 교회 프로필"
+                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
+                >
+                  <Scale className="h-4 w-4" />
                 </button>
               </ToolbarTip>
 
@@ -1434,7 +1494,7 @@ export function App() {
         </div>
       )}
 
-      {/* Main Workspace: Either Q&A 3-Surface Studio OR Administrative Standardization Studio */}
+      {/* Main Workspace: Q&A 3-Surface Studio | Administrative Standardization Studio | Lecture Preparation Studio */}
       {workspace === 'std' ? (
         <Suspense
           fallback={
@@ -1455,6 +1515,39 @@ export function App() {
             onQaDocumentsUpdated={() => void loadNotebooks(activeNbId, false)}
           />
         </Suspense>
+      ) : workspace === 'lecture' ? (
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center bg-white text-xs text-[#71717a]">
+              강의 준비실 v5.0 불러오는 중...
+            </div>
+          }
+        >
+          <LectureWorkspace
+            notebookId={activeNbId}
+            auth={auth}
+            groups={groups}
+            refreshTick={lectureRefreshTick}
+            onOpenViewer={(docId, pageNo, highlightText) =>
+              setViewerTarget({ docId, pageNo, highlightText })
+            }
+            onUploadBookFile={
+              isAdmin
+                ? async (file: File) => {
+                    const job = await api.uploadDocuments(activeNbId, [file], '강의 교재·도서', 60);
+                    for (let i = 0; i < 60; i++) {
+                      await new Promise((r) => window.setTimeout(r, 1200));
+                      const st = await api.getJob(job.job_id);
+                      if (st.status === 'done') break;
+                      if (st.status === 'error') throw new Error(st.error || '색인 실패');
+                    }
+                    await loadNotebooks(activeNbId, false);
+                    setLectureRefreshTick((t) => t + 1);
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
       ) : (
         <>
       <main className="flex min-h-0 flex-1 overflow-hidden">
@@ -1466,7 +1559,7 @@ export function App() {
               : showSidebar
                 ? 'hidden lg:flex lg:w-[264px] xl:w-[280px]'
                 : 'hidden'
-          } min-h-0 min-w-0 shrink-0 flex-col border-r border-black/[0.07]`}
+          } min-h-0 min-w-0 shrink-0 flex-col border-r border-[#eceae4]`}
         >
           <SourcesPanel
             notebookId={activeNbId}
@@ -1547,7 +1640,7 @@ export function App() {
                 : showInspector
                   ? 'hidden lg:flex lg:w-[296px] xl:w-[320px]'
                   : 'hidden'
-            } min-h-0 min-w-0 shrink-0 flex-col border-l border-black/[0.07]`}
+            } min-h-0 min-w-0 shrink-0 flex-col border-l border-[#eceae4]`}
           >
             <FormsVault
               forms={forms}
@@ -1697,6 +1790,25 @@ export function App() {
               setAutofillTarget(null);
               setProfileName(loadUserProfile().name || '');
             }}
+          />
+        )}
+
+        {showAdminOsModal && (
+          <AdminOsModal
+            notebookId={activeNbId}
+            isAdmin={isAdmin}
+            documents={documents}
+            churchProfile={churchProfile}
+            onProfileUpdated={(p) => {
+              setChurchProfile(p);
+              if (p.app_title) document.title = p.app_title;
+              void loadNotebooks(activeNbId, false);
+            }}
+            onDocumentsUpdated={() => {
+              void loadNotebooks(activeNbId, false);
+              setLectureRefreshTick((t) => t + 1);
+            }}
+            onClose={() => setShowAdminOsModal(false)}
           />
         )}
 

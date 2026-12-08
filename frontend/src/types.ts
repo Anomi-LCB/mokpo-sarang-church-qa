@@ -755,3 +755,289 @@ export interface QuickSearchResult {
   sessions: ChatSession[];
   boards: StdBoard[];
 }
+
+// ---- Lecture Preparation Studio v5.0 ----
+
+export interface LectureAudiencePreset {
+  id: string;
+  label: string;
+  tone: string;
+  activity_style: string;
+}
+
+export interface LecturePrepModeInfo {
+  id: 'sos_5min' | 'standard' | 'deep' | string;
+  label: string;
+  desc: string;
+}
+
+export interface LectureInfographicTemplateInfo {
+  id: 'flow' | 'cards' | 'matrix' | 'mindmap' | 'poster' | 'tracker' | string;
+  label: string;
+  desc: string;
+}
+
+export interface LectureMetaResponse {
+  audience_presets: LectureAudiencePreset[];
+  prep_modes: LecturePrepModeInfo[];
+  infographic_templates: LectureInfographicTemplateInfo[];
+  palettes: Array<{ id: string; primary: string; soft: string }>;
+  export_variants: Array<{ id: string; label: string }>;
+  custom_hymns_count: number;
+}
+
+export interface LectureBookSummary {
+  doc_id: string;
+  title: string;
+  category: string;
+  page_count: number;
+  file_type: string;
+  has_blueprint: boolean;
+  blueprint_status: string;
+  chapter_count: number;
+  analyzed_chapters: number;
+  ai_engine: string;
+  updated_at: string;
+}
+
+export interface BookBlueprintChapter {
+  index: number;
+  title: string;
+  page_start: number;
+  page_end: number;
+  summary: string;
+  author_purpose: string;
+  key_concepts: string[];
+  scriptures: string[];
+  key_quotes: Array<{ quote: string; page: number; source_basis?: string }>;
+  analyzed: boolean;
+}
+
+export interface BookBlueprint {
+  id: string;
+  doc_id: string;
+  notebook_id: string;
+  book_title: string;
+  author_name: string;
+  analysis_mode: string;
+  author_intent: string;
+  core_thesis: string;
+  target_readers: string;
+  common_misconceptions: string[];
+  narrative_arc: Array<{ stage: string; chapter_title: string; pages: string; flow: string }>;
+  chapters: BookBlueprintChapter[];
+  scripture_index: string[];
+  key_quotes: Array<{ quote: string; page: number; source_basis?: string }>;
+  analyzed_pages: number;
+  total_pages: number;
+  status: string;
+  ai_engine: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LectureSegment {
+  order: number;
+  stage: string;
+  title: string;
+  minutes: number;
+  book_evidence: Array<{ quote: string; page: number; summary: string; source_basis?: string }>;
+  teaching_script: string;
+  insight_aha: string;
+  activity: {
+    title: string;
+    type: string;
+    minutes: number;
+    steps: string[];
+    facilitator_tip: string;
+    source_basis?: string;
+  };
+}
+
+export interface LectureHymnRec {
+  id?: string;
+  kind: 'hymnal' | 'ccm' | 'gospel' | string;
+  number: string;
+  title: string;
+  artist?: string;
+  themes?: string[];
+  mood?: string;
+  timing: string;
+  reason?: string;
+  verified?: boolean;
+  source?: string;
+  youtube_search_url?: string;
+  sheet_search_url?: string;
+}
+
+export interface LectureWorksheetItem {
+  no: number;
+  prompt_with_blank: string;
+  answer: string;
+  page_ref: number;
+  source_basis?: string;
+}
+
+export interface LecturePlan {
+  id: string;
+  course_id: string;
+  week_no: number;
+  doc_id: string;
+  doc_title: string;
+  title: string;
+  subtitle: string;
+  prep_mode: 'sos_5min' | 'standard' | 'deep' | string;
+  audience_preset: string;
+  duration_minutes: number;
+  page_start: number;
+  page_end: number;
+  chapter_title: string;
+  author_intent_note: string;
+  core_summary_3lines: string[];
+  segments: LectureSegment[];
+  anticipated_qa: Array<{ question: string; answer: string; page_ref: number; source_basis?: string }>;
+  homework: {
+    theme?: string;
+    memory_verse?: string;
+    daily_missions?: string[];
+    next_week_share_prompt?: string;
+  };
+  hymns: LectureHymnRec[];
+  worksheet: {
+    title?: string;
+    instructions?: string;
+    items?: LectureWorksheetItem[];
+    reflection_questions?: string[];
+  };
+  infographic: {
+    template?: string;
+    headline?: string;
+    subhead?: string;
+    key_verse?: string;
+    author_core?: string;
+    nodes?: Array<{ step: string; title: string; body: string; badge: string }>;
+    takeaways?: string[];
+    weekly_action?: string[];
+    illustration_data_uri?: string;
+  };
+  kakao_cards: {
+    pre_notice?: string;
+    post_review?: string;
+  };
+  group_id: string;
+  is_shared: boolean;
+  owner_id: string;
+  owner_label: string;
+  version: number;
+  ai_engine: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LectureCourseWeek {
+  week_no: number;
+  title: string;
+  chapter_indices: number[];
+  chapter_titles: string[];
+  page_start: number;
+  page_end: number;
+  core_goal: string;
+  prev_recap_question: string;
+  next_preview: string;
+  plan_id: string;
+}
+
+export interface LectureCourse {
+  id: string;
+  title: string;
+  doc_id: string;
+  doc_title: string;
+  course_type: string;
+  audience_preset: string;
+  total_weeks: number;
+  duration_minutes: number;
+  description: string;
+  curriculum: LectureCourseWeek[];
+  group_id: string;
+  is_shared: boolean;
+  owner_id: string;
+  owner_label: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---- Phase 2: Church Profile Whitelabel, OCR Cleaner, Admin Meeting & Diff OS ----
+
+export interface ChurchProfile {
+  church_name: string;
+  app_title: string;
+  denomination: string;
+  short_mark: string;
+  primary_color: string;
+  tagline: string;
+  hierarchy: Array<{ key: string; label: string; priority: number; category: string }>;
+  departments: string[];
+  approval_slots: string[];
+  discipleship_tracks: string[];
+}
+
+export interface OcrCleanReport {
+  doc_id: string;
+  doc_title: string;
+  pages_fixed: number;
+  chunks_fixed: number;
+  total_fixes: number;
+}
+
+export interface MeetingAgendaItem {
+  title: string;
+  result: '가결' | '부결' | '보류' | string;
+  summary: string;
+  resolution: string;
+}
+
+export interface MeetingQuorumAudit {
+  meeting_type: string;
+  status: string;
+  quorum_rule: string;
+  notice_rule: string;
+  effective_present: number;
+  checks: Array<{ item: string; status: string; detail: string }>;
+  citations: Array<{ doc_id: string; doc_title: string; heading: string; page: number; excerpt: string }>;
+}
+
+export interface MeetingRecord {
+  id: string;
+  meeting_type: string;
+  title: string;
+  meeting_date: string;
+  location: string;
+  chairperson: string;
+  secretary: string;
+  total_members: number;
+  present_members: number;
+  proxy_members: number;
+  resolution_kind: 'general' | 'officer_election' | 'bylaw_amendment' | string;
+  agenda: MeetingAgendaItem[];
+  quorum_audit: MeetingQuorumAudit;
+  notes: string;
+  published_doc_id: string;
+  owner_id: string;
+  owner_label: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RegulationDiffResponse {
+  old_doc: { id: string; title: string };
+  new_doc: { id: string; title: string };
+  summary: {
+    added: number;
+    modified: number;
+    removed: number;
+    unchanged: number;
+    total_old: number;
+    total_new: number;
+  };
+  rows: Array<{ article: string; status: '신설' | '개정' | '삭제' | string; before: string; after: string }>;
+}

@@ -1,0 +1,16 @@
+.venv/
+.git/
+node_modules/
+frontend/node_modules/
+dist/
+data/
+_installed_PF_backups/
+_preserved_heavy_archive.7z
+*.zip
+*.7z
+*.apk
+*.exe
+*.keystore
+__pycache__/
+*.pyc
+.pytest_cache/

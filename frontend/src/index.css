@@ -127,8 +127,8 @@ html.dark .form-glass-overlay {
    ========================================================================== */
 html.dark,
 html.dark body {
-  background-color: #141416 !important;
-  color: #f4f4f6 !important;
+  background-color: #191919 !important;
+  color: #e8e8e6 !important;
 }
 
 html.dark ::-webkit-scrollbar-thumb {
@@ -143,19 +143,49 @@ html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-white,
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-white\/95,
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-white\/98,
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-white\/90 {
-  background-color: #18181c !important;
+  background-color: #191919 !important;
 }
 
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f7f7f5\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f7f6f3\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#fbfbf9\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#fafaf9\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#fcfcfb\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#fbfbfd\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f8f8f7\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f5f5f7\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f4f4f2\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f1efea\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f8f9fb\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f8fafc\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f1f3f5\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f1f5f9\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f8fbff\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-slate-100,
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-slate-50 {
-  background-color: #1e1e24 !important;
+  background-color: #202020 !important;
+}
+
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#37352f\]\/\[0\.08\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#37352f\]\/\[0\.06\] {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#eef5fc\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#eef5fc\]\/70,
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f0f6fc\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-blue-50,
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-blue-50\/60,
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-blue-50\/70,
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-blue-100,
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-sky-50 {
+  background-color: rgba(37, 99, 235, 0.16) !important;
+}
+
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#fffdf5\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-amber-50\/70,
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-amber-50\/80 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
 }
 
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#f0f0ee\],
@@ -185,15 +215,19 @@ html.dark .from-white {
 }
 
 /* Primary solid dark buttons flip cleanly to crisp light-ink or refined slate-blue */
-html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#18181b\] {
-  background-color: #e4e4e7 !important;
-  color: #141416 !important;
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#18181b\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#191919\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#2f3437\] {
+  background-color: #e8e8e6 !important;
+  color: #191919 !important;
 }
-html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#18181b\]:hover {
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#18181b\]:hover,
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).bg-\[\#191919\]:hover {
   background-color: #ffffff !important;
 }
-html.dark .bg-\[\#18181b\].text-white {
-  color: #141416 !important;
+html.dark .bg-\[\#18181b\].text-white,
+html.dark .bg-\[\#191919\].text-white {
+  color: #191919 !important;
 }
 
 /* User chat bubble keeps deep refined charcoal-navy distinction */
@@ -204,31 +238,45 @@ html.dark [data-bubble="user"] {
 
 /* Text ink hierarchy */
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#18181b\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#191919\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#1d1d1f\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#0f172a\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-slate-900 {
-  color: #f4f4f6 !important;
+  color: #f0f0ee !important;
 }
 
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#27272a\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#2f3437\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#37352f\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#2c2c2e\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#3f3f46\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#3a3a3c\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#4a4946\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#52514e\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#1e293b\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#334155\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#1e3a5f\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-slate-800,
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-slate-700 {
-  color: #d4d4d8 !important;
+  color: #d4d4d0 !important;
 }
 
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#52525b\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#6b6a66\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#787774\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#6e6e73\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#71717a\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#475569\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#64748b\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-slate-600 {
-  color: #a1a1aa !important;
+  color: #9f9e9a !important;
 }
 
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#8a8a8e\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#9b9a97\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-\[\#a1a1aa\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).text-slate-500 {
-  color: #82828d !important;
+  color: #7d7c78 !important;
 }
 
 /* High-legibility accent blue in dark mode */
@@ -259,8 +307,17 @@ html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-black\/\[0\.08
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-black\/\[0\.09\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-black\/\[0\.1\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-black\/\[0\.12\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-black\/\[0\.14\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-black\/\[0\.15\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-\[\#eceae4\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-\[\#f1f0ec\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-\[\#e5e3dc\],
 html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-slate-200 {
   border-color: rgba(255, 255, 255, 0.095) !important;
+}
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-\[\#18181b\],
+html.dark :not([data-paper="a4"]):not([data-paper="a4"] *).border-\[\#2f3437\] {
+  border-color: #d4d4d0 !important;
 }
 html.dark .divide-black\/\[0\.06\] > :not(:last-child),
 html.dark .divide-black\/\[0\.05\] > :not(:last-child) {
@@ -295,15 +352,34 @@ html.dark .bg-amber-100 {
 }
 html.dark .text-amber-800,
 html.dark .text-amber-900,
+html.dark .text-amber-950,
+html.dark .text-amber-950\/80,
 html.dark .text-amber-950\/90 {
   color: #fcd34d !important;
+}
+html.dark .text-blue-800,
+html.dark .text-blue-900,
+html.dark .text-blue-900\/75,
+html.dark .text-sky-900 {
+  color: #93c5fd !important;
 }
 html.dark .bg-red-50 {
   background-color: rgba(239, 68, 68, 0.15) !important;
 }
+html.dark .text-red-800,
 html.dark .text-red-700,
 html.dark .text-red-600 {
   color: #fca5a5 !important;
+}
+html.dark .border-blue-200,
+html.dark .border-blue-200\/80,
+html.dark .border-sky-200,
+html.dark .border-amber-200,
+html.dark .border-amber-200\/80,
+html.dark .border-amber-300,
+html.dark .border-amber-300\/60,
+html.dark .border-red-200 {
+  border-color: rgba(255, 255, 255, 0.14) !important;
 }
 
 /* Hover states in dark mode */
@@ -324,6 +400,7 @@ html.dark .hover\:bg-white:hover {
 html.dark input:not([type="checkbox"]):not([type="radio"]):not([data-paper="a4"] *),
 html.dark textarea:not([data-paper="a4"] *),
 html.dark select:not([data-paper="a4"] *) {
+  background-color: #1e1e24 !important;
   color: #f4f4f6 !important;
 }
 html.dark select option {

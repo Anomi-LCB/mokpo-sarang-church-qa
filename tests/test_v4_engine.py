@@ -201,7 +201,7 @@ def test_engine_status_and_cache_clear_endpoints(tmp_path):
         r_st = client.get("/api/engine/status", headers=hdrs)
         assert r_st.status_code == 200
         data = r_st.json()
-        assert data["version"].startswith("4.")
+        assert data["version"].startswith(("4.", "5."))
         assert data["kiwi_active"] is True
         assert "stats" in data and "neural" in data and "cache" in data
 

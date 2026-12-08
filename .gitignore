@@ -39,3 +39,9 @@ android/build/
 
 # Offline third-party redistributables (downloaded during local installer build)
 packaging/windows/redist/
+
+# Migration & local backup archives (NEVER commit to public repo!)
+NEXT.md
+_installed_PF_backups/
+_preserved_heavy_archive.7z
+*.7z
