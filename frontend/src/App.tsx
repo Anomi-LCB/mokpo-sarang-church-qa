@@ -122,19 +122,22 @@ const ToolbarTip: React.FC<{
   align?: 'left' | 'center' | 'right';
   className?: string;
   children: React.ReactNode;
-}> = ({ label, align = 'center', className = '', children }) => (
-  <div className={`group/tip relative inline-flex items-center ${className}`}>
-    {children}
-    <div
-      role="tooltip"
-      className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 whitespace-nowrap rounded-lg border border-black/[0.08] bg-[#18181b] px-2.5 py-1 text-[11px] font-medium text-white opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 ${
-        align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
-      }`}
-    >
-      {label}
+}> = ({ label, align = 'center', className = '', children }) => {
+  const hasDisplayClass = /\b(hidden|flex|inline-flex|block|inline-block|grid)\b/.test(className);
+  return (
+    <div className={`group/tip relative ${hasDisplayClass ? '' : 'inline-flex'} items-center ${className}`}>
+      {children}
+      <div
+        role="tooltip"
+        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 whitespace-nowrap rounded-lg border border-black/[0.08] bg-[#18181b] px-2.5 py-1 text-[11px] font-medium text-white opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 ${
+          align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
+        }`}
+      >
+        {label}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 interface AndroidBridge {
   openServerSettings?: () => void;
@@ -205,6 +208,40 @@ export function App() {
   const [isDark, setIsDark] = useState<boolean>(() => resolveIsDark(loadThemeMode()));
   const [profileName, setProfileName] = useState<string>(() => loadUserProfile().name || '');
   const [mobileTab, setMobileTab] = useState<'chat' | 'sources' | 'forms'>('chat');
+  const [mobileDrawer, setMobileDrawer] = useState<'none' | 'sidebar' | 'inspector'>('none');
+  const [isDesktopLg, setIsDesktopLg] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => {
+      setIsDesktopLg(mq.matches);
+      if (mq.matches) setMobileDrawer('none');
+    };
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (mobileDrawer === 'none') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileDrawer('none');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileDrawer]);
+
+  const sidebarVisible = isDesktopLg
+    ? showSidebar
+    : mobileDrawer === 'sidebar' || mobileTab === 'sources';
+  const inspectorVisible = isDesktopLg
+    ? showInspector
+    : mobileDrawer === 'inspector' || mobileTab === 'forms';
 
   useEffect(() => {
     setIsDark(applyThemeMode(themeMode));
@@ -227,6 +264,15 @@ export function App() {
   }, [isDark]);
 
   const toggleSidebar = () => {
+    if (!isDesktopLg) {
+      if (mobileTab === 'sources') {
+        setMobileTab('chat');
+        setMobileDrawer('none');
+        return;
+      }
+      setMobileDrawer((prev) => (prev === 'sidebar' ? 'none' : 'sidebar'));
+      return;
+    }
     setShowSidebar((prev) => {
       const next = !prev;
       try {
@@ -239,6 +285,15 @@ export function App() {
   };
 
   const toggleInspector = () => {
+    if (!isDesktopLg) {
+      if (mobileTab === 'forms') {
+        setMobileTab('chat');
+        setMobileDrawer('none');
+        return;
+      }
+      setMobileDrawer((prev) => (prev === 'inspector' ? 'none' : 'inspector'));
+      return;
+    }
     setShowInspector((prev) => {
       const next = !prev;
       try {
@@ -1132,21 +1187,20 @@ export function App() {
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-white">
       {/* Notion-style Minimal Top Chrome (46px) */}
-      <header className="safe-top relative z-30 flex min-h-[46px] shrink-0 items-center justify-between gap-1.5 border-b border-[#eceae4] bg-white px-2.5 py-1 sm:gap-2 sm:px-4">
+      <header className="safe-top relative z-50 flex min-h-[46px] shrink-0 items-center justify-between gap-1.5 border-b border-[#eceae4] bg-white px-2.5 py-1 sm:gap-2 sm:px-4">
         {/* Left: Sidebar Toggle + Minimal Brand + Workspace Switcher + Group + Report + Notebook */}
         <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 lg:flex-1">
           {workspace === 'qa' && (
             <ToolbarTip
-              label={showSidebar ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
+              label={sidebarVisible ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
               align="left"
-              className="hidden lg:inline-flex"
             >
               <button
                 type="button"
                 onClick={toggleSidebar}
-                aria-label={showSidebar ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
+                aria-label={sidebarVisible ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
-                  showSidebar ? 'bg-black/[0.06] text-[#18181b]' : 'text-[#71717a] hover:bg-black/[0.045] hover:text-[#18181b]'
+                  sidebarVisible ? 'bg-black/[0.06] text-[#18181b]' : 'text-[#71717a] hover:bg-black/[0.045] hover:text-[#18181b]'
                 }`}
               >
                 <PanelLeft className="h-4 w-4" />
@@ -1418,16 +1472,15 @@ export function App() {
 
           {workspace === 'qa' && !disableFormsPanel && (
             <ToolbarTip
-              label={showInspector ? '오른쪽 서식·표 창 접기' : '오른쪽 서식·표 창 열기'}
+              label={inspectorVisible ? '오른쪽 서식·표 창 접기' : '오른쪽 서식·표 창 열기'}
               align="right"
-              className="hidden lg:inline-flex"
             >
               <button
                 type="button"
                 onClick={toggleInspector}
-                aria-label={showInspector ? '오른쪽 서식 창 접기' : '오른쪽 서식 창 열기'}
+                aria-label={inspectorVisible ? '오른쪽 서식 창 접기' : '오른쪽 서식 창 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
-                  showInspector ? 'bg-black/[0.06] text-[#18181b]' : 'text-[#71717a] hover:bg-black/[0.045] hover:text-[#18181b]'
+                  inspectorVisible ? 'bg-black/[0.06] text-[#18181b]' : 'text-[#71717a] hover:bg-black/[0.045] hover:text-[#18181b]'
                 }`}
               >
                 <PanelRight className="h-4 w-4" />
@@ -1550,15 +1603,25 @@ export function App() {
         </Suspense>
       ) : (
         <>
-      <main className="flex min-h-0 flex-1 overflow-hidden">
+      <main className="relative flex min-h-0 flex-1 overflow-hidden">
+        {!isDesktopLg && mobileDrawer !== 'none' && (
+          <div
+            aria-hidden="true"
+            onClick={() => setMobileDrawer('none')}
+            className="fixed inset-x-0 top-[46px] bottom-14 z-30 bg-black/25 backdrop-blur-[1px] lg:hidden"
+          />
+        )}
+
         <aside
           data-panel="sidebar"
           className={`${
-            mobileTab === 'sources'
+            mobileTab === 'sources' && !isDesktopLg
               ? 'flex w-full'
-              : showSidebar
-                ? 'hidden lg:flex lg:w-[264px] xl:w-[280px]'
-                : 'hidden'
+              : !isDesktopLg && mobileDrawer === 'sidebar'
+                ? 'fixed top-[46px] bottom-14 left-0 z-40 flex w-[296px] max-w-[86vw] bg-[#f7f6f3] shadow-2xl'
+                : showSidebar
+                  ? 'hidden lg:flex lg:w-[264px] xl:w-[280px]'
+                  : 'hidden'
           } min-h-0 min-w-0 shrink-0 flex-col border-r border-[#eceae4]`}
         >
           <SourcesPanel
@@ -1577,13 +1640,26 @@ export function App() {
             onSelectAll={handleSelectAllDocs}
             onToggleUserPin={handleToggleUserPin}
             onUnloadFromShelf={handleUnloadFromShelf}
-            onOpenLibrary={(tab) =>
-              setLibraryModal({ open: true, tab: tab || 'library', autoRunPending: false })
-            }
-            onOpenGroups={() => setShowGroupsModal(true)}
-            onOpenViewer={(docId, pageNo) => setViewerTarget({ docId, pageNo })}
-            onSelectSession={(sid) => void loadSessionMessages(sid, activeNbId)}
-            onNewChat={handleNewChat}
+            onOpenLibrary={(tab) => {
+              setMobileDrawer('none');
+              setLibraryModal({ open: true, tab: tab || 'library', autoRunPending: false });
+            }}
+            onOpenGroups={() => {
+              setMobileDrawer('none');
+              setShowGroupsModal(true);
+            }}
+            onOpenViewer={(docId, pageNo) => {
+              setMobileDrawer('none');
+              setViewerTarget({ docId, pageNo });
+            }}
+            onSelectSession={(sid) => {
+              setMobileDrawer('none');
+              void loadSessionMessages(sid, activeNbId);
+            }}
+            onNewChat={() => {
+              setMobileDrawer('none');
+              handleNewChat();
+            }}
             onRenameSession={handleRenameSession}
             onSetSessionScope={handleSetSessionScope}
             onDeleteSession={handleDeleteSession}
@@ -1635,17 +1711,25 @@ export function App() {
           <aside
             data-panel="inspector"
             className={`${
-              mobileTab === 'forms'
+              mobileTab === 'forms' && !isDesktopLg
                 ? 'flex w-full'
-                : showInspector
-                  ? 'hidden lg:flex lg:w-[296px] xl:w-[320px]'
-                  : 'hidden'
+                : !isDesktopLg && mobileDrawer === 'inspector'
+                  ? 'fixed top-[46px] bottom-14 right-0 z-40 flex w-[308px] max-w-[86vw] bg-[#fbfbf9] shadow-2xl'
+                  : showInspector
+                    ? 'hidden lg:flex lg:w-[296px] xl:w-[320px]'
+                    : 'hidden'
             } min-h-0 min-w-0 shrink-0 flex-col border-l border-[#eceae4]`}
           >
             <FormsVault
               forms={forms}
-              onOpenViewer={(docId, pageNo) => setViewerTarget({ docId, pageNo })}
-              onOpenAutofill={(form) => setAutofillTarget(form)}
+              onOpenViewer={(docId, pageNo) => {
+                setMobileDrawer('none');
+                setViewerTarget({ docId, pageNo });
+              }}
+              onOpenAutofill={(form) => {
+                setMobileDrawer('none');
+                setAutofillTarget(form);
+              }}
             />
           </aside>
         )}
@@ -1659,7 +1743,10 @@ export function App() {
       >
         <button
           type="button"
-          onClick={() => setMobileTab('chat')}
+          onClick={() => {
+            setMobileDrawer('none');
+            setMobileTab('chat');
+          }}
           className={`chip-nowrap flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold ${
             mobileTab === 'chat' ? 'text-[#18181b]' : 'text-[#8a8a8e]'
           }`}
@@ -1669,7 +1756,10 @@ export function App() {
         </button>
         <button
           type="button"
-          onClick={() => setMobileTab('sources')}
+          onClick={() => {
+            setMobileDrawer('none');
+            setMobileTab('sources');
+          }}
           className={`chip-nowrap flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold ${
             mobileTab === 'sources' ? 'text-[#18181b]' : 'text-[#8a8a8e]'
           }`}
@@ -1680,7 +1770,10 @@ export function App() {
         {!disableFormsPanel && (
           <button
             type="button"
-            onClick={() => setMobileTab('forms')}
+            onClick={() => {
+              setMobileDrawer('none');
+              setMobileTab('forms');
+            }}
             className={`chip-nowrap flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold ${
               mobileTab === 'forms' ? 'text-[#18181b]' : 'text-[#8a8a8e]'
             }`}
