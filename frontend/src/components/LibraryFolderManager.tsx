@@ -1911,14 +1911,14 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       }`}
                     >
                       {isAdmin && (
-                        <div className="flex items-center rounded-md border border-[#eceae4] bg-white">
+                        <div className="flex items-center gap-0.5">
                           <button
                             type="button"
                             disabled={reordering || idx === 0}
                             onClick={() => void handleMoveDocStep(doc.id, -1)}
                             title="위로 이동"
                             aria-label={`${doc.title} 위로 이동`}
-                            className="p-1 text-[#52514e] hover:bg-[#f7f6f3] disabled:opacity-25"
+                            className="rounded p-1 text-[#787774] transition hover:bg-[#efeee9] hover:text-[#191919] disabled:opacity-25"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -1928,7 +1928,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                             onClick={() => void handleMoveDocStep(doc.id, 1)}
                             title="아래로 이동"
                             aria-label={`${doc.title} 아래로 이동`}
-                            className="border-l border-[#eceae4] p-1 text-[#52514e] hover:bg-[#f7f6f3] disabled:opacity-25"
+                            className="rounded p-1 text-[#787774] transition hover:bg-[#efeee9] hover:text-[#191919] disabled:opacity-25"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
