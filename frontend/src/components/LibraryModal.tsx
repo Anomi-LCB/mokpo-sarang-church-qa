@@ -70,7 +70,10 @@ export const LibraryModal: React.FC<Props> = ({
 
   // --- Tab 1: Edit/Delete Modals ---
   const [updateTarget, setUpdateTarget] = useState<DocumentItem | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null);
+  const [deleteBatch, setDeleteBatch] = useState<{
+    docs: DocumentItem[];
+    onDeleted?: () => void;
+  } | null>(null);
 
   // --- Tab 2: Remote Code-Locked PDF Pack Download State ---
   const [catalogData, setCatalogData] = useState<PdfPackCatalogResponse | null>(null);
@@ -451,7 +454,7 @@ export const LibraryModal: React.FC<Props> = ({
             onOpenViewer={onOpenViewer}
             onOpenDownloadTab={() => setActiveTab('download')}
             onEditDocument={(doc) => setUpdateTarget(doc)}
-            onDeleteDocument={(doc) => setDeleteTarget(doc)}
+            onBatchDeleteDocuments={(docs, onDeleted) => setDeleteBatch({ docs, onDeleted })}
             onRefresh={onRefresh}
           />
         )}
@@ -966,15 +969,26 @@ export const LibraryModal: React.FC<Props> = ({
         <UpdateDocumentModal doc={updateTarget} onUpdated={onRefresh} onClose={() => setUpdateTarget(null)} />
       )}
 
-      {deleteTarget && (
+      {deleteBatch && deleteBatch.docs.length > 0 && (
         <AdminPinConfirmModal
-          title="서고 자료 완전 삭제 확인"
-          targetName={deleteTarget.title}
+          title={
+            deleteBatch.docs.length === 1
+              ? '서고 자료 완전 삭제 확인'
+              : `서고 자료 ${deleteBatch.docs.length}권 일괄 삭제 확인`
+          }
+          targetName={
+            deleteBatch.docs.length === 1
+              ? deleteBatch.docs[0].title
+              : `${deleteBatch.docs[0].title} 외 ${deleteBatch.docs.length - 1}권 (총 ${deleteBatch.docs.length}권)`
+          }
           onConfirm={async (pin) => {
-            await api.deleteDocument(deleteTarget.id, pin);
+            for (const d of deleteBatch.docs) {
+              await api.deleteDocument(d.id, pin);
+            }
+            deleteBatch.onDeleted?.();
             onRefresh();
           }}
-          onClose={() => setDeleteTarget(null)}
+          onClose={() => setDeleteBatch(null)}
         />
       )}
     </div>

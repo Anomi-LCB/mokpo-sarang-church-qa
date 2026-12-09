@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignLeft,
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
+  BookmarkCheck,
   Check,
   ChevronDown,
   ChevronRight,
@@ -17,9 +20,9 @@ import {
   GripVertical,
   Layers,
   Loader2,
+  Minus,
   Pencil,
   Pin,
-  PinOff,
   Plus,
   RefreshCw,
   Search,
@@ -45,12 +48,75 @@ interface Props {
   onOpenViewer: (docId: string, pageNo: number) => void;
   onOpenDownloadTab: () => void;
   onEditDocument: (doc: DocumentItem) => void;
-  onDeleteDocument: (doc: DocumentItem) => void;
+  onBatchDeleteDocuments: (docs: DocumentItem[], onDeleted?: () => void) => void;
   onRefresh: () => void;
 }
 
 type VirtualFolderId = '__all__' | '__unfiled__' | string;
 type SortMode = 'manual' | 'priority' | 'recent' | 'title';
+type DocShelfStatus = 'admin_pin' | 'user_pin' | 'shelf' | 'archive';
+
+const SORT_LABELS: Record<SortMode, string> = {
+  manual: '사용자 지정 순서',
+  priority: '중요도 · 고정 우선',
+  recent: '최신 등록순',
+  title: '가나다순',
+};
+
+const IconTipBtn: React.FC<{
+  tip: string;
+  align?: 'left' | 'center' | 'right';
+  active?: boolean;
+  primary?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+  badge?: number;
+  onClick?: () => void;
+  children: React.ReactNode;
+}> = ({
+  tip,
+  align = 'center',
+  active = false,
+  primary = false,
+  danger = false,
+  disabled = false,
+  badge,
+  onClick,
+  children,
+}) => (
+  <div className="group/tip relative inline-flex items-center">
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      aria-label={tip}
+      className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition disabled:cursor-not-allowed disabled:opacity-35 ${
+        primary
+          ? 'border-[#2f3437] bg-[#2f3437] text-white hover:bg-[#191919]'
+          : active
+            ? 'border-[#2f3437] bg-[#efeee9] text-[#191919]'
+            : danger
+              ? 'border-[#eceae4] bg-white text-[#52514e] hover:border-red-200 hover:bg-red-50 hover:text-red-600'
+              : 'border-[#eceae4] bg-white text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]'
+      }`}
+    >
+      {children}
+      {typeof badge === 'number' && badge > 0 && (
+        <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#2f3437] px-1 text-[9.5px] font-bold text-white">
+          {badge}
+        </span>
+      )}
+    </button>
+    <div
+      role="tooltip"
+      className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 whitespace-nowrap rounded-md bg-[#191919] px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-lg transition duration-100 group-hover/tip:visible group-hover/tip:opacity-100 ${
+        align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
+      }`}
+    >
+      {tip}
+    </div>
+  </div>
+);
 
 export const LibraryFolderManager: React.FC<Props> = ({
   notebookId,
@@ -64,11 +130,12 @@ export const LibraryFolderManager: React.FC<Props> = ({
   onOpenViewer,
   onOpenDownloadTab,
   onEditDocument,
-  onDeleteDocument,
+  onBatchDeleteDocuments,
   onRefresh,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const batchReplaceInputRef = useRef<HTMLInputElement>(null);
 
   const [folders, setFolders] = useState<LibraryFolder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false);
@@ -81,6 +148,20 @@ export const LibraryFolderManager: React.FC<Props> = ({
   const [newFolderName, setNewFolderName] = useState('');
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+
+  // Top toolbar toggles & popovers
+  const [showDetails, setShowDetails] = useState<boolean>(false);
+  const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
+  const [openStatusDocId, setOpenStatusDocId] = useState<string | null>(null);
+
+  // Batch update modal (for 2+ selected docs)
+  const [showBatchUpdateModal, setShowBatchUpdateModal] = useState(false);
+  const [batchCategory, setBatchCategory] = useState('');
+  const [batchPriority, setBatchPriority] = useState('');
+  const [batchFolderMove, setBatchFolderMove] = useState('__keep__');
+  const [batchFiles, setBatchFiles] = useState<File[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchProgressMsg, setBatchProgressMsg] = useState('');
 
   // Folder recursive settings drawer
   const [showRulePanel, setShowRulePanel] = useState(false);
@@ -139,6 +220,27 @@ export const LibraryFolderManager: React.FC<Props> = ({
     window.setTimeout(() => setNotice((cur) => (cur === msg ? '' : cur)), 3800);
   }, []);
 
+  // Close popovers on outside click / Escape
+  useEffect(() => {
+    if (!showSortMenu && !openStatusDocId) return;
+    const onDown = () => {
+      setShowSortMenu(false);
+      setOpenStatusDocId(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowSortMenu(false);
+        setOpenStatusDocId(null);
+      }
+    };
+    window.addEventListener('click', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showSortMenu, openStatusDocId]);
+
   const loadFolders = useCallback(async () => {
     setFoldersLoading(true);
     try {
@@ -169,7 +271,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
     [folderMap, selectedFolderId]
   );
 
-  // Sync rule drawer draft & recursiveView whenever selected folder changes
   useEffect(() => {
     if (!selectedFolder) {
       setShowRulePanel(false);
@@ -195,7 +296,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
     });
   }, [selectedFolder]);
 
-  // Compute descendant folder IDs client-side (respecting max_depth) for instant zero-lag filtering
   const activeFolderIdSet = useMemo(() => {
     if (selectedFolderId === '__all__') return null;
     if (selectedFolderId === '__unfiled__') return new Set<string>(['']);
@@ -264,7 +364,11 @@ export const LibraryFolderManager: React.FC<Props> = ({
     });
   }, [documents, folderMap, activeFolderIdSet, category, query, sortBy]);
 
-  // Visible tree rows honoring collapsed ancestors
+  const selectedDocs = useMemo(
+    () => documents.filter((d) => checkedDocIds.has(d.id)),
+    [documents, checkedDocIds]
+  );
+
   const visibleFolders = useMemo(() => {
     const out: LibraryFolder[] = [];
     for (const f of folders) {
@@ -283,6 +387,168 @@ export const LibraryFolderManager: React.FC<Props> = ({
     }
     return out;
   }, [folders, collapsedFolders, folderMap]);
+
+  // ---- Unified Shelf Status Handler (필수 · 고정 · 불러오기 통합) ----
+  const getDocStatus = (doc: DocumentItem): DocShelfStatus => {
+    if (Boolean(doc.is_pinned_default)) return 'admin_pin';
+    if (shelf.pinnedIds.includes(doc.id)) return 'user_pin';
+    if (shelfDocIds.has(doc.id)) return 'shelf';
+    return 'archive';
+  };
+
+  const handleSetDocStatus = async (doc: DocumentItem, target: DocShelfStatus) => {
+    setOpenStatusDocId(null);
+    const cur = getDocStatus(doc);
+    if (cur === target) return;
+
+    const isAdminPin = Boolean(doc.is_pinned_default);
+    const isUserPin = shelf.pinnedIds.includes(doc.id);
+    const onShelf = shelfDocIds.has(doc.id);
+
+    setBusyDocId(doc.id);
+    setErr('');
+    try {
+      if (target === 'admin_pin') {
+        if (!isAdmin) return;
+        await api.updateDocumentLibrary(doc.id, { is_pinned_default: true });
+        onRefresh();
+        flash(`"${doc.title}"을(를) 전체 필수 고정했습니다.`);
+        return;
+      }
+
+      // If leaving admin_pin, turn off admin default pin first
+      if (isAdminPin && isAdmin) {
+        await api.updateDocumentLibrary(doc.id, { is_pinned_default: false });
+      }
+
+      if (target === 'user_pin') {
+        if (!isUserPin) onToggleUserPin(doc.id);
+        if (isAdminPin) onRefresh();
+        flash(`"${doc.title}"을(를) 내 상단에 고정했습니다.`);
+      } else if (target === 'shelf') {
+        if (isUserPin) onToggleUserPin(doc.id);
+        if (!onShelf || isAdminPin || isUserPin) {
+          onBatchLoadToShelf([doc.id], false);
+        }
+        if (isAdminPin) onRefresh();
+        flash(`"${doc.title}"을(를) 작업대에 불러왔습니다.`);
+      } else {
+        // archive (remove from shelf)
+        if (isUserPin) onToggleUserPin(doc.id);
+        if (onShelf && !isAdminPin && !isUserPin) {
+          onToggleShelfLoad(doc.id);
+        }
+        if (isAdminPin) onRefresh();
+        flash(`"${doc.title}"을(를) 서고 보관 상태로 전환했습니다.`);
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '상태 변경 실패');
+    } finally {
+      setBusyDocId('');
+    }
+  };
+
+  // ---- Top Toolbar Unified Update & Delete ----
+  const handleTopBatchUpdateClick = () => {
+    if (!isAdmin || selectedDocs.length === 0) return;
+    if (selectedDocs.length === 1) {
+      onEditDocument(selectedDocs[0]);
+      return;
+    }
+    setBatchCategory('');
+    setBatchPriority('');
+    setBatchFolderMove('__keep__');
+    setBatchFiles([]);
+    setBatchProgressMsg('');
+    setShowBatchUpdateModal(true);
+  };
+
+  const handleTopBatchDeleteClick = () => {
+    if (!isAdmin || selectedDocs.length === 0) return;
+    onBatchDeleteDocuments(selectedDocs, () => {
+      setCheckedDocIds(new Set());
+    });
+  };
+
+  const handleRunBatchUpdate = async () => {
+    if (!isAdmin || selectedDocs.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    setErr('');
+    try {
+      const catTrim = batchCategory.trim();
+      const prioTrim = batchPriority.trim();
+      const prioNum = prioTrim !== '' ? Number(prioTrim) : undefined;
+
+      // 1. Batch file replacement matched by original_filename or title stem
+      if (batchFiles.length > 0) {
+        const byOrig = new Map<string, DocumentItem>();
+        const byStem = new Map<string, DocumentItem>();
+        for (const d of selectedDocs) {
+          byOrig.set((d.original_filename || '').toLowerCase(), d);
+          byStem.set(d.title.toLowerCase(), d);
+        }
+        let replaced = 0;
+        for (let i = 0; i < batchFiles.length; i++) {
+          const f = batchFiles[i];
+          const stem = f.name.replace(/\.[^.]+$/, '').toLowerCase();
+          const target =
+            byOrig.get(f.name.toLowerCase()) ||
+            byStem.get(stem) ||
+            (batchFiles.length === selectedDocs.length ? selectedDocs[i] : undefined);
+          if (!target) continue;
+          setBatchProgressMsg(`[${i + 1}/${batchFiles.length}] "${target.title}" 파일 교체 중...`);
+          const { job_id } = await api.replaceDocument(target.id, f, {
+            category: catTrim || undefined,
+            priority: prioNum !== undefined && !Number.isNaN(prioNum) ? prioNum : undefined,
+          });
+          while (true) {
+            await new Promise((r) => setTimeout(r, 700));
+            const st = await api.getJob(job_id);
+            if (st.status === 'done') {
+              replaced += 1;
+              break;
+            }
+            if (st.status === 'error') {
+              throw new Error(st.error || `${target.title} 교체 오류`);
+            }
+          }
+        }
+        setBatchProgressMsg(`파일 ${replaced}건 교체 완료`);
+      }
+
+      // 2. Batch metadata update (category / priority)
+      if (catTrim || (prioNum !== undefined && !Number.isNaN(prioNum))) {
+        setBatchProgressMsg(`메타데이터 ${selectedDocs.length}건 일괄 수정 중...`);
+        for (const d of selectedDocs) {
+          await api.updateDocumentMeta(d.id, {
+            category: catTrim || undefined,
+            priority: prioNum !== undefined && !Number.isNaN(prioNum) ? prioNum : undefined,
+          });
+        }
+      }
+
+      // 3. Batch folder move
+      if (batchFolderMove !== '__keep__') {
+        await api.moveDocuments(
+          notebookId,
+          selectedDocs.map((d) => d.id),
+          batchFolderMove,
+          false
+        );
+      }
+
+      setShowBatchUpdateModal(false);
+      setCheckedDocIds(new Set());
+      await loadFolders();
+      onRefresh();
+      flash(`선택한 ${selectedDocs.length}건 일괄 업데이트를 완료했습니다.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '일괄 업데이트 실패');
+    } finally {
+      setBatchBusy(false);
+      setBatchProgressMsg('');
+    }
+  };
 
   // ---- Folder CRUD & Reorder Handlers ----
   const handleCreateFolder = async (parentId: string) => {
@@ -326,7 +592,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
     if (!isAdmin) return;
     const msg =
       f.recursive_doc_count > 0
-        ? `"${f.name}" 폴더를 삭제할까요?\n(확인: 안의 문서 ${f.recursive_doc_count}건은 상위/미분류로 안전하게 이동되고 폴더만 삭제됩니다.)`
+        ? `"${f.name}" 폴더를 삭제할까요?\n(안의 문서 ${f.recursive_doc_count}건은 상위/미분류로 안전하게 이동되고 폴더만 삭제됩니다.)`
         : `"${f.name}" 폴더를 삭제할까요?`;
     if (!window.confirm(msg)) return;
     setErr('');
@@ -337,7 +603,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
       }
       await loadFolders();
       onRefresh();
-      flash(`"${f.name}" 폴더를 삭제했습니다. (문서는 안전하게 보존됨)`);
+      flash(`"${f.name}" 폴더를 삭제했습니다.`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : '폴더 삭제 실패');
     }
@@ -397,7 +663,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
     setSavingRules(true);
     setErr('');
     try {
-      // Save current draft first so the user doesn't have to click twice
       await handleSaveRules();
       const res = await api.applyFolderRulesRecursive(
         selectedFolder.id,
@@ -437,7 +702,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
   const persistVisibleOrder = async (newVisibleList: DocumentItem[]) => {
     if (reordering) return;
     setReordering(true);
-    // Splice the reordered visible items back into the full notebook document order
     const visibleIds = new Set(newVisibleList.map((d) => d.id));
     const fullSorted = [...documents].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
     let vCursor = 0;
@@ -511,7 +775,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
     }
   };
 
-  // ---- Upload Single/Multiple Files into Active Folder ----
+  // ---- Upload Single/Multiple Files & Recursive PC Folder ----
   const pollJob = async (jobId: string, onDone?: () => void) => {
     while (true) {
       await new Promise((r) => setTimeout(r, 850));
@@ -586,19 +850,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
     }
   };
 
-  const handleToggleAdminPin = async (doc: DocumentItem) => {
-    if (!isAdmin || busyDocId) return;
-    setBusyDocId(doc.id);
-    try {
-      await api.updateDocumentLibrary(doc.id, { is_pinned_default: !doc.is_pinned_default });
-      onRefresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : '필수 고정 변경 실패');
-    } finally {
-      setBusyDocId('');
-    }
-  };
-
   const toggleDocCheck = (docId: string) => {
     setCheckedDocIds((prev) => {
       const next = new Set(prev);
@@ -613,7 +864,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      {/* Hidden Inputs for File & Recursive PC Folder Upload */}
+      {/* Hidden File Inputs */}
       {isAdmin && (
         <>
           <input
@@ -642,7 +893,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
       )}
 
       {/* ================= LEFT RAIL: NOTION FOLDER TREE ================= */}
-      <aside className="flex max-h-56 shrink-0 flex-col border-b border-[#eceae4] bg-[#f7f6f3] md:max-h-none md:w-[252px] md:border-r md:border-b-0">
+      <aside className="flex max-h-56 shrink-0 flex-col border-b border-[#eceae4] bg-[#f7f6f3] md:max-h-none md:w-[244px] md:border-r md:border-b-0">
         <div className="flex items-center justify-between border-b border-[#eceae4] px-3 py-2.5">
           <span className="text-[11px] font-bold tracking-wide text-[#787774]">폴더 구조</span>
           {isAdmin && (
@@ -652,6 +903,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 setCreatingUnderId('');
                 setNewFolderName('');
               }}
+              title="새 폴더 추가"
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#37352f] transition hover:bg-[#efeee9]"
             >
               <FolderPlus className="h-3.5 w-3.5" />
@@ -661,7 +913,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
         </div>
 
         <div className="settings-scroll flex-1 space-y-0.5 overflow-y-auto p-2 text-[12.5px]">
-          {/* Virtual Root: All Docs */}
           <button
             type="button"
             onClick={() => setSelectedFolderId('__all__')}
@@ -690,7 +941,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
             <span className="text-[11px] text-[#787774]">{documents.length}</span>
           </button>
 
-          {/* Virtual Node: Unfiled Docs */}
           <button
             type="button"
             onClick={() => setSelectedFolderId('__unfiled__')}
@@ -721,7 +971,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
           <div className="my-1.5 border-t border-[#eceae4]" />
 
-          {/* Inline Root Folder Creation Input */}
           {creatingUnderId === '' && isAdmin && (
             <form
               onSubmit={(e) => {
@@ -754,7 +1003,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
             </form>
           )}
 
-          {/* Nested Folder Tree */}
           {foldersLoading && folders.length === 0 ? (
             <div className="px-2 py-4 text-center text-[11.5px] text-[#9b9a97]">폴더 불러오는 중...</div>
           ) : visibleFolders.length === 0 ? (
@@ -813,11 +1061,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                         f.child_count === 0 ? 'invisible' : ''
                       }`}
                     >
-                      {isCollapsed ? (
-                        <ChevronRight className="h-3 w-3" />
-                      ) : (
-                        <ChevronDown className="h-3 w-3" />
-                      )}
+                      {isCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                     </button>
 
                     {renamingFolderId === f.id ? (
@@ -851,14 +1095,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
                           <Folder className="h-3.5 w-3.5 shrink-0 text-[#787774]" />
                         )}
                         <span className="truncate">{f.name}</span>
-                        {f.recursive_include && f.child_count > 0 && (
-                          <span
-                            title="하위 폴더 재귀 포함 활성"
-                            className="shrink-0 text-[9.5px] font-medium text-[#787774]"
-                          >
-                            재귀
-                          </span>
-                        )}
                       </button>
                     )}
 
@@ -890,7 +1126,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                               e.stopPropagation();
                               void handleMoveFolderStep(f, -1);
                             }}
-                            title="폴더 위로 이동"
+                            title="위로 이동"
                             className="rounded p-0.5 text-[#52514e] hover:bg-black/[0.08]"
                           >
                             <ArrowUp className="h-3 w-3" />
@@ -903,7 +1139,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                               e.stopPropagation();
                               void handleMoveFolderStep(f, 1);
                             }}
-                            title="폴더 아래로 이동"
+                            title="아래로 이동"
                             className="rounded p-0.5 text-[#52514e] hover:bg-black/[0.08]"
                           >
                             <ArrowDown className="h-3 w-3" />
@@ -916,7 +1152,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                             setRenamingFolderId(f.id);
                             setRenameText(f.name);
                           }}
-                          title="폴더 이름 변경"
+                          title="이름 변경"
                           className="rounded p-0.5 text-[#52514e] hover:bg-black/[0.08]"
                         >
                           <Pencil className="h-3 w-3" />
@@ -936,7 +1172,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
                     )}
                   </div>
 
-                  {/* Inline Child Folder Creation */}
                   {creatingUnderId === f.id && isAdmin && (
                     <form
                       onSubmit={(e) => {
@@ -977,15 +1212,16 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
         {isAdmin && (
           <div className="border-t border-[#eceae4] px-3 py-2 text-[10.5px] leading-relaxed text-[#787774]">
-            문서나 폴더를 끌어다 놓으면 폴더 이동 · 순서 변경이 바로 저장됩니다.
+            항목을 끌어다 놓아 폴더 이동 · 순서 변경
           </div>
         )}
       </aside>
 
-      {/* ================= RIGHT PANE: DOCUMENTS & RECURSIVE CONTROLS ================= */}
+      {/* ================= RIGHT PANE: QUIET ICON TOOLBAR + CLEAN LIST ================= */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
-        {/* Top Breadcrumb + Recursive Mode + Action Buttons */}
-        <div className="shrink-0 space-y-2.5 border-b border-[#eceae4] px-4 py-3">
+        {/* Compact Icon-Only Header & Search Bar */}
+        <div className="shrink-0 space-y-2 border-b border-[#eceae4] px-4 py-3">
+          {/* Row 1: Breadcrumb + Icon-only Action Cluster */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <span className="truncate text-[13.5px] font-bold text-[#191919]">
@@ -996,64 +1232,149 @@ export const LibraryFolderManager: React.FC<Props> = ({
                     : selectedFolder?.path || '폴더'}
               </span>
               <span className="rounded bg-[#f1f0ec] px-1.5 py-0.5 text-[11px] font-semibold text-[#52514e]">
-                {filtered.length}권
+                {filtered.length}
               </span>
-
-              {selectedFolder && (
-                <button
-                  type="button"
-                  onClick={() => setRecursiveView((v) => !v)}
-                  title="선택한 폴더의 모든 하위 폴더 자료를 재귀적으로 포함하여 표시·불러오기 합니다"
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
-                    recursiveView
-                      ? 'border-[#2f3437] bg-[#2f3437] text-white'
-                      : 'border-[#dcdad3] bg-white text-[#52514e] hover:bg-[#f7f6f3]'
-                  }`}
-                >
-                  <GitBranch className="h-3 w-3" />
-                  <span>하위 폴더 포함 {recursiveView ? 'ON' : 'OFF'}</span>
-                </button>
-              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {selectedFolder && isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setShowRulePanel((v) => !v)}
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
-                    showRulePanel
-                      ? 'border-[#2f3437] bg-[#f7f6f3] text-[#191919]'
-                      : 'border-[#dcdad3] bg-white text-[#37352f] hover:bg-[#f7f6f3]'
-                  }`}
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  <span>재귀 · 규칙 설정</span>
-                </button>
+            {/* Unified Icon-Only Toolbar */}
+            <div className="flex flex-wrap items-center gap-1">
+              {selectedFolder && (
+                <>
+                  <IconTipBtn
+                    tip={`하위 폴더 포함(재귀): ${recursiveView ? '켜짐' : '꺼짐'}`}
+                    active={recursiveView}
+                    onClick={() => setRecursiveView((v) => !v)}
+                  >
+                    <GitBranch className="h-3.5 w-3.5" />
+                  </IconTipBtn>
+                  {isAdmin && (
+                    <IconTipBtn
+                      tip="폴더 재귀 · 규칙 설정"
+                      active={showRulePanel}
+                      onClick={() => setShowRulePanel((v) => !v)}
+                    >
+                      <Settings2 className="h-3.5 w-3.5" />
+                    </IconTipBtn>
+                  )}
+                  <span className="mx-0.5 h-4 w-px bg-[#eceae4]" />
+                </>
               )}
+
+              {/* Sort Icon Button + Compact Popover */}
+              <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <IconTipBtn
+                  tip={`정렬: ${SORT_LABELS[sortBy]}`}
+                  active={showSortMenu}
+                  onClick={() => setShowSortMenu((v) => !v)}
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5" />
+                </IconTipBtn>
+                {showSortMenu && (
+                  <div className="absolute top-full right-0 z-50 mt-1.5 w-40 rounded-lg border border-[#eceae4] bg-white p-1 shadow-xl">
+                    {(['manual', 'priority', 'recent', 'title'] as SortMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          setSortBy(mode);
+                          setShowSortMenu(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[12px] transition ${
+                          sortBy === mode
+                            ? 'bg-[#f1f0ec] font-semibold text-[#191919]'
+                            : 'text-[#52514e] hover:bg-[#f7f6f3]'
+                        }`}
+                      >
+                        <span>{SORT_LABELS[mode]}</span>
+                        {sortBy === mode && <Check className="h-3 w-3 text-[#191919]" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Detail Line Show/Hide Toggle */}
+              <IconTipBtn
+                tip={showDetails ? '상세정보 숨기기' : '상세정보 보기 (분류·쪽수·중요도·파일명)'}
+                active={showDetails}
+                onClick={() => setShowDetails((v) => !v)}
+              >
+                <AlignLeft className="h-3.5 w-3.5" />
+              </IconTipBtn>
+
+              {/* Load Current List to Shelf */}
+              <IconTipBtn
+                tip={`현재 목록 작업대에 불러오기 (${filtered.length}권)`}
+                disabled={filtered.length === 0}
+                onClick={() => onBatchLoadToShelf(filtered.map((d) => d.id), false)}
+              >
+                <Layers className="h-3.5 w-3.5" />
+              </IconTipBtn>
+
+              {/* Keep Pinned Only */}
+              <IconTipBtn
+                tip="필수·고정 문서만 작업대에 남기기"
+                onClick={() => onBatchLoadToShelf([], true)}
+              >
+                <BookmarkCheck className="h-3.5 w-3.5" />
+              </IconTipBtn>
 
               {isAdmin && (
                 <>
-                  <button
-                    type="button"
+                  <span className="mx-0.5 h-4 w-px bg-[#eceae4]" />
+
+                  {/* Unified Batch Replace / Update Icon Button */}
+                  <IconTipBtn
+                    tip={
+                      selectedDocs.length === 0
+                        ? '파일 교체 · 일괄 수정 (먼저 자료를 체크 선택하세요)'
+                        : selectedDocs.length === 1
+                          ? `"${selectedDocs[0].title}" 파일 교체 · 정보 수정`
+                          : `선택한 ${selectedDocs.length}권 파일 일괄 교체 · 메타 수정`
+                    }
+                    disabled={selectedDocs.length === 0}
+                    badge={selectedDocs.length}
+                    onClick={handleTopBatchUpdateClick}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </IconTipBtn>
+
+                  {/* Unified Batch Delete Icon Button */}
+                  <IconTipBtn
+                    tip={
+                      selectedDocs.length === 0
+                        ? '선택 자료 일괄 삭제 (먼저 자료를 체크 선택하세요)'
+                        : `선택한 ${selectedDocs.length}권 완전 삭제`
+                    }
+                    danger
+                    disabled={selectedDocs.length === 0}
+                    badge={selectedDocs.length}
+                    onClick={handleTopBatchDeleteClick}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </IconTipBtn>
+
+                  <span className="mx-0.5 h-4 w-px bg-[#eceae4]" />
+
+                  {/* PC Recursive Folder Import Icon Button */}
+                  <IconTipBtn
+                    tip="PC 폴더 재귀 가져오기"
+                    align="right"
+                    active={showFolderImportPanel}
                     onClick={() => setShowFolderImportPanel((v) => !v)}
-                    className={`chip-nowrap inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
-                      showFolderImportPanel
-                        ? 'border-[#2f3437] bg-[#f7f6f3] text-[#191919]'
-                        : 'border-[#dcdad3] bg-white text-[#37352f] hover:bg-[#f7f6f3]'
-                    }`}
                   >
                     <FolderInput className="h-3.5 w-3.5" />
-                    <span>PC 폴더 재귀 가져오기</span>
-                  </button>
-                  <button
-                    type="button"
+                  </IconTipBtn>
+
+                  {/* Add File Icon Button */}
+                  <IconTipBtn
+                    tip="내 PC 파일 추가"
+                    align="right"
+                    primary
                     onClick={() => fileInputRef.current?.click()}
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#2f3437] px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>파일 추가</span>
-                  </button>
+                  </IconTipBtn>
                 </>
               )}
             </div>
@@ -1161,7 +1482,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 </label>
 
                 <label className="block space-y-1 text-[11px] font-semibold text-[#52514e] sm:col-span-2 lg:col-span-3">
-                  <span>제외 폴더·파일 패턴 (쉼표 구분, PC 폴더 재귀 가져오기 시 적용)</span>
+                  <span>제외 폴더·파일 패턴 (쉼표 구분)</span>
                   <input
                     type="text"
                     value={ruleDraft.exclude_patterns}
@@ -1263,7 +1584,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Search, Sort & Shelf Batch Controls */}
+          {/* Row 2: Clean Search + Categories + Select All */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[180px] flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#9b9a97]" />
@@ -1276,57 +1597,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
               />
             </div>
 
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortMode)}
-              className="rounded-md border border-[#eceae4] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#37352f]"
-            >
-              <option value="manual">사용자 지정 순서</option>
-              <option value="priority">중요도 · 고정 우선</option>
-              <option value="recent">최신 등록순</option>
-              <option value="title">가나다순</option>
-            </select>
-
-            <button
-              type="button"
-              onClick={() => onBatchLoadToShelf(filtered.map((d) => d.id), false)}
-              disabled={filtered.length === 0}
-              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-[#2f3437]/25 bg-[#f7f6f3] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#191919] hover:bg-[#eceae4] disabled:opacity-40"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              <span>작업대에 불러오기 ({filtered.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onBatchLoadToShelf([], true)}
-              title="필수 고정 문서만 남기고 나머지 임시 불러온 문서를 작업대에서 내립니다"
-              className="chip-nowrap rounded-md border border-[#eceae4] bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-[#52514e] hover:bg-[#f7f6f3]"
-            >
-              고정만 남기기
-            </button>
-          </div>
-
-          {/* Category Filter Chips + Select All */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex gap-1 overflow-x-auto pb-0.5">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategory(cat)}
-                  className={`chip-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
-                    category === cat
-                      ? 'bg-[#2f3437] text-white'
-                      : 'bg-[#f7f6f3] text-[#52514e] hover:bg-[#eceae4]'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
             {isAdmin && filtered.length > 0 && (
-              <label className="chip-nowrap flex cursor-pointer items-center gap-1.5 text-[11px] text-[#787774]">
+              <label className="chip-nowrap flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] text-[#787774] hover:bg-[#f7f6f3]">
                 <input
                   type="checkbox"
                   checked={allVisibleChecked}
@@ -1343,45 +1615,68 @@ export const LibraryFolderManager: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Multi-select Batch Action Bar */}
+          <div className="flex gap-1 overflow-x-auto pb-0.5">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={`chip-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                  category === cat
+                    ? 'bg-[#2f3437] text-white'
+                    : 'bg-[#f7f6f3] text-[#52514e] hover:bg-[#eceae4]'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Contextual Multi-Select Strip (Folder Move + Quick Load) */}
           {isAdmin && checkedDocIds.size > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#dcdad3] bg-[#f7f6f3] px-3 py-2 text-[12px]">
-              <span className="font-semibold text-[#191919]">선택됨 {checkedDocIds.size}권</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#dcdad3] bg-[#f7f6f3] px-3 py-1.5 text-[12px]">
+              <span className="font-semibold text-[#191919]">
+                {checkedDocIds.size}권 선택됨 · 상단 교체/삭제 아이콘으로 일괄 처리 가능
+              </span>
               <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  value={batchTargetFolder}
-                  onChange={(e) => setBatchTargetFolder(e.target.value)}
-                  className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] text-[#191919]"
-                >
-                  <option value="">미분류로 이동</option>
-                  {folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.path}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleMoveDocsToFolder(Array.from(checkedDocIds), batchTargetFolder)
-                  }
-                  className="rounded-md bg-[#2f3437] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
-                >
-                  폴더 이동
-                </button>
+                {folders.length > 0 && (
+                  <>
+                    <select
+                      value={batchTargetFolder}
+                      onChange={(e) => setBatchTargetFolder(e.target.value)}
+                      className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] text-[#191919]"
+                    >
+                      <option value="">미분류로 이동</option>
+                      {folders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.path}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleMoveDocsToFolder(Array.from(checkedDocIds), batchTargetFolder)
+                      }
+                      className="rounded-md bg-[#2f3437] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
+                    >
+                      폴더 이동
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => onBatchLoadToShelf(Array.from(checkedDocIds), false)}
                   className="rounded-md border border-[#dcdad3] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#37352f] hover:bg-[#efeee9]"
                 >
-                  선택만 작업대 불러오기
+                  작업대 불러오기
                 </button>
                 <button
                   type="button"
                   onClick={() => setCheckedDocIds(new Set())}
-                  className="rounded-md px-2 py-1 text-[11px] text-[#787774] hover:text-[#191919]"
+                  className="rounded-md px-1.5 py-1 text-[11px] text-[#787774] hover:text-[#191919]"
                 >
-                  해제
+                  선택 해제
                 </button>
               </div>
             </div>
@@ -1411,8 +1706,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Document List (Draggable + Up/Down Orderable) */}
-        <div className="settings-scroll flex-1 overflow-y-auto p-3 sm:p-4">
+        {/* ================= ULTRA-CLEAN HOVER-REVEAL DOCUMENT LIST ================= */}
+        <div className="settings-scroll flex-1 overflow-y-auto px-3 py-2.5 sm:px-4">
           {filtered.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#dcdad3] p-10 text-center">
               <p className="text-[12.5px] font-medium text-[#787774]">
@@ -1444,13 +1739,22 @@ export const LibraryFolderManager: React.FC<Props> = ({
               )}
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[#f1f0ec]">
               {filtered.map((doc, idx) => {
-                const isAdminPin = Boolean(doc.is_pinned_default);
-                const isUserPin = shelf.pinnedIds.includes(doc.id);
-                const onShelf = shelfDocIds.has(doc.id);
+                const status = getDocStatus(doc);
                 const docFolder = doc.folder_id ? folderMap.get(doc.folder_id) : null;
                 const isDropTarget = dropTargetDocId === doc.id && dragDocId !== doc.id;
+                const isMenuOpen = openStatusDocId === doc.id;
+                const isChecked = checkedDocIds.has(doc.id);
+
+                const statusLabel =
+                  status === 'admin_pin'
+                    ? '필수'
+                    : status === 'user_pin'
+                      ? '고정'
+                      : status === 'shelf'
+                        ? '작업대'
+                        : '불러오기';
 
                 return (
                   <div
@@ -1478,26 +1782,27 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       e.preventDefault();
                       void handleDropOnDoc(doc.id);
                     }}
-                    className={`flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2.5 transition ${
+                    className={`group relative flex items-center justify-between gap-2 rounded-md px-2 py-2 transition ${
                       isDropTarget
                         ? 'border-t-2 border-t-[#191919] bg-[#f7f6f3]'
-                        : onShelf
-                          ? 'border-[#dcdad3] bg-[#fbfbf9]'
-                          : 'border-[#eceae4] bg-white hover:bg-[#fbfbf9]'
+                        : isChecked
+                          ? 'bg-[#f7f6f3]'
+                          : 'hover:bg-[#fbfbf9]'
                     }`}
                   >
+                    {/* Left: Drag Handle (hover) + Checkbox + Icon + Title (+ Optional Details) */}
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       {isAdmin && (
                         <div className="flex shrink-0 items-center gap-1">
                           <span
-                            title="끌어서 순서 변경 또는 왼쪽 폴더로 이동"
-                            className="cursor-grab text-[#9b9a97] hover:text-[#37352f] active:cursor-grabbing"
+                            title="끌어서 순서 변경 또는 폴더로 이동"
+                            className="cursor-grab text-[#b8b6b0] opacity-0 transition group-hover:opacity-100 active:cursor-grabbing"
                           >
-                            <GripVertical className="h-4 w-4" />
+                            <GripVertical className="h-3.5 w-3.5" />
                           </span>
                           <input
                             type="checkbox"
-                            checked={checkedDocIds.has(doc.id)}
+                            checked={isChecked}
                             onChange={() => toggleDocCheck(doc.id)}
                             aria-label={`${doc.title} 선택`}
                           />
@@ -1505,8 +1810,10 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       )}
 
                       <div
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${
-                          onShelf ? 'bg-[#2f3437] text-white' : 'bg-[#f1f0ec] text-[#787774]'
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded ${
+                          status !== 'archive'
+                            ? 'bg-[#2f3437] text-white'
+                            : 'bg-[#f1f0ec] text-[#787774]'
                         }`}
                       >
                         {doc.file_type === 'xlsx' ? (
@@ -1517,39 +1824,57 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-[13px] font-semibold text-[#191919]">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[13.5px] font-medium text-[#191919]">
                             {doc.title}
                           </span>
+
                           {docFolder && (
-                            <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-[#f1f0ec] px-1.5 py-0.5 text-[10px] font-medium text-[#52514e]">
+                            <span className="chip-nowrap hidden items-center gap-0.5 rounded bg-[#f1f0ec] px-1.5 py-0.5 text-[10px] font-medium text-[#787774] sm:inline-flex">
                               <Folder className="h-2.5 w-2.5" />
                               {docFolder.path}
                             </span>
                           )}
-                          {isAdminPin && (
-                            <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-[#e8eef5] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
-                              <ShieldCheck className="h-2.5 w-2.5" />
-                              필수
-                            </span>
-                          )}
-                          {isUserPin && !isAdminPin && (
-                            <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-[#2f3437] px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                              <Pin className="h-2.5 w-2.5" />
-                              고정
+
+                          {/* Quiet Resting Status Badge (only when active; hidden when hovering since unified control appears) */}
+                          {status !== 'archive' && (
+                            <span
+                              className={`chip-nowrap inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                isMenuOpen ? 'opacity-0' : 'group-hover:opacity-0'
+                              } ${
+                                status === 'admin_pin'
+                                  ? 'bg-[#e8eef5] text-[#0f4c81]'
+                                  : status === 'user_pin'
+                                    ? 'bg-[#eceae4] text-[#191919]'
+                                    : 'bg-[#f1f0ec] text-[#52514e]'
+                              }`}
+                            >
+                              {status === 'admin_pin' && <ShieldCheck className="h-2.5 w-2.5" />}
+                              {status === 'user_pin' && <Pin className="h-2.5 w-2.5" />}
+                              <span>{statusLabel}</span>
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 truncate text-[11px] text-[#787774]">
-                          {doc.category} · {doc.page_count}쪽 · 중요도 {doc.priority} · {doc.original_filename}
-                        </p>
+
+                        {/* Hidden-by-default Gray Metadata Line */}
+                        {showDetails && (
+                          <p className="mt-0.5 truncate text-[11px] text-[#787774]">
+                            {doc.category} · {doc.page_count}쪽 · 중요도 {doc.priority} · {doc.original_filename}
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1">
-                      {/* Explicit 1-click Up / Down Reorder Buttons */}
+                    {/* Right: Hover-Only Minimal Action Controls (Reorder + Unified Status + View) */}
+                    <div
+                      className={`flex shrink-0 items-center gap-1 transition-opacity duration-100 ${
+                        isMenuOpen
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                      }`}
+                    >
                       {isAdmin && (
-                        <div className="mr-0.5 flex items-center rounded-md border border-[#eceae4] bg-white">
+                        <div className="flex items-center rounded-md border border-[#eceae4] bg-white">
                           <button
                             type="button"
                             disabled={reordering || idx === 0}
@@ -1573,94 +1898,109 @@ export const LibraryFolderManager: React.FC<Props> = ({
                         </div>
                       )}
 
-                      {/* Quick Inline Folder Assignment Dropdown */}
-                      {isAdmin && folders.length > 0 && (
-                        <select
-                          aria-label={`${doc.title} 폴더 지정`}
-                          value={doc.folder_id && folderMap.has(doc.folder_id) ? doc.folder_id : ''}
-                          onChange={(e) => void handleMoveDocsToFolder([doc.id], e.target.value)}
-                          className="max-w-[120px] truncate rounded-md border border-[#eceae4] bg-white px-1.5 py-1 text-[11px] text-[#52514e] hover:border-[#dcdad3]"
-                        >
-                          <option value="">미분류</option>
-                          {folders.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.path}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => onToggleUserPin(doc.id)}
-                        title={isUserPin ? '내 고정 해제' : '왼쪽 작업대 최상단에 고정'}
-                        className={`chip-nowrap inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
-                          isUserPin
-                            ? 'border-[#2f3437] bg-[#2f3437] text-white'
-                            : 'border-[#eceae4] bg-white text-[#52514e] hover:bg-[#f7f6f3]'
-                        }`}
-                      >
-                        {isUserPin ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
-                        <span>{isUserPin ? '해제' : '고정'}</span>
-                      </button>
-
-                      {!isAdminPin && !isUserPin && (
+                      {/* Unified Status Control (필수 · 고정 · 불러오기 · 내리기 통합) */}
+                      <div className="relative" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          onClick={() => onToggleShelfLoad(doc.id)}
-                          className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                            onShelf
-                              ? 'border border-[#eceae4] bg-white text-[#52514e] hover:bg-[#f7f6f3]'
-                              : 'bg-[#2f3437] text-white hover:bg-[#191919]'
+                          disabled={busyDocId === doc.id}
+                          onClick={() => setOpenStatusDocId(isMenuOpen ? null : doc.id)}
+                          title="작업대 배치 상태 변경 (불러오기 · 고정 · 필수)"
+                          className={`chip-nowrap inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                            status === 'admin_pin'
+                              ? 'border-[#0f4c81]/30 bg-[#e8eef5] text-[#0f4c81]'
+                              : status === 'user_pin'
+                                ? 'border-[#2f3437] bg-[#2f3437] text-white'
+                                : status === 'shelf'
+                                  ? 'border-[#dcdad3] bg-[#f1f0ec] text-[#191919]'
+                                  : 'border-[#eceae4] bg-white text-[#37352f] hover:bg-[#f7f6f3]'
                           }`}
                         >
-                          {onShelf ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                          <span>{onShelf ? '내리기' : '불러오기'}</span>
+                          {status === 'admin_pin' && <ShieldCheck className="h-3 w-3" />}
+                          {status === 'user_pin' && <Pin className="h-3 w-3" />}
+                          {status === 'shelf' && <Layers className="h-3 w-3" />}
+                          {status === 'archive' && <Plus className="h-3 w-3" />}
+                          <span>{statusLabel}</span>
+                          <ChevronDown className="h-3 w-3 opacity-70" />
                         </button>
-                      )}
+
+                        {isMenuOpen && (
+                          <div className="absolute top-full right-0 z-50 mt-1 w-44 rounded-lg border border-[#eceae4] bg-white p-1 shadow-xl">
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSetDocStatus(doc, 'admin_pin')}
+                                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] transition ${
+                                  status === 'admin_pin'
+                                    ? 'bg-[#e8eef5] font-semibold text-[#0f4c81]'
+                                    : 'text-[#37352f] hover:bg-[#f7f6f3]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                  전체 필수 고정
+                                </span>
+                                {status === 'admin_pin' && <Check className="h-3 w-3" />}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleSetDocStatus(doc, 'user_pin')}
+                              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] transition ${
+                                status === 'user_pin'
+                                  ? 'bg-[#f1f0ec] font-semibold text-[#191919]'
+                                  : 'text-[#37352f] hover:bg-[#f7f6f3]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <Pin className="h-3.5 w-3.5" />
+                                내 상단 고정
+                              </span>
+                              {status === 'user_pin' && <Check className="h-3 w-3" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleSetDocStatus(doc, 'shelf')}
+                              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] transition ${
+                                status === 'shelf'
+                                  ? 'bg-[#f1f0ec] font-semibold text-[#191919]'
+                                  : 'text-[#37352f] hover:bg-[#f7f6f3]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <Layers className="h-3.5 w-3.5" />
+                                작업대에 불러오기
+                              </span>
+                              {status === 'shelf' && <Check className="h-3 w-3" />}
+                            </button>
+                            <div className="my-1 border-t border-[#f1f0ec]" />
+                            <button
+                              type="button"
+                              onClick={() => void handleSetDocStatus(doc, 'archive')}
+                              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] transition ${
+                                status === 'archive'
+                                  ? 'bg-[#f1f0ec] font-semibold text-[#191919]'
+                                  : 'text-[#787774] hover:bg-[#f7f6f3]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <Minus className="h-3.5 w-3.5" />
+                                서고만 보관 (내리기)
+                              </span>
+                              {status === 'archive' && <Check className="h-3 w-3" />}
+                            </button>
+                          </div>
+                        )}
+                      </div>
 
                       <button
                         type="button"
                         onClick={() => onOpenViewer(doc.id, 1)}
                         title="원본 보기"
+                        aria-label={`${doc.title} 원본 보기`}
                         className="rounded-md border border-[#eceae4] bg-white p-1.5 text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]"
                       >
                         <Eye className="h-3.5 w-3.5" />
                       </button>
-
-                      {isAdmin && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyDocId === doc.id}
-                            onClick={() => void handleToggleAdminPin(doc)}
-                            title={isAdminPin ? '필수 고정 해제' : '전체 필수 고정'}
-                            className={`chip-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-                              isAdminPin
-                                ? 'border-[#0f4c81] bg-[#e8eef5] text-[#0f4c81]'
-                                : 'border-[#eceae4] bg-white text-[#787774] hover:text-[#191919]'
-                            }`}
-                          >
-                            {isAdminPin ? '필수 해제' : '필수'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onEditDocument(doc)}
-                            title="파일 교체 · 메타 수정"
-                            className="rounded-md border border-[#eceae4] bg-white p-1.5 text-[#52514e] hover:bg-[#f7f6f3]"
-                          >
-                            <RefreshCw className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteDocument(doc)}
-                            title="완전 삭제"
-                            className="rounded-md border border-[#eceae4] bg-white p-1.5 text-[#9b9a97] hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      )}
                     </div>
                   </div>
                 );
@@ -1669,6 +2009,158 @@ export const LibraryFolderManager: React.FC<Props> = ({
           )}
         </div>
       </div>
+
+      {/* ================= BATCH UPDATE / FILE REPLACE MODAL (2+ SELECTED) ================= */}
+      {showBatchUpdateModal && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+          onClick={() => !batchBusy && setShowBatchUpdateModal(false)}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#eceae4] bg-[#fbfbf9] px-5 py-3.5">
+              <div>
+                <h4 className="text-[14px] font-bold text-[#191919]">
+                  선택 자료 일괄 업데이트 · 파일 교체 ({selectedDocs.length}권)
+                </h4>
+                <p className="mt-0.5 text-[11.5px] text-[#787774]">
+                  파일명 일치 자동 교체 또는 분류·중요도·폴더를 한 번에 수정합니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => setShowBatchUpdateModal(false)}
+                className="rounded-md p-1 text-[#787774] hover:bg-[#efeee9]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5 text-[12.5px]">
+              {/* Batch File Replacement */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#191919]">새 파일 일괄 교체 (선택)</span>
+                  <button
+                    type="button"
+                    onClick={() => batchReplaceInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#dcdad3] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#191919] hover:bg-[#f7f6f3]"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>교체할 파일 선택</span>
+                  </button>
+                  <input
+                    ref={batchReplaceInputRef}
+                    type="file"
+                    multiple
+                    accept=".pdf,.zip,.txt,.md,.docx,.hwpx,.xlsx"
+                    className="hidden"
+                    onChange={(e) => {
+                      setBatchFiles(e.target.files ? Array.from(e.target.files) : []);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+                <p className="text-[11px] text-[#787774]">
+                  원본 파일명(또는 제목)이 일치하는 항목끼리 자동 매칭하여 교체합니다.
+                </p>
+                {batchFiles.length > 0 && (
+                  <div className="rounded-md border border-[#eceae4] bg-[#f7f6f3] px-3 py-2 text-[11.5px] text-[#37352f]">
+                    선택된 교체 파일 {batchFiles.length}개:{' '}
+                    {batchFiles
+                      .slice(0, 3)
+                      .map((f) => f.name)
+                      .join(', ')}
+                    {batchFiles.length > 3 ? ` 외 ${batchFiles.length - 3}개` : ''}
+                  </div>
+                )}
+              </div>
+
+              {/* Batch Metadata */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-[11.5px] font-semibold text-[#52514e]">
+                  <span>분류(카테고리) 일괄 변경</span>
+                  <input
+                    type="text"
+                    value={batchCategory}
+                    onChange={(e) => setBatchCategory(e.target.value)}
+                    placeholder="비우면 기존 유지"
+                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12.5px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-[11.5px] font-semibold text-[#52514e]">
+                  <span>중요도(0~100) 일괄 변경</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={batchPriority}
+                    onChange={(e) => setBatchPriority(e.target.value)}
+                    placeholder="비우면 기존 유지"
+                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12.5px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
+                  />
+                </label>
+              </div>
+
+              {folders.length > 0 && (
+                <label className="block space-y-1 text-[11.5px] font-semibold text-[#52514e]">
+                  <span>폴더 일괄 이동</span>
+                  <select
+                    value={batchFolderMove}
+                    onChange={(e) => setBatchFolderMove(e.target.value)}
+                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12.5px] font-normal text-[#191919]"
+                  >
+                    <option value="__keep__">현재 폴더 유지</option>
+                    <option value="">미분류로 이동</option>
+                    {folders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.path}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {batchProgressMsg && (
+                <div className="flex items-center gap-2 rounded-md border border-[#eceae4] bg-[#f7f6f3] px-3 py-2 text-[12px] text-[#191919]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>{batchProgressMsg}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 border-t border-[#eceae4] pt-3">
+                <button
+                  type="button"
+                  disabled={batchBusy}
+                  onClick={() => setShowBatchUpdateModal(false)}
+                  className="rounded-md border border-[#dcdad3] bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#52514e] hover:bg-[#f7f6f3]"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    batchBusy ||
+                    (batchFiles.length === 0 &&
+                      !batchCategory.trim() &&
+                      !batchPriority.trim() &&
+                      batchFolderMove === '__keep__')
+                  }
+                  onClick={() => void handleRunBatchUpdate()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[#191919] disabled:opacity-40"
+                >
+                  {batchBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>일괄 적용</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
