@@ -136,6 +136,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const batchReplaceInputRef = useRef<HTMLInputElement>(null);
+  const lastCheckedIdxRef = useRef<number | null>(null);
 
   const [folders, setFolders] = useState<LibraryFolder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false);
@@ -850,11 +851,32 @@ export const LibraryFolderManager: React.FC<Props> = ({
     }
   };
 
-  const toggleDocCheck = (docId: string) => {
+  const toggleDocCheck = (docId: string, idx?: number, shiftKey = false) => {
     setCheckedDocIds((prev) => {
       const next = new Set(prev);
-      if (next.has(docId)) next.delete(docId);
-      else next.add(docId);
+      if (
+        shiftKey &&
+        typeof idx === 'number' &&
+        lastCheckedIdxRef.current !== null &&
+        lastCheckedIdxRef.current >= 0 &&
+        lastCheckedIdxRef.current < filtered.length
+      ) {
+        const start = Math.min(lastCheckedIdxRef.current, idx);
+        const end = Math.max(lastCheckedIdxRef.current, idx);
+        const shouldSelect = !prev.has(docId);
+        for (let i = start; i <= end; i++) {
+          const id = filtered[i]?.id;
+          if (!id) continue;
+          if (shouldSelect) next.add(id);
+          else next.delete(id);
+        }
+      } else {
+        if (next.has(docId)) next.delete(docId);
+        else next.add(docId);
+      }
+      if (typeof idx === 'number') {
+        lastCheckedIdxRef.current = idx;
+      }
       return next;
     });
   };
@@ -1782,11 +1804,17 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       e.preventDefault();
                       void handleDropOnDoc(doc.id);
                     }}
+                    onClick={(e) => {
+                      if (!isAdmin) return;
+                      toggleDocCheck(doc.id, idx, e.shiftKey);
+                    }}
                     className={`group relative flex items-center justify-between gap-2 rounded-md px-2 py-2 transition ${
+                      isAdmin ? 'cursor-pointer select-none' : ''
+                    } ${
                       isDropTarget
                         ? 'border-t-2 border-t-[#191919] bg-[#f7f6f3]'
                         : isChecked
-                          ? 'bg-[#f7f6f3]'
+                          ? 'bg-[#efeee9]/80'
                           : 'hover:bg-[#fbfbf9]'
                     }`}
                   >
@@ -1795,6 +1823,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       {isAdmin && (
                         <div className="flex shrink-0 items-center gap-1">
                           <span
+                            onClick={(e) => e.stopPropagation()}
                             title="끌어서 순서 변경 또는 폴더로 이동"
                             className="cursor-grab text-[#b8b6b0] opacity-0 transition group-hover:opacity-100 active:cursor-grabbing"
                           >
@@ -1803,7 +1832,14 @@ export const LibraryFolderManager: React.FC<Props> = ({
                           <input
                             type="checkbox"
                             checked={isChecked}
-                            onChange={() => toggleDocCheck(doc.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              toggleDocCheck(
+                                doc.id,
+                                idx,
+                                Boolean((e.nativeEvent as MouseEvent)?.shiftKey)
+                              )
+                            }
                             aria-label={`${doc.title} 선택`}
                           />
                         </div>
@@ -1867,6 +1903,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
                     {/* Right: Hover-Only Minimal Action Controls (Reorder + Unified Status + View) */}
                     <div
+                      onClick={(e) => e.stopPropagation()}
                       className={`flex shrink-0 items-center gap-1 transition-opacity duration-100 ${
                         isMenuOpen
                           ? 'opacity-100'
