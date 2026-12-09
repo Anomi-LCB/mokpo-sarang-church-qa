@@ -8,6 +8,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsDown,
+  ChevronsUp,
   CloudDownload,
   Eye,
   FileSpreadsheet,
@@ -18,6 +20,7 @@ import {
   FolderPlus,
   GitBranch,
   GripVertical,
+  Hash,
   Layers,
   Loader2,
   Minus,
@@ -28,6 +31,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -60,8 +64,39 @@ const SORT_LABELS: Record<SortMode, string> = {
   manual: '사용자 지정 순서',
   priority: '중요도 · 고정 우선',
   recent: '최신 등록순',
-  title: '가나다순',
+  title: '가나다 자연순 (1→2→10)',
 };
+
+function cleanTitleText(
+  raw: string,
+  opts: {
+    replaceUnderscore: boolean;
+    stripSuffixes: boolean;
+    findText: string;
+    replaceText: string;
+    prefix: string;
+  }
+): string {
+  let out = raw;
+  if (opts.stripSuffixes) {
+    // Strip common Korean church draft/print/date/version suffixes
+    out = out.replace(/[\s_-]*(?:최종|배포용|인쇄용?|교정|출판용|수정판|초안|복사본)\d*/g, '');
+    out = out.replace(/[\s_-]*\d{2,4}[-.]\d{2}[-.]\d{2}/g, '');
+    out = out.replace(/[\s_-]+v\d+(?:\.\d+)?(?=\s|$)/gi, '');
+    out = out.replace(/\s+\d+$/, '');
+  }
+  if (opts.replaceUnderscore) {
+    out = out.replace(/_+/g, ' ');
+  }
+  if (opts.findText) {
+    out = out.split(opts.findText).join(opts.replaceText);
+  }
+  out = out.replace(/\s{2,}/g, ' ').trim();
+  if (opts.prefix && !out.startsWith(opts.prefix)) {
+    out = `${opts.prefix}${out}`;
+  }
+  return out || raw;
+}
 
 const IconTipBtn: React.FC<{
   tip: string;
@@ -137,6 +172,18 @@ export const LibraryFolderManager: React.FC<Props> = ({
   const folderInputRef = useRef<HTMLInputElement>(null);
   const batchReplaceInputRef = useRef<HTMLInputElement>(null);
   const lastCheckedIdxRef = useRef<number | null>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const folderScrollRef = useRef<HTMLDivElement>(null);
+  const autoScrollPointerYRef = useRef<number | null>(null);
+  const autoScrollTargetRef = useRef<'list' | 'folder' | null>(null);
+  const sweepSelectRef = useRef<{
+    active: boolean;
+    mode: 'select' | 'deselect';
+    anchorIdx: number;
+    baseChecked: Set<string>;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextRowClickRef = useRef<boolean>(false);
 
   const [folders, setFolders] = useState<LibraryFolder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false);
@@ -161,8 +208,20 @@ export const LibraryFolderManager: React.FC<Props> = ({
   const [batchPriority, setBatchPriority] = useState('');
   const [batchFolderMove, setBatchFolderMove] = useState('__keep__');
   const [batchFiles, setBatchFiles] = useState<File[]>([]);
+  const [batchCleanUnderscore, setBatchCleanUnderscore] = useState(false);
+  const [batchStripSuffixes, setBatchStripSuffixes] = useState(false);
+  const [batchTitlePrefix, setBatchTitlePrefix] = useState('');
+  const [batchFindText, setBatchFindText] = useState('');
+  const [batchReplaceText, setBatchReplaceText] = useState('');
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchProgressMsg, setBatchProgressMsg] = useState('');
+
+  // Quick inline document rename & quick-group-into-new-folder & jump-to-rank
+  const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
+  const [renameDocText, setRenameDocText] = useState('');
+  const [quickGroupOpen, setQuickGroupOpen] = useState(false);
+  const [quickGroupName, setQuickGroupName] = useState('');
+  const [jumpRankInput, setJumpRankInput] = useState('');
 
   // Folder recursive settings drawer
   const [showRulePanel, setShowRulePanel] = useState(false);
@@ -202,7 +261,11 @@ export const LibraryFolderManager: React.FC<Props> = ({
   const [dragDocId, setDragDocId] = useState<string | null>(null);
   const [dragFolderId, setDragFolderId] = useState<string | null>(null);
   const [dropTargetFolderId, setDropTargetFolderId] = useState<string | null>(null);
-  const [dropTargetDocId, setDropTargetDocId] = useState<string | null>(null);
+  const [dropTargetDoc, setDropTargetDoc] = useState<{
+    id: string;
+    place: 'before' | 'after';
+  } | null>(null);
+  const [sweepActive, setSweepActive] = useState(false);
 
   // Status & jobs
   const [busyDocId, setBusyDocId] = useState('');
@@ -220,6 +283,68 @@ export const LibraryFolderManager: React.FC<Props> = ({
     setErr('');
     window.setTimeout(() => setNotice((cur) => (cur === msg ? '' : cur)), 3800);
   }, []);
+
+  // Adaptive edge auto-scroll loop while dragging (6-dot DnD OR mouse drag-select)
+  useEffect(() => {
+    if (!dragDocId && !dragFolderId && !sweepActive) {
+      autoScrollPointerYRef.current = null;
+      autoScrollTargetRef.current = null;
+      return;
+    }
+    let rafId = 0;
+    const EDGE_PX = 76;
+    const tick = () => {
+      const y = autoScrollPointerYRef.current;
+      const targetKey = autoScrollTargetRef.current;
+      if (y !== null && targetKey) {
+        const el = targetKey === 'folder' ? folderScrollRef.current : listScrollRef.current;
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          const distTop = y - rect.top;
+          const distBottom = rect.bottom - y;
+          if (distTop < EDGE_PX && distTop > -48) {
+            const ratio = Math.min(1, Math.max(0, (EDGE_PX - distTop) / EDGE_PX));
+            const speed = Math.round(3 + ratio * ratio * 22);
+            el.scrollTop = Math.max(0, el.scrollTop - speed);
+          } else if (distBottom < EDGE_PX && distBottom > -48) {
+            const ratio = Math.min(1, Math.max(0, (EDGE_PX - distBottom) / EDGE_PX));
+            const speed = Math.round(3 + ratio * ratio * 22);
+            el.scrollTop = Math.min(el.scrollHeight - el.clientHeight, el.scrollTop + speed);
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [dragDocId, dragFolderId, sweepActive]);
+
+  // Global mousemove / mouseup cleanup for drag-sweep multi-selection
+  useEffect(() => {
+    if (!sweepActive) return;
+    const onMove = (e: MouseEvent) => {
+      autoScrollPointerYRef.current = e.clientY;
+      autoScrollTargetRef.current = 'list';
+    };
+    const onUp = () => {
+      if (sweepSelectRef.current?.moved) {
+        suppressNextRowClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextRowClickRef.current = false;
+        }, 50);
+      }
+      sweepSelectRef.current = null;
+      autoScrollPointerYRef.current = null;
+      autoScrollTargetRef.current = null;
+      setSweepActive(false);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [sweepActive]);
 
   // Close popovers on outside click / Escape
   useEffect(() => {
@@ -357,7 +482,9 @@ export const LibraryFolderManager: React.FC<Props> = ({
         if (soDiff !== 0) return soDiff;
         return (b.priority || 0) - (a.priority || 0);
       }
-      if (sortBy === 'title') return a.title.localeCompare(b.title, 'ko');
+      if (sortBy === 'title') {
+        return a.title.localeCompare(b.title, 'ko', { numeric: true, sensitivity: 'base' });
+      }
       if (sortBy === 'recent') return (b.created_at || '').localeCompare(a.created_at || '');
       const pinDiff = Number(Boolean(b.is_pinned_default)) - Number(Boolean(a.is_pinned_default));
       if (pinDiff !== 0) return pinDiff;
@@ -460,9 +587,43 @@ export const LibraryFolderManager: React.FC<Props> = ({
     setBatchPriority('');
     setBatchFolderMove('__keep__');
     setBatchFiles([]);
+    setBatchCleanUnderscore(false);
+    setBatchStripSuffixes(false);
+    setBatchTitlePrefix('');
+    setBatchFindText('');
+    setBatchReplaceText('');
     setBatchProgressMsg('');
     setShowBatchUpdateModal(true);
   };
+
+  const hasTitleCleanRule =
+    batchCleanUnderscore ||
+    batchStripSuffixes ||
+    Boolean(batchTitlePrefix.trim()) ||
+    Boolean(batchFindText);
+
+  const titleCleanPreviews = useMemo(() => {
+    if (!hasTitleCleanRule) return [];
+    return selectedDocs.map((d) => ({
+      id: d.id,
+      before: d.title,
+      after: cleanTitleText(d.title, {
+        replaceUnderscore: batchCleanUnderscore,
+        stripSuffixes: batchStripSuffixes,
+        findText: batchFindText,
+        replaceText: batchReplaceText,
+        prefix: batchTitlePrefix,
+      }),
+    }));
+  }, [
+    hasTitleCleanRule,
+    selectedDocs,
+    batchCleanUnderscore,
+    batchStripSuffixes,
+    batchFindText,
+    batchReplaceText,
+    batchTitlePrefix,
+  ]);
 
   const handleTopBatchDeleteClick = () => {
     if (!isAdmin || selectedDocs.length === 0) return;
@@ -517,11 +678,22 @@ export const LibraryFolderManager: React.FC<Props> = ({
         setBatchProgressMsg(`파일 ${replaced}건 교체 완료`);
       }
 
-      // 2. Batch metadata update (category / priority)
-      if (catTrim || (prioNum !== undefined && !Number.isNaN(prioNum))) {
-        setBatchProgressMsg(`메타데이터 ${selectedDocs.length}건 일괄 수정 중...`);
+      // 2. Batch metadata & title cleaning update
+      const titleMap = new Map<string, string>();
+      if (hasTitleCleanRule) {
+        for (const p of titleCleanPreviews) {
+          if (p.after && p.after !== p.before) {
+            titleMap.set(p.id, p.after);
+          }
+        }
+      }
+      if (catTrim || (prioNum !== undefined && !Number.isNaN(prioNum)) || titleMap.size > 0) {
+        setBatchProgressMsg(`제목 · 메타데이터 ${selectedDocs.length}건 일괄 수정 중...`);
         for (const d of selectedDocs) {
+          const newTitle = titleMap.get(d.id);
+          if (!catTrim && (prioNum === undefined || Number.isNaN(prioNum)) && !newTitle) continue;
           await api.updateDocumentMeta(d.id, {
+            title: newTitle || undefined,
             category: catTrim || undefined,
             priority: prioNum !== undefined && !Number.isNaN(prioNum) ? prioNum : undefined,
           });
@@ -735,18 +907,125 @@ export const LibraryFolderManager: React.FC<Props> = ({
     await persistVisibleOrder(next);
   };
 
-  const handleDropOnDoc = async (targetDocId: string) => {
-    if (!isAdmin || !dragDocId || dragDocId === targetDocId) return;
-    const fromIdx = filtered.findIndex((d) => d.id === dragDocId);
-    const toIdx = filtered.findIndex((d) => d.id === targetDocId);
-    if (fromIdx < 0 || toIdx < 0) return;
-    const next = [...filtered];
-    const [item] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, item);
+  const handleDropOnDoc = async (targetDocId: string, place: 'before' | 'after') => {
+    if (!isAdmin || !dragDocId) return;
+    const movingIdSet =
+      checkedDocIds.has(dragDocId) && checkedDocIds.size > 1
+        ? new Set(checkedDocIds)
+        : new Set([dragDocId]);
+
     setDragDocId(null);
-    setDropTargetDocId(null);
+    setDropTargetDoc(null);
+    autoScrollPointerYRef.current = null;
+    autoScrollTargetRef.current = null;
+
+    if (movingIdSet.has(targetDocId)) return;
+
+    const movingItems = filtered.filter((d) => movingIdSet.has(d.id));
+    if (movingItems.length === 0) return;
+
+    const remaining = filtered.filter((d) => !movingIdSet.has(d.id));
+    const targetIdx = remaining.findIndex((d) => d.id === targetDocId);
+    if (targetIdx < 0) return;
+
+    const insertAt = place === 'after' ? targetIdx + 1 : targetIdx;
+    const next = [...remaining];
+    next.splice(insertAt, 0, ...movingItems);
     await persistVisibleOrder(next);
-    flash('자료 순서를 변경했습니다.');
+    flash(
+      movingItems.length > 1
+        ? `선택한 ${movingItems.length}권의 순서를 이동했습니다.`
+        : '자료 순서를 변경했습니다.'
+    );
+  };
+
+  const handleMoveSelectedBlock = async (
+    action: 'top' | 'up' | 'down' | 'bottom' | { rank: number }
+  ) => {
+    if (!isAdmin || checkedDocIds.size === 0 || reordering) return;
+    const selVisible = filtered.filter((d) => checkedDocIds.has(d.id));
+    if (selVisible.length === 0) return;
+
+    const selSet = new Set(selVisible.map((d) => d.id));
+    let next: DocumentItem[];
+
+    if (action === 'top') {
+      next = [...selVisible, ...filtered.filter((d) => !selSet.has(d.id))];
+    } else if (action === 'bottom') {
+      next = [...filtered.filter((d) => !selSet.has(d.id)), ...selVisible];
+    } else if (action === 'up') {
+      next = [...filtered];
+      for (let i = 1; i < next.length; i++) {
+        if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) {
+          [next[i - 1], next[i]] = [next[i], next[i - 1]];
+        }
+      }
+    } else if (action === 'down') {
+      next = [...filtered];
+      for (let i = next.length - 2; i >= 0; i--) {
+        if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) {
+          [next[i], next[i + 1]] = [next[i + 1], next[i]];
+        }
+      }
+    } else {
+      const remaining = filtered.filter((d) => !selSet.has(d.id));
+      const clampedIdx = Math.max(0, Math.min(remaining.length, action.rank - 1));
+      next = [...remaining];
+      next.splice(clampedIdx, 0, ...selVisible);
+    }
+
+    await persistVisibleOrder(next);
+    flash(`선택한 ${selVisible.length}권의 순서를 정리했습니다.`);
+  };
+
+  const handleLockCurrentSortAsManual = async () => {
+    if (!isAdmin || filtered.length === 0) return;
+    await persistVisibleOrder(filtered);
+    setShowSortMenu(false);
+    flash(`현재 "${SORT_LABELS[sortBy]}" 순서를 사용자 지정 순서로 저장했습니다.`);
+  };
+
+  const handleInlineRenameDoc = async (docId: string) => {
+    const trimmed = renameDocText.trim();
+    if (!trimmed || !isAdmin) {
+      setRenamingDocId(null);
+      return;
+    }
+    try {
+      await api.updateDocumentMeta(docId, { title: trimmed });
+      setRenamingDocId(null);
+      onRefresh();
+      flash('자료 제목을 변경했습니다.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '제목 변경 실패');
+    }
+  };
+
+  const handleQuickGroupIntoFolder = async () => {
+    const name = quickGroupName.trim();
+    if (!name || !isAdmin || checkedDocIds.size === 0) return;
+    setErr('');
+    try {
+      const parentId = selectedFolder ? selectedFolder.id : '';
+      const created = await api.createFolder(notebookId, {
+        name,
+        parent_id: parentId,
+        recursive_include: true,
+      });
+      await api.moveDocuments(notebookId, Array.from(checkedDocIds), created.id, true);
+      setQuickGroupName('');
+      setQuickGroupOpen(false);
+      setCheckedDocIds(new Set());
+      if (parentId) {
+        setCollapsedFolders((prev) => ({ ...prev, [parentId]: false }));
+      }
+      await loadFolders();
+      onRefresh();
+      setSelectedFolderId(created.id);
+      flash(`새 폴더 "${created.name}"을(를) 만들고 선택한 자료를 묶었습니다.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '새 폴더 묶기 실패');
+    }
   };
 
   const handleDropOnFolder = async (targetFolderId: string) => {
@@ -934,7 +1213,15 @@ export const LibraryFolderManager: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="settings-scroll flex-1 space-y-0.5 overflow-y-auto p-2 text-[12.5px]">
+        <div
+          ref={folderScrollRef}
+          onDragOver={(e) => {
+            if (!dragDocId && !dragFolderId) return;
+            autoScrollPointerYRef.current = e.clientY;
+            autoScrollTargetRef.current = 'folder';
+          }}
+          className="settings-scroll flex-1 space-y-0.5 overflow-y-auto p-2 text-[12.5px]"
+        >
           <button
             type="button"
             onClick={() => setSelectedFolderId('__all__')}
@@ -1292,7 +1579,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                   <ArrowUpDown className="h-3.5 w-3.5" />
                 </IconTipBtn>
                 {showSortMenu && (
-                  <div className="absolute top-full right-0 z-50 mt-1.5 w-40 rounded-lg border border-[#eceae4] bg-white p-1 shadow-xl">
+                  <div className="absolute top-full right-0 z-50 mt-1.5 w-52 rounded-lg border border-[#eceae4] bg-white p-1 shadow-xl">
                     {(['manual', 'priority', 'recent', 'title'] as SortMode[]).map((mode) => (
                       <button
                         key={mode}
@@ -1311,6 +1598,19 @@ export const LibraryFolderManager: React.FC<Props> = ({
                         {sortBy === mode && <Check className="h-3 w-3 text-[#191919]" />}
                       </button>
                     ))}
+                    {isAdmin && sortBy !== 'manual' && filtered.length > 1 && (
+                      <>
+                        <div className="my-1 border-t border-[#f1f0ec]" />
+                        <button
+                          type="button"
+                          onClick={() => void handleLockCurrentSortAsManual()}
+                          className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-semibold text-[#0f4c81] hover:bg-[#f7f6f3]"
+                        >
+                          <Sparkles className="h-3 w-3 shrink-0" />
+                          <span>현재 정렬을 사용자 순서로 저장</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -1654,56 +1954,6 @@ export const LibraryFolderManager: React.FC<Props> = ({
             ))}
           </div>
 
-          {/* Contextual Multi-Select Strip (Folder Move + Quick Load) */}
-          {isAdmin && checkedDocIds.size > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#dcdad3] bg-[#f7f6f3] px-3 py-1.5 text-[12px]">
-              <span className="font-semibold text-[#191919]">
-                {checkedDocIds.size}권 선택됨 · 상단 교체/삭제 아이콘으로 일괄 처리 가능
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {folders.length > 0 && (
-                  <>
-                    <select
-                      value={batchTargetFolder}
-                      onChange={(e) => setBatchTargetFolder(e.target.value)}
-                      className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] text-[#191919]"
-                    >
-                      <option value="">미분류로 이동</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.path}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleMoveDocsToFolder(Array.from(checkedDocIds), batchTargetFolder)
-                      }
-                      className="rounded-md bg-[#2f3437] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
-                    >
-                      폴더 이동
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onBatchLoadToShelf(Array.from(checkedDocIds), false)}
-                  className="rounded-md border border-[#dcdad3] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#37352f] hover:bg-[#efeee9]"
-                >
-                  작업대 불러오기
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCheckedDocIds(new Set())}
-                  className="rounded-md px-1.5 py-1 text-[11px] text-[#787774] hover:text-[#191919]"
-                >
-                  선택 해제
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* Upload Progress / Notice / Error */}
           {(uploadState.message || notice || err) && (
             <div className="space-y-1">
@@ -1729,7 +1979,16 @@ export const LibraryFolderManager: React.FC<Props> = ({
         </div>
 
         {/* ================= ULTRA-CLEAN HOVER-REVEAL DOCUMENT LIST ================= */}
-        <div className="settings-scroll flex-1 overflow-y-auto px-3 py-2.5 sm:px-4">
+        <div
+          ref={listScrollRef}
+          onDragOver={(e) => {
+            if (!dragDocId) return;
+            e.preventDefault();
+            autoScrollPointerYRef.current = e.clientY;
+            autoScrollTargetRef.current = 'list';
+          }}
+          className="settings-scroll flex-1 overflow-y-auto px-3 py-2.5 sm:px-4"
+        >
           {filtered.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#dcdad3] p-10 text-center">
               <p className="text-[12.5px] font-medium text-[#787774]">
@@ -1765,9 +2024,15 @@ export const LibraryFolderManager: React.FC<Props> = ({
               {filtered.map((doc, idx) => {
                 const status = getDocStatus(doc);
                 const docFolder = doc.folder_id ? folderMap.get(doc.folder_id) : null;
-                const isDropTarget = dropTargetDocId === doc.id && dragDocId !== doc.id;
+                const dropPlace =
+                  dropTargetDoc && dropTargetDoc.id === doc.id && dragDocId !== doc.id
+                    ? dropTargetDoc.place
+                    : null;
                 const isMenuOpen = openStatusDocId === doc.id;
                 const isChecked = checkedDocIds.has(doc.id);
+                const isDraggingThis =
+                  dragDocId === doc.id ||
+                  (dragDocId !== null && checkedDocIds.has(dragDocId) && isChecked);
 
                 const statusLabel =
                   status === 'admin_pin'
@@ -1781,51 +2046,148 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 return (
                   <div
                     key={doc.id}
-                    draggable={isAdmin}
-                    onDragStart={() => {
-                      if (!isAdmin) return;
-                      setDragDocId(doc.id);
-                      setDragFolderId(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragDocId(null);
-                      setDropTargetDocId(null);
-                      setDropTargetFolderId(null);
-                    }}
                     onDragOver={(e) => {
                       if (!isAdmin || !dragDocId) return;
                       e.preventDefault();
-                      setDropTargetDocId(doc.id);
+                      autoScrollPointerYRef.current = e.clientY;
+                      autoScrollTargetRef.current = 'list';
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const place: 'before' | 'after' =
+                        e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                      setDropTargetDoc((prev) =>
+                        prev && prev.id === doc.id && prev.place === place
+                          ? prev
+                          : { id: doc.id, place }
+                      );
                     }}
-                    onDragLeave={() => {
-                      if (dropTargetDocId === doc.id) setDropTargetDocId(null);
+                    onDragLeave={(e) => {
+                      if (
+                        dropTargetDoc?.id === doc.id &&
+                        !e.currentTarget.contains(e.relatedTarget as Node | null)
+                      ) {
+                        setDropTargetDoc(null);
+                      }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      void handleDropOnDoc(doc.id);
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const place: 'before' | 'after' =
+                        e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                      void handleDropOnDoc(doc.id, place);
+                    }}
+                    onMouseDown={(e) => {
+                      if (!isAdmin || e.button !== 0 || renamingDocId === doc.id) return;
+                      const target = e.target as HTMLElement;
+                      if (
+                        target.closest(
+                          'button, input, select, textarea, [data-drag-handle="true"], [data-row-actions="true"]'
+                        )
+                      ) {
+                        return;
+                      }
+                      if (e.shiftKey) return;
+                      const mode: 'select' | 'deselect' = isChecked ? 'deselect' : 'select';
+                      sweepSelectRef.current = {
+                        active: true,
+                        mode,
+                        anchorIdx: idx,
+                        baseChecked: new Set(checkedDocIds),
+                        moved: false,
+                      };
+                      autoScrollPointerYRef.current = e.clientY;
+                      autoScrollTargetRef.current = 'list';
+                      setSweepActive(true);
+                    }}
+                    onMouseEnter={() => {
+                      const sw = sweepSelectRef.current;
+                      if (!sw || !sw.active) return;
+                      if (idx !== sw.anchorIdx) sw.moved = true;
+                      const start = Math.min(sw.anchorIdx, idx);
+                      const end = Math.max(sw.anchorIdx, idx);
+                      const next = new Set(sw.baseChecked);
+                      for (let i = start; i <= end; i++) {
+                        const id = filtered[i]?.id;
+                        if (!id) continue;
+                        if (sw.mode === 'select') next.add(id);
+                        else next.delete(id);
+                      }
+                      lastCheckedIdxRef.current = idx;
+                      setCheckedDocIds(next);
                     }}
                     onClick={(e) => {
-                      if (!isAdmin) return;
+                      if (!isAdmin || renamingDocId === doc.id) return;
+                      if (suppressNextRowClickRef.current) {
+                        suppressNextRowClickRef.current = false;
+                        return;
+                      }
                       toggleDocCheck(doc.id, idx, e.shiftKey);
                     }}
                     className={`group relative flex items-center justify-between gap-2 rounded-md px-2 py-2 transition ${
                       isAdmin ? 'cursor-pointer select-none' : ''
                     } ${
-                      isDropTarget
-                        ? 'border-t-2 border-t-[#191919] bg-[#f7f6f3]'
+                      isDraggingThis
+                        ? 'opacity-45'
                         : isChecked
                           ? 'bg-[#efeee9]/80'
                           : 'hover:bg-[#fbfbf9]'
                     }`}
                   >
-                    {/* Left: Drag Handle (hover) + Checkbox + Icon + Title (+ Optional Details) */}
+                    {/* Precision Top / Bottom Drop Indicator Line */}
+                    {dropPlace === 'before' && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-1 -top-[1px] z-20 flex items-center"
+                      >
+                        <span className="h-2 w-2 rounded-full bg-[#191919]" />
+                        <span className="h-[2px] flex-1 bg-[#191919]" />
+                      </div>
+                    )}
+                    {dropPlace === 'after' && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-1 -bottom-[1px] z-20 flex items-center"
+                      >
+                        <span className="h-2 w-2 rounded-full bg-[#191919]" />
+                        <span className="h-[2px] flex-1 bg-[#191919]" />
+                      </div>
+                    )}
+
+                    {/* Left: 6-Dot Drag Handle + Checkbox + (Rank when selecting/dragging) + Icon + Title */}
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       {isAdmin && (
                         <div className="flex shrink-0 items-center gap-1">
                           <span
+                            data-drag-handle="true"
+                            draggable
                             onClick={(e) => e.stopPropagation()}
-                            title="끌어서 순서 변경 또는 폴더로 이동"
-                            className="cursor-grab text-[#b8b6b0] opacity-0 transition group-hover:opacity-100 active:cursor-grabbing"
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              setDragDocId(doc.id);
+                              setDragFolderId(null);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', doc.id);
+                              const rowEl = e.currentTarget.closest('.group') as HTMLElement | null;
+                              if (rowEl && e.dataTransfer.setDragImage) {
+                                e.dataTransfer.setDragImage(rowEl, 24, 18);
+                              }
+                            }}
+                            onDragEnd={() => {
+                              setDragDocId(null);
+                              setDropTargetDoc(null);
+                              setDropTargetFolderId(null);
+                              autoScrollPointerYRef.current = null;
+                              autoScrollTargetRef.current = null;
+                            }}
+                            title={
+                              checkedDocIds.has(doc.id) && checkedDocIds.size > 1
+                                ? `선택한 ${checkedDocIds.size}권 한꺼번에 끌어 이동`
+                                : '6점을 끌어 순서 변경 또는 폴더로 이동 (상·하단 자동 스크롤)'
+                            }
+                            className={`cursor-grab rounded py-0.5 text-[#9b9a97] transition hover:bg-[#efeee9] hover:text-[#191919] active:cursor-grabbing ${
+                              isChecked || dragDocId
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100'
+                            }`}
                           >
                             <GripVertical className="h-3.5 w-3.5" />
                           </span>
@@ -1842,6 +2204,11 @@ export const LibraryFolderManager: React.FC<Props> = ({
                             }
                             aria-label={`${doc.title} 선택`}
                           />
+                          {(checkedDocIds.size > 0 || Boolean(dragDocId)) && (
+                            <span className="w-5 text-right font-mono text-[10.5px] text-[#9b9a97]">
+                              {idx + 1}
+                            </span>
+                          )}
                         </div>
                       )}
 
@@ -1861,9 +2228,41 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[13.5px] font-medium text-[#191919]">
-                            {doc.title}
-                          </span>
+                          {renamingDocId === doc.id ? (
+                            <form
+                              onClick={(e) => e.stopPropagation()}
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                void handleInlineRenameDoc(doc.id);
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-1"
+                            >
+                              <input
+                                type="text"
+                                autoFocus
+                                value={renameDocText}
+                                onChange={(e) => setRenameDocText(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') setRenamingDocId(null);
+                                }}
+                                onBlur={() => void handleInlineRenameDoc(doc.id)}
+                                className="min-w-0 flex-1 rounded border border-[#2f3437] bg-white px-2 py-0.5 text-[13px] font-medium text-[#191919] outline-none"
+                              />
+                            </form>
+                          ) : (
+                            <span
+                              onDoubleClick={(e) => {
+                                if (!isAdmin) return;
+                                e.stopPropagation();
+                                setRenamingDocId(doc.id);
+                                setRenameDocText(doc.title);
+                              }}
+                              title={isAdmin ? '더블클릭하여 제목 바로 수정' : doc.title}
+                              className="truncate text-[13.5px] font-medium text-[#191919]"
+                            >
+                              {doc.title}
+                            </span>
+                          )}
 
                           {docFolder && (
                             <span className="chip-nowrap hidden items-center gap-0.5 rounded bg-[#f1f0ec] px-1.5 py-0.5 text-[10px] font-medium text-[#787774] sm:inline-flex">
@@ -1903,6 +2302,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
                     {/* Right: Hover-Only Minimal Action Controls (Reorder + Unified Status + View) */}
                     <div
+                      data-row-actions="true"
                       onClick={(e) => e.stopPropagation()}
                       className={`flex shrink-0 items-center gap-1 transition-opacity duration-100 ${
                         isMenuOpen
@@ -2045,6 +2445,167 @@ export const LibraryFolderManager: React.FC<Props> = ({
             </div>
           )}
         </div>
+
+        {/* Bottom-Docked Multi-Select Action Strip (Zero Layout Shift during Drag-Select) */}
+        {isAdmin && checkedDocIds.size > 0 && (
+          <div className="shrink-0 space-y-1.5 border-t border-[#eceae4] bg-[#f7f6f3] px-4 py-2 text-[12px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-[#191919]">{checkedDocIds.size}권 선택</span>
+                <span className="h-3.5 w-px bg-[#dcdad3]" />
+                <div className="inline-flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    disabled={reordering}
+                    onClick={() => void handleMoveSelectedBlock('top')}
+                    title="선택 항목 맨 위로 이동"
+                    className="rounded p-1 text-[#52514e] hover:bg-[#e6e4de] hover:text-[#191919] disabled:opacity-30"
+                  >
+                    <ChevronsUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reordering}
+                    onClick={() => void handleMoveSelectedBlock('up')}
+                    title="선택 항목 한 칸 위로"
+                    className="rounded p-1 text-[#52514e] hover:bg-[#e6e4de] hover:text-[#191919] disabled:opacity-30"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reordering}
+                    onClick={() => void handleMoveSelectedBlock('down')}
+                    title="선택 항목 한 칸 아래로"
+                    className="rounded p-1 text-[#52514e] hover:bg-[#e6e4de] hover:text-[#191919] disabled:opacity-30"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reordering}
+                    onClick={() => void handleMoveSelectedBlock('bottom')}
+                    title="선택 항목 맨 아래로 이동"
+                    className="rounded p-1 text-[#52514e] hover:bg-[#e6e4de] hover:text-[#191919] disabled:opacity-30"
+                  >
+                    <ChevronsDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const n = parseInt(jumpRankInput, 10);
+                    if (!Number.isNaN(n) && n >= 1) {
+                      void handleMoveSelectedBlock({ rank: n });
+                      setJumpRankInput('');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-[#dcdad3] bg-white px-1.5 py-0.5"
+                  title="이동할 순번(1~N)을 입력하고 Enter"
+                >
+                  <Hash className="h-3 w-3 text-[#9b9a97]" />
+                  <input
+                    type="number"
+                    min={1}
+                    max={Math.max(1, filtered.length)}
+                    value={jumpRankInput}
+                    onChange={(e) => setJumpRankInput(e.target.value)}
+                    placeholder="순번"
+                    className="w-10 bg-transparent text-[11px] text-[#191919] outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="text-[10.5px] font-semibold text-[#52514e] hover:text-[#191919]"
+                  >
+                    이동
+                  </button>
+                </form>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {folders.length > 0 && (
+                  <>
+                    <select
+                      value={batchTargetFolder}
+                      onChange={(e) => setBatchTargetFolder(e.target.value)}
+                      className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] text-[#191919]"
+                    >
+                      <option value="">미분류로 이동</option>
+                      {folders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.path}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleMoveDocsToFolder(Array.from(checkedDocIds), batchTargetFolder)
+                      }
+                      className="rounded-md bg-[#2f3437] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
+                    >
+                      이동
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickGroupOpen((v) => !v);
+                    setQuickGroupName('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] font-semibold text-[#37352f] hover:bg-[#efeee9]"
+                >
+                  <FolderPlus className="h-3 w-3" />
+                  <span>새 폴더로 묶기</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onBatchLoadToShelf(Array.from(checkedDocIds), false)}
+                  className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] font-semibold text-[#37352f] hover:bg-[#efeee9]"
+                >
+                  작업대
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCheckedDocIds(new Set());
+                    setQuickGroupOpen(false);
+                  }}
+                  className="rounded-md px-1.5 py-1 text-[11px] text-[#787774] hover:text-[#191919]"
+                >
+                  해제
+                </button>
+              </div>
+            </div>
+
+            {quickGroupOpen && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleQuickGroupIntoFolder();
+                }}
+                className="flex items-center gap-1.5 border-t border-[#e6e4de] pt-1.5"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={quickGroupName}
+                  onChange={(e) => setQuickGroupName(e.target.value)}
+                  placeholder={`선택한 ${checkedDocIds.size}권을 담을 새 폴더 이름 (예: 요한계시록 시리즈)`}
+                  className="min-w-0 flex-1 rounded-md border border-[#dcdad3] bg-white px-2.5 py-1 text-[12px] text-[#191919] outline-none focus:border-[#2f3437]"
+                />
+                <button
+                  type="submit"
+                  className="rounded-md bg-[#2f3437] px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
+                >
+                  폴더 생성 · 이동
+                </button>
+              </form>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ================= BATCH UPDATE / FILE REPLACE MODAL (2+ SELECTED) ================= */}
@@ -2162,6 +2723,71 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 </label>
               )}
 
+              {/* Batch Title Cleaner */}
+              <div className="space-y-2 rounded-lg border border-[#eceae4] bg-[#fbfbf9] p-3">
+                <div className="flex items-center gap-1.5 font-semibold text-[#191919]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#52514e]" />
+                  <span>제목 일괄 정리 (선택)</span>
+                </div>
+                <div className="flex flex-wrap gap-3 text-[11.5px] text-[#37352f]">
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={batchCleanUnderscore}
+                      onChange={(e) => setBatchCleanUnderscore(e.target.checked)}
+                    />
+                    <span>밑줄(_) → 공백 변환</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={batchStripSuffixes}
+                      onChange={(e) => setBatchStripSuffixes(e.target.checked)}
+                    />
+                    <span>꼬리표 제거 (_최종·배포용·인쇄·교정·날짜)</span>
+                  </label>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={batchTitlePrefix}
+                    onChange={(e) => setBatchTitlePrefix(e.target.value)}
+                    placeholder="접두사 추가 (예: [제자] )"
+                    className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] outline-none focus:border-[#2f3437]"
+                  />
+                  <input
+                    type="text"
+                    value={batchFindText}
+                    onChange={(e) => setBatchFindText(e.target.value)}
+                    placeholder="찾을 문자"
+                    className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] outline-none focus:border-[#2f3437]"
+                  />
+                  <input
+                    type="text"
+                    value={batchReplaceText}
+                    onChange={(e) => setBatchReplaceText(e.target.value)}
+                    placeholder="바꿀 문자 (비우면 삭제)"
+                    className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] outline-none focus:border-[#2f3437]"
+                  />
+                </div>
+                {titleCleanPreviews.length > 0 && (
+                  <div className="max-h-24 space-y-1 overflow-y-auto rounded border border-[#eceae4] bg-white px-2.5 py-1.5 text-[11px]">
+                    {titleCleanPreviews.slice(0, 5).map((p) => (
+                      <div key={p.id} className="flex items-center gap-1.5 truncate">
+                        <span className="truncate text-[#9b9a97] line-through">{p.before}</span>
+                        <span className="text-[#787774]">→</span>
+                        <span className="truncate font-semibold text-[#191919]">{p.after}</span>
+                      </div>
+                    ))}
+                    {titleCleanPreviews.length > 5 && (
+                      <div className="text-[10.5px] text-[#9b9a97]">
+                        외 {titleCleanPreviews.length - 5}건 미리보기 생략
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {batchProgressMsg && (
                 <div className="flex items-center gap-2 rounded-md border border-[#eceae4] bg-[#f7f6f3] px-3 py-2 text-[12px] text-[#191919]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2185,7 +2811,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
                     (batchFiles.length === 0 &&
                       !batchCategory.trim() &&
                       !batchPriority.trim() &&
-                      batchFolderMove === '__keep__')
+                      batchFolderMove === '__keep__' &&
+                      !hasTitleCleanRule)
                   }
                   onClick={() => void handleRunBatchUpdate()}
                   className="inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[#191919] disabled:opacity-40"
