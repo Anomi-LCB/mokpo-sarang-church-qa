@@ -72,11 +72,11 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
   const [prof, setProf] = useState<ChurchProfile>(
     churchProfile || {
       church_name: '목포사랑의교회',
-      app_title: '목포사랑의교회 행정Q&A',
+      app_title: 'LEXIA (렉시아)',
       denomination: '대한예수교장로회',
-      short_mark: '목포사랑',
+      short_mark: 'LEXIA',
       primary_color: '#0f4c81',
-      tagline: '',
+      tagline: '말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실',
       hierarchy: [],
       departments: [],
       approval_slots: ['담당자', '부장', '지도교역자', '당회장'],
@@ -656,6 +656,17 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       disabled={!isAdmin}
                       value={prof.app_title}
                       onChange={(e) => setProf((p) => ({ ...p, app_title: e.target.value }))}
+                      className="mt-1 w-full rounded-lg border border-black/[0.14] px-3 py-2 text-[14px]"
+                    />
+                  </label>
+                  <label className="text-[13px] font-semibold text-[#3f3f46] sm:col-span-2">
+                    프로그램 소개 · 설명
+                    <input
+                      type="text"
+                      disabled={!isAdmin}
+                      value={prof.tagline}
+                      onChange={(e) => setProf((p) => ({ ...p, tagline: e.target.value }))}
+                      placeholder="말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실"
                       className="mt-1 w-full rounded-lg border border-black/[0.14] px-3 py-2 text-[14px]"
                     />
                   </label>

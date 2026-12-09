@@ -1208,12 +1208,17 @@ export function App() {
             </ToolbarTip>
           )}
 
-          <ToolbarTip label={churchProfile?.app_title || '목포사랑의교회 행정Q&A'} align="left" className="hidden sm:inline-flex">
+          <ToolbarTip
+            label={`${churchProfile?.app_title || 'LEXIA (렉시아)'} — ${churchProfile?.tagline || '말씀·텍스트(Lexis) + 공간(-ia) · 문서와 책에서 지혜를 길어 올리는 지능형 작업실'}`}
+            align="left"
+            className="hidden sm:inline-flex"
+          >
             <div
-              aria-label={churchProfile?.app_title || '목포사랑의교회 행정Q&A'}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#18181b] text-white"
+              aria-label={churchProfile?.app_title || 'LEXIA (렉시아)'}
+              className="flex h-6 items-center gap-1.5 rounded-md bg-[#191919] px-2 text-white"
             >
-              <BookOpen className="h-3.5 w-3.5" strokeWidth={2} />
+              <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+              <span className="hidden text-[11px] font-bold tracking-[0.08em] md:inline">LEXIA</span>
             </div>
           </ToolbarTip>
 
@@ -1290,7 +1295,7 @@ export function App() {
             >
               {notebooks.map((nb) => (
                 <option key={nb.id} value={nb.id}>
-                  {nb.id === 'mokpo-sarang-church' ? '목포사랑의교회 행정Q&A' : nb.name}
+                  {nb.id === 'mokpo-sarang-church' ? 'LEXIA (렉시아)' : nb.name}
                 </option>
               ))}
             </select>

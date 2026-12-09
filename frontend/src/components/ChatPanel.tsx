@@ -250,7 +250,7 @@ export const ChatPanel: React.FC<Props> = memo(({
     }
     try {
       const res = await api.exportReportDocx({
-        notebook_name: notebook?.name || '목포사랑의교회 행정Q&A',
+        notebook_name: notebook?.name || 'LEXIA (렉시아)',
         question,
         answer: msg.content,
         mode: msg.mode,
@@ -312,14 +312,14 @@ export const ChatPanel: React.FC<Props> = memo(({
           {messages.length === 0 ? (
             <div className="pt-8 pb-6 sm:pt-16">
               <div className="mb-8 space-y-1.5">
-                <p className="text-[11px] font-semibold tracking-[0.06em] text-[#0f4c81] uppercase">
-                  MOKPO SARANG ARCHIVE
+                <p className="text-[11px] font-semibold tracking-[0.08em] text-[#787774] uppercase">
+                  LEXIA · INTELLIGENT WORKSPACE
                 </p>
-                <h2 className="text-[22px] font-semibold tracking-tight text-[#18181b] sm:text-[26px]">
-                  목포사랑의교회 행정Q&amp;A
+                <h2 className="text-[24px] font-bold tracking-[-0.025em] text-[#191919] sm:text-[28px]">
+                  LEXIA <span className="text-[18px] font-medium text-[#787774] sm:text-[20px]">렉시아</span>
                 </h2>
-                <p className="text-[13px] text-[#71717a]">
-                  헌법 · 정관 · 시행세칙 · 해설서 원문 근거로 답변하고 공문 서식을 바로 작성합니다.
+                <p className="text-[13.5px] text-[#787774]">
+                  문서와 책에서 지혜를 길어 올리는 지능형 작업실 · 원문 근거 답변과 공문 서식 작성
                 </p>
               </div>
 

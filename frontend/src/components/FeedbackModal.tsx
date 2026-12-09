@@ -34,7 +34,7 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
 
   const handleExportJsonFile = () => {
     const payload = {
-      app: '목포사랑의교회 행정Q&A',
+      app: 'LEXIA (렉시아)',
       category,
       title: title.trim() || '(제목 없음)',
       description: description.trim(),

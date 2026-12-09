@@ -1052,10 +1052,19 @@ export const AdminModal: React.FC<Props> = ({
         className="flex h-[min(86dvh,760px)] w-full max-w-[900px] flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl"
       >
         {/* Fixed Non-Shrinking Modal Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-white px-5 py-3.5">
-          <div>
-            <h3 className="text-[14.5px] font-semibold tracking-tight text-[#18181b]">환경 설정</h3>
-            <p className="text-[11px] text-[#71717a]">연결 · 내 정보 · 화면 · AI · 업데이트 · 보안 관리</p>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#eceae4] bg-[#fbfbf9] px-5 py-3.5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-[15px] font-bold tracking-[-0.02em] text-[#191919]">
+                LEXIA <span className="font-medium text-[#787774]">렉시아</span> · 환경 설정
+              </h3>
+              <span className="rounded bg-[#efeee9] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#52514e]">
+                v{updateInfo?.current_version || '5.2.0'}
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-[11.5px] text-[#787774]">
+              말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실
+            </p>
           </div>
           <button
             type="button"
@@ -1111,7 +1120,7 @@ export const AdminModal: React.FC<Props> = ({
             }`}
           >
             <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>업데이트</span>
+            <span>정보 · 업데이트</span>
             {updateInfo?.update_available && (
               <span className="h-1.5 w-1.5 rounded-full bg-[#0f4c81]" aria-hidden="true" />
             )}
@@ -3130,14 +3139,50 @@ export const AdminModal: React.FC<Props> = ({
             </div>
           ) : tab === 'updates' ? (
             <div className="space-y-4">
+              {/* LEXIA Brand & Philosophy Card */}
+              <div className="rounded-xl border border-[#eceae4] bg-[#f7f6f3] p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[16px] font-bold tracking-[-0.02em] text-[#191919]">
+                        LEXIA <span className="text-[13.5px] font-medium text-[#787774]">렉시아</span>
+                      </span>
+                      <span className="rounded bg-[#2f3437] px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
+                        v{updateInfo?.current_version || '5.2.0'}
+                      </span>
+                    </div>
+                    <p className="text-[13px] font-semibold text-[#37352f]">
+                      말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실
+                    </p>
+                    <p className="text-[12px] leading-relaxed text-[#6b6a66]">
+                      방대한 교회 규정집·회의록·양육 교재를 다단계 폴더와 재귀 규칙으로 정리하고, 원문 근거 100% 기반의 행정 Q&amp;A·공문 서식·부서 표준화·도서 해부 강의안까지 한 공간에서 완성합니다.
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-3 grid gap-2 border-t border-[#e6e4de] pt-3 text-[11.5px] text-[#52514e] sm:grid-cols-3">
+                  <div className="rounded-lg bg-white/80 px-3 py-2">
+                    <div className="font-semibold text-[#191919]">행정 Q&amp;A · 서식함</div>
+                    <div className="mt-0.5 text-[#787774]">헌법·정관·시행세칙 원문 근거 답변과 공문 자동 작성</div>
+                  </div>
+                  <div className="rounded-lg bg-white/80 px-3 py-2">
+                    <div className="font-semibold text-[#191919]">행정 표준화실</div>
+                    <div className="mt-0.5 text-[#787774]">부서 자료 수집 · 투표 합의 · 정규 PDF 편찬</div>
+                  </div>
+                  <div className="rounded-lg bg-white/80 px-3 py-2">
+                    <div className="font-semibold text-[#191919]">강의 준비실</div>
+                    <div className="mt-0.5 text-[#787774]">저자 의도 해부 · 블록 강의안 · 학습지 · 인포그래픽</div>
+                  </div>
+                </div>
+              </div>
+
               {/* Current Version & Manual Check Card */}
-              <div className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-4">
+              <div className="rounded-xl border border-[#eceae4] bg-[#fbfbf9] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-semibold text-[#18181b]">
-                      목포사랑의교회 행정Q&A{' '}
-                      <span className="rounded-md bg-[#18181b] px-1.5 py-0.5 text-[11px] font-semibold text-white">
-                        v{updateInfo?.current_version || '2.4.0'}
+                    <p className="text-xs font-semibold text-[#191919]">
+                      LEXIA (렉시아){' '}
+                      <span className="rounded-md bg-[#2f3437] px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                        v{updateInfo?.current_version || '5.2.0'}
                       </span>
                     </p>
                     <p className="mt-1 text-[11px] text-[#71717a]">

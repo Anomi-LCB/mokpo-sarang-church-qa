@@ -234,7 +234,7 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
             <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
               <p className="font-semibold">자동 재시작이 지연되고 있습니다.</p>
               <p className="text-[11px] leading-relaxed">
-                Windows 권한 확인(UAC) 창이 뒤편에 숨어 있거나 취소된 경우일 수 있습니다. 작업표시줄의 방패 아이콘을 확인하시거나, 바탕화면의 <strong>목포사랑의교회 행정Q&amp;A</strong> 아이콘을 다시 실행해 주세요. (기존 문서·DB는 자동 백업되어 안전합니다.)
+                Windows 권한 확인(UAC) 창이 뒤편에 숨어 있거나 취소된 경우일 수 있습니다. 작업표시줄의 방패 아이콘을 확인하시거나, 바탕화면의 <strong>LEXIA (렉시아)</strong> 아이콘을 다시 실행해 주세요. (기존 문서·DB는 자동 백업되어 안전합니다.)
               </p>
               <button
                 type="button"

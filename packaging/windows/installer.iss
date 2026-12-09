@@ -13,8 +13,8 @@
 [Setup]
 AppId={{8D6E4921-7C31-4F92-9A0E-C81D2B4F9102}
 AppName=목포사랑의교회 행정Q&A
-AppVersion=5.1.2
-AppVerName=목포사랑의교회 행정Q&A 5.1.2
+AppVersion=5.2.0
+AppVerName=LEXIA (렉시아) 5.2.0
 AppPublisher=목포사랑의교회 행정·법규 검색 시스템
 DefaultDirName={localappdata}\Programs\목포사랑의교회 행정Q&A
 DefaultGroupName=목포사랑의교회 행정Q&A

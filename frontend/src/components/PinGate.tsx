@@ -44,8 +44,12 @@ export const PinGate: React.FC<Props> = ({ hasOfflineCache = false, onEnterOffli
           <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#18181b] text-white">
             <BookOpen className="h-5 w-5" strokeWidth={1.85} />
           </div>
-          <h1 className="text-[17px] font-semibold tracking-tight text-[#18181b]">목포사랑의교회 행정Q&amp;A</h1>
-          <p className="mt-1 text-xs text-[#71717a]">PIN 또는 비밀번호로 입장하세요</p>
+          <h1 className="text-[18px] font-bold tracking-[-0.02em] text-[#191919]">
+            LEXIA <span className="text-[14px] font-medium text-[#787774]">렉시아</span>
+          </h1>
+          <p className="mt-1 text-[11.5px] text-[#787774]">
+            문서와 책에서 지혜를 길어 올리는 지능형 작업실
+          </p>
         </div>
 
         <form onSubmit={submit} className="space-y-3.5">

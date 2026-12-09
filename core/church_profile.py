@@ -11,11 +11,11 @@ PROFILE_SETTING_KEY = "church_profile_json"
 
 DEFAULT_CHURCH_PROFILE: dict[str, Any] = {
     "church_name": "목포사랑의교회",
-    "app_title": "목포사랑의교회 행정Q&A",
+    "app_title": "LEXIA (렉시아)",
     "denomination": "대한예수교장로회",
-    "short_mark": "목포사랑",
+    "short_mark": "LEXIA",
     "primary_color": "#0f4c81",
-    "tagline": "근거 전용 법규·행정 검색기 · 표준화실 · 도서 강의 준비실",
+    "tagline": "말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실",
     "hierarchy": DEFAULT_HIERARCHY,
     "departments": [
         "예배선교부",

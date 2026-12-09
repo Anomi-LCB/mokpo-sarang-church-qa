@@ -6,8 +6,9 @@ from pathlib import Path
 
 os.environ.setdefault("PYTHONUTF8", "1")
 
-APP_NAME = "목포사랑의교회 행정Q&A"
-APP_VERSION = "5.1.2"
+APP_NAME = "LEXIA (렉시아)"
+APP_TAGLINE = "말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실"
+APP_VERSION = "5.2.0"
 DEFAULT_UPDATE_REPO = "Anomi-LCB/mokpo-sarang-church-qa"
 DEFAULT_UPDATE_MANIFEST_URL = (
     f"https://github.com/{DEFAULT_UPDATE_REPO}/releases/latest/download/update-manifest.json"
