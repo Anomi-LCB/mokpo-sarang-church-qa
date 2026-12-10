@@ -9,8 +9,6 @@ import {
   LogOut,
   MessageSquareText,
   Moon,
-  PanelLeft,
-  PanelRight,
   PlusSquare,
   QrCode,
   Scale,
@@ -1200,10 +1198,17 @@ export function App() {
                 onClick={toggleSidebar}
                 aria-label={sidebarVisible ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
-                  sidebarVisible ? 'bg-black/[0.06] text-[#18181b]' : 'text-[#71717a] hover:bg-black/[0.045] hover:text-[#18181b]'
+                  sidebarVisible ? 'text-[#191919] hover:bg-black/[0.05]' : 'text-[#787774] hover:bg-black/[0.05] hover:text-[#191919]'
                 }`}
               >
-                <PanelLeft className="h-4 w-4" />
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-[18px] w-[18px]">
+                  <path
+                    d={sidebarVisible ? 'M3.5 5.5h13M3.5 10h8.5M3.5 14.5h11' : 'M3.5 5.5h8.5M3.5 10h13M3.5 14.5h8.5'}
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </button>
             </ToolbarTip>
           )}
@@ -1480,10 +1485,17 @@ export function App() {
                 onClick={toggleInspector}
                 aria-label={inspectorVisible ? '오른쪽 서식 창 접기' : '오른쪽 서식 창 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
-                  inspectorVisible ? 'bg-black/[0.06] text-[#18181b]' : 'text-[#71717a] hover:bg-black/[0.045] hover:text-[#18181b]'
+                  inspectorVisible ? 'text-[#191919] hover:bg-black/[0.05]' : 'text-[#787774] hover:bg-black/[0.05] hover:text-[#191919]'
                 }`}
               >
-                <PanelRight className="h-4 w-4" />
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-[18px] w-[18px]">
+                  <path
+                    d={inspectorVisible ? 'M3.5 5.5h13M8 10h8.5M5.5 14.5h11' : 'M8 5.5h8.5M3.5 10h13M8 14.5h8.5'}
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </button>
             </ToolbarTip>
           )}
