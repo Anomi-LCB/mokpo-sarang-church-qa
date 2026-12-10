@@ -70,6 +70,7 @@ import type {
   UpdateCheckResponse,
 } from '../types';
 import { AdminPinConfirmModal } from './AdminPinConfirmModal';
+import { LexiaLogo } from './LexiaLogo';
 import { MarkdownView } from './MarkdownView';
 
 export type AdminTab = 'connect' | 'profile' | 'cli' | 'updates' | 'security' | 'notebooks' | 'feedback';
@@ -3143,10 +3144,8 @@ export const AdminModal: React.FC<Props> = ({
               <div className="rounded-xl border border-[#eceae4] bg-[#f7f6f3] p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[16px] font-bold tracking-[-0.02em] text-[#191919]">
-                        LEXIA <span className="text-[13.5px] font-medium text-[#787774]">렉시아</span>
-                      </span>
+                    <div className="flex items-center gap-2.5">
+                      <LexiaLogo variant="card" showKorean />
                       <span className="rounded bg-[#2f3437] px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
                         v{updateInfo?.current_version || '5.2.0'}
                       </span>

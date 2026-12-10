@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
-  BookOpen,
   FileStack,
   Flag,
   FolderKanban,
@@ -28,6 +27,7 @@ import { api, authHeaders, isIOS, isStandalonePWA, setStoredToken } from './api'
 import type { AdminTab } from './components/AdminModal';
 import { ChatPanel } from './components/ChatPanel';
 import { FormsVault } from './components/FormsVault';
+import { LexiaLogo } from './components/LexiaLogo';
 import { PinGate } from './components/PinGate';
 import { SourcesPanel } from './components/SourcesPanel';
 import {
@@ -1213,14 +1213,9 @@ export function App() {
             align="left"
             className="hidden sm:inline-flex"
           >
-            <div
-              aria-label={churchProfile?.app_title || 'LEXIA (렉시아)'}
-              className="flex h-6 items-center gap-1.5 rounded-md bg-[#191919] px-2 text-white"
-            >
-              <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-              <span className="hidden text-[11px] font-bold tracking-[0.08em] md:inline">LEXIA</span>
-            </div>
+            <LexiaLogo variant="header" />
           </ToolbarTip>
+          <span className="hidden h-4 w-px shrink-0 bg-[#eceae4] sm:inline-block" aria-hidden="true" />
 
           {/* 3-Workspace Primary Switcher: 행정 Q&A | 표준화실 | 강의 준비실 */}
           {!isOfflineMode && (

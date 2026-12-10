@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { BookOpen, Delete, KeyRound, Lock, User, WifiOff } from 'lucide-react';
+import { Delete, KeyRound, Lock, User, WifiOff } from 'lucide-react';
 import { api } from '../api';
+import { LexiaLogo } from './LexiaLogo';
 
 interface Props {
   hasOfflineCache?: boolean;
@@ -41,13 +42,8 @@ export const PinGate: React.FC<Props> = ({ hasOfflineCache = false, onEnterOffli
     <div className="flex min-h-dvh w-full items-center justify-center bg-[#f7f7f5] px-4 py-8">
       <div className="w-full max-w-[356px] rounded-2xl border border-black/[0.08] bg-white p-7 shadow-[0_12px_40px_rgba(0,0,0,0.05)]">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#18181b] text-white">
-            <BookOpen className="h-5 w-5" strokeWidth={1.85} />
-          </div>
-          <h1 className="text-[18px] font-bold tracking-[-0.02em] text-[#191919]">
-            LEXIA <span className="text-[14px] font-medium text-[#787774]">렉시아</span>
-          </h1>
-          <p className="mt-1 text-[11.5px] text-[#787774]">
+          <LexiaLogo variant="hero" showKorean />
+          <p className="mt-2 text-[11.5px] text-[#787774]">
             문서와 책에서 지혜를 길어 올리는 지능형 작업실
           </p>
         </div>
