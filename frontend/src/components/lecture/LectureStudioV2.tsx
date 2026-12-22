@@ -32,6 +32,7 @@ import type {
 import { BlockEditorPane } from './BlockEditorPane';
 import { CrossSearchAiDrawer } from './CrossSearchAiDrawer';
 import {
+  BookBlueprintModal,
   CreateStudioModal,
   ExportPreviewModal,
   LecternViewModal,
@@ -57,6 +58,8 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   auth,
   groups,
   refreshTick,
+  onOpenViewer,
+  onUploadBookFile,
 }) => {
   const [meta, setMeta] = useState<LectureMetaResponse | null>(null);
   const [folders, setFolders] = useState<LibraryFolder[]>([]);
@@ -101,6 +104,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   const [densityConfirm, setDensityConfirm] = useState<string | null>(null);
   const [showLectern, setShowLectern] = useState(false);
   const [showTocModal, setShowTocModal] = useState(false);
+  const [showBlueprintModal, setShowBlueprintModal] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [createModalKind, setCreateModalKind] = useState<'lecture' | 'series' | null>(null);
   const [exportPreview, setExportPreview] = useState<'worksheet' | 'summary' | 'kakao' | null>(null);
@@ -528,6 +532,33 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               <span className="px-1.5 text-[11px] text-[#9b9a97]">
                 {saveState === 'saving' ? '저장 중…' : saveState === 'dirty' ? '수정됨' : '저장됨'}
               </span>
+
+              <select
+                value={activePlan.group_id ? `group:${activePlan.group_id}` : activePlan.is_shared ? 'team' : 'private'}
+                onChange={async (e) => {
+                  const v = e.target.value;
+                  const patch =
+                    v === 'private'
+                      ? { is_shared: false, group_id: '' }
+                      : v === 'team'
+                        ? { is_shared: true, group_id: '' }
+                        : { is_shared: false, group_id: v.slice(6) };
+                  const res = await api.lectureUpdatePlan(activePlan.id, patch);
+                  setActivePlan(res.plan);
+                  setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
+                  toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
+                }}
+                title="공유 범위 변경"
+                className="h-7 rounded-[6px] border border-[#e6e3dc] bg-white px-2 text-[11.5px] outline-none dark:border-[#3a3934] dark:bg-[#262623]"
+              >
+                <option value="private">🔒 나만</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={`group:${g.id}`}>
+                    👥 {g.name}
+                  </option>
+                ))}
+                <option value="team">🌐 팀 공유</option>
+              </select>
             </>
           )}
         </div>
@@ -631,6 +662,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
           selectedFolderId={selectedFolderId}
           onSelectFolderId={setSelectedFolderId}
           books={filteredBooks}
+          totalBookCount={allBooks.length}
           boundDocs={boundDocs}
           activeBookId={activeBookId}
           onSelectBook={(did) => {
@@ -646,11 +678,23 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             setPulsedExcerpt('');
           }}
           onOpenTocEditor={() => setShowTocModal(true)}
+          onOpenBlueprint={() => setShowBlueprintModal(true)}
+          onUploadBookFile={
+            onUploadBookFile
+              ? async (file) => {
+                  toast(`${file.name} 업로드 · 색인 중...`);
+                  await onUploadBookFile(file);
+                  await loadWorkspace();
+                  toast(`${file.name} 교재가 추가되었습니다.`);
+                }
+              : undefined
+          }
         />
 
         {activeCourse ? (
           <SeriesCurriculumView
             course={activeCourse}
+            groups={groups}
             onUpdateCurriculum={async (next, extra) => {
               const res = await api.lectureUpdateCourse(activeCourse.id, { curriculum: next, ...(extra || {}) });
               setCourses((prev) => prev.map((c) => (c.id === res.course.id ? res.course : c)));
@@ -684,6 +728,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 }}
                 pulsedExcerpt={pulsedExcerpt}
                 onInsertQuote={handleInsertQuote}
+                onOpenViewer={onOpenViewer}
               />
             </div>
 
@@ -853,6 +898,15 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         onSaved={(bp) => {
           setBlueprint(bp);
           toast('보정된 목차를 저장하고 잠갔습니다.');
+        }}
+      />
+      <BookBlueprintModal
+        open={showBlueprintModal}
+        onClose={() => setShowBlueprintModal(false)}
+        blueprint={blueprint}
+        onUpdated={(bp) => {
+          setBlueprint(bp);
+          toast('도서 저자 의도 해부가 갱신되었습니다.');
         }}
       />
       <SnapshotsModal

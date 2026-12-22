@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Copy,
   Download,
@@ -7,7 +7,9 @@ import {
   Pause,
   Play,
   Plus,
+  Printer,
   RotateCcw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -323,22 +325,34 @@ export const SnapshotsModal: React.FC<{
   );
 };
 
-/* ── 4. Export Preview Modal (A4 Worksheet / 1-Page Summary / Kakao Copy) ───── */
+/* ── 4. Export Preview Modal (A4 Worksheet 5-Variants / Summary PDF+Illust / Print / Kakao) ── */
+const HANDOUT_VARIANTS = [
+  { id: 'student_worksheet', label: '수강생용 빈칸 학습지' },
+  { id: 'teacher_answer_key', label: '강사용 학습지 정답지' },
+  { id: 'teacher', label: '강사용 마스터 강의안' },
+  { id: 'group_guide', label: '소그룹 나눔 가이드지' },
+  { id: 'homework_card', label: '한 주간 실천 카드' },
+] as const;
+
 export const ExportPreviewModal: React.FC<{
   open: boolean;
   onClose: () => void;
   plan: LecturePlan | null;
   mode: 'worksheet' | 'summary' | 'kakao';
 }> = ({ open, onClose, plan, mode }) => {
-  const [variant, setVariant] = useState<'student_worksheet' | 'teacher_answer_key'>('student_worksheet');
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [variant, setVariant] = useState<string>('student_worksheet');
   const [wsTheme, setWsTheme] = useState<'academy_workbook' | 'bw_copier'>('academy_workbook');
   const [sumTheme, setSumTheme] = useState<'academy_quadrant' | 'sanctuary_card'>('academy_quadrant');
   const [html, setHtml] = useState('');
   const [kakao, setKakao] = useState<{ pre_notice: string; post_review: string } | null>(null);
   const [copied, setCopied] = useState('');
+  const [illustBusy, setIllustBusy] = useState(false);
+  const [illustMsg, setIllustMsg] = useState('');
 
   useEffect(() => {
     if (!open || !plan) return;
+    setIllustMsg('');
     if (mode === 'worksheet') {
       api.lectureGetHandoutHtml(plan.id, variant, wsTheme).then((r) => setHtml(r.html));
     } else if (mode === 'summary') {
@@ -356,45 +370,95 @@ export const ExportPreviewModal: React.FC<{
     window.setTimeout(() => setCopied(''), 1800);
   };
 
+  const runIllust = async () => {
+    setIllustBusy(true);
+    setIllustMsg('');
+    try {
+      const res = await api.lectureGenerateIllustration(plan.id);
+      setIllustMsg(res.message || (res.ok ? '삽화가 추가되었습니다.' : '이미지 API 미연결'));
+      if (res.ok) {
+        const refreshed = await api.lectureGetInfographicHtml(plan.id, sumTheme);
+        setHtml(refreshed.html);
+      }
+    } catch {
+      setIllustMsg('삽화 생성 중 오류가 발생했습니다.');
+    } finally {
+      setIllustBusy(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="flex h-[88vh] w-full max-w-[920px] flex-col overflow-hidden rounded-[12px] border border-[#e6e3dc] bg-white shadow-2xl dark:border-[#3a3934] dark:bg-[#202020]">
+      <div onClick={(e) => e.stopPropagation()} className="flex h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-[12px] border border-[#e6e3dc] bg-white shadow-2xl dark:border-[#3a3934] dark:bg-[#202020]">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e6e3dc] px-5 py-3 dark:border-[#333330]">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-bold">
-              {mode === 'worksheet' ? 'A4 학습지 · 정답지 미리보기' : mode === 'summary' ? '1장 핵심 요약 시각화' : '카톡 예습 · 복습 안내 복사'}
+              {mode === 'worksheet' ? 'A4 학습지 · 출력물 미리보기' : mode === 'summary' ? '1장 핵심 요약 시각화' : '카톡 예습 · 복습 안내 복사'}
             </h3>
             <span className="rounded-full bg-[#fef3c7] px-2 py-0.5 text-[10.5px] font-bold text-[#92400e]">
               🔒 강사 전용 메모 자동 제외됨
             </span>
+            {illustMsg && <span className="text-[11px] text-[#2b5b84]">{illustMsg}</span>}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {mode === 'worksheet' && (
               <>
-                <button type="button" onClick={() => setVariant(variant === 'student_worksheet' ? 'teacher_answer_key' : 'student_worksheet')} className="rounded border border-[#d5d1c8] px-2 py-1 text-[11.5px] font-semibold">
-                  {variant === 'student_worksheet' ? '수강생용 빈칸' : '강사용 정답지'}
-                </button>
-                <button type="button" onClick={() => setWsTheme(wsTheme === 'academy_workbook' ? 'bw_copier' : 'academy_workbook')} className="rounded border border-[#d5d1c8] px-2 py-1 text-[11.5px]">
+                <select
+                  value={variant}
+                  onChange={(e) => setVariant(e.target.value)}
+                  className="h-7 rounded border border-[#d5d1c8] bg-white px-2 text-[11.5px] font-semibold outline-none dark:border-[#3a3934] dark:bg-[#262623]"
+                >
+                  {HANDOUT_VARIANTS.map((v) => (
+                    <option key={v.id} value={v.id}>{v.label}</option>
+                  ))}
+                </select>
+                <button type="button" onClick={() => setWsTheme(wsTheme === 'academy_workbook' ? 'bw_copier' : 'academy_workbook')} className="h-7 rounded border border-[#d5d1c8] px-2 text-[11.5px]">
                   {wsTheme === 'academy_workbook' ? '2열 워크북' : '흑백 복사형'}
                 </button>
-                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'docx', variant, theme: wsTheme })} className="inline-flex items-center gap-1 rounded bg-[#191919] px-2.5 py-1 text-[11.5px] font-semibold text-white">
+                <button
+                  type="button"
+                  onClick={() => iframeRef.current?.contentWindow?.print()}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[#d5d1c8] px-2 text-[11.5px] font-medium hover:bg-[#f1efea]"
+                  title="브라우저에서 바로 인쇄"
+                >
+                  <Printer className="h-3 w-3" /> 인쇄
+                </button>
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'docx', variant, theme: wsTheme })} className="inline-flex h-7 items-center gap-1 rounded bg-[#191919] px-2.5 text-[11.5px] font-semibold text-white">
                   <Download className="h-3 w-3" /> DOCX
                 </button>
-                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'pdf', variant, theme: wsTheme })} className="inline-flex items-center gap-1 rounded border border-[#191919] px-2.5 py-1 text-[11.5px] font-semibold">
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'pdf', variant, theme: wsTheme })} className="inline-flex h-7 items-center gap-1 rounded border border-[#191919] px-2.5 text-[11.5px] font-semibold">
                   PDF
                 </button>
-                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'hwpx', variant, theme: wsTheme })} className="inline-flex items-center gap-1 rounded border border-[#d5d1c8] px-2.5 py-1 text-[11.5px] font-semibold">
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'hwpx', variant, theme: wsTheme })} className="inline-flex h-7 items-center gap-1 rounded border border-[#d5d1c8] px-2.5 text-[11.5px] font-semibold">
                   HWPX
                 </button>
               </>
             )}
             {mode === 'summary' && (
               <>
-                <button type="button" onClick={() => setSumTheme(sumTheme === 'academy_quadrant' ? 'sanctuary_card' : 'academy_quadrant')} className="rounded border border-[#d5d1c8] px-2 py-1 text-[11.5px] font-semibold">
+                <button type="button" onClick={() => setSumTheme(sumTheme === 'academy_quadrant' ? 'sanctuary_card' : 'academy_quadrant')} className="h-7 rounded border border-[#d5d1c8] px-2 text-[11.5px] font-semibold">
                   {sumTheme === 'academy_quadrant' ? '2x2 사분면' : '다크 카드'}
                 </button>
-                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'png', theme: sumTheme })} className="inline-flex items-center gap-1 rounded bg-[#191919] px-2.5 py-1 text-[11.5px] font-semibold text-white">
+                <button
+                  type="button"
+                  disabled={illustBusy}
+                  onClick={() => void runIllust()}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[#2b5b84] bg-[#ebf1f6] px-2 text-[11.5px] font-semibold text-[#2b5b84] disabled:opacity-50"
+                >
+                  {illustBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} AI 삽화 보강
+                </button>
+                <button
+                  type="button"
+                  onClick={() => iframeRef.current?.contentWindow?.print()}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[#d5d1c8] px-2 text-[11.5px]"
+                >
+                  <Printer className="h-3 w-3" /> 인쇄
+                </button>
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'png', theme: sumTheme })} className="inline-flex h-7 items-center gap-1 rounded bg-[#191919] px-2.5 text-[11.5px] font-semibold text-white">
                   <Download className="h-3 w-3" /> PNG
+                </button>
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'infographic_pdf', theme: sumTheme })} className="inline-flex h-7 items-center gap-1 rounded border border-[#191919] px-2.5 text-[11.5px] font-semibold">
+                  A4 PDF
                 </button>
               </>
             )}
@@ -424,10 +488,136 @@ export const ExportPreviewModal: React.FC<{
             </div>
           ) : (
             <iframe
+              ref={iframeRef}
               title="preview"
               srcDoc={html}
               className="h-full w-full rounded-[8px] border border-[#e6e3dc] bg-white shadow-sm"
             />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 4.5 Book Blueprint Viewer & AI Dissection Modal ────────────────────────── */
+export const BookBlueprintModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  blueprint: BookBlueprint | null;
+  onUpdated: (bp: BookBlueprint) => void;
+}> = ({ open, onClose, blueprint, onUpdated }) => {
+  const [busyMode, setBusyMode] = useState<string>('');
+  const [msg, setMsg] = useState('');
+
+  if (!open || !blueprint) return null;
+
+  const runAnalyze = async (mode: 'quick' | 'hybrid' | 'full') => {
+    setBusyMode(mode);
+    setMsg('');
+    try {
+      const res = await api.lectureAnalyzeBook(blueprint.doc_id, {
+        mode,
+        use_ai: true,
+        page_start: mode === 'quick' ? 1 : undefined,
+        page_end: mode === 'quick' ? Math.min(20, blueprint.total_pages || 20) : undefined,
+      });
+      onUpdated(res.blueprint);
+      setMsg(`분석 완료 (${res.blueprint.ai_engine || 'offline'})`);
+    } catch {
+      setMsg('도서 해부 중 오류가 발생했습니다.');
+    } finally {
+      setBusyMode('');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[88vh] w-full max-w-[780px] flex-col overflow-hidden rounded-[12px] border border-[#e6e3dc] bg-white shadow-2xl dark:border-[#3a3934] dark:bg-[#202020]">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e6e3dc] px-5 py-3.5 dark:border-[#333330]">
+          <div>
+            <div className="text-[11px] text-[#787774]">
+              도서 저자 의도 지도 (Book Blueprint) · {blueprint.toc_source}
+              {blueprint.toc_locked ? ' · 🔒 목차 잠금' : ''}
+            </div>
+            <h3 className="text-[16px] font-bold">{blueprint.book_title}</h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {msg && <span className="text-[11px] text-[#2b5b84]">{msg}</span>}
+            <button type="button" disabled={Boolean(busyMode)} onClick={() => void runAnalyze('quick')} className="inline-flex h-7 items-center gap-1 rounded border border-[#d5d1c8] px-2.5 text-[11.5px] font-medium hover:bg-[#f1efea] disabled:opacity-50">
+              {busyMode === 'quick' && <Loader2 className="h-3 w-3 animate-spin" />} 빠른 해부
+            </button>
+            <button type="button" disabled={Boolean(busyMode)} onClick={() => void runAnalyze('hybrid')} className="inline-flex h-7 items-center gap-1 rounded border border-[#2b5b84] bg-[#ebf1f6] px-2.5 text-[11.5px] font-semibold text-[#2b5b84] disabled:opacity-50">
+              {busyMode === 'hybrid' && <Loader2 className="h-3 w-3 animate-spin" />} 단계 해부
+            </button>
+            <button type="button" disabled={Boolean(busyMode)} onClick={() => void runAnalyze('full')} className="inline-flex h-7 items-center gap-1 rounded bg-[#191919] px-2.5 text-[11.5px] font-semibold text-white disabled:opacity-50 dark:bg-[#ecebe6] dark:text-[#191919]">
+              {busyMode === 'full' && <Loader2 className="h-3 w-3 animate-spin" />} 전체 정밀 해부
+            </button>
+            <button type="button" onClick={onClose} className="rounded p-1 hover:bg-[#f1efea]"><X className="h-4 w-4" /></button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-[13px]">
+          <div className="rounded-[8px] border border-[#e6e3dc] bg-[#f7f6f3] p-3.5 dark:border-[#333330] dark:bg-[#262623]">
+            <div className="mb-1 text-[11px] font-bold text-[#787774]">저자의 집필 의도</div>
+            <p className="leading-[1.65]">{blueprint.author_intent || '아직 분석되지 않았습니다.'}</p>
+            {blueprint.core_thesis && (
+              <p className="mt-2 border-t border-[#e6e3dc] pt-2 text-[12.5px] font-semibold dark:border-[#3a3934]">
+                핵심 명제: {blueprint.core_thesis}
+              </p>
+            )}
+          </div>
+
+          {(blueprint.common_misconceptions || []).length > 0 && (
+            <div>
+              <div className="mb-1.5 text-[11.5px] font-bold text-[#787774]">저자가 바로잡으려는 흔한 오해</div>
+              <ul className="list-disc space-y-1 pl-5 text-[12.5px]">
+                {blueprint.common_misconceptions.map((m, i) => <li key={i}>{m}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {(blueprint.narrative_arc || []).length > 0 && (
+            <div>
+              <div className="mb-1.5 text-[11.5px] font-bold text-[#787774]">전체 논지 전개 아크</div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {blueprint.narrative_arc.map((a, i) => (
+                  <div key={i} className="rounded-[7px] border border-[#e6e3dc] p-2.5 dark:border-[#333330]">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-[#2b5b84]">
+                      <span>{a.stage}</span>
+                      <span className="text-[#9b9a97]">{a.pages}</span>
+                    </div>
+                    <div className="mt-0.5 text-[12.5px] font-bold">{a.chapter_title}</div>
+                    <div className="mt-1 text-[11.5px] text-[#6b6963] dark:text-[#a1a09a]">{a.flow}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(blueprint.scripture_index || []).length > 0 && (
+            <div>
+              <div className="mb-1.5 text-[11.5px] font-bold text-[#787774]">인용 성경구절 색인 ({blueprint.scripture_index.length})</div>
+              <div className="flex flex-wrap gap-1.5">
+                {blueprint.scripture_index.map((s, i) => (
+                  <span key={i} className="rounded-full border border-[#d3e0ec] bg-[#ebf1f6] px-2 py-0.5 text-[11px] font-medium text-[#2b5b84] dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]">
+                    {s}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(blueprint.key_quotes || []).length > 0 && (
+            <div>
+              <div className="mb-1.5 text-[11.5px] font-bold text-[#787774]">대표 원문 인용구</div>
+              <div className="space-y-2">
+                {blueprint.key_quotes.map((q, i) => (
+                  <blockquote key={i} className="rounded-r border-l-2 border-[#2b5b84] bg-[#f7f6f3] px-3 py-2 font-serif text-[12.5px] dark:bg-[#262623]">
+                    “{q.quote}” <span className="ml-1 font-sans text-[11px] text-[#787774]">(p.{q.page})</span>
+                  </blockquote>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -454,6 +644,7 @@ export const CreateStudioModal: React.FC<{
   const [chapterIdx, setChapterIdx] = useState<number | ''>('');
   const [chapters, setChapters] = useState<Array<{ index: number; title: string; page_start: number; page_end: number }>>([]);
   const [lectureMode, setLectureMode] = useState('expository');
+  const [audiencePreset, setAudiencePreset] = useState('discipleship');
   const [density, setDensity] = useState('pulpit_spoken');
   const [genMode, setGenMode] = useState<'fast_draft' | 'deep_write'>('fast_draft');
   const [duration, setDuration] = useState(50);
@@ -496,7 +687,7 @@ export const CreateStudioModal: React.FC<{
           generation_mode: genMode,
           lecture_mode: lectureMode,
           density,
-          audience_preset: 'discipleship',
+          audience_preset: audiencePreset,
           duration_minutes: duration,
           custom_focus: focus,
           group_id: groupId,
@@ -510,7 +701,7 @@ export const CreateStudioModal: React.FC<{
           title,
           total_weeks: weeks,
           lecture_mode: lectureMode,
-          audience_preset: 'discipleship',
+          audience_preset: audiencePreset,
           duration_minutes: duration,
           start_date: startDate,
           group_id: groupId,
@@ -581,11 +772,21 @@ export const CreateStudioModal: React.FC<{
 
           <div className="grid grid-cols-2 gap-2">
             <div>
+              <label className="mb-1 block font-semibold text-[#6b6963]">청중 대상 (7종)</label>
+              <select value={audiencePreset} onChange={(e) => setAudiencePreset(e.target.value)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]">
+                {(meta?.audience_presets || [{ id: 'discipleship', label: '행복아카데미 · 제자대학' }]).map((a) => (
+                  <option key={a.id} value={a.id}>{a.label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label className="mb-1 block font-semibold text-[#6b6963]">강의 유형 (4종)</label>
               <select value={lectureMode} onChange={(e) => setLectureMode(e.target.value)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]">
                 {(meta?.lecture_modes || []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </select>
             </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
             {kind === 'lecture' ? (
               <div>
                 <label className="mb-1 block font-semibold text-[#6b6963]">출력 밀도 (3종)</label>
@@ -599,20 +800,18 @@ export const CreateStudioModal: React.FC<{
                 <input type="number" min={1} max={52} value={weeks} onChange={(e) => setWeeks(Number(e.target.value) || 8)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]" />
               </div>
             )}
+            <div>
+              <label className="mb-1 block font-semibold text-[#6b6963]">목표 시간 (분)</label>
+              <input type="number" min={10} max={240} value={duration} onChange={(e) => setDuration(Number(e.target.value) || 50)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]" />
+            </div>
           </div>
 
           {kind === 'lecture' ? (
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block font-semibold text-[#6b6963]">생성 깊이</label>
-                <div className="flex rounded border border-[#e6e3dc] bg-[#f1efea] p-0.5 dark:border-[#3a3934] dark:bg-[#2a2a26]">
-                  <button type="button" onClick={() => setGenMode('fast_draft')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'fast_draft' ? 'bg-white shadow-sm dark:bg-[#191919]' : 'text-[#6b6963]'}`}>빠른 초안</button>
-                  <button type="button" onClick={() => setGenMode('deep_write')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'deep_write' ? 'bg-white shadow-sm dark:bg-[#191919]' : 'text-[#6b6963]'}`}>심층 집필</button>
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block font-semibold text-[#6b6963]">목표 시간 (분)</label>
-                <input type="number" min={10} max={240} value={duration} onChange={(e) => setDuration(Number(e.target.value) || 50)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]" />
+            <div>
+              <label className="mb-1 block font-semibold text-[#6b6963]">생성 깊이</label>
+              <div className="flex rounded border border-[#e6e3dc] bg-[#f1efea] p-0.5 dark:border-[#3a3934] dark:bg-[#2a2a26]">
+                <button type="button" onClick={() => setGenMode('fast_draft')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'fast_draft' ? 'bg-white shadow-sm dark:bg-[#191919]' : 'text-[#6b6963]'}`}>빠른 초안</button>
+                <button type="button" onClick={() => setGenMode('deep_write')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'deep_write' ? 'bg-white shadow-sm dark:bg-[#191919]' : 'text-[#6b6963]'}`}>심층 집필</button>
               </div>
             </div>
           ) : (

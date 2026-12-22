@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronDown,
@@ -8,7 +8,9 @@ import {
   Lock,
   Plus,
   Settings2,
+  Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   BookBlueprint,
@@ -41,6 +43,7 @@ interface LectureLeftRailProps {
   selectedFolderId: string;
   onSelectFolderId: (id: string) => void;
   books: LectureBookSummary[];
+  totalBookCount: number;
   boundDocs: LectureBoundDoc[];
   activeBookId: string;
   onSelectBook: (docId: string) => void;
@@ -49,6 +52,8 @@ interface LectureLeftRailProps {
   activePage: number;
   onJumpToChapter: (pageStart: number, docId: string) => void;
   onOpenTocEditor: () => void;
+  onOpenBlueprint: () => void;
+  onUploadBookFile?: (file: File) => Promise<void>;
 }
 
 export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
@@ -72,6 +77,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
   selectedFolderId,
   onSelectFolderId,
   books,
+  totalBookCount,
   boundDocs,
   activeBookId,
   onSelectBook,
@@ -80,9 +86,13 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
   activePage,
   onJumpToChapter,
   onOpenTocEditor,
+  onOpenBlueprint,
+  onUploadBookFile,
 }) => {
   const [secOpen, setSecOpen] = useState({ series: true, single: true, bank: true });
   const [showBindPicker, setShowBindPicker] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
 
@@ -331,15 +341,46 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
           <div className="space-y-3">
             {/* Library Folder Filter */}
             <div className="px-0.5">
-              <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[#787774]">
-                <Folder className="h-3 w-3" /> 서고 폴더
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="flex items-center gap-1 text-[11px] font-semibold text-[#787774]">
+                  <Folder className="h-3 w-3" /> 서고 폴더
+                </label>
+                {onUploadBookFile && (
+                  <>
+                    <input
+                      ref={uploadInputRef}
+                      type="file"
+                      accept=".pdf,.txt,.md,.docx,.hwpx"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!f) return;
+                        setUploading(true);
+                        try {
+                          await onUploadBookFile(f);
+                        } finally {
+                          setUploading(false);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => uploadInputRef.current?.click()}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2b5b84] hover:underline disabled:opacity-50 dark:text-[#7cb3e0]"
+                    >
+                      <Upload className="h-3 w-3" /> {uploading ? '업로드 중…' : '교재 추가'}
+                    </button>
+                  </>
+                )}
+              </div>
               <select
                 value={selectedFolderId}
                 onChange={(e) => onSelectFolderId(e.target.value)}
                 className="w-full rounded-[6px] border border-[#e6e3dc] bg-white px-2 py-1 text-[12px] text-[#191919] outline-none dark:border-[#3a3934] dark:bg-[#262623] dark:text-[#ecebe6]"
               >
-                <option value="">전체 서고 ({books.length}권)</option>
+                <option value="">전체 서고 ({totalBookCount}권)</option>
                 {folders.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.name}
@@ -403,13 +444,24 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                   <BookOpen className="h-3 w-3" /> 목차 ({blueprint?.chapters?.length || 0})
                   {blueprint?.toc_locked && <Lock className="h-2.5 w-2.5 text-[#2b5b84]" />}
                 </span>
-                <button
-                  type="button"
-                  onClick={onOpenTocEditor}
-                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2b5b84] hover:underline dark:text-[#7cb3e0]"
-                >
-                  <Settings2 className="h-3 w-3" /> 보정
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenBlueprint}
+                    disabled={!activeBookId}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2b5b84] hover:underline disabled:opacity-40 dark:text-[#7cb3e0]"
+                    title="저자 의도 해부 지도 보기 · AI 정밀 해부"
+                  >
+                    <Sparkles className="h-3 w-3" /> 해부
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenTocEditor}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#6b6963] hover:underline dark:text-[#a1a09a]"
+                  >
+                    <Settings2 className="h-3 w-3" /> 보정
+                  </button>
+                </div>
               </div>
               <div className="space-y-0.5">
                 {(blueprint?.chapters || []).map((ch) => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon, Loader2, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, FileText, Image as ImageIcon, Loader2, Plus } from 'lucide-react';
 import { api } from '../../api';
 import type { LectureBoundDoc, LecturePageContent, LecturePageParagraph } from '../../types';
 
@@ -11,6 +11,7 @@ interface SourceReaderPaneProps {
   onPageChange: (page: number) => void;
   pulsedExcerpt?: string;
   onInsertQuote: (para: LecturePageParagraph, bookTitle: string, docId: string) => void;
+  onOpenViewer?: (docId: string, pageNo: number, highlightText?: string) => void;
 }
 
 export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
@@ -21,6 +22,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
   onPageChange,
   pulsedExcerpt,
   onInsertQuote,
+  onOpenViewer,
 }) => {
   const [viewMode, setViewMode] = useState<'text' | 'image'>('text');
   const [pageData, setPageData] = useState<LecturePageContent | null>(null);
@@ -175,6 +177,16 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
           >
             <ChevronRight className="h-4 w-4" />
           </button>
+          {onOpenViewer && activeBookId && (
+            <button
+              type="button"
+              onClick={() => onOpenViewer(activeBookId, pageNo, pulsedExcerpt || undefined)}
+              className="ml-0.5 rounded p-1 text-[#6b6963] hover:bg-[#f1efea] hover:text-[#191919] dark:hover:bg-[#2a2a26]"
+              title="전체화면 원본 뷰어로 크게 보기"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

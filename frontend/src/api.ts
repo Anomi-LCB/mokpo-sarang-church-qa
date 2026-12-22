@@ -1250,6 +1250,11 @@ export const api = {
     reqJson<{ html: string }>(
       `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/html?theme=${encodeURIComponent(theme)}`
     ),
+  lectureGenerateIllustration: (planId: string) =>
+    reqJson<{ ok: boolean; has_illustration: boolean; message: string }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/illustrate`,
+      { method: 'POST' }
+    ),
   lectureGetHandoutHtml: (planId: string, variant = 'student_worksheet', theme = 'academy_workbook') =>
     reqJson<{ html: string }>(
       `/api/lecture/plans/${encodeURIComponent(planId)}/handout/html?variant=${encodeURIComponent(variant)}&theme=${encodeURIComponent(theme)}`

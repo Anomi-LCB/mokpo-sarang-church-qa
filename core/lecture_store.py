@@ -399,6 +399,31 @@ def convert_v1_segments_to_blocks(plan: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
 
+    qa_list = plan.get("anticipated_qa") or []
+    if isinstance(qa_list, list) and qa_list:
+        qa_lines = []
+        for qi, qa in enumerate(qa_list, start=1):
+            if not isinstance(qa, dict) or not qa.get("question"):
+                continue
+            pg = f" (p.{qa['page_ref']})" if qa.get("page_ref") else ""
+            qa_lines.append(f"Q{qi}. {str(qa['question']).strip()}{pg}\n→ {str(qa.get('answer') or '').strip()}")
+        if qa_lines:
+            blocks.append(
+                {
+                    "id": "blk_v1_qa",
+                    "type": "discussion",
+                    "order": len(blocks),
+                    "title": "예상 질문 & 답변 가이드 (Q&A)",
+                    "body": "\n\n".join(qa_lines),
+                    "quote": "",
+                    "minutes": 5,
+                    "citations": [],
+                    "origin": "ai_draft",
+                    "locked_by_human": False,
+                    "private": False,
+                }
+            )
+
     return normalize_blocks(blocks)
 
 

@@ -13,6 +13,7 @@ import {
   Loader2,
   Lock,
   MessageSquare,
+  MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
@@ -106,6 +107,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [shareMenuSessionId, setShareMenuSessionId] = useState<string | null>(null);
+  const [docMenuId, setDocMenuId] = useState<string | null>(null);
   const [updateTarget, setUpdateTarget] = useState<DocumentItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null);
   const [sourcesCollapsed, setSourcesCollapsed] = useState<boolean>(() => {
@@ -197,6 +199,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
     const selected = selectedDocIds.includes(doc.id);
     const isAdminPin = Boolean(doc.is_pinned_default);
     const isUserPin = userPinnedIds.has(doc.id);
+    const menuOpen = docMenuId === doc.id;
 
     return (
       <div
@@ -204,132 +207,159 @@ export const SourcesPanel: React.FC<Props> = memo(({
         role="button"
         tabIndex={0}
         aria-pressed={selected}
-        onClick={() => onToggleDoc(doc.id)}
+        title={`${doc.title} (${doc.category} · ${doc.page_count}쪽)`}
+        onClick={() => {
+          setDocMenuId(null);
+          onToggleDoc(doc.id);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onToggleDoc(doc.id);
           }
         }}
-        className={`group relative flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-2 transition outline-none focus-visible:ring-1 focus-visible:ring-[#0f4c81] ${
+        className={`group relative flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1.5 transition outline-none focus-visible:ring-1 focus-visible:ring-[#191919]/40 ${
           selected
-            ? 'border-[#0f4c81]/35 bg-white text-[#18181b] shadow-[0_1px_3px_rgba(15,76,129,0.08)]'
-            : 'border-transparent bg-transparent text-[#71717a] opacity-70 hover:bg-black/[0.04] hover:opacity-100'
+            ? 'text-[#191919] hover:bg-black/[0.045]'
+            : 'text-[#787774] opacity-65 hover:bg-black/[0.04] hover:opacity-100'
         }`}
       >
-        {/* High-Contrast Selection Checkbox Badge */}
+        {/* Minimal charcoal checkbox */}
         <span
           aria-hidden="true"
-          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition ${
+          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3.5px] border transition ${
             selected
-              ? 'border-[#0f4c81] bg-[#0f4c81] text-white'
-              : 'border-black/20 bg-white/80 text-transparent group-hover:border-black/35'
+              ? 'border-[#191919] bg-[#191919] text-white'
+              : 'border-[#c8c5bc] bg-transparent text-transparent group-hover:border-[#8a8882]'
           }`}
         >
-          <Check className="h-2.5 w-2.5" strokeWidth={3} />
+          <Check className="h-2.5 w-2.5" strokeWidth={2.8} />
         </span>
 
         {doc.file_type === 'xlsx' ? (
           <FileSpreadsheet
-            className={`h-3.5 w-3.5 shrink-0 ${selected ? 'text-[#0f4c81]' : 'text-[#a1a1aa]'}`}
-            strokeWidth={1.8}
+            className={`h-3.5 w-3.5 shrink-0 ${selected ? 'text-[#2f3437]' : 'text-[#9b9a97]'}`}
+            strokeWidth={1.6}
           />
         ) : (
           <FileText
-            className={`h-3.5 w-3.5 shrink-0 ${selected ? 'text-[#0f4c81]' : 'text-[#a1a1aa]'}`}
-            strokeWidth={1.8}
+            className={`h-3.5 w-3.5 shrink-0 ${selected ? 'text-[#2f3437]' : 'text-[#9b9a97]'}`}
+            strokeWidth={1.6}
           />
         )}
 
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1">
-            <p className={`truncate text-[12.5px] leading-snug ${selected ? 'font-semibold text-[#18181b]' : 'font-normal'}`}>
-              {doc.title}
-            </p>
-            {isPinnedSection && isAdminPin && (
-              <span className="chip-nowrap shrink-0 rounded bg-[#0f4c81]/10 px-1 py-0.2 text-[9px] font-bold text-[#0f4c81]">
-                필수
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 truncate text-[10.5px] text-[#8a8a8e]">
-            {doc.category} · {doc.page_count}쪽
+        {/* Single-line clean title (zero box, zero bleed) */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <p className={`truncate text-[12.5px] leading-snug ${selected ? 'font-semibold text-[#191919]' : 'font-normal'}`}>
+            {doc.title}
           </p>
+          {isPinnedSection && isAdminPin && (
+            <span className="shrink-0 text-[9.5px] font-semibold text-[#9b9a97]" title="관리자 필수 고정">
+              필수
+            </span>
+          )}
         </div>
 
-        <div className="mac-hover-reveal flex shrink-0 items-center gap-0.5 lg:absolute lg:top-1/2 lg:right-1.5 lg:-translate-y-1/2 lg:rounded-md lg:bg-white/95 lg:px-1 lg:py-0.5 lg:shadow-xs lg:ring-1 lg:ring-black/[0.06]">
+        {/* Muted page count shown at rest, hides cleanly on hover */}
+        <span
+          className={`shrink-0 text-[10.5px] tabular-nums text-[#9b9a97] ${
+            menuOpen ? 'hidden' : 'group-hover:hidden'
+          }`}
+        >
+          {doc.page_count}쪽
+        </span>
+
+        {/* Inline hover actions: Eye + More (zero overlay box!) */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`shrink-0 items-center gap-0.5 ${menuOpen ? 'flex' : 'hidden group-hover:flex'}`}
+        >
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleUserPin(doc.id);
-            }}
-            title={isUserPin ? '개인 고정 해제' : '자주 쓰는 자료로 상단 고정'}
-            aria-label={isUserPin ? `${doc.title} 고정 해제` : `${doc.title} 상단 고정`}
-            className={`rounded p-1 transition hover:bg-black/[0.06] ${
-              isUserPin ? 'text-[#0f4c81]' : 'text-[#71717a] hover:text-[#18181b]'
-            }`}
-          >
-            {isUserPin ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-          </button>
-
-          {!isAdminPin && !isUserPin && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onUnloadFromShelf(doc.id);
-              }}
-              title="작업대에서 내리기 (라이브러리에는 안전하게 보관됨)"
-              aria-label={`${doc.title} 작업대에서 내리기`}
-              className="rounded p-1 text-[#8a8a8e] transition hover:bg-black/[0.06] hover:text-[#18181b]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
+            onClick={() => {
+              setDocMenuId(null);
               onOpenViewer(doc.id, 1);
             }}
             title="원본 문서 보기"
             aria-label={`${doc.title} 원본 보기`}
-            className="rounded p-1 text-[#71717a] transition hover:bg-black/[0.06] hover:text-[#18181b]"
+            className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] text-[#787774] transition hover:bg-black/[0.07] hover:text-[#191919]"
           >
             <Eye className="h-3.5 w-3.5" />
           </button>
-
-          {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setUpdateTarget(doc);
-                }}
-                title="자료 업데이트 · 파일 교체"
-                aria-label={`${doc.title} 업데이트`}
-                className="rounded p-1 text-[#71717a] transition hover:bg-black/[0.06] hover:text-[#18181b]"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDeleteTarget(doc);
-                }}
-                title="자료 영구 삭제 (관리자 PIN 필요)"
-                aria-label={`${doc.title} 삭제`}
-                className="rounded p-1 text-[#8a8a8e] transition hover:bg-red-50 hover:text-red-600"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => setDocMenuId(menuOpen ? null : doc.id)}
+            title="더보기"
+            aria-label={`${doc.title} 더보기 메뉴`}
+            className={`flex h-[22px] w-[22px] items-center justify-center rounded-[5px] transition hover:bg-black/[0.07] hover:text-[#191919] ${
+              menuOpen ? 'bg-black/[0.07] text-[#191919]' : 'text-[#787774]'
+            }`}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
         </div>
+
+        {menuOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onMouseLeave={() => setDocMenuId(null)}
+            className="absolute right-1 top-[calc(100%+2px)] z-30 w-36 rounded-[8px] border border-[#e6e3dc] bg-white p-1 shadow-[0_8px_20px_rgba(0,0,0,0.12)]"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setDocMenuId(null);
+                onToggleUserPin(doc.id);
+              }}
+              className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[#191919] hover:bg-[#f1efea]"
+            >
+              {isUserPin ? <PinOff className="h-3.5 w-3.5 text-[#787774]" /> : <Pin className="h-3.5 w-3.5 text-[#787774]" />}
+              {isUserPin ? '상단 고정 해제' : '상단 고정'}
+            </button>
+
+            {!isAdminPin && !isUserPin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDocMenuId(null);
+                  onUnloadFromShelf(doc.id);
+                }}
+                className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[#191919] hover:bg-[#f1efea]"
+              >
+                <X className="h-3.5 w-3.5 text-[#787774]" />
+                작업대에서 내리기
+              </button>
+            )}
+
+            {isAdmin && (
+              <>
+                <div className="my-1 h-px bg-[#eceae4]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocMenuId(null);
+                    setUpdateTarget(doc);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[#191919] hover:bg-[#f1efea]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-[#787774]" />
+                  파일 교체
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocMenuId(null);
+                    setDeleteTarget(doc);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[#b42318] hover:bg-[#fee4e2]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  영구 삭제
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
     );
   };
@@ -403,7 +433,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               </div>
 
               {canModify && (
-                <div className="mac-hover-reveal flex shrink-0 items-center gap-0.5 lg:absolute lg:top-1/2 lg:right-1.5 lg:-translate-y-1/2 lg:rounded-md lg:bg-white/95 lg:px-1 lg:py-0.5 lg:shadow-xs lg:ring-1 lg:ring-black/[0.06]">
+                <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
                   <button
                     type="button"
                     onClick={(e) => {

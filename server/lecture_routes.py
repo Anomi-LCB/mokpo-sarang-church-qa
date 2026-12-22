@@ -12,6 +12,7 @@ from core.database import Database
 from core.infographic import (
     export_infographic_pdf,
     export_infographic_png,
+    generate_optional_illustration,
     render_infographic_html,
 )
 from core.lecture_book import (
@@ -767,8 +768,25 @@ async def get_infographic_html(
         raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
     safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
     tmpl = theme or template or "academy_quadrant"
-    html_str = render_infographic_html(safe, template_id=tmpl, palette_id=palette)
+    illust = str((safe.get("infographic") or {}).get("illustration_data_uri") or "")
+    html_str = render_infographic_html(safe, template_id=tmpl, palette_id=palette, illustration_data_uri=illust)
     return JSONResponse({"html": html_str})
+
+
+@router.post("/plans/{plan_id}/infographic/illustrate")
+async def generate_plan_illustration(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
+    db, store = _get_stores(request)
+    plan = store.get_plan(plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    data_uri, message = await generate_optional_illustration(
+        db, f"{plan.get('title', '')} {plan.get('subtitle', '')}"
+    )
+    if data_uri:
+        ig = dict(plan.get("infographic") or {})
+        ig["illustration_data_uri"] = data_uri
+        store.update_plan(plan_id, {"infographic": ig})
+    return {"ok": bool(data_uri), "has_illustration": bool(data_uri), "message": message}
 
 
 @router.get("/plans/{plan_id}/handout/html")
@@ -804,11 +822,17 @@ def _run_export(plan: dict[str, Any], fmt: str, variant: str, theme: str, palett
         media = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     elif f == "png":
         safe = sanitize_plan_for_viewer(plan, force_strip_private=True)
-        path = export_infographic_png(safe, template_id=(theme or template or "academy_quadrant"), palette_id=palette)
+        illust = str((safe.get("infographic") or {}).get("illustration_data_uri") or "")
+        path = export_infographic_png(
+            safe, template_id=(theme or template or "academy_quadrant"), palette_id=palette, illustration_data_uri=illust
+        )
         media = "image/png"
     elif f == "infographic_pdf":
         safe = sanitize_plan_for_viewer(plan, force_strip_private=True)
-        path = export_infographic_pdf(safe, template_id=(theme or template or "academy_quadrant"), palette_id=palette)
+        illust = str((safe.get("infographic") or {}).get("illustration_data_uri") or "")
+        path = export_infographic_pdf(
+            safe, template_id=(theme or template or "academy_quadrant"), palette_id=palette, illustration_data_uri=illust
+        )
         media = "application/pdf"
     else:
         raise HTTPException(status_code=400, detail="지원하지 않는 출력 포맷입니다.")

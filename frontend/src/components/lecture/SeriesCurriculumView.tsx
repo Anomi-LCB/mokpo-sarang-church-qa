@@ -1,10 +1,11 @@
 import React from 'react';
 import { ArrowDown, ArrowUp, Copy, Merge, Split, Trash2 } from 'lucide-react';
-import type { LectureCourse, LectureCourseWeek, LecturePlanStatus } from '../../types';
+import type { CollabGroup, LectureCourse, LectureCourseWeek, LecturePlanStatus } from '../../types';
 import { STATUS_META } from './constants';
 
 interface SeriesCurriculumViewProps {
   course: LectureCourse;
+  groups: CollabGroup[];
   onUpdateCurriculum: (next: LectureCourseWeek[], extra?: Record<string, unknown>) => void;
   onOpenWeekPlan: (week: LectureCourseWeek) => void;
   onGenerateWeekPlan: (week: LectureCourseWeek) => void;
@@ -13,6 +14,7 @@ interface SeriesCurriculumViewProps {
 
 export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
   course,
+  groups,
   onUpdateCurriculum,
   onOpenWeekPlan,
   onGenerateWeekPlan,
@@ -115,13 +117,34 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
               </label>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onForkCourse}
-            className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#d5d1c8] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#191919] hover:bg-[#f7f6f3] dark:border-[#3f3e39] dark:bg-[#262623] dark:text-[#ecebe6]"
-          >
-            <Copy className="h-3.5 w-3.5" /> 내 작업실로 복제
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={course.group_id ? `group:${course.group_id}` : course.is_shared ? 'team' : 'private'}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === 'private') onUpdateCurriculum(weeks, { is_shared: false, group_id: '' });
+                else if (v === 'team') onUpdateCurriculum(weeks, { is_shared: true, group_id: '' });
+                else if (v.startsWith('group:')) onUpdateCurriculum(weeks, { is_shared: false, group_id: v.slice(6) });
+              }}
+              className="rounded-[7px] border border-[#d5d1c8] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#191919] outline-none dark:border-[#3f3e39] dark:bg-[#262623] dark:text-[#ecebe6]"
+              title="시리즈 공유 범위"
+            >
+              <option value="private">🔒 나만 보기</option>
+              {groups.map((g) => (
+                <option key={g.id} value={`group:${g.id}`}>
+                  👥 그룹: {g.name}
+                </option>
+              ))}
+              <option value="team">🌐 전체 팀 공유</option>
+            </select>
+            <button
+              type="button"
+              onClick={onForkCourse}
+              className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#d5d1c8] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#191919] hover:bg-[#f7f6f3] dark:border-[#3f3e39] dark:bg-[#262623] dark:text-[#ecebe6]"
+            >
+              <Copy className="h-3.5 w-3.5" /> 내 작업실로 복제
+            </button>
+          </div>
         </div>
 
         <div className="space-y-2">
