@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import math
 import re
+import uuid
+from datetime import datetime, timedelta
 from typing import Any
 
 from core.database import Database
-from core.hymn_catalog import format_catalog_prompt_hint, recommend_verified_hymns, verify_and_enrich_hymn_recs
 from core.lecture_book import (
     _get_doc_pages,
     _pack_pages_text,
@@ -13,413 +14,521 @@ from core.lecture_book import (
     extract_keywords_offline,
     extract_salient_quotes,
     extract_scriptures,
+    needs_v2_reparse,
     run_ai_json_task,
+    strip_indesign_slugs,
 )
-from core.lecture_store import LectureStore
+from core.lecture_store import (
+    BLOCK_TYPES,
+    LectureStore,
+    normalize_blocks,
+    strip_private_blocks,
+)
 
-AUDIENCE_PRESETS: list[dict[str, str]] = [
+LECTURE_MODES: list[dict[str, str]] = [
     {
         "id": "discipleship",
-        "label": "행복아카데미 · 제자대학",
-        "tone": "체계적이고 따뜻한 양육 톤, 성경적 원리와 구체적인 일주일 순종 과제 강조",
-        "activity_style": "2인 짝나눔 · 빈칸 핵심정리 · 적용 결단 나누기",
+        "label": "삶 시리즈 양육형",
+        "desc": "도입 마음 열기 · 원문 핵심 탐구 · 소그룹 토의 · 빈칸 학습지 · 7일 생활 적용 중심",
     },
     {
-        "id": "newcomer",
-        "label": "새가족 · 초신자",
-        "tone": "어려운 신학 용어를 피하고 일상 언어와 공감 비유로 따뜻하게 안내",
-        "activity_style": "부담 없는 O/X 퀴즈 · 키워드 카드 고르기 · 가벼운 환영 토크",
+        "id": "expository",
+        "label": "성경·교리 강해형",
+        "desc": "본문 주해 · 저자 논지 전개 추적 · 신학적 핵심/오해 교정 · 강단 PPTX 슬라이드 중심",
     },
     {
-        "id": "cell_leader",
-        "label": "셀지기 · 지체지기 · 중직자",
-        "tone": "목양 현장 중심, 셀원 돌봄과 리더십 본보기·재생산에 초점",
-        "activity_style": "목양 사례 케이스 스터디 · 셀모임 적용 시뮬레이션 · 중보기도 짝짓기",
+        "id": "sermon_special",
+        "label": "설교·특강형",
+        "desc": "문제 제기(후크) · 핵심 메시지 · 책 속 생생한 비유/예화 · 적용과 결단 중심",
     },
     {
-        "id": "youth_newlywed",
-        "label": "청년 · 신혼교구",
-        "tone": "직장·관계·가정·가치관 고민에 깊이 공감하는 대화형·실천적 톤",
-        "activity_style": "가치관 스펙트럼 투표 · 소그룹 딜레마 토론 · 부부/청년 1주 챌린지",
-    },
-    {
-        "id": "adult_senior",
-        "label": "장년 · 어르신",
-        "tone": "명료하고 정중한 존댓말, 삶의 경험과 위로·감사·새찬송가 중심",
-        "activity_style": "삶의 감사 회고 나눔 · 핵심 구절 함께 합독 · 축복 기도",
-    },
-    {
-        "id": "next_gen",
-        "label": "청소년 · 주일학교",
-        "tone": "짧고 명쾌한 호흡, 흥미로운 비유·스토리·참여형 질문 중심",
-        "activity_style": "몸으로 표현하기 · 3분 그림/키워드 미션 · 팀 퀴즈 배틀",
-    },
-    {
-        "id": "pastor_seminar",
-        "label": "교역자 · 리더 세미나",
-        "tone": "원문 논지·신학적 배경·목회 행정 및 설교/강의 현장 적용까지 심층 분석",
-        "activity_style": "원문 논지 비평 라운드테이블 · 현장 적용 프로토콜 설계",
+        "id": "freeform",
+        "label": "자유 구성형",
+        "desc": "고정 틀 없이 강사가 직접 7종 블록을 조립하고 필요할 때만 AI를 부분 호출",
     },
 ]
 
-AUDIENCE_BY_ID: dict[str, dict[str, str]] = {a["id"]: a for a in AUDIENCE_PRESETS}
-
-PREP_MODES: list[dict[str, str]] = [
-    {
-        "id": "sos_5min",
-        "label": "⚡ 5분 SOS 긴급 준비",
-        "desc": "갑자기 강의를 맡았을 때! 3줄 핵심 요약·분 단위 큐시트·바로 읽는 멘트·질문 3선·추천 찬양 초고속 완성",
-    },
-    {
-        "id": "standard",
-        "label": "🎯 표준 풀 패키지",
-        "desc": "저자 의도·단락별 활동·아하 인사이트·예상 Q&A 방패·7일 생활숙제·빈칸 학습지·인포그래픽·PPT/HWPX 완성",
-    },
-    {
-        "id": "deep",
-        "label": "🔬 심층 연구 · 세미나",
-        "desc": "저자 논지 전개와 흔한 오해 교정, 성경 교차 연구, 심화 토론 질문까지 깊이 있게 설계",
-    },
+DENSITY_MODES: list[dict[str, str]] = [
+    {"id": "outline", "label": "핵심 개요형", "desc": "슬라이드·핵심 요점 중심의 간결한 불릿 구성"},
+    {"id": "pulpit_spoken", "label": "구어체 강단 원고형", "desc": "강단에서 자연스럽게 읽을 수 있는 따뜻한 구어체 문장"},
+    {"id": "group_leader", "label": "소그룹 인도자형", "desc": "토의 질문·진행 팁·짝나눔 안내가 풍부한 인도자 가이드"},
 ]
+
+GENERATION_MODES: list[dict[str, str]] = [
+    {"id": "fast_draft", "label": "빠른 초안", "desc": "단원 전 구간을 압축 정독해 핵심 블록 초안을 빠르게 작성"},
+    {"id": "deep_write", "label": "심층 집필", "desc": "20쪽 단위 분할 Map-Reduce 정독 후 깊이 있는 강의안 집필"},
+]
+
+# Legacy alias retained cleanly for older UI/clients that still pass prep_mode
+PREP_MODES = GENERATION_MODES
+
+AUDIENCE_PRESETS: list[dict[str, str]] = [
+    {"id": "discipleship", "label": "행복아카데미 · 제자대학", "tone": "체계적이고 따뜻한 양육 톤, 원리와 구체적 순종 과제 강조"},
+    {"id": "newcomer", "label": "새가족 · 초신자", "tone": "어려운 신학 용어를 피하고 일상 언어와 공감 비유로 안내"},
+    {"id": "cell_leader", "label": "셀지기 · 중직자", "tone": "목양 현장 중심, 공동체 돌봄과 리더십 본보기에 초점"},
+    {"id": "youth_newlywed", "label": "청년 · 신혼교구", "tone": "직장·관계·가정·가치관 고민에 공감하는 대화형·실천적 톤"},
+    {"id": "adult_senior", "label": "장년 · 어르신", "tone": "명료하고 정중한 존댓말, 삶의 회고와 위로·감사 중심"},
+    {"id": "next_gen", "label": "청소년 · 주일학교", "tone": "짧고 명쾌한 호흡, 흥미로운 비유·참여형 질문 중심"},
+    {"id": "pastor_seminar", "label": "교역자 · 리더 세미나", "tone": "원문 논지·신학적 배경·목회 현장 적용까지 심층 분석"},
+]
+
+EXPORT_THEMES: dict[str, list[dict[str, str]]] = {
+    "pptx": [
+        {"id": "sanctuary_dark", "label": "모던 생츄어리 (본당 빔 고대비 · 기본)"},
+        {"id": "editorial_warm", "label": "에디토리얼 웜페이퍼 (밝은 세미나실)"},
+        {"id": "academy_grid", "label": "클린 아카데미 (딥 네이비 구조형)"},
+    ],
+    "handout": [
+        {"id": "academy_workbook", "label": "클린 아카데미 2열 워크북 (기본)"},
+        {"id": "bw_copier", "label": "초고대비 흑백 복사 절약형"},
+    ],
+    "summary": [
+        {"id": "academy_quadrant", "label": "클린 아카데미 2x2 사분면 (기본)"},
+        {"id": "sanctuary_card", "label": "모던 생츄어리 다크 카드"},
+    ],
+    "lectern": [
+        {"id": "editorial_warm", "label": "에디토리얼 웜페이퍼 (밝은 공간)"},
+        {"id": "sanctuary_dark", "label": "저눈부심 다크 텔레프롬프터 (본당/아이패드)"},
+    ],
+}
+
+LECTURE_MODE_BY_ID = {m["id"]: m for m in LECTURE_MODES}
+DENSITY_BY_ID = {m["id"]: m for m in DENSITY_MODES}
+AUDIENCE_BY_ID = {a["id"]: a for a in AUDIENCE_PRESETS}
+
+
+def _norm_for_match(text: str) -> str:
+    return re.sub(r"[^0-9a-zA-Z가-힣]+", "", (text or "").lower())
+
+
+def _sample_pages_evenly(pages: list[dict[str, Any]], max_pages: int = 16) -> list[dict[str, Any]]:
+    if len(pages) <= max_pages:
+        return pages
+    indices = sorted(set(int(round(i * (len(pages) - 1) / (max_pages - 1))) for i in range(max_pages)))
+    return [pages[i] for i in indices]
 
 
 def _make_blank_sentence(sentence: str, keyword: str) -> tuple[str, str]:
     kw = (keyword or "").strip()
     s = (sentence or "").strip()
-    if kw and kw in s:
+    if kw and kw in s and 2 <= len(kw) <= 14:
         return s.replace(kw, "(          )", 1), kw
-    # Pick a meaningful Korean noun/word (>=2 chars) inside the sentence
-    words = [w for w in re.findall(r"[가-힣]{2,6}", s) if w not in ("그리고", "그러나", "하지만", "우리는", "것입니다")]
+    words = [
+        w for w in re.findall(r"[가-힣]{2,7}", s)
+        if w not in ("그리고", "그러나", "하지만", "우리는", "것입니다", "있으며", "합니다", "입니다", "위하여", "대하여")
+    ]
     if words:
         target = max(words, key=len)
         return s.replace(target, "(          )", 1), target
     return f"{s} → 핵심어: (          )", kw or "핵심 개념"
 
 
-def _normalize_worksheet(raw_ws: dict[str, Any] | None, fallback_quotes: list[dict[str, Any]], keywords: list[str], title: str) -> dict[str, Any]:
-    ws = raw_ws if isinstance(raw_ws, dict) else {}
-    items_out: list[dict[str, Any]] = []
-    raw_items = ws.get("items") if isinstance(ws.get("items"), list) else []
-    for idx, it in enumerate(raw_items[:10], start=1):
-        if not isinstance(it, dict):
+def cross_search_books(
+    db: Database,
+    doc_ids: list[str],
+    query: str,
+    top_k: int = 8,
+    exclude_doc_range: tuple[str, int, int] | None = None,
+) -> list[dict[str, Any]]:
+    """Search across multiple bound books in SQLite pages (cleaned of InDesign slugs)."""
+    clean_ids = [d for d in dict.fromkeys(str(x).strip() for x in (doc_ids or []) if str(x).strip())]
+    q = (query or "").strip()
+    if not clean_ids or not q:
+        return []
+
+    tokens = [t.lower() for t in re.findall(r"[가-힣A-Za-z0-9]{2,}", q) if t not in ("그리고", "대한", "위해")]
+    if not tokens:
+        tokens = [q.lower()]
+
+    doc_titles: dict[str, str] = {}
+    for did in clean_ids:
+        d = db.get_document(did)
+        if d:
+            doc_titles[did] = str(d.get("title") or did)
+
+    placeholders = ",".join("?" for _ in doc_ids if str(x := _).strip()) if False else ",".join("?" for _ in clean_ids)
+    with db.connect() as conn:
+        rows = conn.execute(
+            f"SELECT doc_id, page_no, text FROM pages WHERE doc_id IN ({placeholders})",
+            tuple(clean_ids),
+        ).fetchall()
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for r in rows:
+        did = str(r["doc_id"])
+        pno = int(r["page_no"])
+        if exclude_doc_range and did == exclude_doc_range[0] and exclude_doc_range[1] <= pno <= exclude_doc_range[2]:
             continue
-        prompt = str(it.get("prompt_with_blank") or "").strip()
-        ans = str(it.get("answer") or "").strip()
-        if not prompt:
+        raw = strip_indesign_slugs(str(r["text"] or ""))
+        if not raw or len(raw) < 30:
             continue
-        if "(" not in prompt and "_" not in prompt and ans and ans in prompt:
-            prompt = prompt.replace(ans, "(          )", 1)
-        items_out.append(
-            {
-                "no": idx,
-                "prompt_with_blank": prompt,
-                "answer": ans or "핵심어",
-                "page_ref": int(it.get("page_ref") or 1),
-                "source_basis": "book_quote",
-            }
+        low = raw.lower()
+        score = 0.0
+        first_pos = -1
+        for tk in tokens:
+            cnt = low.count(tk)
+            if cnt > 0:
+                score += min(5, cnt) * (2.5 if len(tk) >= 3 else 1.5)
+                pos = low.find(tk)
+                if first_pos == -1 or (0 <= pos < first_pos):
+                    first_pos = pos
+        if score <= 0:
+            continue
+        if q.lower() in low:
+            score += 4.0
+        start = max(0, first_pos - 60) if first_pos >= 0 else 0
+        snippet = re.sub(r"\s+", " ", raw[start : start + 240]).strip()
+        if start > 0:
+            snippet = "…" + snippet
+        if start + 240 < len(raw):
+            snippet = snippet + "…"
+        scored.append(
+            (
+                score,
+                {
+                    "doc_id": did,
+                    "book_title": doc_titles.get(did, did),
+                    "page": pno,
+                    "snippet": snippet,
+                    "score": round(score, 2),
+                },
+            )
         )
 
-    if len(items_out) < 3:
-        for idx, q in enumerate(fallback_quotes[:5], start=len(items_out) + 1):
-            kw = keywords[(idx - 1) % len(keywords)] if keywords else ""
-            blanked, ans = _make_blank_sentence(q["quote"], kw)
-            items_out.append(
+    scored.sort(key=lambda x: (-x[0], x[1]["page"]))
+    out: list[dict[str, Any]] = []
+    seen_pages: set[tuple[str, int]] = set()
+    for _, item in scored:
+        key = (item["doc_id"], item["page"])
+        if key in seen_pages:
+            continue
+        seen_pages.add(key)
+        out.append(item)
+        if len(out) >= max(1, min(30, int(top_k or 8))):
+            break
+    return out
+
+
+def verify_block_citations(
+    db: Database,
+    blocks: list[dict[str, Any]],
+    bound_doc_ids: list[str],
+    default_doc_id: str = "",
+) -> list[dict[str, Any]]:
+    """Verify each block's citations against real SQLite page text to block hallucinated quotes/pages."""
+    page_cache: dict[str, dict[int, str]] = {}
+    title_cache: dict[str, str] = {}
+
+    def _load_doc(did: str) -> dict[int, str]:
+        if did not in page_cache:
+            doc = db.get_document(did)
+            if doc:
+                title_cache[did] = str(doc.get("title") or did)
+            with db.connect() as conn:
+                rows = conn.execute("SELECT page_no, text FROM pages WHERE doc_id = ?", (did,)).fetchall()
+            page_cache[did] = {int(r["page_no"]): _norm_for_match(strip_indesign_slugs(str(r["text"] or ""))) for r in rows}
+        return page_cache[did]
+
+    for did in [x for x in [default_doc_id, *bound_doc_ids] if x]:
+        _load_doc(did)
+
+    out: list[dict[str, Any]] = []
+    for b in normalize_blocks(blocks):
+        new_cites: list[dict[str, Any]] = []
+        for c in b.get("citations") or []:
+            did = c.get("doc_id") or default_doc_id
+            if not did:
+                new_cites.append({**c, "verified": False})
+                continue
+            pmap = _load_doc(did)
+            pno = int(c.get("page") or 1)
+            excerpt = str(c.get("excerpt") or b.get("quote") or "").strip()
+            needle = _norm_for_match(excerpt)[:28]
+
+            verified = False
+            matched_page = pno
+            if pno in pmap:
+                if not needle:
+                    verified = len(pmap[pno]) >= 20
+                elif needle in pmap[pno]:
+                    verified = True
+                else:
+                    # Try shorter core substring and ±2 nearby pages
+                    short_needle = needle[:16]
+                    if len(short_needle) >= 10 and short_needle in pmap[pno]:
+                        verified = True
+                    else:
+                        for delta in (-1, 1, -2, 2):
+                            cand = pno + delta
+                            if cand in pmap and (needle in pmap[cand] or (len(short_needle) >= 10 and short_needle in pmap[cand])):
+                                verified = True
+                                matched_page = cand
+                                break
+            new_cites.append(
                 {
-                    "no": idx,
-                    "prompt_with_blank": blanked,
-                    "answer": ans,
-                    "page_ref": int(q.get("page") or 1),
-                    "source_basis": "book_quote",
+                    "doc_id": did,
+                    "book_title": c.get("book_title") or title_cache.get(did, ""),
+                    "page": matched_page,
+                    "excerpt": excerpt[:220],
+                    "verified": verified,
                 }
             )
-            if len(items_out) >= 5:
-                break
-
-    reflections = ws.get("reflection_questions") if isinstance(ws.get("reflection_questions"), list) else []
-    clean_refl = [str(r).strip() for r in reflections if str(r).strip()][:4]
-    if not clean_refl:
-        clean_refl = [
-            f"오늘 '{title}' 내용 중 내 마음에 가장 깊이 와닿은 문장은 무엇이며, 그 이유는 무엇인가요?",
-            "이 진리를 이번 주 나의 가정·직장·셀 공동체에서 구체적으로 적용한다면 어떤 변화가 일어날까요?",
-        ]
-
-    return {
-        "title": str(ws.get("title") or f"{title} — 수강생 핵심 학습지"),
-        "instructions": str(ws.get("instructions") or "강의를 들으며 빈칸을 채우고, 마지막 나눔 질문에 나의 생각을 적어보세요."),
-        "items": items_out,
-        "reflection_questions": clean_refl,
-    }
+        b["citations"] = new_cites
+        out.append(b)
+    return out
 
 
-def _build_kakao_cards(
-    title: str,
-    summary_3: list[str],
-    homework: dict[str, Any],
-    hymns: list[dict[str, Any]],
-    audience_label: str,
-    duration_minutes: int,
-) -> dict[str, str]:
-    hymn_lines = []
-    for h in hymns[:2]:
-        if h.get("kind") == "hymnal" and h.get("number"):
-            hymn_lines.append(f"• 새찬송가 {h['number']}장 「{h['title']}」 ({h.get('timing', '')})")
-        else:
-            hymn_lines.append(f"• 찬양 「{h['title']}」 ({h.get('timing', '')})")
-    hymn_str = "\n".join(hymn_lines) or "• 은혜로운 찬양으로 함께 마음을 엽니다."
-    first_sum = summary_3[0] if summary_3 else f"'{title}'의 핵심 진리를 함께 나눕니다."
-    missions = homework.get("daily_missions") or []
-    mission_lines = "\n".join(f"☑ {m}" for m in missions[:3]) or "☑ 오늘 받은 은혜를 한 사람에게 나누기"
-    verse = homework.get("memory_verse") or "시편 119:105"
+def build_kakao_notice_v2(plan: dict[str, Any]) -> dict[str, str]:
+    """Generate clean KakaoTalk pre/post notices strictly from non-private blocks (zero hymn bloat)."""
+    safe_blocks = strip_private_blocks(plan.get("blocks") or [])
+    title = str(plan.get("title") or "강의 안내").strip()
+    dur = int(plan.get("duration_minutes") or 50)
+    mode_lbl = LECTURE_MODE_BY_ID.get(str(plan.get("lecture_mode") or ""), {}).get("label", "강의")
+
+    thesis = next((b for b in safe_blocks if b["type"] == "thesis"), None)
+    scripture = next((b for b in safe_blocks if b["type"] == "scripture"), None)
+    app_blk = next((b for b in safe_blocks if b["type"] == "application"), None)
+    disc_blk = next((b for b in safe_blocks if b["type"] == "discussion"), None)
+
+    summary_line = (thesis["body"].splitlines()[0] if thesis and thesis.get("body") else f"'{title}'의 핵심 내용을 함께 나눕니다.")[:120]
+    verse_line = (scripture["title"] if scripture else "") or ""
+    action_lines = [ln.strip() for ln in (app_blk["body"] if app_blk else "").splitlines() if ln.strip()][:3]
+    action_str = "\n".join(f"• {ln.lstrip('•☐- ')}" for ln in action_lines) or "• 오늘 배운 핵심 진리를 이번 주 삶의 한 자리에서 실천해 봅시다."
+    q_line = (disc_blk["body"].splitlines()[0][:100] if disc_blk and disc_blk.get("body") else "오늘 강의에서 가장 마음에 와닿은 한 문장을 나눠 주세요.")
 
     pre_notice = (
-        f"[이번 주 강의 예습 안내]\n"
-        f"주제: {title} ({audience_label} · {duration_minutes}분)\n\n"
-        f"1. 미리 생각해 올 질문\n"
-        f"“{homework.get('next_week_share_prompt') or '요즘 나의 삶에서 이 주제와 가장 맞닿아 있는 고민은 무엇인가요?'}”\n\n"
-        f"2. 미리 들으면 좋은 찬양\n"
-        f"{hymn_str}\n\n"
-        f"기도하는 마음으로 기대하며 만나겠습니다!"
+        f"[강의 예습 안내] {title}\n"
+        f"• 유형/시간: {mode_lbl} · {dur}분\n"
+        + (f"• 함께 읽을 본문: {verse_line}\n" if verse_line else "")
+        + f"• 미리 생각할 포인트: {summary_line}\n"
+        "편안한 마음으로 오셔서 함께 은혜를 나눕시다."
     )
-    sum_bullets = "\n".join(f"{i+1}) {s}" for i, s in enumerate(summary_3[:3])) or f"1) {first_sum}"
     post_review = (
-        f"[강의 핵심 복습 & 한 주간 생활 숙제]\n"
-        f"주제: {title}\n\n"
-        f"■ 오늘 꼭 기억할 3가지\n{sum_bullets}\n\n"
-        f"■ 이번 주 암송/묵상 말씀\n{verse}\n\n"
-        f"■ 한 주간 생활 숙제\n{mission_lines}\n\n"
-        f"■ 다음 모임 나눔 질문\n{homework.get('next_week_share_prompt') or '한 주간 실천하며 경험한 작은 은혜를 나눠주세요.'}"
+        f"[강의 복습 · 한 주간 실천] {title}\n"
+        f"• 핵심 정리: {summary_line}\n"
+        f"• 이번 주 실천:\n{action_str}\n"
+        f"• 나눔 질문: {q_line}"
     )
     return {"pre_notice": pre_notice, "post_review": post_review}
 
 
-def _build_offline_lecture_plan(
-    doc: dict[str, Any],
-    blueprint: dict[str, Any],
-    chapter_title: str,
-    page_start: int,
-    page_end: int,
-    target_pages: list[dict[str, Any]],
-    prep_mode: str,
-    audience_preset: str,
-    duration_minutes: int,
-    custom_hymns: list[dict[str, Any]],
-    custom_focus: str = "",
-) -> dict[str, Any]:
-    """Deterministic zero-cost rich lecture plan generator when AI is offline or unavailable."""
-    aud = AUDIENCE_BY_ID.get(audience_preset, AUDIENCE_PRESETS[0])
-    full_text = "\n".join(p["text"] for p in target_pages)
-    keywords = extract_keywords_offline(full_text, top_k=8)
-    scriptures = extract_scriptures(full_text, limit=6)
-    quotes = extract_salient_quotes(target_pages, max_quotes=5)
-
-    title = f"{doc['title']} — {chapter_title}" if chapter_title else doc["title"]
-    if len(title) > 85:
-        title = title[:82] + "..."
-
-    # Allocate realistic minutes across 4 crisp stages
-    open_m = max(4, round(duration_minutes * 0.12))
-    seg1_m = max(8, round(duration_minutes * 0.34))
-    seg2_m = max(8, round(duration_minutes * 0.34))
-    close_m = max(5, duration_minutes - (open_m + seg1_m + seg2_m))
-
-    kw_str = ", ".join(keywords[:4]) if keywords else "핵심 신앙 원리"
-    q1 = quotes[0] if len(quotes) > 0 else {"quote": f"{chapter_title}의 핵심 본문(p.{page_start})을 함께 읽습니다.", "page": page_start}
-    q2 = quotes[1] if len(quotes) > 1 else q1
-    q3 = quotes[2] if len(quotes) > 2 else q2
+def derive_aux_from_blocks(plan: dict[str, Any]) -> dict[str, Any]:
+    """Derive clean worksheet, summary_3lines, kakao_cards, and infographic strictly from non-private blocks."""
+    safe_blocks = strip_private_blocks(plan.get("blocks") or [])
+    title = str(plan.get("title") or "강의안")
+    quotes_pool = [b for b in safe_blocks if b.get("quote") or b["type"] in ("quote", "thesis")]
+    keywords = extract_keywords_offline(" ".join(f"{b.get('title','')} {b.get('body','')} {b.get('quote','')}" for b in safe_blocks), top_k=10)
 
     summary_3 = [
-        f"저자는 '{chapter_title}'(p.{page_start}~{page_end})에서 [{kw_str}]을(를) 통해 신앙의 본질을 회복하도록 도전합니다.",
-        f"원문 핵심 통찰(p.{q1['page']}): {q1['quote'][:95]}",
-        f"머리로만 아는 지식이 아니라 이번 주 삶에서 작은 순종으로 실천할 때 저자의 집필 목적이 완성됩니다.",
+        re.sub(r"\s+", " ", (b.get("title") or b.get("body") or "")).strip()[:110]
+        for b in safe_blocks[:3]
+        if (b.get("title") or b.get("body"))
     ]
 
-    segments = [
+    ws_items: list[dict[str, Any]] = []
+    for idx, b in enumerate(quotes_pool[:6], start=1):
+        src = (b.get("quote") or b.get("body") or "").strip()
+        src = re.sub(r"\s+", " ", src).splitlines()[0][:150] if src else ""
+        if len(src) < 12:
+            continue
+        kw = keywords[(idx - 1) % len(keywords)] if keywords else ""
+        prompt_blank, ans = _make_blank_sentence(src, kw)
+        page_ref = (b["citations"][0]["page"] if b.get("citations") else int(plan.get("page_start") or 1))
+        ws_items.append(
+            {
+                "no": len(ws_items) + 1,
+                "prompt_with_blank": prompt_blank,
+                "answer": ans,
+                "page_ref": page_ref,
+                "source_basis": "book_quote" if b.get("quote") else "lecture_block",
+            }
+        )
+        if len(ws_items) >= 5:
+            break
+
+    reflections = [
+        re.sub(r"\s+", " ", b.get("body") or b.get("title") or "").strip()[:180]
+        for b in safe_blocks
+        if b["type"] == "discussion" and (b.get("body") or b.get("title"))
+    ][:4]
+    if not reflections:
+        reflections = [
+            f"오늘 '{title}' 내용 중 내 마음에 가장 깊이 와닿은 문장은 무엇인가요?",
+            "이번 주 가정·일터·공동체에서 실천할 구체적인 순종 1가지를 적어 봅시다.",
+        ]
+
+    app_blocks = [b for b in safe_blocks if b["type"] == "application"]
+    actions = []
+    for b in app_blocks:
+        for ln in (b.get("body") or "").splitlines():
+            clean = ln.strip().lstrip("•☐- ")
+            if len(clean) >= 4:
+                actions.append(clean[:140])
+    if not actions:
+        actions = ["오늘 강의에서 밑줄 친 핵심 문장을 하루 한 번 다시 묵상하기", "작은 순종 한 가지를 주중에 실천하고 기록하기"]
+
+    scripture_blk = next((b for b in safe_blocks if b["type"] == "scripture"), None)
+    key_verse = (scripture_blk.get("quote") or scripture_blk.get("title") or "") if scripture_blk else ""
+
+    nodes = [
         {
-            "order": 1,
-            "stage": "오프닝 · 마음 열기",
-            "title": "도입 아이스브레이킹 & 저자의 문제의식 만나기",
-            "minutes": open_m,
-            "book_evidence": [
-                {"quote": q1["quote"], "page": q1["page"], "summary": "오늘 단원의 출발점이 되는 저자 원문", "source_basis": "book_quote"}
-            ],
-            "teaching_script": (
-                f"여러분 반갑습니다! 오늘은 '{chapter_title}'을 함께 나눕니다. "
-                f"저자는 이 단원에서 우리가 흔히 놓치는 '{keywords[0] if keywords else '핵심 가치'}'를 다시 붙잡도록 초대합니다."
-            ),
-            "insight_aha": f"단순한 정보 전달이 아니라, '지금 내 삶에서 왜 이 주제가 절실한가?'를 먼저 깨닫게 하는 도입입니다.",
-            "activity": {
-                "title": "3분 짝토크: 나의 첫인상 키워드 고르기",
-                "type": "아이스브레이킹",
-                "minutes": min(4, max(2, open_m - 2)),
-                "steps": [
-                    f"화면/학습지의 핵심어({kw_str}) 중 요즘 내 마음에 가장 걸리는 단어 하나를 고릅니다.",
-                    "옆 사람과 1분씩 그 단어를 고른 이유를 편하게 나눕니다.",
-                ],
-                "facilitator_tip": "정답을 요구하지 말고 강사가 먼저 솔직한 짧은 경험 1가지를 나누면 분위기가 즉시 열립니다.",
-                "source_basis": "ai_teaching",
-            },
-        },
-        {
-            "order": 2,
-            "stage": "본론 1 · 저자의 핵심 논지",
-            "title": f"원문 속 저자의 진짜 의도: {keywords[0] if keywords else '핵심 원리'}",
-            "minutes": seg1_m,
-            "book_evidence": [
-                {"quote": q1["quote"], "page": q1["page"], "summary": "본론 1 핵심 근거", "source_basis": "book_quote"},
-                {"quote": q2["quote"], "page": q2["page"], "summary": "논지 확장 근거", "source_basis": "book_quote"},
-            ],
-            "teaching_script": (
-                f"책 {q1['page']}쪽을 함께 보겠습니다. 저자가 이 문장을 강조한 이유는 단순한 도덕적 노력이 아니라 "
-                f"복음과 말씀({scriptures[0] if scriptures else '관련 성경구절'}) 위에 삶의 기준을 세우기 위함입니다."
-            ),
-            "insight_aha": (
-                f"성도들이 흔히 빠지는 오해('내 힘으로 애써야 한다')를 내려놓고, 저자가 가리키는 근본 원리로 시선을 돌릴 때 '아하!' 하는 깨달음이 옵니다."
-            ),
-            "activity": {
-                "title": "원문 밑줄 & 한 줄 재해석 활동",
-                "type": "본문 관찰",
-                "minutes": max(4, seg1_m // 3),
-                "steps": [
-                    f"교재 p.{q1['page']}~{q2['page']} 핵심 문장에 밑줄을 긋고, 학습지 빈칸을 함께 채웁니다.",
-                    "이 문장을 내 일상의 언어로 한 줄로 바꿔 적어 봅니다.",
-                ],
-                "facilitator_tip": f"{aud['label']} 대상에 맞춰 어려운 단어는 일상 비유로 한 번 더 풀어주세요.",
-                "source_basis": "ai_teaching",
-            },
-        },
-        {
-            "order": 3,
-            "stage": "본론 2 · 삶으로 확장하기",
-            "title": f"현장 적용과 공동체 실천: {keywords[1] if len(keywords) > 1 else '삶의 변화'}",
-            "minutes": seg2_m,
-            "book_evidence": [
-                {"quote": q3["quote"], "page": q3["page"], "summary": "실천 적용 근거", "source_basis": "book_quote"}
-            ],
-            "teaching_script": (
-                f"이제 책 {q3['page']}쪽의 도전을 우리의 월요일 아침으로 가져와 봅시다. "
-                f"{custom_focus or '가정과 일터, 그리고 교회 공동체 안에서'} 이 원리가 어떻게 살아 움직일 수 있을까요?"
-            ),
-            "insight_aha": "거창한 결심보다 '내일 당장 10분 실천할 수 있는 구체적인 순종 1가지'가 신앙을 바꿉니다.",
-            "activity": {
-                "title": f"{aud['activity_style'].split('·')[0].strip()} 소그룹 적용 실습",
-                "type": "소그룹 실습",
-                "minutes": max(5, seg2_m // 3),
-                "steps": [
-                    "3~4명씩 모여 이번 주 내 삶에서 가장 적용하기 어려운 장면을 1가지 솔직히 나눕니다.",
-                    "서로의 장면을 듣고 격려의 한 마디와 구체적인 실천 1가지를 적어줍니다.",
-                ],
-                "facilitator_tip": "조언이나 훈계보다 경청과 축복으로 마무리하도록 안내하세요.",
-                "source_basis": "ai_teaching",
-            },
-        },
-        {
-            "order": 4,
-            "stage": "마무리 · 결단과 파송",
-            "title": "한 주간 생활 숙제 안내 · 결단 찬양 & 합심 기도",
-            "minutes": close_m,
-            "book_evidence": [],
-            "teaching_script": (
-                "오늘 나눈 3가지 핵심을 가슴에 품고, 이번 주 생활 숙제 카드에서 딱 한 가지라도 반드시 실천해 봅시다. "
-                "함께 결단 찬양을 부르고 서로를 위해 축복하며 기도하겠습니다."
-            ),
-            "insight_aha": "강의는 마칠 때 끝나는 것이 아니라, 성도들이 예배당 문을 나서며 생활 숙제를 시작할 때 진짜 시작됩니다.",
-            "activity": {
-                "title": "1분 침묵 결단 & 짝 중보기도",
-                "type": "결단·기도",
-                "minutes": max(3, close_m - 2),
-                "steps": [
-                    "생활 숙제 카드에 이번 주 나의 구체적 실천 1가지를 체크합니다.",
-                    "옆 사람과 실천 제목을 나누고 1분간 서로를 위해 짧게 기도합니다.",
-                ],
-                "facilitator_tip": "시간이 부족할 때는 강사가 대표 결단 기도로 깔끔하게 마무리하세요.",
-                "source_basis": "ai_teaching",
-            },
-        },
+            "step": f"0{i + 1}",
+            "title": (b.get("title") or f"핵심 {i + 1}")[:40],
+            "body": re.sub(r"\s+", " ", (b.get("body") or b.get("quote") or "")).strip()[:120],
+            "badge": f"p.{b['citations'][0]['page']}" if b.get("citations") else f"{b.get('minutes', 0)}분",
+        }
+        for i, b in enumerate(safe_blocks[:4])
     ]
-
-    anticipated_qa = [
-        {
-            "question": f"이 원리가 좋은 건 알겠는데, 바쁜 일상과 현실 속에서 정말 실천이 가능할까요?",
-            "answer": (
-                f"저자 역시 완벽한 실천을 한 번에 요구하지 않습니다(p.{q1['page']}). "
-                "하루 5분·작은 순종 한 걸음부터 시작해 공동체와 함께 점검할 때 지속 가능한 변화가 일어납니다."
-            ),
-            "page_ref": q1["page"],
-            "source_basis": "ai_teaching",
-        },
-        {
-            "question": "이미 알고 있는 내용 같은데, 왜 이 단원을 다시 강조하나요?",
-            "answer": (
-                "신앙의 위기는 몰라서가 아니라 익숙해져서 놓칠 때 찾아옵니다. "
-                f"책 전체의 흐름 속에서 '{chapter_title}'은 지식에서 순종으로 건너가는 핵심 다리 역할을 합니다."
-            ),
-            "page_ref": page_start,
-            "source_basis": "ai_teaching",
-        },
-    ]
-
-    homework = {
-        "theme": f"'{chapter_title}' 삶으로 살아내기 7일 챌린지",
-        "memory_verse": scriptures[0] if scriptures else "여호수아 1:8 / 시편 119:105",
-        "daily_missions": [
-            f"[월~화] 오늘 밑줄 친 원문(p.{q1['page']})을 아침에 1번 소리 내어 읽고 3분 기도하기",
-            f"[수~목] '{keywords[0] if keywords else '오늘 주제'}'와 관련해 가족·동료·셀원 한 사람에게 따뜻한 격려 메시지 보내기",
-            f"[금~토] 이번 주 삶에서 하나님의 시선으로 다르게 반응해 본 사건 1가지를 메모하기",
-            "[주일] 셀모임/다음 강의에서 한 주간 경험한 작은 순종과 감사를 나누기",
-        ],
-        "next_week_share_prompt": "이번 주 생활 숙제를 실천하면서 가장 감사했던 순간 또는 가장 어려웠던 순간은 언제였나요?",
-        "source_basis": "ai_teaching",
-    }
-
-    hymns = recommend_verified_hymns(
-        f"{doc['title']} {chapter_title} {kw_str} {custom_focus}",
-        audience=audience_preset,
-        custom_hymns=custom_hymns,
-        top_k=4,
-    )
-
-    worksheet = _normalize_worksheet(None, quotes, keywords, chapter_title or doc["title"])
-
-    infographic = {
-        "template": "cards" if prep_mode == "sos_5min" else "flow",
-        "headline": chapter_title or doc["title"],
-        "subhead": f"{doc['title']} (p.{page_start}~{page_end}) · {aud['label']} ({duration_minutes}분)",
-        "key_verse": homework["memory_verse"],
-        "author_core": blueprint.get("core_thesis") or summary_3[0],
-        "nodes": [
-            {"step": "01", "title": "저자의 문제의식", "body": summary_3[0], "badge": f"p.{page_start}"},
-            {"step": "02", "title": "핵심 원문 통찰", "body": q1["quote"][:110], "badge": f"p.{q1['page']}"},
-            {"step": "03", "title": "깨달음 · 전환점", "body": segments[1]["insight_aha"][:110], "badge": "인사이트"},
-            {"step": "04", "title": "한 주간 실천 미션", "body": homework["daily_missions"][0], "badge": "생활 숙제"},
-        ],
-        "takeaways": summary_3,
-        "weekly_action": homework["daily_missions"][:3],
-    }
-
-    kakao_cards = _build_kakao_cards(title, summary_3, homework, hymns, aud["label"], duration_minutes)
 
     return {
-        "doc_id": doc["id"],
-        "doc_title": doc["title"],
-        "title": title,
-        "subtitle": f"{aud['label']} · {duration_minutes}분 · p.{page_start}~{page_end}",
-        "prep_mode": prep_mode,
-        "audience_preset": audience_preset,
-        "duration_minutes": duration_minutes,
-        "page_start": page_start,
-        "page_end": page_end,
-        "chapter_title": chapter_title,
-        "author_intent_note": blueprint.get("author_intent") or summary_3[0],
         "core_summary_3lines": summary_3,
-        "segments": segments,
-        "anticipated_qa": anticipated_qa,
-        "homework": homework,
-        "hymns": hymns,
-        "worksheet": worksheet,
-        "infographic": infographic,
-        "kakao_cards": kakao_cards,
-        "ai_engine": "offline",
+        "worksheet": {
+            "title": f"{title} — 수강생 핵심 학습지",
+            "instructions": "강의를 들으며 빈칸을 채우고, 소그룹 나눔과 한 주간 실천을 기록해 보세요.",
+            "items": ws_items,
+            "reflection_questions": reflections,
+        },
+        "homework": {
+            "theme": "한 주간 생활 적용",
+            "memory_verse": key_verse,
+            "daily_missions": actions[:5],
+            "next_week_share_prompt": "지난 한 주 실천하며 경험한 변화나 기도제목을 짧게 나눠 주세요.",
+        },
+        "infographic": {
+            "template": "academy_quadrant",
+            "headline": title,
+            "subhead": str(plan.get("subtitle") or plan.get("doc_title") or ""),
+            "key_verse": key_verse,
+            "author_core": summary_3[0] if summary_3 else title,
+            "nodes": nodes,
+            "takeaways": summary_3[:4],
+            "weekly_action": actions[:4],
+        },
+        "kakao_cards": build_kakao_notice_v2({**plan, "blocks": safe_blocks}),
     }
+
+
+def _build_offline_skeleton_blocks(
+    doc: dict[str, Any],
+    chapter_title: str,
+    target_pages: list[dict[str, Any]],
+    cross_hits: list[dict[str, Any]],
+    duration_minutes: int,
+    lecture_mode: str,
+) -> list[dict[str, Any]]:
+    """Honest offline fallback: build editable skeleton strictly from real book quotes & scriptures."""
+    p_s = int(target_pages[0]["page_no"]) if target_pages else 1
+    p_e = int(target_pages[-1]["page_no"]) if target_pages else p_s
+    full_text = "\n".join(p["text"] for p in target_pages)
+    scriptures = extract_scriptures(full_text, limit=8)
+    quotes = extract_salient_quotes(target_pages, max_quotes=4)
+    keywords = extract_keywords_offline(full_text, top_k=6)
+
+    blocks: list[dict[str, Any]] = []
+    blocks.append(
+        {
+            "id": f"blk_{uuid.uuid4().hex[:10]}",
+            "type": "thesis",
+            "order": len(blocks),
+            "title": f"단원 개요 · {chapter_title}",
+            "body": (
+                f"범위: {doc['title']} (p.{p_s}~{p_e})\n"
+                f"핵심 키워드: {', '.join(keywords[:5]) or '본문 주제'}\n"
+                "AI가 연결되지 않아 실제 원문에서 발췌한 뼈대로 구성했습니다. 왼쪽 원문에서 문단을 클릭해 추가 인용을 넣거나 직접 내용을 채워 주세요."
+            ),
+            "quote": "",
+            "minutes": max(5, duration_minutes // 5),
+            "citations": [{"doc_id": doc["id"], "book_title": doc["title"], "page": p_s, "excerpt": "", "verified": True}],
+            "origin": "book_quote",
+            "locked_by_human": False,
+            "private": False,
+        }
+    )
+
+    if scriptures:
+        blocks.append(
+            {
+                "id": f"blk_{uuid.uuid4().hex[:10]}",
+                "type": "scripture",
+                "order": len(blocks),
+                "title": f"핵심 성경구절 · {', '.join(scriptures[:3])}",
+                "body": f"이 단원에서 언급된 성경구절: {', '.join(scriptures)}\n(교재에 전문이 실리지 않은 구절은 필요 시 원문을 직접 붙여넣어 주세요.)",
+                "quote": "",
+                "minutes": 5,
+                "citations": [{"doc_id": doc["id"], "book_title": doc["title"], "page": p_s, "excerpt": "", "verified": True}],
+                "origin": "book_quote",
+                "locked_by_human": False,
+                "private": False,
+            }
+        )
+
+    for idx, q in enumerate(quotes[:3], start=1):
+        blocks.append(
+            {
+                "id": f"blk_{uuid.uuid4().hex[:10]}",
+                "type": "quote",
+                "order": len(blocks),
+                "title": f"원문 핵심 발췌 {idx} ({doc['title']} p.{q['page']})",
+                "body": "이 인용이 보여주는 저자의 핵심 논지와 현장 적용 포인트를 강사 멘트로 풀어 적어 주세요.",
+                "quote": q["quote"],
+                "minutes": max(6, duration_minutes // 5),
+                "citations": [{"doc_id": doc["id"], "book_title": doc["title"], "page": int(q["page"]), "excerpt": q["quote"][:220], "verified": True}],
+                "origin": "book_quote",
+                "locked_by_human": False,
+                "private": False,
+            }
+        )
+
+    for hit in cross_hits[:2]:
+        blocks.append(
+            {
+                "id": f"blk_{uuid.uuid4().hex[:10]}",
+                "type": "quote",
+                "order": len(blocks),
+                "title": f"연결 교재 참고 · {hit['book_title']} (p.{hit['page']})",
+                "body": "다중 교재 교차 검색으로 자동 연결된 참고 근거입니다.",
+                "quote": hit["snippet"],
+                "minutes": 4,
+                "citations": [{"doc_id": hit["doc_id"], "book_title": hit["book_title"], "page": hit["page"], "excerpt": hit["snippet"][:200], "verified": True}],
+                "origin": "book_quote",
+                "locked_by_human": False,
+                "private": False,
+            }
+        )
+
+    if lecture_mode in ("discipleship", "freeform"):
+        blocks.append(
+            {
+                "id": f"blk_{uuid.uuid4().hex[:10]}",
+                "type": "discussion",
+                "order": len(blocks),
+                "title": "소그룹 나눔 질문",
+                "body": f"Q1. 오늘 읽은 '{chapter_title}' 원문 중 가장 마음에 걸리거나 와닿은 문장은 무엇입니까?\nQ2. 이번 주 일상에서 적용할 수 있는 작은 변화는 무엇일까요?",
+                "quote": "",
+                "minutes": 8,
+                "citations": [],
+                "origin": "book_quote",
+                "locked_by_human": False,
+                "private": False,
+            }
+        )
+
+    blocks.append(
+        {
+            "id": f"blk_{uuid.uuid4().hex[:10]}",
+            "type": "application",
+            "order": len(blocks),
+            "title": "한 주간 실천 · 결단",
+            "body": "☐ 오늘 발췌한 핵심 문장 하루 1회 묵상하기\n☐ 이번 주 결단한 작은 순종 1가지 실천하기",
+            "quote": "",
+            "minutes": 5,
+            "citations": [],
+            "origin": "book_quote",
+            "locked_by_human": False,
+            "private": False,
+        }
+    )
+    return normalize_blocks(blocks)
 
 
 async def generate_lecture_plan(
@@ -429,7 +538,11 @@ async def generate_lecture_plan(
     chapter_index: int | None = None,
     page_start: int | None = None,
     page_end: int | None = None,
-    prep_mode: str = "standard",  # sos_5min | standard | deep
+    prep_mode: str = "fast_draft",
+    lecture_mode: str = "expository",
+    density: str = "pulpit_spoken",
+    generation_mode: str | None = None,
+    bound_doc_ids: list[str] | None = None,
     audience_preset: str = "discipleship",
     duration_minutes: int = 50,
     custom_focus: str = "",
@@ -441,406 +554,535 @@ async def generate_lecture_plan(
     owner_label: str = "교역자",
     use_ai: bool = True,
 ) -> dict[str, Any]:
-    """Generate and persist a full multi-modal lecture plan grounded in the book's actual pages and Book Blueprint."""
+    """Generate a v2 block-based lecture plan with 2-stage deep synthesis & multi-book grounding."""
+    gen_mode = generation_mode or ("deep_write" if prep_mode == "deep" else "fast_draft")
+    if lecture_mode not in LECTURE_MODE_BY_ID:
+        lecture_mode = "expository"
+    if density not in DENSITY_BY_ID:
+        density = "pulpit_spoken"
+
     doc, pages = _get_doc_pages(db, doc_id)
     blueprint = store.get_blueprint_by_doc(doc_id)
-    if not blueprint or not blueprint.get("chapters"):
+    if needs_v2_reparse(blueprint):
         blueprint = store.upsert_blueprint(extract_book_structure_offline(db, doc_id))
 
-    chapters = blueprint.get("chapters") or []
-    selected_ch: dict[str, Any] | None = None
-    if chapter_index is not None:
-        selected_ch = next((c for c in chapters if int(c.get("index") or 0) == int(chapter_index)), None)
-
+    chapters = (blueprint or {}).get("chapters") or []
+    selected_ch = next((c for c in chapters if chapter_index is not None and int(c.get("index") or 0) == int(chapter_index)), None)
     if selected_ch:
         p_s = int(page_start or selected_ch["page_start"])
         p_e = int(page_end or selected_ch["page_end"])
         ch_title = str(selected_ch["title"])
     else:
         p_s = max(1, int(page_start or 1))
-        p_e = max(p_s, int(page_end or min(len(pages), p_s + 18)))
+        p_e = max(p_s, int(page_end or min(len(pages), p_s + 20)))
         ch_title = f"p.{p_s}~{p_e} 집중 강의"
 
     page_map = {p["page_no"]: p for p in pages}
     target_pages = [page_map[p] for p in range(p_s, p_e + 1) if p in page_map]
     if not target_pages:
-        target_pages = pages[: min(10, len(pages))]
+        target_pages = pages[: min(12, len(pages))]
 
-    custom_hymns = store.list_custom_hymns()
-    offline_plan = _build_offline_lecture_plan(
-        doc=doc,
-        blueprint=blueprint,
-        chapter_title=ch_title,
-        page_start=p_s,
-        page_end=p_e,
-        target_pages=target_pages,
-        prep_mode=prep_mode,
-        audience_preset=audience_preset,
-        duration_minutes=duration_minutes,
-        custom_hymns=custom_hymns,
-        custom_focus=custom_focus,
-    )
+    # Normalize bound_docs (primary first)
+    all_bound_ids = list(dict.fromkeys([doc_id, *(bound_doc_ids or [])]))
+    bound_docs: list[dict[str, str]] = []
+    for bid in all_bound_ids:
+        bd = db.get_document(bid)
+        if bd:
+            bound_docs.append({"doc_id": bid, "title": str(bd.get("title") or bid)})
 
-    if not use_ai:
-        offline_plan.update(
-            {
-                "course_id": course_id,
-                "week_no": week_no,
-                "group_id": group_id,
-                "is_shared": is_shared,
-                "owner_id": owner_id,
-                "owner_label": owner_label,
-            }
+    # Automatic cross-book retrieval (top 3 for fast_draft, top 5 for deep_write) from secondary books
+    secondary_ids = [b["doc_id"] for b in bound_docs if b["doc_id"] != doc_id]
+    cross_query = f"{ch_title} {' '.join(extract_keywords_offline(' '.join(p['text'] for p in target_pages[:6]), top_k=4))}"
+    cross_hits = cross_search_books(
+        db,
+        secondary_ids,
+        cross_query,
+        top_k=(5 if gen_mode == "deep_write" else 3),
+        exclude_doc_range=(doc_id, p_s, p_e),
+    ) if secondary_ids else []
+
+    # Previous week recap context for series courses
+    prev_week_note = ""
+    if course_id and int(week_no) > 1:
+        course = store.get_course(course_id)
+        if course:
+            prev_wk = next((w for w in course.get("curriculum") or [] if int(w.get("week_no") or 0) == int(week_no) - 1), None)
+            if prev_wk and prev_wk.get("plan_id"):
+                prev_plan = store.get_plan(str(prev_wk["plan_id"]))
+                if prev_plan:
+                    p_sum = " / ".join((prev_plan.get("core_summary_3lines") or [])[:2])
+                    prev_week_note = f"- 직전 {int(week_no) - 1}주차({prev_plan.get('title', '')}) 핵심 요약: {p_sum}\n"
+
+    # Build honest offline skeleton first (always guaranteed)
+    blocks = _build_offline_skeleton_blocks(doc, ch_title, target_pages, cross_hits, duration_minutes, lecture_mode)
+    ai_engine = "offline"
+    title_out = f"{doc['title']} — {ch_title}"
+    subtitle_out = f"{LECTURE_MODE_BY_ID[lecture_mode]['label']} · {DENSITY_BY_ID[density]['label']} · p.{p_s}~{p_e}"
+    intent_out = str((blueprint or {}).get("author_intent") or "")
+
+    if use_ai:
+        mode_info = LECTURE_MODE_BY_ID[lecture_mode]
+        dens_info = DENSITY_BY_ID[density]
+        aud = AUDIENCE_BY_ID.get(audience_preset, AUDIENCE_PRESETS[0])
+
+        # Stage 1 (Map) for deep_write on long chapters
+        evidence_map_text = ""
+        if gen_mode == "deep_write" and len(target_pages) > 14:
+            chunk_size = 18
+            map_summaries: list[str] = []
+            for start_i in range(0, len(target_pages), chunk_size):
+                chunk = target_pages[start_i : start_i + chunk_size]
+                packed = _pack_pages_text(_sample_pages_evenly(chunk, 12), max_chars=13000)
+                c_ps, c_pe = chunk[0]["page_no"], chunk[-1]["page_no"]
+                m_prompt = f"""당신은 신학·목회 도서 정독 연구위원입니다.
+아래 원문 구간(p.{c_ps}~{c_pe})의 실제 논지 전개, 비유/예화, 실제 수록된 성경구절, 대표 인용구(정확한 쪽수)만 JSON으로 추출하세요.
+[도서명] {doc['title']}
+{packed}
+[출력 JSON]
+{{"flow": "구간 논지 전개 3문장", "metaphors": ["책 속 비유/사례"], "quotes": [{{"quote": "실제 원문 문장", "page": {c_ps}}}], "scriptures": ["장:절"]}}"""
+                m_obj, m_eng = await run_ai_json_task(db, m_prompt, timeout_sec=90)
+                if m_obj:
+                    ai_engine = m_eng
+                    qs = " / ".join(f"[p.{q.get('page')}] {q.get('quote')}" for q in (m_obj.get("quotes") or [])[:3] if isinstance(q, dict))
+                    map_summaries.append(
+                        f"▶ p.{c_ps}~{c_pe} 논지: {m_obj.get('flow', '')}\n"
+                        f"  비유: {', '.join(str(x) for x in (m_obj.get('metaphors') or [])[:3])}\n"
+                        f"  근거 인용: {qs}"
+                    )
+            if map_summaries:
+                evidence_map_text = "\n\n".join(map_summaries)
+
+        source_context = (
+            evidence_map_text
+            if evidence_map_text
+            else _pack_pages_text(_sample_pages_evenly(target_pages, 16), max_chars=18000)
         )
-        return store.create_plan(offline_plan)
+        cross_context = "\n".join(
+            f"- [{h['book_title']} p.{h['page']}] {h['snippet']}" for h in cross_hits
+        ) or "(연결된 보조 교재 추가 근거 없음)"
 
-    aud = AUDIENCE_BY_ID.get(audience_preset, AUDIENCE_PRESETS[0])
-    mode_desc = {
-        "sos_5min": "긴급 5분 SOS 모드: 강사가 당장 5분 뒤 강단에 서도 막힘 없이 진행할 수 있도록 초명료 3줄 요약, 분 단위 타임라인, 바로 읽는 오프닝·전환 멘트, 즉시 실행 활동 위주로 압축 설계하세요.",
-        "standard": "표준 풀 패키지 모드: 저자의 정확한 의도, 원문 근거 인용(쪽수), 단락별 특별한 소그룹 활동, 아하! 깨달음 인사이트, 예상 Q&A 방패, 7일 생활 숙제, 빈칸 학습지, 인포그래픽을 균형 있게 완벽 설계하세요.",
-        "deep": "심층 연구·세미나 모드: 책 전체 논지 속 이 단원의 신학적·목회적 위치, 저자가 경계하는 오해, 원문 심층 인용, 깊이 있는 토론 질문과 적용 원리를 풍부하게 설계하세요.",
-    }.get(prep_mode, "")
+        synth_prompt = f"""당신은 한국 교회 최고 수준의 목회·양육 강의 집필가입니다.
+오직 **강의 본문 블록의 깊이와 원문 충실도(원문 80% + 교수법 보강 20%)**에만 집중하여 순수 JSON으로 출력하세요.
+학습지·인포그래픽·찬양 등은 절대 포함하지 마세요.
 
-    excerpt = _pack_pages_text(target_pages, max_chars=15000)
-    hymn_hint = format_catalog_prompt_hint(
-        f"{doc['title']} {ch_title} {custom_focus} {excerpt[:800]}",
-        audience=audience_preset,
-        custom_hymns=custom_hymns,
-        limit=12,
-    )
-    prev_ch = next((c for c in chapters if selected_ch and int(c["index"]) == int(selected_ch["index"]) - 1), None)
-    next_ch = next((c for c in chapters if selected_ch and int(c["index"]) == int(selected_ch["index"]) + 1), None)
-    context_links = ""
-    if prev_ch:
-        context_links += f"- 직전 단원: {prev_ch['title']} ({prev_ch.get('summary', '')[:120]})\n"
-    if next_ch:
-        context_links += f"- 다음 단원: {next_ch['title']} ({next_ch.get('summary', '')[:120]})\n"
-
-    prompt = f"""당신은 한국 교회 최고의 목회·양육 강의 디렉터이자 도서 해부 전문가입니다.
-아래 [도서 전체 저자 의도 지도]와 [오늘 강의 원문]을 토대로, 강사가 현장에서 즉시 사용할 수 있는 최고 수준의 구조화 강의 패키지를 **순수 JSON**으로 작성하세요.
-
-[절대 원칙 — 원문 근거와 AI 제안 엄격 분리]
-1. `book_evidence`의 `quote`와 `page`는 반드시 아래 [오늘 강의 원문]의 실제 문장과 [p.XX] 쪽수에서만 가져오세요. 원문에 없는 말을 저자의 인용구로 지어내면 절대 안 됩니다.
-2. `teaching_script`, `insight_aha`, `activity`, `anticipated_qa`, `homework`는 원문 논지를 충실히 반영하되, 대상 청중에게 꽂히도록 창의적이고 탁월한 목회적·교수법적 제안으로 설계하세요.
-3. `hymns`는 반드시 아래 [검증된 찬양 후보 목록] 중에서 3~4곡(새찬송가 + CCM 균형)을 선택하고 장수와 곡명을 정확히 유지하세요.
-4. 각 단락 `minutes`의 합계가 정확히 {duration_minutes}분이 되도록 배분하세요.
+[절대 원칙]
+1. 모든 `quote`와 `citations[].page`는 반드시 아래 원문의 실제 문장과 실제 쪽수에서만 가져오세요.
+2. 교재에 장·절 번호만 언급된 성경구절은 번역본 전문을 기억으로 지어내지 말고, `scripture` 블록에 `[장:절]`과 문맥 해설만 적으세요.
+3. 인터넷 상투어("마음이 따뜻해집니다", "함께 힘내봅시다" 등)를 금지하고 저자 고유의 논증·비유·대조를 살리세요.
+4. 블록 `type`은 `thesis`, `quote`, `scripture`, `discussion`, `illustration`, `application` 6종만 사용하세요(강사 메모는 비워 둠).
 
 [강의 설정]
-- 도서명: {doc['title']}
-- 강의 단원: {ch_title} (p.{p_s}~{p_e})
-- 준비 모드: {mode_desc}
-- 청중 대상: {aud['label']} ({aud['tone']} / 추천 활동 스타일: {aud['activity_style']})
-- 총 강의 시간: {duration_minutes}분
-- 강사 추가 요청: {custom_focus or '(없음 — 저자 의도와 현장 적용의 균형 최적화)'}
+- 주 교재: {doc['title']} · 단원: {ch_title} (p.{p_s}~{p_e})
+- 강의 유형: {mode_info['label']} ({mode_info['desc']})
+- 출력 밀도: {dens_info['label']} ({dens_info['desc']})
+- 대상 청중: {aud['label']} ({aud['tone']})
+- 총 시간: {duration_minutes}분
+- 강사 추가 요청: {custom_focus or '(없음)'}
+{prev_week_note}
 
-[도서 전체 저자 의도 지도 (Book Blueprint)]
-- 전체 저자 의도: {blueprint.get('author_intent', '')}
-- 핵심 테제: {blueprint.get('core_thesis', '')}
-- 저자가 경계하는 오해: {', '.join(blueprint.get('common_misconceptions') or [])}
-{context_links}
+[주 교재 원문 / 정독 근거 지도]
+{source_context}
 
-[검증된 찬양 후보 목록 — 이 목록에서 선택 필수]
-{hymn_hint}
+[연결 보조 교재 교차 근거 (상위 {len(cross_hits)}건)]
+{cross_context}
 
-[오늘 강의 원문 (p.{p_s}~{p_e})]
-{excerpt}
-
-[출력 JSON 스키마 — 반드시 순수 JSON 객체만 출력]
+[출력 JSON — 순수 JSON 객체만]
 {{
-  "title": "매력적이고 명확한 강의 제목",
-  "subtitle": "부제목 (핵심 메시지 1줄)",
-  "author_intent_note": "이 단원에서 저자가 진짜 말하려는 의도와 책 전체(앞뒤 단원)와의 연결고리 (3~4문장)",
-  "core_summary_3lines": ["핵심 요약 1", "핵심 요약 2", "핵심 요약 3"],
-  "segments": [
+  "title": "명확하고 깊이 있는 강의 제목",
+  "subtitle": "핵심 메시지 1줄 부제",
+  "author_intent_note": "이 단원에서 저자가 말하려는 핵심 의도와 논지 흐름 (2~3문장)",
+  "blocks": [
     {{
-      "order": 1,
-      "stage": "오프닝 | 본론 1 | 본론 2 | 마무리",
+      "type": "thesis",
       "title": "단락 제목",
+      "body": "선택된 출력 밀도에 맞춘 깊이 있는 본문",
+      "quote": "실제 원문 핵심 인용 (선택)",
       "minutes": 10,
-      "book_evidence": [{{"quote": "실제 원문 문장", "page": {p_s}, "summary": "이 인용이 보여주는 저자의 요점"}}],
-      "teaching_script": "강사가 현장에서 바로 말할 수 있는 자연스러운 도입/전환 멘트 (3~4문장)",
-      "insight_aha": "청중의 눈이 번쩍 뜨일 '아하!' 깨달음 포인트, 비유, 또는 성찰 질문 (2~3문장)",
-      "activity": {{
-        "title": "특별한 단락 활동 제목",
-        "type": "아이스브레이킹 | 짝토론 | 사례실습 | 침묵묵상 | 결단기도",
-        "minutes": 5,
-        "steps": ["진행 단계 1", "진행 단계 2"],
-        "facilitator_tip": "인도자를 위한 1줄 실전 팁"
-      }}
+      "citations": [{{"book_title": "{doc['title']}", "page": {p_s}, "excerpt": "인용 문장 핵심"}}]
     }}
-  ],
-  "anticipated_qa": [
-    {{"question": "청중이 흔히 품을 법한 질문·반론", "answer": "원문과 성경에 근거한 따뜻하고 명확한 답변 가이드", "page_ref": {p_s}}}
-  ],
-  "homework": {{
-    "theme": "한 주간 생활 숙제 주제명",
-    "memory_verse": "암송·묵상 성경구절 (장:절 + 핵심 요약)",
-    "daily_missions": ["구체적 실천 과제 1", "실천 과제 2", "실천 과제 3", "실천 과제 4"],
-    "next_week_share_prompt": "다음 모임에서 함께 나눌 숙제 점검 질문"
-  }},
-  "hymns": [
-    {{"kind": "hymnal 또는 ccm", "number": "새찬송가 장수(CCM은 빈문자열)", "title": "후보 목록의 정확한 곡명", "timing": "여는 찬양 | 말씀 전 묵상 | 결단 찬양 | 파송 찬양", "reason": "오늘 강의와 연결되는 선곡 이유 1문장"}}
-  ],
-  "worksheet": {{
-    "title": "수강생용 빈칸 학습지 제목",
-    "instructions": "수강생 안내 1줄",
-    "items": [
-      {{"prompt_with_blank": "핵심 문장에 (          ) 빈칸을 뚫은 문장", "answer": "빈칸 정답 핵심어", "page_ref": {p_s}}}
-    ],
-    "reflection_questions": ["마음 열기·적용 나눔 질문 1", "질문 2"]
-  }},
-  "infographic": {{
-    "template": "flow | cards | matrix | mindmap | poster | tracker",
-    "headline": "인포그래픽 큰 제목",
-    "subhead": "인포그래픽 부제",
-    "key_verse": "핵심 성경구절",
-    "author_core": "저자 핵심 메시지 1문장",
-    "nodes": [
-      {{"step": "01", "title": "핵심 포인트 1", "body": "간결한 1~2문장 설명", "badge": "p.{p_s}"}},
-      {{"step": "02", "title": "핵심 포인트 2", "body": "간결한 1~2문장 설명", "badge": "핵심"}},
-      {{"step": "03", "title": "핵심 포인트 3", "body": "간결한 1~2문장 설명", "badge": "인사이트"}},
-      {{"step": "04", "title": "핵심 실천", "body": "한 주간 적용 1문장", "badge": "생활 숙제"}}
-    ],
-    "takeaways": ["핵심 정리 1", "핵심 정리 2", "핵심 정리 3"],
-    "weekly_action": ["실천 1", "실천 2", "실천 3"]
-  }}
+  ]
 }}"""
-
-    ai_obj, engine_used = await run_ai_json_task(db, prompt, timeout_sec=130)
-    plan_data = dict(offline_plan)
-
-    if ai_obj:
-        plan_data["title"] = str(ai_obj.get("title") or offline_plan["title"])
-        plan_data["subtitle"] = str(ai_obj.get("subtitle") or offline_plan["subtitle"])
-        plan_data["author_intent_note"] = str(ai_obj.get("author_intent_note") or offline_plan["author_intent_note"])
-        if isinstance(ai_obj.get("core_summary_3lines"), list) and ai_obj["core_summary_3lines"]:
-            plan_data["core_summary_3lines"] = [str(x).strip() for x in ai_obj["core_summary_3lines"] if str(x).strip()][:4]
-
-        if isinstance(ai_obj.get("segments"), list) and ai_obj["segments"]:
-            norm_segs: list[dict[str, Any]] = []
-            for idx, s in enumerate(ai_obj["segments"][:8], start=1):
-                if not isinstance(s, dict):
+        ai_obj, eng = await run_ai_json_task(db, synth_prompt, timeout_sec=140)
+        if ai_obj and isinstance(ai_obj.get("blocks"), list) and ai_obj["blocks"]:
+            ai_engine = eng
+            title_out = str(ai_obj.get("title") or title_out).strip()
+            subtitle_out = str(ai_obj.get("subtitle") or subtitle_out).strip()
+            intent_out = str(ai_obj.get("author_intent_note") or intent_out).strip()
+            title_to_id = {b["title"]: b["doc_id"] for b in bound_docs}
+            raw_ai_blocks = []
+            for idx, b in enumerate(ai_obj["blocks"][:14]):
+                if not isinstance(b, dict):
                     continue
-                evs = []
-                for ev in s.get("book_evidence") or []:
-                    if isinstance(ev, dict) and ev.get("quote"):
-                        evs.append(
+                btype = str(b.get("type") or "thesis")
+                if btype not in BLOCK_TYPES or btype == "private_note":
+                    btype = "thesis"
+                cites = []
+                for c in (b.get("citations") or []):
+                    if isinstance(c, dict):
+                        bt = str(c.get("book_title") or doc["title"])
+                        cites.append(
                             {
-                                "quote": str(ev["quote"]).strip(),
-                                "page": max(p_s, min(p_e, int(ev.get("page") or p_s))),
-                                "summary": str(ev.get("summary") or "").strip(),
-                                "source_basis": "book_quote",
+                                "doc_id": title_to_id.get(bt, doc_id),
+                                "book_title": bt,
+                                "page": int(c.get("page") or p_s),
+                                "excerpt": str(c.get("excerpt") or b.get("quote") or ""),
+                                "verified": False,
                             }
                         )
-                act = s.get("activity") if isinstance(s.get("activity"), dict) else {}
-                norm_segs.append(
+                raw_ai_blocks.append(
                     {
+                        "id": f"blk_{uuid.uuid4().hex[:10]}",
+                        "type": btype,
                         "order": idx,
-                        "stage": str(s.get("stage") or f"단락 {idx}"),
-                        "title": str(s.get("title") or f"강의 단락 {idx}"),
-                        "minutes": max(3, int(s.get("minutes") or max(5, duration_minutes // 4))),
-                        "book_evidence": evs,
-                        "teaching_script": str(s.get("teaching_script") or ""),
-                        "insight_aha": str(s.get("insight_aha") or ""),
-                        "activity": {
-                            "title": str(act.get("title") or "소그룹 핵심 나눔"),
-                            "type": str(act.get("type") or "토론"),
-                            "minutes": max(2, int(act.get("minutes") or 5)),
-                            "steps": [str(st) for st in (act.get("steps") or []) if str(st).strip()][:5],
-                            "facilitator_tip": str(act.get("facilitator_tip") or ""),
-                            "source_basis": "ai_teaching",
-                        },
+                        "title": str(b.get("title") or f"단락 {idx + 1}"),
+                        "body": str(b.get("body") or ""),
+                        "quote": str(b.get("quote") or ""),
+                        "minutes": max(0, int(b.get("minutes") or 6)),
+                        "citations": cites,
+                        "origin": "ai_draft",
+                        "locked_by_human": False,
+                        "private": False,
                     }
                 )
-            if norm_segs:
-                plan_data["segments"] = norm_segs
+            if raw_ai_blocks:
+                blocks = verify_block_citations(db, raw_ai_blocks, [b["doc_id"] for b in bound_docs], default_doc_id=doc_id)
 
-        if isinstance(ai_obj.get("anticipated_qa"), list) and ai_obj["anticipated_qa"]:
-            plan_data["anticipated_qa"] = [
-                {
-                    "question": str(q.get("question") or "").strip(),
-                    "answer": str(q.get("answer") or "").strip(),
-                    "page_ref": int(q.get("page_ref") or p_s),
-                    "source_basis": "ai_teaching",
-                }
-                for q in ai_obj["anticipated_qa"][:5]
-                if isinstance(q, dict) and q.get("question")
-            ]
+    plan_draft: dict[str, Any] = {
+        "course_id": course_id,
+        "week_no": week_no,
+        "doc_id": doc["id"],
+        "doc_title": doc["title"],
+        "bound_docs": bound_docs,
+        "title": title_out,
+        "subtitle": subtitle_out,
+        "prep_mode": gen_mode,
+        "lecture_mode": lecture_mode,
+        "density": density,
+        "audience_preset": audience_preset,
+        "duration_minutes": duration_minutes,
+        "page_start": p_s,
+        "page_end": p_e,
+        "chapter_title": ch_title,
+        "author_intent_note": intent_out,
+        "blocks": blocks,
+        "hymns": [],
+        "status": "draft",
+        "group_id": group_id,
+        "is_shared": is_shared,
+        "owner_id": owner_id,
+        "owner_label": owner_label,
+        "ai_engine": ai_engine,
+    }
+    aux = derive_aux_from_blocks(plan_draft)
+    plan_draft.update(aux)
+    return store.create_plan(plan_draft)
 
-        if isinstance(ai_obj.get("homework"), dict):
-            hw = ai_obj["homework"]
-            plan_data["homework"] = {
-                "theme": str(hw.get("theme") or offline_plan["homework"]["theme"]),
-                "memory_verse": str(hw.get("memory_verse") or offline_plan["homework"]["memory_verse"]),
-                "daily_missions": [str(m).strip() for m in (hw.get("daily_missions") or []) if str(m).strip()][:7]
-                or offline_plan["homework"]["daily_missions"],
-                "next_week_share_prompt": str(hw.get("next_week_share_prompt") or offline_plan["homework"]["next_week_share_prompt"]),
-                "source_basis": "ai_teaching",
+
+async def refine_lecture_block(
+    db: Database,
+    plan: dict[str, Any],
+    block_id: str,
+    action: str = "custom",  # deepen_source | pulpit_tone | add_questions | condense | custom
+    instruction: str = "",
+    page_start: int | None = None,
+    page_end: int | None = None,
+    use_ai: bool = True,
+) -> dict[str, Any]:
+    """Return a non-destructive AI refinement diff for a single block (replace / append / cancel)."""
+    blocks = normalize_blocks(plan.get("blocks") or [])
+    blk = next((b for b in blocks if b["id"] == block_id), None)
+    if not blk:
+        raise ValueError("선택한 블록을 찾을 수 없습니다.")
+
+    doc_id = str(plan.get("doc_id") or "")
+    doc_title = str(plan.get("doc_title") or "")
+    p_s = int(page_start or (blk["citations"][0]["page"] if blk.get("citations") else plan.get("page_start") or 1))
+    p_e = int(page_end or min(p_s + 6, int(plan.get("page_end") or p_s + 4)))
+
+    excerpt = ""
+    target_doc_pages: list[dict[str, Any]] = []
+    if doc_id:
+        try:
+            _, all_pages = _get_doc_pages(db, doc_id)
+            target_doc_pages = [p for p in all_pages if p_s <= p["page_no"] <= p_e]
+            excerpt = _pack_pages_text(target_doc_pages[:8], max_chars=7000)
+        except Exception:
+            pass
+
+    action_labels = {
+        "deepen_source": "원문 근거 보강",
+        "pulpit_tone": "구어체 강단 톤",
+        "add_questions": "토의 질문 2개 추가",
+        "condense": "간결하게 압축",
+        "custom": instruction.strip() or "내용 다듬기",
+    }
+    goal = action_labels.get(action, instruction.strip() or "내용 다듬기")
+    orig_body = blk["body"]
+    orig_title = blk["title"]
+    orig_quote = blk.get("quote", "")
+
+    if use_ai:
+        prompt = f"""당신은 강의 공동 집필 편집자입니다. 아래 **단 1개의 블록**만 요청에 맞게 다듬어 순수 JSON으로 제안하세요.
+원문 인용이 필요하면 반드시 아래 발췌문의 실제 문장과 [p.XX] 쪽수만 사용하세요.
+
+[요청 작업] {goal}
+[강의 밀도] {DENSITY_BY_ID.get(str(plan.get('density')), DENSITY_MODES[1])['label']}
+[현재 블록 제목] {orig_title}
+[현재 블록 본문]
+{orig_body}
+
+[참조 원문 ({doc_title} p.{p_s}~{p_e})]
+{excerpt}
+
+[출력 JSON — 순수 JSON만]
+{{
+  "title": "다듬은 제목",
+  "body": "다듬은 본문",
+  "quote": "추가/유지할 실제 원문 인용구 (없으면 빈 문자열)",
+  "page": {p_s},
+  "summary": "변경 핵심 1줄 요약"
+}}"""
+        ai_obj, eng = await run_ai_json_task(db, prompt, timeout_sec=75)
+        if ai_obj and ai_obj.get("body"):
+            cites = list(blk.get("citations") or [])
+            if ai_obj.get("quote") and doc_id:
+                cites.append(
+                    {
+                        "doc_id": doc_id,
+                        "book_title": doc_title,
+                        "page": int(ai_obj.get("page") or p_s),
+                        "excerpt": str(ai_obj["quote"])[:200],
+                        "verified": False,
+                    }
+                )
+            verified_tmp = verify_block_citations(
+                db, [{**blk, "citations": cites, "quote": str(ai_obj.get("quote") or orig_quote)}],
+                [b["doc_id"] for b in (plan.get("bound_docs") or []) if b.get("doc_id")],
+                default_doc_id=doc_id,
+            )[0]
+            return {
+                "block_id": block_id,
+                "action": action,
+                "original_title": orig_title,
+                "original_body": orig_body,
+                "proposed_title": str(ai_obj.get("title") or orig_title),
+                "proposed_body": str(ai_obj.get("body") or orig_body),
+                "proposed_quote": str(ai_obj.get("quote") or orig_quote),
+                "proposed_citations": verified_tmp["citations"],
+                "summary": str(ai_obj.get("summary") or f"'{goal}' 제안이 준비되었습니다."),
+                "ai_engine": eng,
             }
 
-        # CRITICAL: Always cross-verify AI hymns against verified hymnal/CCM catalog -> 0% wrong hymnal numbers!
-        plan_data["hymns"] = verify_and_enrich_hymn_recs(
-            ai_recs=ai_obj.get("hymns") if isinstance(ai_obj.get("hymns"), list) else None,
-            fallback_query=f"{doc['title']} {ch_title} {plan_data['title']} {custom_focus}",
-            audience=audience_preset,
-            custom_hymns=custom_hymns,
-            top_k=4,
+    # Deterministic offline suggestion (honest, never hallucinates fake quotes)
+    if action == "add_questions":
+        new_body = (
+            orig_body.rstrip()
+            + f"\n\nQ1. 오늘 본문({doc_title} p.{p_s}~{p_e})에서 내 현실과 가장 맞닿은 지점은 무엇입니까?\n"
+            "Q2. 이번 주 내가 실천할 구체적인 순종 1가지는 무엇입니까?"
         )
+        new_quote = orig_quote
+    elif action == "condense":
+        first_sent = re.split(r"(?<=[.?!다요])\s+", re.sub(r"\s+", " ", orig_body).strip())[0]
+        new_body = f"• 핵심 요점: {first_sent[:140]}"
+        new_quote = orig_quote
+    elif action == "pulpit_tone":
+        clean_lines = [ln.lstrip("•- ").strip() for ln in orig_body.splitlines() if ln.strip()]
+        new_body = "여러분, 함께 생각해 보시기 바랍니다. " + " ".join(clean_lines)
+        new_quote = orig_quote
+    elif action == "deepen_source" and target_doc_pages:
+        qs = extract_salient_quotes(target_doc_pages, max_quotes=1)
+        new_quote = qs[0]["quote"] if qs else orig_quote
+        pg = qs[0]["page"] if qs else p_s
+        new_body = orig_body.rstrip() + f"\n\n[{doc_title} p.{pg} 원문 보강] 위 발췌 문장이 보여주는 핵심 강조점을 본문 흐름에 연결해 설명하세요."
+    else:
+        new_body = orig_body.rstrip() + (f"\n\n[요청 메모 반영: {goal}]" if goal else "")
+        new_quote = orig_quote
 
-        quotes = extract_salient_quotes(target_pages, max_quotes=5)
-        keywords = extract_keywords_offline("\n".join(p["text"] for p in target_pages), top_k=8)
-        plan_data["worksheet"] = _normalize_worksheet(ai_obj.get("worksheet"), quotes, keywords, plan_data["title"])
+    return {
+        "block_id": block_id,
+        "action": action,
+        "original_title": orig_title,
+        "original_body": orig_body,
+        "proposed_title": orig_title,
+        "proposed_body": new_body,
+        "proposed_quote": new_quote,
+        "proposed_citations": blk.get("citations") or [],
+        "summary": f"오프라인 원문 기반 '{goal}' 제안입니다. [교체] 또는 [아래에 덧붙이기]를 선택하세요.",
+        "ai_engine": "offline",
+    }
 
-        if isinstance(ai_obj.get("infographic"), dict):
-            ig = ai_obj["infographic"]
-            tmpl = str(ig.get("template") or "flow").strip().lower()
-            if tmpl not in ("flow", "cards", "matrix", "mindmap", "poster", "tracker"):
-                tmpl = "flow"
-            nodes = [n for n in (ig.get("nodes") or []) if isinstance(n, dict) and n.get("title")][:6]
-            plan_data["infographic"] = {
-                "template": tmpl,
-                "headline": str(ig.get("headline") or plan_data["title"]),
-                "subhead": str(ig.get("subhead") or plan_data["subtitle"]),
-                "key_verse": str(ig.get("key_verse") or plan_data["homework"].get("memory_verse", "")),
-                "author_core": str(ig.get("author_core") or (plan_data["core_summary_3lines"][0] if plan_data["core_summary_3lines"] else "")),
-                "nodes": nodes or offline_plan["infographic"]["nodes"],
-                "takeaways": [str(x) for x in (ig.get("takeaways") or plan_data["core_summary_3lines"])][:4],
-                "weekly_action": [str(x) for x in (ig.get("weekly_action") or plan_data["homework"].get("daily_missions", []))][:4],
-            }
 
-        plan_data["kakao_cards"] = _build_kakao_cards(
-            plan_data["title"],
-            plan_data["core_summary_3lines"],
-            plan_data["homework"],
-            plan_data["hymns"],
-            aud["label"],
-            duration_minutes,
-        )
-        plan_data["ai_engine"] = engine_used
+async def transform_plan_density(
+    db: Database,
+    store: LectureStore,
+    plan_id: str,
+    target_density: str,
+    include_locked: bool = False,
+    use_ai: bool = True,
+) -> dict[str, Any]:
+    """Safely convert plan density while auto-snapshotting and protecting locked_by_human & private_note blocks."""
+    plan = store.get_plan(plan_id)
+    if not plan:
+        raise ValueError("강의안을 찾을 수 없습니다.")
+    if target_density not in DENSITY_BY_ID:
+        raise ValueError("지원하지 않는 밀도 모드입니다.")
 
-    plan_data.update(
-        {
-            "course_id": course_id,
-            "week_no": week_no,
-            "group_id": group_id,
-            "is_shared": is_shared,
-            "owner_id": owner_id,
-            "owner_label": owner_label,
-        }
+    # Always snapshot before density transform
+    snap = store.create_snapshot(
+        plan_id,
+        label=f"밀도 전환 전 자동 백업 ({DENSITY_BY_ID.get(plan.get('density',''), {}).get('label', '')})",
+        trigger_kind="pre_density_transform",
     )
-    return store.create_plan(plan_data)
+    blocks = normalize_blocks(plan.get("blocks") or [])
+    new_blocks: list[dict[str, Any]] = []
+    protected_count = 0
+    changed_count = 0
+
+    for b in blocks:
+        if b["type"] == "private_note" or b.get("private"):
+            new_blocks.append(b)
+            protected_count += 1
+            continue
+        if b.get("locked_by_human") and not include_locked:
+            new_blocks.append(b)
+            protected_count += 1
+            continue
+        action = "condense" if target_density == "outline" else ("add_questions" if target_density == "group_leader" else "pulpit_tone")
+        diff = await refine_lecture_block(db, {**plan, "density": target_density}, b["id"], action=action, use_ai=use_ai)
+        updated_b = dict(b)
+        updated_b["body"] = diff["proposed_body"]
+        updated_b["title"] = diff["proposed_title"]
+        new_blocks.append(updated_b)
+        changed_count += 1
+
+    updated_plan = store.update_plan(
+        plan_id,
+        {
+            "density": target_density,
+            "blocks": new_blocks,
+            "bump_version": True,
+            **derive_aux_from_blocks({**plan, "blocks": new_blocks}),
+        },
+    )
+    return {
+        "plan": updated_plan,
+        "snapshot": snap,
+        "protected_count": protected_count,
+        "changed_count": changed_count,
+    }
 
 
 async def generate_series_curriculum(
     db: Database,
     store: LectureStore,
-    doc_id: str,
-    title: str,
+    doc_id: str = "",
+    doc_ids: list[str] | None = None,
+    title: str = "",
     total_weeks: int = 8,
+    lecture_mode: str = "discipleship",
     audience_preset: str = "discipleship",
     duration_minutes: int = 60,
+    start_date: str = "",
     group_id: str = "",
     is_shared: bool = False,
     owner_id: str = "",
     owner_label: str = "교역자",
     use_ai: bool = True,
 ) -> dict[str, Any]:
-    """Automatically distribute a book's chapters into a connected N-week church curriculum."""
-    doc, _ = _get_doc_pages(db, doc_id)
-    blueprint = store.get_blueprint_by_doc(doc_id)
-    if not blueprint or not blueprint.get("chapters"):
-        blueprint = store.upsert_blueprint(extract_book_structure_offline(db, doc_id))
+    """Build a multi-book N-week series curriculum with optional +7 day scheduling."""
+    ids = list(dict.fromkeys([x for x in [*(doc_ids or []), doc_id] if str(x).strip()]))
+    if not ids:
+        raise ValueError("최소 1권의 교재를 선택하세요.")
 
-    chapters = blueprint.get("chapters") or []
-    weeks = max(1, min(24, int(total_weeks or 8)))
-    aud = AUDIENCE_BY_ID.get(audience_preset, AUDIENCE_PRESETS[0])
+    bound_docs: list[dict[str, str]] = []
+    combined_chapters: list[dict[str, Any]] = []
+    for did in ids:
+        doc = db.get_document(did)
+        if not doc:
+            continue
+        bound_docs.append({"doc_id": did, "title": str(doc["title"])})
+        bp = store.get_blueprint_by_doc(did)
+        if needs_v2_reparse(bp):
+            bp = store.upsert_blueprint(extract_book_structure_offline(db, did))
+        for ch in (bp or {}).get("chapters") or []:
+            combined_chapters.append(
+                {
+                    "doc_id": did,
+                    "book_title": str(doc["title"]),
+                    "chapter_index": int(ch.get("index") or 1),
+                    "title": str(ch.get("title") or ""),
+                    "page_start": int(ch.get("page_start") or 1),
+                    "page_end": int(ch.get("page_end") or 1),
+                    "summary": str(ch.get("summary") or ""),
+                }
+            )
 
-    # Build deterministic balanced distribution across weeks first
+    if not bound_docs:
+        raise ValueError("유효한 교재를 찾을 수 없습니다.")
+
+    weeks = max(1, min(52, int(total_weeks or len(combined_chapters) or 8)))
+    start_dt: datetime | None = None
+    if start_date:
+        try:
+            start_dt = datetime.strptime(start_date[:10], "%Y-%m-%d")
+        except ValueError:
+            start_dt = None
+
     curriculum: list[dict[str, Any]] = []
-    if chapters:
-        n_ch = len(chapters)
+    if combined_chapters:
+        n_ch = len(combined_chapters)
         for w in range(weeks):
             i_start = int(math.floor(w * n_ch / weeks))
             i_end = max(i_start + 1, int(math.floor((w + 1) * n_ch / weeks)))
-            chunk = chapters[i_start:min(n_ch, i_end)]
-            if not chunk:
-                chunk = [chapters[min(w, n_ch - 1)]]
-            ch_titles = [c["title"] for c in chunk]
-            p_start = min(int(c["page_start"]) for c in chunk)
-            p_end = max(int(c["page_end"]) for c in chunk)
+            chunk = combined_chapters[i_start : min(n_ch, i_end)] or [combined_chapters[min(w, n_ch - 1)]]
+            first = chunk[0]
+            sched = (start_dt + timedelta(days=7 * w)).strftime("%Y-%m-%d") if start_dt else ""
             curriculum.append(
                 {
                     "week_no": w + 1,
-                    "title": f"{w + 1}주차: {ch_titles[0]}" + (f" 외 {len(ch_titles)-1}개 단원" if len(ch_titles) > 1 else ""),
-                    "chapter_indices": [int(c["index"]) for c in chunk],
-                    "chapter_titles": ch_titles,
-                    "page_start": p_start,
-                    "page_end": p_end,
-                    "core_goal": chunk[0].get("author_purpose") or chunk[0].get("summary", "")[:140],
-                    "prev_recap_question": (
-                        "첫 모임: 과정에 참여하게 된 기대와 기도제목을 나눕니다."
-                        if w == 0
-                        else f"{w}주차 생활 숙제를 한 주간 실천하며 경험한 은혜를 3분씩 나눕니다."
-                    ),
-                    "next_preview": (
-                        "수료 간증 및 앞으로의 신앙 생활 적용 계획을 함께 축복합니다."
-                        if w == weeks - 1
-                        else f"다음 {w + 2}주차 예습 범위를 안내하고 미리 묵상할 질문을 공유합니다."
-                    ),
+                    "title": f"{w + 1}주차: {first['title']}" + (f" 외 {len(chunk) - 1}단원" if len(chunk) > 1 else ""),
+                    "status": "unwritten",
+                    "scheduled_date": sched,
+                    "chapter_refs": [
+                        {
+                            "doc_id": c["doc_id"],
+                            "book_title": c["book_title"],
+                            "chapter_index": c["chapter_index"],
+                            "title": c["title"],
+                            "page_start": c["page_start"],
+                            "page_end": c["page_end"],
+                        }
+                        for c in chunk
+                    ],
+                    "page_start": first["page_start"],
+                    "page_end": chunk[-1]["page_end"],
+                    "core_goal": first.get("summary", "")[:140],
+                    "prev_recap": "첫 모임: 참여 기대와 기도제목을 나눕니다." if w == 0 else f"{w}주차 실천 과제 나눔",
+                    "next_preview": "수료 및 적용 계획 축복" if w == weeks - 1 else f"다음 {w + 2}주차 예습 안내",
                     "plan_id": "",
                 }
             )
 
-    if use_ai and curriculum:
-        ch_list_str = "\n".join(
-            f"- {item['week_no']}주차 ({', '.join(item['chapter_titles'])}, p.{item['page_start']}~{item['page_end']}): {item['core_goal']}"
-            for item in curriculum
-        )
-        prompt = f"""당신은 교회 제자훈련·양육 커리큘럼 수석 설계자입니다.
-도서 '{doc['title']}'을(를) {aud['label']} 대상 {weeks}주 과정(회당 {duration_minutes}분)으로 편성하려 합니다.
-아래 주차별 배분안을 보고, 각 주차의 매력적인 제목·핵심 목표·직전 주 복습 연결 질문·다음 주 예고를 순수 JSON으로 다듬어 주세요.
-
-[저자 핵심 의도] {blueprint.get('author_intent', '')}
-[초안 주차 배분]
-{ch_list_str}
-
-[출력 JSON — 순수 JSON만 출력]
-{{
-  "course_description": "이 {weeks}주 과정의 전체 목표와 기대 열매 (2~3문장)",
-  "weeks": [
-    {{
-      "week_no": 1,
-      "title": "주차 강의 제목",
-      "core_goal": "이 주차에서 성도들이 꼭 붙잡아야 할 핵심 목표 (1~2문장)",
-      "prev_recap_question": "이전 주 숙제 점검 및 연결 질문",
-      "next_preview": "다음 주 예고 1문장"
-    }}
-  ]
-}}"""
-        ai_obj, _ = await run_ai_json_task(db, prompt, timeout_sec=90)
-        desc = ""
-        if ai_obj:
-            desc = str(ai_obj.get("course_description") or "")
-            by_w = {int(x.get("week_no") or 0): x for x in (ai_obj.get("weeks") or []) if isinstance(x, dict)}
-            for item in curriculum:
-                upd = by_w.get(item["week_no"])
-                if upd:
-                    item["title"] = str(upd.get("title") or item["title"])
-                    item["core_goal"] = str(upd.get("core_goal") or item["core_goal"])
-                    item["prev_recap_question"] = str(upd.get("prev_recap_question") or item["prev_recap_question"])
-                    item["next_preview"] = str(upd.get("next_preview") or item["next_preview"])
-    else:
-        desc = f"'{doc['title']}' 기반 {aud['label']} {weeks}주 양육 커리큘럼 ({duration_minutes}분/회)"
+    primary_doc = bound_docs[0]
+    course_title = title.strip() or (
+        f"{primary_doc['title']} 외 {len(bound_docs) - 1}권 · {weeks}주 과정"
+        if len(bound_docs) > 1
+        else f"{primary_doc['title']} {weeks}주 과정"
+    )
+    desc = f"{', '.join(b['title'] for b in bound_docs)} 기반 {weeks}주 시리즈 ({duration_minutes}분/회)"
 
     return store.create_course(
         {
-            "title": title.strip() or f"{doc['title']} {weeks}주 과정",
-            "doc_id": doc["id"],
-            "doc_title": doc["title"],
+            "title": course_title,
+            "doc_id": primary_doc["doc_id"],
+            "doc_title": primary_doc["title"],
+            "bound_docs": bound_docs,
             "course_type": "series" if weeks > 1 else "single",
+            "lecture_mode": lecture_mode if lecture_mode in LECTURE_MODE_BY_ID else "discipleship",
             "audience_preset": audience_preset,
             "total_weeks": weeks,
             "duration_minutes": duration_minutes,
+            "start_date": start_date[:10] if start_dt else "",
             "description": desc,
             "curriculum": curriculum,
             "group_id": group_id,

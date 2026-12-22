@@ -14,7 +14,7 @@ import httpx
 import pymupdf
 from PIL import Image, ImageDraw, ImageFont
 
-from core.lecture_store import get_lecture_exports_dir
+from core.lecture_store import get_lecture_exports_dir, strip_private_blocks
 from core.std_publisher import _find_headless_browser
 from server.cli_providers import load_ai_config
 
@@ -41,9 +41,9 @@ def _esc(val: Any) -> str:
 
 def _normalize_infographic_data(plan: dict[str, Any], template_override: str | None = None) -> dict[str, Any]:
     ig = dict(plan.get("infographic") or {})
-    tmpl = (template_override or ig.get("template") or "flow").strip().lower()
-    if tmpl not in ("flow", "cards", "matrix", "mindmap", "poster", "tracker"):
-        tmpl = "flow"
+    tmpl = (template_override or ig.get("template") or "academy_quadrant").strip().lower()
+    if tmpl not in ("academy_quadrant", "sanctuary_card", "flow", "cards", "matrix", "mindmap", "poster", "tracker"):
+        tmpl = "academy_quadrant"
     ig["template"] = tmpl
     ig["headline"] = str(ig.get("headline") or plan.get("title") or "강의 핵심 정리")
     ig["subhead"] = str(ig.get("subhead") or plan.get("subtitle") or "")
@@ -55,17 +55,31 @@ def _normalize_infographic_data(plan: dict[str, Any], template_override: str | N
     )
     nodes = [n for n in (ig.get("nodes") or []) if isinstance(n, dict) and (n.get("title") or n.get("body"))]
     if not nodes:
-        for idx, seg in enumerate((plan.get("segments") or [])[:4], start=1):
-            evs = seg.get("book_evidence") or []
-            badge = f"p.{evs[0]['page']}" if evs else f"{seg.get('minutes', 10)}분"
-            nodes.append(
-                {
-                    "step": f"0{idx}",
-                    "title": seg.get("title") or f"핵심 {idx}",
-                    "body": seg.get("insight_aha") or seg.get("teaching_script", "")[:110],
-                    "badge": badge,
-                }
-            )
+        safe_blocks = strip_private_blocks(plan.get("blocks") or [])
+        if safe_blocks:
+            for idx, b in enumerate(safe_blocks[:4], start=1):
+                cites = b.get("citations") or []
+                badge = f"p.{cites[0]['page']}" if cites else f"{b.get('minutes', 0)}분"
+                nodes.append(
+                    {
+                        "step": f"0{idx}",
+                        "title": b.get("title") or f"핵심 {idx}",
+                        "body": (b.get("body") or b.get("quote") or "")[:120],
+                        "badge": badge,
+                    }
+                )
+        else:
+            for idx, seg in enumerate((plan.get("segments") or [])[:4], start=1):
+                evs = seg.get("book_evidence") or []
+                badge = f"p.{evs[0]['page']}" if evs else f"{seg.get('minutes', 10)}분"
+                nodes.append(
+                    {
+                        "step": f"0{idx}",
+                        "title": seg.get("title") or f"핵심 {idx}",
+                        "body": seg.get("insight_aha") or seg.get("teaching_script", "")[:110],
+                        "badge": badge,
+                    }
+                )
     ig["nodes"] = nodes[:6]
     ig["takeaways"] = [str(x) for x in (ig.get("takeaways") or plan.get("core_summary_3lines") or []) if str(x).strip()][:4]
     ig["weekly_action"] = [
@@ -96,6 +110,44 @@ def render_infographic_html(
         if illustration_data_uri
         else f"linear-gradient(135deg, {pal['dark']} 0%, {pal['primary']} 100%)"
     )
+
+    if tmpl == "sanctuary_card":
+        tiles = "".join(
+            f'<div style="background:#1B1F27;border:1px solid #2E3440;border-top:2px solid #C8A464;padding:18px;border-radius:8px;">'
+            f'<div style="font-size:11px;color:#C8A464;font-weight:700;letter-spacing:0.06em;">{_esc(n.get("step",""))} · {_esc(n.get("badge",""))}</div>'
+            f'<div style="font-weight:700;font-size:16px;color:#F4F3EE;margin:6px 0;">{_esc(n.get("title",""))}</div>'
+            f'<div style="font-size:13px;color:#CFCBC0;line-height:1.6;">{_esc(n.get("body",""))}</div></div>'
+            for n in nodes[:4]
+        )
+        return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:36px;background:#121419;color:#F4F3EE;font-family:'Pretendard','Malgun Gothic',sans-serif;">
+  <div style="max-width:860px;margin:0 auto;">
+    <div style="color:#C8A464;font-size:12px;font-weight:700;letter-spacing:0.12em;">LEXIA SUMMARY CARD · {_esc(plan.get('doc_title',''))}</div>
+    <h1 style="font-size:28px;margin:8px 0 6px;">{_esc(ig['headline'])}</h1>
+    <div style="width:54px;height:2px;background:#C8A464;margin:12px 0 22px;"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:20px;">{tiles}</div>
+    {f'<div style="padding:14px 18px;background:#1B1F27;border-radius:8px;font-size:13.5px;color:#EAE8E0;">{_esc(ig["key_verse"])}</div>' if ig.get('key_verse') else ''}
+  </div></body></html>"""
+
+    if tmpl == "academy_quadrant":
+        tiles = "".join(
+            f'<div style="background:#F8FAFC;border:1px solid #DCE3EC;border-radius:8px;padding:18px;">'
+            f'<span style="display:inline-block;background:#1E3A5F;color:#fff;font-size:11px;padding:2px 8px;border-radius:4px;font-weight:700;">{_esc(n.get("step",""))}</span>'
+            f' <span style="font-size:11px;color:#64748B;">{_esc(n.get("badge",""))}</span>'
+            f'<div style="font-weight:700;font-size:15.5px;color:#1E3A5F;margin:8px 0 5px;">{_esc(n.get("title",""))}</div>'
+            f'<div style="font-size:13px;color:#334155;line-height:1.6;">{_esc(n.get("body",""))}</div></div>'
+            for n in nodes[:4]
+        )
+        return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:36px;background:#FFFFFF;color:#111827;font-family:'Pretendard','Malgun Gothic',sans-serif;">
+  <div style="max-width:860px;margin:0 auto;">
+    <div style="background:#1E3A5F;color:#fff;padding:18px 22px;border-radius:8px;margin-bottom:20px;">
+      <div style="font-size:11.5px;opacity:0.85;">LEXIA · 1장 핵심 요약 · {_esc(plan.get('doc_title',''))}</div>
+      <h1 style="margin:4px 0 0;font-size:24px;">{_esc(ig['headline'])}</h1>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px;">{tiles}</div>
+    {f'<div style="background:#F1F5F9;border:1px solid #CBD5E1;border-radius:8px;padding:14px 18px;font-size:13px;color:#1E293B;"><strong>핵심 구절</strong> — {_esc(ig["key_verse"])}</div>' if ig.get('key_verse') else ''}
+  </div></body></html>"""
 
     # Body layout varies genuinely by selected template
     if tmpl == "flow":

@@ -1340,8 +1340,8 @@ export function App() {
               ))}
             </div>
           ) : workspace === 'lecture' ? (
-            <span className="text-[12.5px] font-medium text-[#787774]">
-              강의 준비실 · 도서 해부 · 접이식 블록 강의안 · 학습지 · 인포그래픽
+            <span className="hidden truncate text-[12px] font-medium text-[#787774] xl:inline">
+              원문↔편집기 공동 집필 · 시리즈 · 출력물
             </span>
           ) : (
             <span className="text-[12.5px] font-medium text-[#787774]">

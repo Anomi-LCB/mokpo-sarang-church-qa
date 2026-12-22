@@ -780,46 +780,127 @@ export interface QuickSearchResult {
   boards: StdBoard[];
 }
 
-// ---- Lecture Preparation Studio v5.0 ----
+// ---- Lecture Preparation Studio v2 ----
 
-export interface LectureAudiencePreset {
+export type LectureBlockType =
+  | 'thesis'
+  | 'quote'
+  | 'scripture'
+  | 'discussion'
+  | 'illustration'
+  | 'application'
+  | 'private_note';
+
+export type LectureBlockOrigin = 'book_quote' | 'ai_draft' | 'human_edited' | 'human_authored';
+export type LecturePlanStatus = 'unwritten' | 'draft' | 'confirmed' | 'completed';
+
+export interface LectureBoundDoc {
+  doc_id: string;
+  title: string;
+}
+
+export interface LectureCitation {
+  doc_id: string;
+  book_title: string;
+  page: number;
+  excerpt: string;
+  verified: boolean;
+}
+
+export interface LectureBlock {
   id: string;
-  label: string;
-  tone: string;
-  activity_style: string;
+  type: LectureBlockType;
+  order: number;
+  title: string;
+  body: string;
+  quote: string;
+  minutes: number;
+  citations: LectureCitation[];
+  origin: LectureBlockOrigin;
+  locked_by_human: boolean;
+  private: boolean;
 }
 
-export interface LecturePrepModeInfo {
-  id: 'sos_5min' | 'standard' | 'deep' | string;
+export interface LectureSnapshot {
+  id: string;
+  plan_id: string;
   label: string;
-  desc: string;
+  trigger_kind: string;
+  blocks: LectureBlock[];
+  meta: Record<string, unknown>;
+  created_at: string;
 }
 
-export interface LectureInfographicTemplateInfo {
-  id: 'flow' | 'cards' | 'matrix' | 'mindmap' | 'poster' | 'tracker' | string;
+export interface LectureAiDiff {
+  block_id: string;
+  action: string;
+  original_title: string;
+  original_body: string;
+  proposed_title: string;
+  proposed_body: string;
+  proposed_quote: string;
+  proposed_citations: LectureCitation[];
+  summary: string;
+  ai_engine: string;
+}
+
+export interface LecturePageParagraph {
+  id: string;
+  page: number;
+  kind: 'verse' | 'prose';
+  ref: string;
+  text: string;
+}
+
+export interface LecturePageContent {
+  doc_id: string;
+  book_title: string;
+  page_no: number;
+  total_pages: number;
+  running_header: string;
+  paragraphs: LecturePageParagraph[];
+  raw_text: string;
+  scriptures: string[];
+  has_pdf_image: boolean;
+}
+
+export interface LectureCrossHit {
+  doc_id: string;
+  book_title: string;
+  page: number;
+  snippet: string;
+  score: number;
+}
+
+export interface LectureModeOption {
+  id: string;
   label: string;
   desc: string;
 }
 
 export interface LectureMetaResponse {
-  audience_presets: LectureAudiencePreset[];
-  prep_modes: LecturePrepModeInfo[];
-  infographic_templates: LectureInfographicTemplateInfo[];
-  palettes: Array<{ id: string; primary: string; soft: string }>;
+  lecture_modes: LectureModeOption[];
+  density_modes: LectureModeOption[];
+  generation_modes: LectureModeOption[];
+  block_types: Array<{ id: LectureBlockType; label: string }>;
+  export_themes: Record<string, Array<{ id: string; label: string }>>;
   export_variants: Array<{ id: string; label: string }>;
-  custom_hymns_count: number;
+  audience_presets: Array<{ id: string; label: string; tone: string }>;
 }
 
 export interface LectureBookSummary {
   doc_id: string;
   title: string;
   category: string;
+  folder_id: string;
   page_count: number;
   file_type: string;
   has_blueprint: boolean;
   blueprint_status: string;
   chapter_count: number;
   analyzed_chapters: number;
+  toc_source: string;
+  toc_locked: boolean;
   ai_engine: string;
   updated_at: string;
 }
@@ -827,6 +908,7 @@ export interface LectureBookSummary {
 export interface BookBlueprintChapter {
   index: number;
   title: string;
+  part?: string;
   page_start: number;
   page_end: number;
   summary: string;
@@ -856,42 +938,11 @@ export interface BookBlueprint {
   total_pages: number;
   status: string;
   ai_engine: string;
+  toc_source: string;
+  toc_locked: boolean;
+  page_offset: number;
   created_at: string;
   updated_at: string;
-}
-
-export interface LectureSegment {
-  order: number;
-  stage: string;
-  title: string;
-  minutes: number;
-  book_evidence: Array<{ quote: string; page: number; summary: string; source_basis?: string }>;
-  teaching_script: string;
-  insight_aha: string;
-  activity: {
-    title: string;
-    type: string;
-    minutes: number;
-    steps: string[];
-    facilitator_tip: string;
-    source_basis?: string;
-  };
-}
-
-export interface LectureHymnRec {
-  id?: string;
-  kind: 'hymnal' | 'ccm' | 'gospel' | string;
-  number: string;
-  title: string;
-  artist?: string;
-  themes?: string[];
-  mood?: string;
-  timing: string;
-  reason?: string;
-  verified?: boolean;
-  source?: string;
-  youtube_search_url?: string;
-  sheet_search_url?: string;
 }
 
 export interface LectureWorksheetItem {
@@ -908,9 +959,12 @@ export interface LecturePlan {
   week_no: number;
   doc_id: string;
   doc_title: string;
+  bound_docs: LectureBoundDoc[];
   title: string;
   subtitle: string;
-  prep_mode: 'sos_5min' | 'standard' | 'deep' | string;
+  prep_mode: string;
+  lecture_mode: string;
+  density: string;
   audience_preset: string;
   duration_minutes: number;
   page_start: number;
@@ -918,32 +972,27 @@ export interface LecturePlan {
   chapter_title: string;
   author_intent_note: string;
   core_summary_3lines: string[];
-  segments: LectureSegment[];
-  anticipated_qa: Array<{ question: string; answer: string; page_ref: number; source_basis?: string }>;
-  homework: {
-    theme?: string;
-    memory_verse?: string;
-    daily_missions?: string[];
-    next_week_share_prompt?: string;
-  };
-  hymns: LectureHymnRec[];
+  blocks: LectureBlock[];
+  schema_version: number;
+  status: LecturePlanStatus;
+  scheduled_date: string;
+  forked_from_id: string;
+  forked_from_author: string;
+  last_opened_at: string;
+  private_notes_hidden?: number;
   worksheet: {
     title?: string;
     instructions?: string;
     items?: LectureWorksheetItem[];
     reflection_questions?: string[];
   };
-  infographic: {
-    template?: string;
-    headline?: string;
-    subhead?: string;
-    key_verse?: string;
-    author_core?: string;
-    nodes?: Array<{ step: string; title: string; body: string; badge: string }>;
-    takeaways?: string[];
-    weekly_action?: string[];
-    illustration_data_uri?: string;
+  homework: {
+    theme?: string;
+    memory_verse?: string;
+    daily_missions?: string[];
+    next_week_share_prompt?: string;
   };
+  infographic: Record<string, unknown>;
   kakao_cards: {
     pre_notice?: string;
     post_review?: string;
@@ -958,15 +1007,25 @@ export interface LecturePlan {
   updated_at: string;
 }
 
+export interface LectureCourseChapterRef {
+  doc_id: string;
+  book_title: string;
+  chapter_index: number;
+  title: string;
+  page_start: number;
+  page_end: number;
+}
+
 export interface LectureCourseWeek {
   week_no: number;
   title: string;
-  chapter_indices: number[];
-  chapter_titles: string[];
+  status: LecturePlanStatus;
+  scheduled_date: string;
+  chapter_refs: LectureCourseChapterRef[];
   page_start: number;
   page_end: number;
   core_goal: string;
-  prev_recap_question: string;
+  prev_recap: string;
   next_preview: string;
   plan_id: string;
 }
@@ -976,10 +1035,15 @@ export interface LectureCourse {
   title: string;
   doc_id: string;
   doc_title: string;
+  bound_docs: LectureBoundDoc[];
   course_type: string;
+  lecture_mode: string;
   audience_preset: string;
   total_weeks: number;
   duration_minutes: number;
+  start_date: string;
+  forked_from_id: string;
+  forked_from_author: string;
   description: string;
   curriculum: LectureCourseWeek[];
   group_id: string;

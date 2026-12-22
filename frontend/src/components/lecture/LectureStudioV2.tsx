@@ -1,0 +1,959 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  Copy,
+  History,
+  Mic,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Redo2,
+  Sparkles,
+  Undo2,
+} from 'lucide-react';
+import { api } from '../../api';
+import type {
+  AuthState,
+  BookBlueprint,
+  CollabGroup,
+  LectureAiDiff,
+  LectureBlock,
+  LectureBlockType,
+  LectureBookSummary,
+  LectureBoundDoc,
+  LectureCourse,
+  LectureCourseWeek,
+  LectureCrossHit,
+  LectureMetaResponse,
+  LecturePageParagraph,
+  LecturePlan,
+  LibraryFolder,
+} from '../../types';
+import { BlockEditorPane } from './BlockEditorPane';
+import { CrossSearchAiDrawer } from './CrossSearchAiDrawer';
+import {
+  CreateStudioModal,
+  ExportPreviewModal,
+  LecternViewModal,
+  SnapshotsModal,
+  TocEditorModal,
+} from './LecternAndExportModals';
+import { LectureLeftRail } from './LectureLeftRail';
+import { SeriesCurriculumView } from './SeriesCurriculumView';
+import { SourceReaderPane } from './SourceReaderPane';
+import { STATUS_META } from './constants';
+
+export interface LectureStudioV2Props {
+  notebookId: string;
+  auth: AuthState;
+  groups: CollabGroup[];
+  refreshTick: number;
+  onOpenViewer?: (docId: string, pageNo: number, highlightText?: string) => void;
+  onUploadBookFile?: (file: File) => Promise<void>;
+}
+
+export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
+  notebookId,
+  auth,
+  groups,
+  refreshTick,
+}) => {
+  const [meta, setMeta] = useState<LectureMetaResponse | null>(null);
+  const [folders, setFolders] = useState<LibraryFolder[]>([]);
+  const [selectedFolderId, setSelectedFolderId] = useState<string>('');
+  const [allBooks, setAllBooks] = useState<LectureBookSummary[]>([]);
+  const [courses, setCourses] = useState<LectureCourse[]>([]);
+  const [plans, setPlans] = useState<LecturePlan[]>([]);
+  const [activePlan, setActivePlan] = useState<LecturePlan | null>(null);
+  const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
+
+  // A+C Hybrid Layout Toggles
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [leftTab, setLeftTab] = useState<'lectures' | 'toc'>('toc');
+  const [rightOpen, setRightOpen] = useState(false); // Variant C right panel: collapsed by default!
+  const [splitPercent, setSplitPercent] = useState(46);
+
+  // Active Source Reader State
+  const [activeBookId, setActiveBookId] = useState('');
+  const [sourcePage, setSourcePage] = useState(1);
+  const [pulsedExcerpt, setPulsedExcerpt] = useState('');
+  const [blueprint, setBlueprint] = useState<BookBlueprint | null>(null);
+
+  // Editable Plan & 30-step Undo/Redo
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftBlocks, setDraftBlocks] = useState<LectureBlock[]>([]);
+  const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty'>('saved');
+  const undoRef = useRef<LectureBlock[][]>([]);
+  const redoRef = useRef<LectureBlock[][]>([]);
+  const saveTimerRef = useRef<number | null>(null);
+  const didResumeRef = useRef(false);
+
+  // AI Co-Author Diff State
+  const [aiBusyBlockId, setAiBusyBlockId] = useState<string | null>(null);
+  const [pendingDiff, setPendingDiff] = useState<LectureAiDiff | null>(null);
+
+  // Popovers & Modals
+  const [toastMsg, setToastMsg] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportAnchor, setExportAnchor] = useState<{ top: number; right: number } | null>(null);
+  const exportBtnRef = useRef<HTMLButtonElement>(null);
+  const [densityConfirm, setDensityConfirm] = useState<string | null>(null);
+  const [showLectern, setShowLectern] = useState(false);
+  const [showTocModal, setShowTocModal] = useState(false);
+  const [showSnapshots, setShowSnapshots] = useState(false);
+  const [createModalKind, setCreateModalKind] = useState<'lecture' | 'series' | null>(null);
+  const [exportPreview, setExportPreview] = useState<'worksheet' | 'summary' | 'kakao' | null>(null);
+
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+
+  const toast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? '' : cur)), 3200);
+  }, []);
+
+  // Load initial workspace data (and immediately resume last worked lecture!)
+  const loadWorkspace = useCallback(async () => {
+    const [mRes, bRes, fRes, cRes, pRes] = await Promise.all([
+      api.lectureGetMeta(),
+      api.lectureListBooks(notebookId),
+      api.listFolders(notebookId).catch(() => [] as LibraryFolder[]),
+      api.lectureListCourses(),
+      api.lectureListPlans({ scope: 'all' }),
+    ]);
+    setMeta(mRes);
+    setAllBooks(bRes.books);
+    const fList = Array.isArray(fRes) ? fRes : [];
+    setFolders(fList);
+    setCourses(cRes.courses);
+    setPlans(pRes.plans);
+
+    // Default folder filter to '강의자료' if present
+    setSelectedFolderId((prev) => {
+      if (prev) return prev;
+      const lecFld = fList.find((f) => f.name === '강의자료');
+      return lecFld ? lecFld.id : '';
+    });
+
+    if (!didResumeRef.current) {
+      didResumeRef.current = true;
+      if (pRes.plans.length > 0) {
+        const last = pRes.plans[0];
+        setActivePlan(last);
+        setDraftTitle(last.title);
+        setDraftBlocks(last.blocks || []);
+        setFocusedBlockId(last.blocks?.[0]?.id || null);
+        setActiveBookId(last.doc_id || bRes.books[0]?.doc_id || '');
+        setSourcePage(last.page_start || 1);
+      } else if (bRes.books.length > 0) {
+        const preferBook =
+          bRes.books.find((b) => b.title.includes('요한계시록2')) ||
+          bRes.books.find((b) => fList.some((f) => f.name === '강의자료' && f.id === b.folder_id)) ||
+          bRes.books[0];
+        setActiveBookId(preferBook.doc_id);
+      }
+    }
+  }, [notebookId]);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace, refreshTick]);
+
+  // Responsive collapse on narrow split screens (<1024px)
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 1024) {
+        setLeftOpen(false);
+        setRightOpen(false);
+      }
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Load 4-tier hybrid blueprint whenever activeBookId changes
+  useEffect(() => {
+    if (!activeBookId) return;
+    let alive = true;
+    api
+      .lectureGetBlueprint(activeBookId)
+      .then((r) => {
+        if (!alive) return;
+        setBlueprint(r.blueprint);
+      })
+      .catch(() => {
+        if (alive) setBlueprint(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeBookId]);
+
+  // Select Plan (loads full detail & touches last_opened_at)
+  const openPlan = async (planId: string) => {
+    setActiveCourseId(null);
+    const res = await api.lectureGetPlan(planId);
+    const p = res.plan;
+    setActivePlan(p);
+    setDraftTitle(p.title);
+    setDraftBlocks(p.blocks || []);
+    setFocusedBlockId(p.blocks?.[0]?.id || null);
+    setActiveBookId(p.doc_id || activeBookId);
+    setSourcePage(p.page_start || 1);
+    setPendingDiff(null);
+    undoRef.current = [];
+    redoRef.current = [];
+    setSaveState('saved');
+    setPlans((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
+  };
+
+  // Debounced 0.8s Autosave
+  const scheduleAutosave = useCallback(
+    (nextBlocks: LectureBlock[], nextTitle: string, nextBoundDocs?: LectureBoundDoc[]) => {
+      if (!activePlan) return;
+      setSaveState('dirty');
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(async () => {
+        setSaveState('saving');
+        try {
+          const res = await api.lectureAutosaveBlocks(activePlan.id, {
+            blocks: nextBlocks,
+            title: nextTitle,
+            bound_docs: nextBoundDocs,
+          });
+          setActivePlan(res.plan);
+          setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
+          setSaveState('saved');
+        } catch {
+          setSaveState('dirty');
+        }
+      }, 800);
+    },
+    [activePlan]
+  );
+
+  const pushUndo = (snapshot: LectureBlock[]) => {
+    undoRef.current = [...undoRef.current.slice(-29), snapshot];
+    redoRef.current = [];
+  };
+
+  const applyBlocks = (next: LectureBlock[], skipUndo = false) => {
+    if (!skipUndo) pushUndo(draftBlocks);
+    setDraftBlocks(next);
+    scheduleAutosave(next, draftTitle);
+  };
+
+  const handleUndo = () => {
+    const prev = undoRef.current.pop();
+    if (!prev) return;
+    redoRef.current.push(draftBlocks);
+    setDraftBlocks(prev);
+    scheduleAutosave(prev, draftTitle);
+    toast('실행을 취소했습니다.');
+  };
+
+  const handleRedo = () => {
+    const next = redoRef.current.pop();
+    if (!next) return;
+    undoRef.current.push(draftBlocks);
+    setDraftBlocks(next);
+    scheduleAutosave(next, draftTitle);
+    toast('다시 실행했습니다.');
+  };
+
+  // Keyboard Ctrl+Z / Ctrl+Shift+Z
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+      const el = document.activeElement;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+      if (e.shiftKey) handleRedo();
+      else handleUndo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Bound multi-book docs for active workspace
+  const filteredBooks = selectedFolderId
+    ? allBooks.filter((b) => b.folder_id === selectedFolderId)
+    : allBooks;
+
+  const boundDocs: LectureBoundDoc[] =
+    activePlan?.bound_docs && activePlan.bound_docs.length > 0
+      ? activePlan.bound_docs
+      : activeBookId
+        ? [{ doc_id: activeBookId, title: allBooks.find((b) => b.doc_id === activeBookId)?.title || '교재' }]
+        : [];
+
+  const toggleBindBook = (book: LectureBookSummary) => {
+    if (!activePlan) {
+      setActiveBookId(book.doc_id);
+      return;
+    }
+    const exists = boundDocs.some((d) => d.doc_id === book.doc_id);
+    const next = exists
+      ? boundDocs.filter((d) => d.doc_id !== book.doc_id)
+      : [...boundDocs, { doc_id: book.doc_id, title: book.title }];
+    if (next.length === 0) return;
+    setActivePlan({ ...activePlan, bound_docs: next });
+    scheduleAutosave(draftBlocks, draftTitle, next);
+    toast(exists ? `${book.title} 연결 해제` : `${book.title} 교차 참조 연결됨`);
+  };
+
+  // Insert Quote from Left Source Reader
+  const handleInsertQuote = (para: LecturePageParagraph, bookTitle: string, docId: string) => {
+    const newBlk: LectureBlock = {
+      id: `blk_${Date.now()}`,
+      type: para.kind === 'verse' ? 'scripture' : 'quote',
+      order: draftBlocks.length,
+      title: para.ref ? `원문 근거 · ${para.ref}` : `원문 발췌 (${bookTitle} p.${para.page})`,
+      body: '이 원문이 보여주는 핵심 강조점을 강사 멘트로 정리하세요.',
+      quote: para.text,
+      minutes: 5,
+      citations: [{ doc_id: docId, book_title: bookTitle, page: para.page, excerpt: para.text.slice(0, 200), verified: true }],
+      origin: 'book_quote',
+      locked_by_human: true,
+      private: false,
+    };
+    const idx = draftBlocks.findIndex((b) => b.id === focusedBlockId);
+    const next = [...draftBlocks];
+    if (idx >= 0) next.splice(idx + 1, 0, newBlk);
+    else next.push(newBlk);
+    applyBlocks(next);
+    setFocusedBlockId(newBlk.id);
+    toast(`[${bookTitle} p.${para.page}] 인용 블록을 추가했습니다.`);
+  };
+
+  // Insert Hit from Right Cross-Search Drawer
+  const handleInsertCrossHit = (hit: LectureCrossHit) => {
+    const newBlk: LectureBlock = {
+      id: `blk_${Date.now()}`,
+      type: 'quote',
+      order: draftBlocks.length,
+      title: `교차 근거 · ${hit.book_title} (p.${hit.page})`,
+      body: '연결된 보조 교재에서 가져온 참고 근거입니다.',
+      quote: hit.snippet,
+      minutes: 4,
+      citations: [{ doc_id: hit.doc_id, book_title: hit.book_title, page: hit.page, excerpt: hit.snippet.slice(0, 200), verified: true }],
+      origin: 'book_quote',
+      locked_by_human: true,
+      private: false,
+    };
+    applyBlocks([...draftBlocks, newBlk]);
+    setFocusedBlockId(newBlk.id);
+    toast(`[${hit.book_title} p.${hit.page}] 교차 근거를 추가했습니다.`);
+  };
+
+  // AI Refine Single Block -> Inline Diff Card
+  const handleTriggerBlockAi = async (
+    blockId: string,
+    action: 'deepen_source' | 'pulpit_tone' | 'add_questions' | 'condense' | 'custom',
+    instruction?: string,
+    pageStart?: number,
+    pageEnd?: number
+  ) => {
+    if (!activePlan) return;
+    setAiBusyBlockId(blockId);
+    try {
+      const res = await api.lectureRefineBlock(activePlan.id, blockId, {
+        action,
+        instruction,
+        page_start: pageStart,
+        page_end: pageEnd,
+        use_ai: true,
+      });
+      setPendingDiff(res.diff);
+    } catch {
+      toast('AI 제안을 불러오지 못했습니다.');
+    } finally {
+      setAiBusyBlockId(null);
+    }
+  };
+
+  const handleApplyDiff = (mode: 'replace' | 'append' | 'cancel') => {
+    if (!pendingDiff || mode === 'cancel') {
+      setPendingDiff(null);
+      return;
+    }
+    const next = draftBlocks.map((b) => {
+      if (b.id !== pendingDiff.block_id) return b;
+      return {
+        ...b,
+        title: mode === 'replace' ? pendingDiff.proposed_title : b.title,
+        body: mode === 'replace' ? pendingDiff.proposed_body : `${b.body}\n\n${pendingDiff.proposed_body}`,
+        quote: pendingDiff.proposed_quote || b.quote,
+        citations: pendingDiff.proposed_citations.length ? pendingDiff.proposed_citations : b.citations,
+        origin: 'human_edited' as const,
+        locked_by_human: true,
+      };
+    });
+    applyBlocks(next);
+    setPendingDiff(null);
+    toast(mode === 'replace' ? 'AI 제안으로 교체했습니다.' : '블록 아래에 덧붙였습니다.');
+  };
+
+  // Safe Density Switch
+  const handleDensityTransform = async (includeLocked: boolean) => {
+    if (!activePlan || !densityConfirm) return;
+    const target = densityConfirm;
+    setDensityConfirm(null);
+    toast('밀도를 안전하게 변환 중입니다 (자동 백업됨)...');
+    try {
+      const res = await api.lectureTransformDensity(activePlan.id, {
+        density: target,
+        include_locked: includeLocked,
+        use_ai: true,
+      });
+      setActivePlan(res.plan);
+      setDraftBlocks(res.plan.blocks);
+      toast(`변환 완료 (보호된 블록 ${res.protected_count}개)`);
+    } catch {
+      toast('밀도 변환에 실패했습니다.');
+    }
+  };
+
+  // Draggable 50:50 split divider
+  const startSplitDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const onMove = (ev: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      const pct = Math.min(70, Math.max(28, ((ev.clientX - rect.left) / rect.width) * 100));
+      setSplitPercent(Math.round(pct));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const activeCourse = courses.find((c) => c.id === activeCourseId) || null;
+  const focusedBlock = draftBlocks.find((b) => b.id === focusedBlockId) || draftBlocks[0] || null;
+
+  const generateWeekPlan = async (wk: LectureCourseWeek) => {
+    if (!activeCourse) return;
+    const primaryDoc = wk.chapter_refs?.[0]?.doc_id || activeCourse.doc_id;
+    toast(`${wk.week_no}주차 초안을 생성 중입니다...`);
+    const res = await api.lectureGeneratePlan({
+      doc_id: primaryDoc,
+      bound_doc_ids: (activeCourse.bound_docs || []).map((b) => b.doc_id),
+      chapter_index: wk.chapter_refs?.[0]?.chapter_index,
+      page_start: wk.page_start,
+      page_end: wk.page_end,
+      generation_mode: 'fast_draft',
+      lecture_mode: activeCourse.lecture_mode || 'discipleship',
+      density: 'pulpit_spoken',
+      audience_preset: activeCourse.audience_preset || 'discipleship',
+      duration_minutes: activeCourse.duration_minutes || 50,
+      course_id: activeCourse.id,
+      week_no: wk.week_no,
+      use_ai: true,
+    });
+    await loadWorkspace();
+    await openPlan(res.plan.id);
+    toast(`${wk.week_no}주차 강의안을 생성했습니다.`);
+  };
+
+  // Click outside closes export dropdown
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-export-menu]') || target?.closest('[data-export-trigger]')) return;
+      setExportOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [exportOpen]);
+
+  return (
+    <div className="relative flex min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden bg-[#f7f6f3] text-[#191919] dark:bg-[#191919] dark:text-[#ecebe6]">
+      {/* Slim Studio Bar */}
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e6e3dc] bg-white px-3 py-1.5 dark:border-[#333330] dark:bg-[#202020]">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setLeftOpen((v) => !v)}
+            className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-medium transition ${
+              leftOpen
+                ? 'border-[#191919] bg-[#191919] text-white dark:border-[#ecebe6] dark:bg-[#ecebe6] dark:text-[#191919]'
+                : 'border-[#e6e3dc] bg-white text-[#55534e] hover:bg-[#f1efea] dark:border-[#3a3934] dark:bg-[#262623]'
+            }`}
+            title="내 강의 / 교재·목차 레일 토글"
+          >
+            <PanelLeft className="h-3.5 w-3.5" />
+            목차·강의
+          </button>
+
+          {activePlan && !activeCourse && (
+            <>
+              <select
+                value={activePlan.lecture_mode}
+                onChange={async (e) => {
+                  const res = await api.lectureUpdatePlan(activePlan.id, { lecture_mode: e.target.value });
+                  setActivePlan(res.plan);
+                }}
+                className="h-7 rounded-[6px] border border-[#e6e3dc] bg-white px-2 text-[11.5px] outline-none dark:border-[#3a3934] dark:bg-[#262623]"
+              >
+                {(meta?.lecture_modes || []).map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+
+              <div className="flex rounded-[6px] border border-[#e6e3dc] bg-[#f1efea] p-0.5 dark:border-[#3a3934] dark:bg-[#2a2a26]">
+                {(meta?.density_modes || []).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      if (d.id !== activePlan.density) setDensityConfirm(d.id);
+                    }}
+                    className={`rounded-[4px] px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                      activePlan.density === d.id
+                        ? 'bg-white text-[#191919] shadow-sm dark:bg-[#191919] dark:text-[#ecebe6]'
+                        : 'text-[#6b6963] hover:text-[#191919]'
+                    }`}
+                  >
+                    {d.label.replace('형', '')}
+                  </button>
+                ))}
+              </div>
+
+              <span className="px-1.5 text-[11px] text-[#9b9a97]">
+                {saveState === 'saving' ? '저장 중…' : saveState === 'dirty' ? '수정됨' : '저장됨'}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {activePlan && !activeCourse && (
+            <>
+              <button type="button" onClick={handleUndo} className="rounded p-1.5 text-[#6b6963] hover:bg-[#f1efea] dark:hover:bg-[#2a2a26]" title="실행 취소 (Ctrl+Z)">
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+              <button type="button" onClick={handleRedo} className="rounded p-1.5 text-[#6b6963] hover:bg-[#f1efea] dark:hover:bg-[#2a2a26]" title="다시 실행 (Ctrl+Shift+Z)">
+                <Redo2 className="h-3.5 w-3.5" />
+              </button>
+              <button type="button" onClick={() => setShowSnapshots(true)} className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium hover:bg-[#f1efea] dark:border-[#3a3934]" title="버전 스냅샷">
+                <History className="h-3.5 w-3.5" /> 버전
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLectern(true)}
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium hover:bg-[#f1efea] dark:border-[#3a3934]"
+              >
+                <Mic className="h-3.5 w-3.5" /> 강단 뷰
+              </button>
+
+              {/* Variant C Right Toggle Drawer */}
+              <button
+                type="button"
+                onClick={() => setRightOpen((v) => !v)}
+                className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-semibold transition ${
+                  rightOpen
+                    ? 'border-[#2b5b84] bg-[#ebf1f6] text-[#2b5b84] dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]'
+                    : 'border-[#e6e3dc] bg-white text-[#55534e] hover:bg-[#f1efea] dark:border-[#3a3934] dark:bg-[#262623]'
+                }`}
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+                교차검색 · AI
+              </button>
+
+              {/* Export Dropdown (rendered via fixed positioning so it can never be clipped) */}
+              <div className="relative">
+                <button
+                  ref={exportBtnRef}
+                  data-export-trigger
+                  type="button"
+                  onClick={() => {
+                    const rect = exportBtnRef.current?.getBoundingClientRect();
+                    if (rect) {
+                      setExportAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+                    }
+                    setExportOpen((v) => !v);
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-[#191919] px-2.5 text-[11.5px] font-semibold text-white hover:opacity-90 dark:bg-[#ecebe6] dark:text-[#191919]"
+                >
+                  내보내기 <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Main A+C Hybrid Body */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <LectureLeftRail
+          open={leftOpen}
+          tab={leftTab}
+          onTabChange={setLeftTab}
+          courses={courses}
+          plans={plans}
+          ownerId={auth.owner_id || ''}
+          activePlanId={activePlan?.id || null}
+          activeCourseId={activeCourseId}
+          onSelectPlan={(id) => void openPlan(id)}
+          onSelectCourse={(cid) => setActiveCourseId(cid)}
+          onOpenNewLecture={() => setCreateModalKind('lecture')}
+          onOpenNewSeries={() => setCreateModalKind('series')}
+          onForkPlan={async (id) => {
+            const res = await api.lectureForkPlan(id);
+            await loadWorkspace();
+            await openPlan(res.plan.id);
+            toast('내 작업실로 안전하게 복제했습니다 (원작자 메모 제외됨).');
+          }}
+          onDeletePlan={async (id) => {
+            await api.lectureDeletePlan(id);
+            if (activePlan?.id === id) setActivePlan(null);
+            await loadWorkspace();
+            toast('강의안을 삭제했습니다.');
+          }}
+          onForkCourse={async (cid) => {
+            const res = await api.lectureForkCourse(cid);
+            await loadWorkspace();
+            setActiveCourseId(res.course.id);
+            toast('시리즈를 내 작업실로 복제했습니다.');
+          }}
+          onDeleteCourse={async (cid) => {
+            await api.lectureDeleteCourse(cid);
+            if (activeCourseId === cid) setActiveCourseId(null);
+            await loadWorkspace();
+          }}
+          folders={folders}
+          selectedFolderId={selectedFolderId}
+          onSelectFolderId={setSelectedFolderId}
+          books={filteredBooks}
+          boundDocs={boundDocs}
+          activeBookId={activeBookId}
+          onSelectBook={(did) => {
+            setActiveBookId(did);
+            setSourcePage(1);
+          }}
+          onToggleBindBook={toggleBindBook}
+          blueprint={blueprint}
+          activePage={sourcePage}
+          onJumpToChapter={(pg, did) => {
+            setActiveBookId(did);
+            setSourcePage(pg);
+            setPulsedExcerpt('');
+          }}
+          onOpenTocEditor={() => setShowTocModal(true)}
+        />
+
+        {activeCourse ? (
+          <SeriesCurriculumView
+            course={activeCourse}
+            onUpdateCurriculum={async (next, extra) => {
+              const res = await api.lectureUpdateCourse(activeCourse.id, { curriculum: next, ...(extra || {}) });
+              setCourses((prev) => prev.map((c) => (c.id === res.course.id ? res.course : c)));
+            }}
+            onOpenWeekPlan={(wk) => {
+              if (wk.plan_id) void openPlan(wk.plan_id);
+            }}
+            onGenerateWeekPlan={(wk) => void generateWeekPlan(wk)}
+            onForkCourse={async () => {
+              const res = await api.lectureForkCourse(activeCourse.id);
+              await loadWorkspace();
+              setActiveCourseId(res.course.id);
+              toast('시리즈를 내 작업실로 복제했습니다.');
+            }}
+          />
+        ) : (
+          <div ref={splitContainerRef} className="flex min-w-0 flex-1 overflow-hidden">
+            {/* Left: Source Reader */}
+            <div style={{ width: activePlan ? `${splitPercent}%` : '50%' }} className="h-full min-w-0 shrink overflow-hidden">
+              <SourceReaderPane
+                boundDocs={boundDocs}
+                activeBookId={activeBookId}
+                onSelectBook={(did) => {
+                  setActiveBookId(did);
+                  setSourcePage(1);
+                }}
+                pageNo={sourcePage}
+                onPageChange={(pg) => {
+                  setSourcePage(pg);
+                  setPulsedExcerpt('');
+                }}
+                pulsedExcerpt={pulsedExcerpt}
+                onInsertQuote={handleInsertQuote}
+              />
+            </div>
+
+            {/* Draggable Splitter */}
+            <div
+              onMouseDown={startSplitDrag}
+              title="좌우 폭 드래그 조절"
+              className="w-[6px] shrink-0 cursor-col-resize bg-[#e6e3dc] transition hover:bg-[#2b5b84] dark:bg-[#333330]"
+            />
+
+            {/* Right: Editable Block Canvas OR First-Run Guide */}
+            {activePlan ? (
+              <BlockEditorPane
+                title={draftTitle}
+                onTitleChange={(t) => {
+                  setDraftTitle(t);
+                  scheduleAutosave(draftBlocks, t);
+                }}
+                status={activePlan.status}
+                onCycleStatus={async () => {
+                  const nextStatus = STATUS_META[activePlan.status]?.next || 'draft';
+                  const res = await api.lectureUpdatePlan(activePlan.id, { status: nextStatus });
+                  setActivePlan(res.plan);
+                }}
+                targetMinutes={activePlan.duration_minutes}
+                blocks={draftBlocks}
+                focusedBlockId={focusedBlockId}
+                onFocusBlock={setFocusedBlockId}
+                onUpdateBlock={(id, patch) => {
+                  const next = draftBlocks.map((b) => (b.id === id ? { ...b, ...patch } : b));
+                  applyBlocks(next, true);
+                }}
+                onMoveBlock={(id, dir) => {
+                  const idx = draftBlocks.findIndex((b) => b.id === id);
+                  const tgt = idx + dir;
+                  if (idx < 0 || tgt < 0 || tgt >= draftBlocks.length) return;
+                  const next = [...draftBlocks];
+                  const [item] = next.splice(idx, 1);
+                  next.splice(tgt, 0, item);
+                  applyBlocks(next);
+                }}
+                onReorderBlocks={(from, to) => {
+                  const next = [...draftBlocks];
+                  const [item] = next.splice(from, 1);
+                  next.splice(to, 0, item);
+                  applyBlocks(next);
+                }}
+                onDeleteBlock={(id) => {
+                  if (draftBlocks.length <= 1) {
+                    toast('최소 1개의 블록은 유지되어야 합니다.');
+                    return;
+                  }
+                  applyBlocks(draftBlocks.filter((b) => b.id !== id));
+                }}
+                onInsertBlockAfter={(afterId, type: LectureBlockType) => {
+                  const nb: LectureBlock = {
+                    id: `blk_${Date.now()}`,
+                    type,
+                    order: draftBlocks.length,
+                    title: '',
+                    body: '',
+                    quote: '',
+                    minutes: type === 'private_note' ? 0 : 5,
+                    citations: [],
+                    origin: 'human_authored',
+                    locked_by_human: true,
+                    private: type === 'private_note',
+                  };
+                  const idx = draftBlocks.findIndex((b) => b.id === afterId);
+                  const next = [...draftBlocks];
+                  if (idx >= 0) next.splice(idx + 1, 0, nb);
+                  else next.push(nb);
+                  applyBlocks(next);
+                  setFocusedBlockId(nb.id);
+                }}
+                onJumpToCitation={(did, pg, ex) => {
+                  if (did) setActiveBookId(did);
+                  setSourcePage(pg);
+                  setPulsedExcerpt(ex);
+                }}
+                onTriggerBlockAi={(bid, act, inst, ps, pe) => void handleTriggerBlockAi(bid, act, inst, ps, pe)}
+                aiBusyBlockId={aiBusyBlockId}
+                pendingDiff={pendingDiff}
+                onApplyDiff={handleApplyDiff}
+                forkedFromAuthor={activePlan.forked_from_author}
+              />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center bg-white px-6 text-center dark:bg-[#202020]">
+                <h2 className="text-[20px] font-bold">강의 준비실 v2 시작하기</h2>
+                <p className="mt-2 max-w-md text-[13px] text-[#6b6963] dark:text-[#a1a09a]">
+                  서고의 `강의자료` 교재를 선택해 정확한 인쇄 목차를 확인하고, 원문과 나란히 보며 AI와 함께 강의를 집필해 보세요.
+                </p>
+                <div className="mt-5 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalKind('lecture')}
+                    className="inline-flex items-center gap-1 rounded-[8px] bg-[#191919] px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 dark:bg-[#ecebe6] dark:text-[#191919]"
+                  >
+                    <Plus className="h-4 w-4" /> 새 강의안 만들기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalKind('series')}
+                    className="inline-flex items-center gap-1 rounded-[8px] border border-[#d5d1c8] bg-white px-4 py-2 text-[13px] font-semibold hover:bg-[#f7f6f3] dark:border-[#3a3934] dark:bg-[#262623]"
+                  >
+                    <Plus className="h-4 w-4" /> 다중 교재 시리즈
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Right Toggleable Drawer: Cross-Search & AI Co-Author */}
+        {activePlan && !activeCourse && (
+          <CrossSearchAiDrawer
+            open={rightOpen}
+            onClose={() => setRightOpen(false)}
+            boundDocs={boundDocs}
+            focusedBlock={focusedBlock}
+            onTriggerBlockAi={(bid, act, inst) => void handleTriggerBlockAi(bid, act, inst)}
+            aiBusy={Boolean(aiBusyBlockId)}
+            onInsertCrossHit={handleInsertCrossHit}
+            onJumpToCitation={(did, pg, ex) => {
+              setActiveBookId(did);
+              setSourcePage(pg);
+              setPulsedExcerpt(ex);
+            }}
+          />
+        )}
+      </div>
+
+      {/* Density Safe-Transform Confirm Bar */}
+      {densityConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" onClick={() => setDensityConfirm(null)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[440px] rounded-[12px] border border-[#e6e3dc] bg-white p-5 shadow-xl dark:border-[#3a3934] dark:bg-[#202020]">
+            <h3 className="text-[15px] font-bold">출력 밀도 안전 전환</h3>
+            <p className="mt-2 text-[12.5px] leading-[1.6] text-[#6b6963] dark:text-[#a1a09a]">
+              직접 수정하신 블록과 강사 전용 메모는 기본적으로 보호됩니다. 변환 직전 현재 원고는 스냅샷으로 자동 백업됩니다.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setDensityConfirm(null)} className="rounded border border-[#d5d1c8] px-3 py-1.5 text-[12px]">취소</button>
+              <button
+                type="button"
+                onClick={() => void handleDensityTransform(false)}
+                className="rounded bg-[#191919] px-3.5 py-1.5 text-[12px] font-semibold text-white dark:bg-[#ecebe6] dark:text-[#191919]"
+              >
+                강사 수정 블록 보호하고 변환
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modals */}
+      <LecternViewModal
+        open={showLectern}
+        onClose={() => setShowLectern(false)}
+        title={draftTitle || activePlan?.title || ''}
+        targetMinutes={activePlan?.duration_minutes || 50}
+        blocks={draftBlocks}
+      />
+      <TocEditorModal
+        open={showTocModal}
+        onClose={() => setShowTocModal(false)}
+        blueprint={blueprint}
+        onSaved={(bp) => {
+          setBlueprint(bp);
+          toast('보정된 목차를 저장하고 잠갔습니다.');
+        }}
+      />
+      <SnapshotsModal
+        open={showSnapshots}
+        onClose={() => setShowSnapshots(false)}
+        planId={activePlan?.id || ''}
+        onRestored={(p) => {
+          setActivePlan(p);
+          setDraftBlocks(p.blocks || []);
+          toast('선택한 버전으로 복원했습니다.');
+        }}
+      />
+      <ExportPreviewModal
+        open={Boolean(exportPreview)}
+        onClose={() => setExportPreview(null)}
+        plan={activePlan}
+        mode={exportPreview || 'worksheet'}
+      />
+      <CreateStudioModal
+        open={Boolean(createModalKind)}
+        kind={createModalKind || 'lecture'}
+        onClose={() => setCreateModalKind(null)}
+        meta={meta}
+        folders={folders}
+        books={allBooks}
+        groups={groups}
+        defaultDocId={activeBookId}
+        onCreatedPlan={(p) => {
+          void loadWorkspace();
+          void openPlan(p.id);
+          toast('새 강의안을 생성했습니다.');
+        }}
+        onCreatedCourse={(cid) => {
+          void loadWorkspace();
+          setActiveCourseId(cid);
+          toast('새 다중 교재 시리즈를 생성했습니다.');
+        }}
+      />
+
+      {exportOpen && activePlan && exportAnchor && (
+        <div
+          data-export-menu
+          style={{ top: exportAnchor.top, right: exportAnchor.right }}
+          className="fixed z-50 w-64 rounded-[10px] border border-[#e6e3dc] bg-white p-1.5 shadow-2xl dark:border-[#3a3934] dark:bg-[#242422]"
+        >
+          <div className="px-2 py-1 text-[10px] font-semibold text-[#9b9a97]">16:9 PPTX 슬라이드 (강사메모 분리)</div>
+          {(meta?.export_themes?.pptx || []).map((th) => (
+            <button
+              key={th.id}
+              type="button"
+              onClick={() => {
+                setExportOpen(false);
+                void api.lectureDownloadExport(activePlan.id, { format: 'pptx', theme: th.id });
+                toast(`PPTX 저장 시작 (${th.label})`);
+              }}
+              className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+            >
+              <span className="truncate">{th.label}</span>
+            </button>
+          ))}
+          <div className="my-1 h-px bg-[#e6e3dc] dark:bg-[#3a3934]" />
+          <button
+            type="button"
+            onClick={() => {
+              setExportOpen(false);
+              setExportPreview('worksheet');
+            }}
+            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] font-medium hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+          >
+            <span>A4 학습지 · 정답지 미리보기</span>
+          </button>
+          <div className="my-1 h-px bg-[#e6e3dc] dark:bg-[#3a3934]" />
+          <div className="px-2 py-1 text-[10px] font-semibold text-[#9b9a97]">보조 공유 · 요약</div>
+          <button
+            type="button"
+            onClick={() => {
+              setExportOpen(false);
+              setExportPreview('kakao');
+            }}
+            className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+          >
+            <Copy className="h-3.5 w-3.5 text-[#787774]" /> 카톡 예습·복습 안내 복사
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setExportOpen(false);
+              setExportPreview('summary');
+            }}
+            className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#787774]" /> 1장 핵심 요약 시각화
+          </button>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-50 rounded-[9px] bg-[#191919] px-4 py-2 text-[12.5px] font-medium text-white shadow-lg dark:bg-[#ecebe6] dark:text-[#191919]">
+          {toastMsg}
+        </div>
+      )}
+    </div>
+  );
+};

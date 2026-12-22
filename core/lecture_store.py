@@ -11,6 +11,40 @@ from typing import Any, Iterator
 
 from core.config import get_data_dir, get_db_path
 
+BLOCK_TYPES: tuple[str, ...] = (
+    "thesis",
+    "quote",
+    "scripture",
+    "discussion",
+    "illustration",
+    "application",
+    "private_note",
+)
+
+BLOCK_TYPE_LABELS: dict[str, str] = {
+    "thesis": "핵심 논지",
+    "quote": "원문 인용",
+    "scripture": "성경 본문",
+    "discussion": "질문 · 소그룹 나눔",
+    "illustration": "예화 · 비유",
+    "application": "적용 · 생활 과제",
+    "private_note": "강사 전용 메모",
+}
+
+VALID_ORIGINS: tuple[str, ...] = (
+    "book_quote",
+    "ai_draft",
+    "human_edited",
+    "human_authored",
+)
+
+PLAN_STATUSES: tuple[str, ...] = (
+    "unwritten",
+    "draft",
+    "confirmed",
+    "completed",
+)
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -45,6 +79,9 @@ CREATE TABLE IF NOT EXISTS lecture_blueprints (
     total_pages INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'ready',
     ai_engine TEXT NOT NULL DEFAULT 'offline',
+    toc_source TEXT NOT NULL DEFAULT 'legacy',
+    toc_locked INTEGER NOT NULL DEFAULT 0,
+    page_offset INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -62,6 +99,11 @@ CREATE TABLE IF NOT EXISTS lecture_courses (
     duration_minutes INTEGER NOT NULL DEFAULT 60,
     description TEXT NOT NULL DEFAULT '',
     curriculum_json TEXT NOT NULL DEFAULT '[]',
+    bound_docs_json TEXT NOT NULL DEFAULT '[]',
+    lecture_mode TEXT NOT NULL DEFAULT 'discipleship',
+    start_date TEXT NOT NULL DEFAULT '',
+    forked_from_id TEXT NOT NULL DEFAULT '',
+    forked_from_author TEXT NOT NULL DEFAULT '',
     group_id TEXT NOT NULL DEFAULT '',
     is_shared INTEGER NOT NULL DEFAULT 0,
     owner_id TEXT NOT NULL DEFAULT '',
@@ -95,6 +137,16 @@ CREATE TABLE IF NOT EXISTS lecture_plans (
     worksheet_json TEXT NOT NULL DEFAULT '{}',
     infographic_json TEXT NOT NULL DEFAULT '{}',
     kakao_cards_json TEXT NOT NULL DEFAULT '{}',
+    schema_version INTEGER NOT NULL DEFAULT 2,
+    lecture_mode TEXT NOT NULL DEFAULT 'expository',
+    density TEXT NOT NULL DEFAULT 'pulpit_spoken',
+    bound_docs_json TEXT NOT NULL DEFAULT '[]',
+    blocks_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'draft',
+    scheduled_date TEXT NOT NULL DEFAULT '',
+    forked_from_id TEXT NOT NULL DEFAULT '',
+    forked_from_author TEXT NOT NULL DEFAULT '',
+    last_opened_at TEXT NOT NULL DEFAULT '',
     group_id TEXT NOT NULL DEFAULT '',
     is_shared INTEGER NOT NULL DEFAULT 0,
     owner_id TEXT NOT NULL DEFAULT '',
@@ -107,6 +159,18 @@ CREATE TABLE IF NOT EXISTS lecture_plans (
 
 CREATE INDEX IF NOT EXISTS idx_lecture_plans_course ON lecture_plans(course_id, week_no);
 CREATE INDEX IF NOT EXISTS idx_lecture_plans_group ON lecture_plans(group_id, is_shared, updated_at);
+
+CREATE TABLE IF NOT EXISTS lecture_snapshots (
+    id TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    trigger_kind TEXT NOT NULL DEFAULT 'manual',
+    blocks_json TEXT NOT NULL DEFAULT '[]',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lecture_snapshots_plan ON lecture_snapshots(plan_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS custom_hymns (
     id TEXT PRIMARY KEY,
@@ -141,8 +205,225 @@ def _dumps(val: Any) -> str:
     return json.dumps(val, ensure_ascii=False)
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
+    cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+
+
+def _normalize_citations(raw_cites: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_cites, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for c in raw_cites:
+        if not isinstance(c, dict):
+            continue
+        page_raw = c.get("page")
+        try:
+            page_num = max(1, int(page_raw or 1))
+        except Exception:
+            page_num = 1
+        out.append(
+            {
+                "doc_id": str(c.get("doc_id") or "").strip(),
+                "book_title": str(c.get("book_title") or "").strip(),
+                "page": page_num,
+                "excerpt": str(c.get("excerpt") or "").strip(),
+                "verified": bool(c.get("verified", False)),
+            }
+        )
+    return out
+
+
+def normalize_blocks(blocks: Any) -> list[dict[str, Any]]:
+    """Normalize a list of Lecture Studio v2 blocks into canonical JSON shape."""
+    if not isinstance(blocks, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for idx, b in enumerate(blocks):
+        if not isinstance(b, dict):
+            continue
+        btype = str(b.get("type") or "thesis").strip()
+        if btype not in BLOCK_TYPES:
+            btype = "thesis"
+        is_private = bool(b.get("private")) or btype == "private_note"
+        if is_private:
+            btype = "private_note"
+        origin = str(b.get("origin") or "ai_draft").strip()
+        if origin not in VALID_ORIGINS:
+            origin = "ai_draft"
+        try:
+            mins = max(0, min(180, int(b.get("minutes") if b.get("minutes") is not None else 0)))
+        except Exception:
+            mins = 0
+        out.append(
+            {
+                "id": str(b.get("id") or f"blk_{uuid.uuid4().hex[:10]}"),
+                "type": btype,
+                "order": idx,
+                "title": str(b.get("title") or "").strip(),
+                "body": str(b.get("body") or ""),
+                "quote": str(b.get("quote") or "").strip(),
+                "minutes": mins,
+                "citations": _normalize_citations(b.get("citations")),
+                "origin": origin,
+                "locked_by_human": bool(b.get("locked_by_human")) or origin in ("human_edited", "human_authored"),
+                "private": is_private,
+            }
+        )
+    return out
+
+
+def strip_private_blocks(blocks: Any) -> list[dict[str, Any]]:
+    """Always exclude instructor-only private blocks from audience-facing outputs & sharing."""
+    normalized = normalize_blocks(blocks)
+    filtered = [b for b in normalized if b.get("type") != "private_note" and not b.get("private")]
+    for idx, b in enumerate(filtered):
+        b["order"] = idx
+    return filtered
+
+
+def convert_v1_segments_to_blocks(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lazy non-destructive upgrade from legacy v5.0 segments_json into editable v2 7-type blocks."""
+    doc_id = str(plan.get("doc_id") or "")
+    doc_title = str(plan.get("doc_title") or "")
+    blocks: list[dict[str, Any]] = []
+
+    intent = str(plan.get("author_intent_note") or "").strip()
+    summary_lines = plan.get("core_summary_3lines") or []
+    if intent or summary_lines:
+        body_parts = []
+        if summary_lines:
+            body_parts.extend(f"• {str(s).strip()}" for s in summary_lines if str(s).strip())
+        if intent:
+            body_parts.append(intent)
+        blocks.append(
+            {
+                "id": f"blk_v1_intro",
+                "type": "thesis",
+                "order": len(blocks),
+                "title": "핵심 요약 및 저자의 의도",
+                "body": "\n".join(body_parts),
+                "quote": "",
+                "minutes": 4,
+                "citations": [{"doc_id": doc_id, "book_title": doc_title, "page": int(plan.get("page_start") or 1), "excerpt": "", "verified": False}] if doc_id else [],
+                "origin": "ai_draft",
+                "locked_by_human": False,
+                "private": False,
+            }
+        )
+
+    for idx, seg in enumerate(plan.get("segments") or [], start=1):
+        if not isinstance(seg, dict):
+            continue
+        evs = seg.get("book_evidence") or []
+        cites = []
+        first_quote = ""
+        for ev in evs:
+            if isinstance(ev, dict) and ev.get("quote"):
+                q = str(ev["quote"]).strip()
+                if not first_quote:
+                    first_quote = q
+                cites.append(
+                    {
+                        "doc_id": doc_id,
+                        "book_title": doc_title,
+                        "page": int(ev.get("page") or plan.get("page_start") or 1),
+                        "excerpt": q[:220],
+                        "verified": False,
+                    }
+                )
+        body_lines = []
+        if seg.get("teaching_script"):
+            body_lines.append(str(seg["teaching_script"]).strip())
+        if seg.get("insight_aha"):
+            body_lines.append(f"핵심 통찰: {str(seg['insight_aha']).strip()}")
+        blocks.append(
+            {
+                "id": f"blk_v1_seg_{idx}",
+                "type": "quote" if (first_quote and not body_lines) else "thesis",
+                "order": len(blocks),
+                "title": str(seg.get("title") or f"단락 {idx}"),
+                "body": "\n\n".join(body_lines),
+                "quote": first_quote,
+                "minutes": max(0, int(seg.get("minutes") or 5)),
+                "citations": cites,
+                "origin": "ai_draft",
+                "locked_by_human": False,
+                "private": False,
+            }
+        )
+        act = seg.get("activity")
+        if isinstance(act, dict) and (act.get("title") or act.get("steps")):
+            steps = [f"{si}. {str(st).strip()}" for si, st in enumerate(act.get("steps") or [], start=1) if str(st).strip()]
+            tip = f"\n인도자 팁: {act['facilitator_tip']}" if act.get("facilitator_tip") else ""
+            blocks.append(
+                {
+                    "id": f"blk_v1_act_{idx}",
+                    "type": "discussion",
+                    "order": len(blocks),
+                    "title": str(act.get("title") or "소그룹 나눔"),
+                    "body": ("\n".join(steps) + tip).strip(),
+                    "quote": "",
+                    "minutes": max(0, int(act.get("minutes") or 5)),
+                    "citations": [],
+                    "origin": "ai_draft",
+                    "locked_by_human": False,
+                    "private": False,
+                }
+            )
+
+    hw = plan.get("homework")
+    if isinstance(hw, dict) and (hw.get("daily_missions") or hw.get("memory_verse")):
+        hw_lines = []
+        if hw.get("memory_verse"):
+            hw_lines.append(f"암송·묵상 구절: {hw['memory_verse']}")
+        for m in hw.get("daily_missions") or []:
+            if str(m).strip():
+                hw_lines.append(f"☐ {str(m).strip()}")
+        if hw.get("next_week_share_prompt"):
+            hw_lines.append(f"다음 모임 나눔: {hw['next_week_share_prompt']}")
+        blocks.append(
+            {
+                "id": "blk_v1_hw",
+                "type": "application",
+                "order": len(blocks),
+                "title": str(hw.get("theme") or "한 주간 생활 적용"),
+                "body": "\n".join(hw_lines),
+                "quote": "",
+                "minutes": 5,
+                "citations": [],
+                "origin": "ai_draft",
+                "locked_by_human": False,
+                "private": False,
+            }
+        )
+
+    return normalize_blocks(blocks)
+
+
+def sanitize_plan_for_viewer(
+    plan: dict[str, Any],
+    viewer_owner_id: str = "",
+    is_admin: bool = False,
+    force_strip_private: bool = False,
+) -> dict[str, Any]:
+    """Return a copy of plan with private_note blocks stripped for non-owners or forced export/share."""
+    out = dict(plan)
+    owner_id = str(plan.get("owner_id") or "")
+    is_owner = (not owner_id) or (viewer_owner_id and viewer_owner_id == owner_id)
+    blocks = normalize_blocks(plan.get("blocks") or [])
+    if force_strip_private or (not is_owner and not is_admin):
+        out["blocks"] = strip_private_blocks(blocks)
+        out["private_notes_hidden"] = len(blocks) - len(out["blocks"])
+    else:
+        out["blocks"] = blocks
+        out["private_notes_hidden"] = 0
+    return out
+
+
 class LectureStore:
-    """SQLite persistence layer for Book Blueprints, Series Courses, Lecture Plans, and Custom Hymns."""
+    """SQLite persistence layer for Lecture Studio v2 (Blueprints, Series Courses, Block Plans, Snapshots)."""
 
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
@@ -168,10 +449,32 @@ class LectureStore:
     def _init_schema(self) -> None:
         with self._lock, self.connect() as conn:
             conn.executescript(LECTURE_SCHEMA_SQL)
+            # Non-destructive v2 column migrations for existing databases
+            _ensure_column(conn, "lecture_blueprints", "toc_source", "TEXT NOT NULL DEFAULT 'legacy'")
+            _ensure_column(conn, "lecture_blueprints", "toc_locked", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "lecture_blueprints", "page_offset", "INTEGER NOT NULL DEFAULT 0")
+
+            _ensure_column(conn, "lecture_courses", "bound_docs_json", "TEXT NOT NULL DEFAULT '[]'")
+            _ensure_column(conn, "lecture_courses", "lecture_mode", "TEXT NOT NULL DEFAULT 'discipleship'")
+            _ensure_column(conn, "lecture_courses", "start_date", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "lecture_courses", "forked_from_id", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "lecture_courses", "forked_from_author", "TEXT NOT NULL DEFAULT ''")
+
+            _ensure_column(conn, "lecture_plans", "schema_version", "INTEGER NOT NULL DEFAULT 1")
+            _ensure_column(conn, "lecture_plans", "lecture_mode", "TEXT NOT NULL DEFAULT 'expository'")
+            _ensure_column(conn, "lecture_plans", "density", "TEXT NOT NULL DEFAULT 'pulpit_spoken'")
+            _ensure_column(conn, "lecture_plans", "bound_docs_json", "TEXT NOT NULL DEFAULT '[]'")
+            _ensure_column(conn, "lecture_plans", "blocks_json", "TEXT NOT NULL DEFAULT '[]'")
+            _ensure_column(conn, "lecture_plans", "status", "TEXT NOT NULL DEFAULT 'draft'")
+            _ensure_column(conn, "lecture_plans", "scheduled_date", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "lecture_plans", "forked_from_id", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "lecture_plans", "forked_from_author", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "lecture_plans", "last_opened_at", "TEXT NOT NULL DEFAULT ''")
 
     # ── Book Blueprints ──────────────────────────────────────────────────────
 
     def _row_to_blueprint(self, row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
         return {
             "id": row["id"],
             "doc_id": row["doc_id"],
@@ -191,6 +494,9 @@ class LectureStore:
             "total_pages": int(row["total_pages"] or 0),
             "status": row["status"],
             "ai_engine": row["ai_engine"],
+            "toc_source": str(row["toc_source"]) if "toc_source" in keys else "legacy",
+            "toc_locked": bool(row["toc_locked"]) if "toc_locked" in keys else False,
+            "page_offset": int(row["page_offset"] or 0) if "page_offset" in keys else 0,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -218,6 +524,17 @@ class LectureStore:
         bp_id = existing["id"] if existing else f"bp_{uuid.uuid4().hex[:12]}"
         created_at = existing["created_at"] if existing else now
 
+        # Respect locked user TOC unless explicitly unlocked by caller
+        toc_locked = bool(data.get("toc_locked")) if "toc_locked" in data else bool(existing and existing.get("toc_locked"))
+        chapters_val = data.get("chapters") if data.get("chapters") is not None else ((existing or {}).get("chapters") or [])
+        toc_source_val = str(data.get("toc_source") or ((existing or {}).get("toc_source") or "legacy"))
+        page_offset_val = int(data.get("page_offset") if data.get("page_offset") is not None else ((existing or {}).get("page_offset") or 0))
+        if existing and existing.get("toc_locked") and not data.get("force_overwrite_toc"):
+            chapters_val = existing.get("chapters") or chapters_val
+            toc_source_val = str(existing.get("toc_source") or "user_locked")
+            page_offset_val = int(existing.get("page_offset") or 0)
+            toc_locked = True
+
         with self._lock, self.connect() as conn:
             conn.execute(
                 """
@@ -226,8 +543,9 @@ class LectureStore:
                     author_intent, core_thesis, target_readers,
                     common_misconceptions_json, narrative_arc_json, chapters_json,
                     scripture_index_json, key_quotes_json,
-                    analyzed_pages, total_pages, status, ai_engine, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    analyzed_pages, total_pages, status, ai_engine,
+                    toc_source, toc_locked, page_offset, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(doc_id) DO UPDATE SET
                     book_title = excluded.book_title,
                     author_name = excluded.author_name,
@@ -244,6 +562,9 @@ class LectureStore:
                     total_pages = excluded.total_pages,
                     status = excluded.status,
                     ai_engine = excluded.ai_engine,
+                    toc_source = excluded.toc_source,
+                    toc_locked = excluded.toc_locked,
+                    page_offset = excluded.page_offset,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -258,13 +579,16 @@ class LectureStore:
                     str(data.get("target_readers") or ""),
                     _dumps(data.get("common_misconceptions") or []),
                     _dumps(data.get("narrative_arc") or []),
-                    _dumps(data.get("chapters") or []),
+                    _dumps(chapters_val),
                     _dumps(data.get("scripture_index") or []),
                     _dumps(data.get("key_quotes") or []),
                     int(data.get("analyzed_pages") or 0),
                     int(data.get("total_pages") or 0),
                     str(data.get("status") or "ready"),
                     str(data.get("ai_engine") or "offline"),
+                    toc_source_val,
+                    1 if toc_locked else 0,
+                    page_offset_val,
                     created_at,
                     now,
                 ),
@@ -273,9 +597,54 @@ class LectureStore:
         assert res is not None
         return res
 
+    def update_blueprint_toc(
+        self,
+        doc_id: str,
+        chapters: list[dict[str, Any]],
+        page_offset: int = 0,
+        lock: bool = True,
+        toc_source: str = "user_locked",
+    ) -> dict[str, Any] | None:
+        existing = self.get_blueprint_by_doc(doc_id)
+        if not existing:
+            return None
+        clean_chapters: list[dict[str, Any]] = []
+        total_pages = max(1, int(existing.get("total_pages") or 1))
+        for idx, ch in enumerate(chapters, start=1):
+            if not isinstance(ch, dict):
+                continue
+            title = str(ch.get("title") or f"단원 {idx}").strip()
+            p_s = max(1, min(total_pages, int(ch.get("page_start") or 1)))
+            p_e = max(p_s, min(total_pages, int(ch.get("page_end") or p_s)))
+            clean_chapters.append(
+                {
+                    **{k: v for k, v in ch.items() if k not in ("index", "title", "page_start", "page_end")},
+                    "index": idx,
+                    "title": title,
+                    "page_start": p_s,
+                    "page_end": p_e,
+                    "part": str(ch.get("part") or "").strip(),
+                }
+            )
+        now = _now_iso()
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE lecture_blueprints
+                SET chapters_json = ?, page_offset = ?, toc_locked = ?, toc_source = ?, updated_at = ?
+                WHERE doc_id = ?
+                """,
+                (_dumps(clean_chapters), int(page_offset), 1 if lock else 0, toc_source, now, doc_id),
+            )
+        return self.get_blueprint_by_doc(doc_id)
+
     # ── Series Courses ───────────────────────────────────────────────────────
 
     def _row_to_course(self, row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
+        bound_docs = _loads_safe(row["bound_docs_json"], []) if "bound_docs_json" in keys else []
+        if not bound_docs and row["doc_id"]:
+            bound_docs = [{"doc_id": row["doc_id"], "title": row["doc_title"]}]
         return {
             "id": row["id"],
             "title": row["title"],
@@ -283,10 +652,15 @@ class LectureStore:
             "doc_title": row["doc_title"],
             "course_type": row["course_type"],
             "audience_preset": row["audience_preset"],
+            "lecture_mode": str(row["lecture_mode"]) if "lecture_mode" in keys else "discipleship",
             "total_weeks": int(row["total_weeks"] or 1),
             "duration_minutes": int(row["duration_minutes"] or 60),
             "description": row["description"],
             "curriculum": _loads_safe(row["curriculum_json"], []),
+            "bound_docs": bound_docs,
+            "start_date": str(row["start_date"]) if "start_date" in keys else "",
+            "forked_from_id": str(row["forked_from_id"]) if "forked_from_id" in keys else "",
+            "forked_from_author": str(row["forked_from_author"]) if "forked_from_author" in keys else "",
             "group_id": row["group_id"],
             "is_shared": bool(row["is_shared"]),
             "owner_id": row["owner_id"],
@@ -298,26 +672,35 @@ class LectureStore:
     def create_course(self, data: dict[str, Any]) -> dict[str, Any]:
         now = _now_iso()
         cid = f"crs_{uuid.uuid4().hex[:12]}"
+        bound_docs = data.get("bound_docs") or []
+        if not bound_docs and data.get("doc_id"):
+            bound_docs = [{"doc_id": str(data["doc_id"]), "title": str(data.get("doc_title") or "")}]
         with self._lock, self.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO lecture_courses (
                     id, title, doc_id, doc_title, course_type, audience_preset,
                     total_weeks, duration_minutes, description, curriculum_json,
+                    bound_docs_json, lecture_mode, start_date, forked_from_id, forked_from_author,
                     group_id, is_shared, owner_id, owner_label, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     cid,
                     str(data.get("title") or "새 강의 과정").strip(),
-                    str(data.get("doc_id") or ""),
-                    str(data.get("doc_title") or ""),
+                    str(data.get("doc_id") or (bound_docs[0]["doc_id"] if bound_docs else "")),
+                    str(data.get("doc_title") or (bound_docs[0].get("title", "") if bound_docs else "")),
                     str(data.get("course_type") or "series"),
                     str(data.get("audience_preset") or "discipleship"),
                     max(1, int(data.get("total_weeks") or 8)),
                     max(10, int(data.get("duration_minutes") or 60)),
                     str(data.get("description") or ""),
                     _dumps(data.get("curriculum") or []),
+                    _dumps(bound_docs),
+                    str(data.get("lecture_mode") or "discipleship"),
+                    str(data.get("start_date") or ""),
+                    str(data.get("forked_from_id") or ""),
+                    str(data.get("forked_from_author") or ""),
                     str(data.get("group_id") or ""),
                     1 if data.get("is_shared") else 0,
                     str(data.get("owner_id") or ""),
@@ -367,21 +750,27 @@ class LectureStore:
             return None
         now = _now_iso()
         merged = {**existing, **updates}
+        curriculum = list(merged.get("curriculum") or [])
+        total_weeks = max(1, int(updates.get("total_weeks") or len(curriculum) or merged["total_weeks"]))
         with self._lock, self.connect() as conn:
             conn.execute(
                 """
                 UPDATE lecture_courses SET
-                    title = ?, audience_preset = ?, total_weeks = ?, duration_minutes = ?,
-                    description = ?, curriculum_json = ?, group_id = ?, is_shared = ?, updated_at = ?
+                    title = ?, audience_preset = ?, lecture_mode = ?, total_weeks = ?,
+                    duration_minutes = ?, description = ?, curriculum_json = ?,
+                    bound_docs_json = ?, start_date = ?, group_id = ?, is_shared = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
                     str(merged["title"]),
                     str(merged["audience_preset"]),
-                    max(1, int(merged["total_weeks"])),
+                    str(merged.get("lecture_mode") or "discipleship"),
+                    total_weeks,
                     max(10, int(merged["duration_minutes"])),
                     str(merged["description"]),
-                    _dumps(merged["curriculum"]),
+                    _dumps(curriculum),
+                    _dumps(merged.get("bound_docs") or []),
+                    str(merged.get("start_date") or ""),
                     str(merged["group_id"]),
                     1 if merged["is_shared"] else 0,
                     now,
@@ -389,6 +778,34 @@ class LectureStore:
                 ),
             )
         return self.get_course(course_id)
+
+    def fork_course(self, course_id: str, owner_id: str, owner_label: str, group_id: str = "") -> dict[str, Any] | None:
+        """Clone a shared course and all linked plans into the caller's workspace (private blocks stripped)."""
+        src = self.get_course(course_id)
+        if not src:
+            return None
+        new_course = self.create_course(
+            {
+                **src,
+                "title": f"{src['title']} (복제본)",
+                "owner_id": owner_id,
+                "owner_label": owner_label,
+                "group_id": group_id,
+                "is_shared": False,
+                "forked_from_id": src["id"],
+                "forked_from_author": src.get("owner_label") or "교역자",
+                "curriculum": [],
+            }
+        )
+        new_curr: list[dict[str, Any]] = []
+        for wk in src.get("curriculum") or []:
+            wk_copy = dict(wk)
+            old_pid = str(wk.get("plan_id") or "")
+            if old_pid:
+                forked_plan = self.fork_plan(old_pid, owner_id=owner_id, owner_label=owner_label, group_id=group_id, course_id=new_course["id"])
+                wk_copy["plan_id"] = forked_plan["id"] if forked_plan else ""
+            new_curr.append(wk_copy)
+        return self.update_course(new_course["id"], {"curriculum": new_curr, "total_weeks": len(new_curr) or src["total_weeks"]})
 
     def delete_course(self, course_id: str) -> bool:
         with self._lock, self.connect() as conn:
@@ -399,7 +816,13 @@ class LectureStore:
     # ── Lecture Plans ────────────────────────────────────────────────────────
 
     def _row_to_plan(self, row: sqlite3.Row) -> dict[str, Any]:
-        return {
+        keys = set(row.keys())
+        segments = _loads_safe(row["segments_json"], [])
+        raw_blocks = _loads_safe(row["blocks_json"], []) if "blocks_json" in keys else []
+        bound_docs = _loads_safe(row["bound_docs_json"], []) if "bound_docs_json" in keys else []
+        if not bound_docs and row["doc_id"]:
+            bound_docs = [{"doc_id": row["doc_id"], "title": row["doc_title"]}]
+        plan: dict[str, Any] = {
             "id": row["id"],
             "course_id": row["course_id"],
             "week_no": int(row["week_no"] or 1),
@@ -415,13 +838,23 @@ class LectureStore:
             "chapter_title": row["chapter_title"],
             "author_intent_note": row["author_intent_note"],
             "core_summary_3lines": _loads_safe(row["core_summary_3lines_json"], []),
-            "segments": _loads_safe(row["segments_json"], []),
+            "segments": segments,
             "anticipated_qa": _loads_safe(row["anticipated_qa_json"], []),
             "homework": _loads_safe(row["homework_json"], {}),
             "hymns": _loads_safe(row["hymns_json"], []),
             "worksheet": _loads_safe(row["worksheet_json"], {}),
             "infographic": _loads_safe(row["infographic_json"], {}),
             "kakao_cards": _loads_safe(row["kakao_cards_json"], {}),
+            "schema_version": int(row["schema_version"] or 1) if "schema_version" in keys else 1,
+            "lecture_mode": str(row["lecture_mode"]) if "lecture_mode" in keys else "expository",
+            "density": str(row["density"]) if "density" in keys else "pulpit_spoken",
+            "bound_docs": bound_docs,
+            "blocks": normalize_blocks(raw_blocks),
+            "status": str(row["status"]) if "status" in keys else "draft",
+            "scheduled_date": str(row["scheduled_date"]) if "scheduled_date" in keys else "",
+            "forked_from_id": str(row["forked_from_id"]) if "forked_from_id" in keys else "",
+            "forked_from_author": str(row["forked_from_author"]) if "forked_from_author" in keys else "",
+            "last_opened_at": str(row["last_opened_at"]) if "last_opened_at" in keys else "",
             "group_id": row["group_id"],
             "is_shared": bool(row["is_shared"]),
             "owner_id": row["owner_id"],
@@ -431,10 +864,19 @@ class LectureStore:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+        # Lazy v1 -> v2 block conversion (zero data loss for existing plans)
+        if not plan["blocks"] and (segments or plan["author_intent_note"] or plan["core_summary_3lines"]):
+            plan["blocks"] = convert_v1_segments_to_blocks(plan)
+            plan["schema_version"] = 2
+        return plan
 
     def create_plan(self, data: dict[str, Any]) -> dict[str, Any]:
         now = _now_iso()
         pid = f"lec_{uuid.uuid4().hex[:12]}"
+        bound_docs = data.get("bound_docs") or []
+        if not bound_docs and data.get("doc_id"):
+            bound_docs = [{"doc_id": str(data["doc_id"]), "title": str(data.get("doc_title") or "")}]
+        blocks = normalize_blocks(data.get("blocks") or [])
         with self._lock, self.connect() as conn:
             conn.execute(
                 """
@@ -444,9 +886,11 @@ class LectureStore:
                     chapter_title, author_intent_note, core_summary_3lines_json,
                     segments_json, anticipated_qa_json, homework_json, hymns_json,
                     worksheet_json, infographic_json, kakao_cards_json,
+                    schema_version, lecture_mode, density, bound_docs_json, blocks_json,
+                    status, scheduled_date, forked_from_id, forked_from_author, last_opened_at,
                     group_id, is_shared, owner_id, owner_label, version, ai_engine,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pid,
@@ -456,7 +900,7 @@ class LectureStore:
                     str(data.get("doc_title") or ""),
                     str(data.get("title") or "새 강의안").strip(),
                     str(data.get("subtitle") or ""),
-                    str(data.get("prep_mode") or "standard"),
+                    str(data.get("prep_mode") or "fast_draft"),
                     str(data.get("audience_preset") or "discipleship"),
                     max(10, int(data.get("duration_minutes") or 50)),
                     max(1, int(data.get("page_start") or 1)),
@@ -471,6 +915,16 @@ class LectureStore:
                     _dumps(data.get("worksheet") or {}),
                     _dumps(data.get("infographic") or {}),
                     _dumps(data.get("kakao_cards") or {}),
+                    2,
+                    str(data.get("lecture_mode") or "expository"),
+                    str(data.get("density") or "pulpit_spoken"),
+                    _dumps(bound_docs),
+                    _dumps(blocks),
+                    str(data.get("status") or "draft"),
+                    str(data.get("scheduled_date") or ""),
+                    str(data.get("forked_from_id") or ""),
+                    str(data.get("forked_from_author") or ""),
+                    str(data.get("last_opened_at") or now),
                     str(data.get("group_id") or ""),
                     1 if data.get("is_shared") else 0,
                     str(data.get("owner_id") or ""),
@@ -502,7 +956,9 @@ class LectureStore:
     ) -> list[dict[str, Any]]:
         gset = set(member_group_ids or [])
         with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM lecture_plans ORDER BY updated_at DESC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM lecture_plans ORDER BY COALESCE(NULLIF(last_opened_at, ''), updated_at) DESC"
+            ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
             p = self._row_to_plan(r)
@@ -531,6 +987,11 @@ class LectureStore:
             out.append(p)
         return out
 
+    def touch_plan_opened(self, plan_id: str) -> None:
+        now = _now_iso()
+        with self._lock, self.connect() as conn:
+            conn.execute("UPDATE lecture_plans SET last_opened_at = ? WHERE id = ?", (now, plan_id))
+
     def update_plan(self, plan_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         existing = self.get_plan(plan_id)
         if not existing:
@@ -538,6 +999,10 @@ class LectureStore:
         now = _now_iso()
         merged = {**existing, **updates}
         next_version = int(existing.get("version") or 1) + (1 if updates.get("bump_version") else 0)
+        blocks = normalize_blocks(merged.get("blocks") if "blocks" in updates else existing.get("blocks") or [])
+        status_val = str(merged.get("status") or "draft")
+        if status_val not in PLAN_STATUSES:
+            status_val = "draft"
         with self._lock, self.connect() as conn:
             conn.execute(
                 """
@@ -548,8 +1013,10 @@ class LectureStore:
                     author_intent_note = ?, core_summary_3lines_json = ?,
                     segments_json = ?, anticipated_qa_json = ?, homework_json = ?,
                     hymns_json = ?, worksheet_json = ?, infographic_json = ?,
-                    kakao_cards_json = ?, group_id = ?, is_shared = ?,
-                    version = ?, updated_at = ?
+                    kakao_cards_json = ?, schema_version = ?, lecture_mode = ?,
+                    density = ?, bound_docs_json = ?, blocks_json = ?,
+                    status = ?, scheduled_date = ?, last_opened_at = ?,
+                    group_id = ?, is_shared = ?, version = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -572,6 +1039,14 @@ class LectureStore:
                     _dumps(merged["worksheet"]),
                     _dumps(merged["infographic"]),
                     _dumps(merged["kakao_cards"]),
+                    2,
+                    str(merged.get("lecture_mode") or "expository"),
+                    str(merged.get("density") or "pulpit_spoken"),
+                    _dumps(merged.get("bound_docs") or []),
+                    _dumps(blocks),
+                    status_val,
+                    str(merged.get("scheduled_date") or ""),
+                    str(merged.get("last_opened_at") or now),
                     str(merged["group_id"]),
                     1 if merged["is_shared"] else 0,
                     next_version,
@@ -581,25 +1056,125 @@ class LectureStore:
             )
         return self.get_plan(plan_id)
 
-    def clone_plan(self, plan_id: str, owner_id: str, owner_label: str, group_id: str = "") -> dict[str, Any] | None:
+    def fork_plan(
+        self,
+        plan_id: str,
+        owner_id: str,
+        owner_label: str,
+        group_id: str = "",
+        course_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Safely fork a plan into the caller's workspace while ALWAYS stripping private_note blocks."""
         src = self.get_plan(plan_id)
         if not src:
             return None
-        cloned = dict(src)
-        cloned["title"] = f"{src['title']} (복제본)"
-        cloned["owner_id"] = owner_id
-        cloned["owner_label"] = owner_label
-        cloned["group_id"] = group_id
-        cloned["is_shared"] = False
-        cloned["version"] = 1
-        return self.create_plan(cloned)
+        safe_blocks = strip_private_blocks(src.get("blocks") or [])
+        forked = dict(src)
+        forked["title"] = f"{src['title']} (복제본)"
+        forked["blocks"] = safe_blocks
+        forked["owner_id"] = owner_id
+        forked["owner_label"] = owner_label
+        forked["group_id"] = group_id
+        forked["course_id"] = src["course_id"] if course_id is None else course_id
+        forked["is_shared"] = False
+        forked["status"] = "draft"
+        forked["version"] = 1
+        forked["forked_from_id"] = src["id"]
+        forked["forked_from_author"] = src.get("owner_label") or "교역자"
+        return self.create_plan(forked)
+
+    def clone_plan(self, plan_id: str, owner_id: str, owner_label: str, group_id: str = "") -> dict[str, Any] | None:
+        return self.fork_plan(plan_id, owner_id=owner_id, owner_label=owner_label, group_id=group_id)
 
     def delete_plan(self, plan_id: str) -> bool:
         with self._lock, self.connect() as conn:
+            conn.execute("DELETE FROM lecture_snapshots WHERE plan_id = ?", (plan_id,))
             cur = conn.execute("DELETE FROM lecture_plans WHERE id = ?", (plan_id,))
             return cur.rowcount > 0
 
-    # ── Custom Church Hymns ──────────────────────────────────────────────────
+    # ── Version Snapshots ────────────────────────────────────────────────────
+
+    def create_snapshot(
+        self,
+        plan_id: str,
+        label: str = "",
+        trigger_kind: str = "manual",
+        blocks: list[dict[str, Any]] | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        plan = self.get_plan(plan_id)
+        if not plan:
+            return None
+        now = _now_iso()
+        sid = f"snp_{uuid.uuid4().hex[:12]}"
+        snap_blocks = normalize_blocks(blocks if blocks is not None else (plan.get("blocks") or []))
+        snap_meta = meta if isinstance(meta, dict) else {"density": plan.get("density"), "title": plan.get("title")}
+        lbl = (label or "").strip() or (
+            "자동 백업" if trigger_kind != "manual" else f"스냅샷 ({datetime.now().strftime('%m/%d %H:%M')})"
+        )
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO lecture_snapshots (id, plan_id, label, trigger_kind, blocks_json, meta_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (sid, plan_id, lbl, str(trigger_kind or "manual"), _dumps(snap_blocks), _dumps(snap_meta), now),
+            )
+            # Keep last 40 snapshots per plan so DB stays compact
+            conn.execute(
+                """
+                DELETE FROM lecture_snapshots
+                WHERE plan_id = ? AND id NOT IN (
+                    SELECT id FROM lecture_snapshots WHERE plan_id = ? ORDER BY created_at DESC LIMIT 40
+                )
+                """,
+                (plan_id, plan_id),
+            )
+        return self.get_snapshot(sid)
+
+    def get_snapshot(self, snap_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM lecture_snapshots WHERE id = ?", (snap_id,)).fetchone()
+            if not row:
+                return None
+            return {
+                "id": row["id"],
+                "plan_id": row["plan_id"],
+                "label": row["label"],
+                "trigger_kind": row["trigger_kind"],
+                "blocks": normalize_blocks(_loads_safe(row["blocks_json"], [])),
+                "meta": _loads_safe(row["meta_json"], {}),
+                "created_at": row["created_at"],
+            }
+
+    def list_snapshots(self, plan_id: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM lecture_snapshots WHERE plan_id = ? ORDER BY created_at DESC",
+                (plan_id,),
+            ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "plan_id": r["plan_id"],
+                "label": r["label"],
+                "trigger_kind": r["trigger_kind"],
+                "blocks": normalize_blocks(_loads_safe(r["blocks_json"], [])),
+                "meta": _loads_safe(r["meta_json"], {}),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def restore_snapshot(self, plan_id: str, snap_id: str) -> dict[str, Any] | None:
+        snap = self.get_snapshot(snap_id)
+        if not snap or snap["plan_id"] != plan_id:
+            return None
+        # Always save a safety snapshot before restoring
+        self.create_snapshot(plan_id, label="복원 직전 자동 백업", trigger_kind="pre_restore")
+        return self.update_plan(plan_id, {"blocks": snap["blocks"], "bump_version": True})
+
+    # ── Custom Church Hymns (legacy DB compatibility only; no UI) ────────────
 
     def _row_to_hymn(self, row: sqlite3.Row) -> dict[str, Any]:
         return {

@@ -1,0 +1,502 @@
+import React, { useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  GripVertical,
+  Loader2,
+  Lock,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import type {
+  LectureAiDiff,
+  LectureBlock,
+  LectureBlockType,
+  LecturePlanStatus,
+} from '../../types';
+import { BLOCK_TYPE_META, BLOCK_TYPE_ORDER, ORIGIN_LABEL, STATUS_META } from './constants';
+
+interface BlockEditorPaneProps {
+  title: string;
+  onTitleChange: (t: string) => void;
+  status: LecturePlanStatus;
+  onCycleStatus: () => void;
+  targetMinutes: number;
+  blocks: LectureBlock[];
+  focusedBlockId: string | null;
+  onFocusBlock: (id: string) => void;
+  onUpdateBlock: (id: string, patch: Partial<LectureBlock>) => void;
+  onMoveBlock: (id: string, dir: -1 | 1) => void;
+  onReorderBlocks: (fromIdx: number, toIdx: number) => void;
+  onDeleteBlock: (id: string) => void;
+  onInsertBlockAfter: (afterId: string | null, type: LectureBlockType) => void;
+  onJumpToCitation: (docId: string, page: number, excerpt: string) => void;
+  onTriggerBlockAi: (
+    blockId: string,
+    action: 'deepen_source' | 'pulpit_tone' | 'add_questions' | 'condense' | 'custom',
+    instruction?: string,
+    pageStart?: number,
+    pageEnd?: number
+  ) => void;
+  aiBusyBlockId: string | null;
+  pendingDiff: LectureAiDiff | null;
+  onApplyDiff: (mode: 'replace' | 'append' | 'cancel') => void;
+  forkedFromAuthor?: string;
+}
+
+export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
+  title,
+  onTitleChange,
+  status,
+  onCycleStatus,
+  targetMinutes,
+  blocks,
+  focusedBlockId,
+  onFocusBlock,
+  onUpdateBlock,
+  onMoveBlock,
+  onReorderBlocks,
+  onDeleteBlock,
+  onInsertBlockAfter,
+  onJumpToCitation,
+  onTriggerBlockAi,
+  aiBusyBlockId,
+  pendingDiff,
+  onApplyDiff,
+  forkedFromAuthor,
+}) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [overIdx, setOverIdx] = useState<number | null>(null);
+  const [openAiId, setOpenAiId] = useState<string | null>(null);
+  const [aiInput, setAiInput] = useState('');
+  const [slashBlockId, setSlashBlockId] = useState<string | null>(null);
+
+  const totalMin = blocks.reduce((acc, b) => acc + (b.minutes || 0), 0);
+  const pct = Math.min(100, Math.round((totalMin / Math.max(1, targetMinutes)) * 100));
+  const sm = STATUS_META[status] || STATUS_META.draft;
+
+  const handleDragOverList = (e: React.DragEvent) => {
+    e.preventDefault();
+    const box = scrollRef.current;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    const edge = 56;
+    if (e.clientY < rect.top + edge) box.scrollTop -= 12;
+    else if (e.clientY > rect.bottom - edge) box.scrollTop += 12;
+  };
+
+  return (
+    <div
+      ref={scrollRef}
+      onDragOver={handleDragOverList}
+      className="h-full min-w-0 flex-1 overflow-y-auto bg-white px-7 py-6 pb-24 dark:bg-[#202020]"
+    >
+      <div className="mx-auto max-w-[780px]">
+        {/* Header */}
+        <div className="mb-5 border-b border-[#e6e3dc] pb-4 dark:border-[#333330]">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onCycleStatus}
+              title="클릭하여 진행 상태 전환"
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition hover:opacity-85 ${sm.cls}`}
+            >
+              {sm.label}
+            </button>
+            <div className="flex items-center gap-2 text-[11.5px] text-[#787774]">
+              <span>
+                배정 <strong className="text-[#191919] dark:text-[#ecebe6]">{totalMin}분</strong> / 목표 {targetMinutes}분
+              </span>
+              <span className="inline-block h-1.5 w-20 overflow-hidden rounded-full bg-[#f1efea] dark:bg-[#2d2d29]">
+                <span
+                  className="block h-full rounded-full bg-[#2b5b84] transition-all"
+                  style={{ width: `${pct}%` }}
+                />
+              </span>
+            </div>
+            {forkedFromAuthor && (
+              <span className="rounded bg-[#f1efea] px-2 py-0.5 text-[10.5px] text-[#6b6963] dark:bg-[#2a2a26]">
+                원작: {forkedFromAuthor}
+              </span>
+            )}
+          </div>
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => onTitleChange(e.target.value)}
+            placeholder="강의 제목을 입력하세요"
+            className="w-full rounded bg-transparent px-1 py-0.5 text-[23px] font-bold tracking-[-0.02em] text-[#191919] outline-none focus:bg-[#f7f6f3] dark:text-[#ecebe6] dark:focus:bg-[#2a2a26]"
+          />
+        </div>
+
+        {/* Blocks */}
+        <div className="space-y-2">
+          {blocks.map((blk, i) => {
+            const meta = BLOCK_TYPE_META[blk.type] || BLOCK_TYPE_META.thesis;
+            const isPrivate = blk.type === 'private_note' || blk.private;
+            const isFocused = focusedBlockId === blk.id;
+            const showDiffHere = pendingDiff && pendingDiff.block_id === blk.id;
+
+            return (
+              <div
+                key={blk.id}
+                draggable
+                onDragStart={() => setDragIdx(i)}
+                onDragEnter={() => setOverIdx(i)}
+                onDragEnd={() => {
+                  if (dragIdx !== null && overIdx !== null && dragIdx !== overIdx) {
+                    onReorderBlocks(dragIdx, overIdx);
+                  }
+                  setDragIdx(null);
+                  setOverIdx(null);
+                }}
+                onClick={() => onFocusBlock(blk.id)}
+                className={`group relative rounded-[10px] border py-3 pl-8 pr-3.5 transition ${
+                  isPrivate
+                    ? 'border-[#f5d08a] bg-[#fffbeb]/70 dark:border-[#6e521d] dark:bg-[#2a2212]'
+                    : isFocused
+                      ? 'border-[#d3e0ec] bg-white shadow-sm dark:border-[#34495e] dark:bg-[#242422]'
+                      : 'border-transparent bg-white hover:border-[#e6e3dc] hover:bg-[#faf9f6] dark:bg-[#202020] dark:hover:border-[#333330]'
+                } ${overIdx === i && dragIdx !== null && dragIdx !== i ? 'ring-2 ring-[#2b5b84]/40' : ''}`}
+              >
+                {/* 6-dot Drag Handle (hover-only) */}
+                <span
+                  className={`absolute left-1.5 top-3.5 cursor-grab text-[#9b9a97] transition active:cursor-grabbing ${
+                    isFocused ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                  }`}
+                  title="드래그하여 순서 이동"
+                >
+                  <GripVertical className="h-4 w-4" />
+                </span>
+
+                {/* Block Meta + Hover Actions */}
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={blk.type}
+                      onChange={(e) => {
+                        const nt = e.target.value as LectureBlockType;
+                        onUpdateBlock(blk.id, { type: nt, private: nt === 'private_note' });
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold outline-none ${
+                        isPrivate
+                          ? 'border-[#f59e0b] bg-[#fef3c7] text-[#92400e]'
+                          : 'border-[#e6e3dc] bg-[#f1efea] text-[#5c5a55] dark:border-[#3a3934] dark:bg-[#2a2a26] dark:text-[#c7c5bf]'
+                      }`}
+                    >
+                      {BLOCK_TYPE_ORDER.map((bt) => (
+                        <option key={bt} value={bt}>
+                          {BLOCK_TYPE_META[bt].label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      max={180}
+                      value={blk.minutes}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => onUpdateBlock(blk.id, { minutes: Math.max(0, Number(e.target.value) || 0) })}
+                      className="w-10 rounded bg-transparent text-center text-[11px] tabular-nums text-[#787774] outline-none hover:bg-[#f1efea] focus:bg-[#f1efea] dark:hover:bg-[#2a2a26]"
+                    />
+                    <span className="text-[10.5px] text-[#9b9a97]">분</span>
+                    <span className="text-[10px] text-[#9b9a97]">· {ORIGIN_LABEL[blk.origin] || '편집'}</span>
+                    {isPrivate && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-[#fef3c7] px-1.5 py-0.5 text-[10px] font-bold text-[#92400e]">
+                        <Lock className="h-2.5 w-2.5" /> 학습지·PPT·공유 제외
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Hover-only Row Actions */}
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className={`flex items-center gap-1 transition ${
+                      isFocused || openAiId === blk.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={i === 0}
+                      onClick={() => onMoveBlock(blk.id, -1)}
+                      className="rounded border border-[#e6e3dc] bg-white p-1 text-[#6b6963] hover:bg-[#f1efea] disabled:opacity-30 dark:border-[#3a3934] dark:bg-[#262623]"
+                      title="위로 이동"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={i === blocks.length - 1}
+                      onClick={() => onMoveBlock(blk.id, 1)}
+                      className="rounded border border-[#e6e3dc] bg-white p-1 text-[#6b6963] hover:bg-[#f1efea] disabled:opacity-30 dark:border-[#3a3934] dark:bg-[#262623]"
+                      title="아래로 이동"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </button>
+                    {!isPrivate && (
+                      <button
+                        type="button"
+                        onClick={() => setOpenAiId((cur) => (cur === blk.id ? null : blk.id))}
+                        className="inline-flex items-center gap-1 rounded border border-[#d3e0ec] bg-[#ebf1f6] px-2 py-0.5 text-[11px] font-semibold text-[#2b5b84] hover:opacity-90 dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]"
+                      >
+                        <Sparkles className="h-3 w-3" /> AI 다듬기
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDeleteBlock(blk.id)}
+                      className="rounded border border-[#e6e3dc] bg-white p-1 text-[#8c8982] hover:border-[#fda29b] hover:text-[#b42318] dark:border-[#3a3934] dark:bg-[#262623]"
+                      title="블록 삭제"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Editable Title */}
+                <input
+                  type="text"
+                  value={blk.title}
+                  onChange={(e) =>
+                    onUpdateBlock(blk.id, {
+                      title: e.target.value,
+                      origin: blk.origin === 'ai_draft' ? 'human_edited' : blk.origin,
+                      locked_by_human: true,
+                    })
+                  }
+                  placeholder={`${meta.label} 제목...`}
+                  className="mb-1 w-full rounded bg-transparent px-1 py-0.5 text-[15px] font-bold text-[#191919] outline-none focus:bg-[#f7f6f3] dark:text-[#ecebe6] dark:focus:bg-[#2a2a26]"
+                />
+
+                {/* Verified Quote Box */}
+                {blk.quote && (
+                  <div className="mb-2 rounded-r-[6px] border-l-2 border-[#2b5b84] bg-[#f7f6f3] px-3 py-2 font-serif text-[12.8px] leading-[1.68] text-[#45433e] dark:bg-[#2a2a26] dark:text-[#d1cfc9]">
+                    “{blk.quote}”
+                  </div>
+                )}
+
+                {/* Editable Body with "/" quick-insert menu */}
+                <div className="relative">
+                  <textarea
+                    value={blk.body}
+                    rows={Math.max(2, Math.min(12, (blk.body || '').split('\n').length + 1))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '/') {
+                        setSlashBlockId(blk.id);
+                      } else if (slashBlockId === blk.id) {
+                        setSlashBlockId(null);
+                      }
+                      onUpdateBlock(blk.id, {
+                        body: val,
+                        origin: blk.origin === 'ai_draft' ? 'human_edited' : blk.origin,
+                        locked_by_human: true,
+                      });
+                    }}
+                    placeholder={meta.placeholder + ' (빈 줄에 / 입력 시 빠른 삽입)'}
+                    className="w-full resize-none rounded bg-transparent px-1 py-1 text-[13.5px] leading-[1.7] text-[#191919] outline-none focus:bg-[#f7f6f3] dark:text-[#ecebe6] dark:focus:bg-[#2a2a26]"
+                  />
+                  {slashBlockId === blk.id && (
+                    <div className="absolute left-1 top-8 z-20 w-52 rounded-[8px] border border-[#e6e3dc] bg-white p-1 shadow-lg dark:border-[#3a3934] dark:bg-[#242422]">
+                      <div className="px-2 py-1 text-[10px] font-semibold text-[#9b9a97]">블록 빠른 삽입</div>
+                      {BLOCK_TYPE_ORDER.map((bt) => (
+                        <button
+                          key={bt}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateBlock(blk.id, { body: '' });
+                            onInsertBlockAfter(blk.id, bt);
+                            setSlashBlockId(null);
+                          }}
+                          className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+                        >
+                          <span>{BLOCK_TYPE_META[bt].label}</span>
+                          <span className="text-[10px] text-[#9b9a97]">{BLOCK_TYPE_META[bt].short}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Citations */}
+                {blk.citations && blk.citations.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    {blk.citations.map((c, ci) => (
+                      <button
+                        key={`${c.doc_id}-${c.page}-${ci}`}
+                        type="button"
+                        onClick={() => onJumpToCitation(c.doc_id, c.page, c.excerpt || blk.quote)}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition hover:-translate-y-0.5 ${
+                          c.verified
+                            ? 'border-[#d3e0ec] bg-[#ebf1f6] text-[#2b5b84] dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]'
+                            : 'border-[#e6e3dc] bg-[#f7f6f3] text-[#787774] dark:border-[#3a3934] dark:bg-[#2a2a26]'
+                        }`}
+                        title={c.verified ? '실제 원문 검증됨 · 클릭 시 해당 쪽 이동' : '참고 쪽수 · 클릭 시 이동'}
+                      >
+                        <BookOpen className="h-3 w-3" />
+                        {c.book_title || '원문'} p.{c.page}
+                        {c.verified && <span className="text-[9.5px]">✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Inline AI Popover */}
+                {openAiId === blk.id && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-3 rounded-[8px] border border-[#ddd8ce] bg-[#f5f3ee] p-3 dark:border-[#3a3934] dark:bg-[#252522]"
+                  >
+                    <div className="mb-2 flex items-center justify-between text-[12px] font-bold">
+                      <span className="flex items-center gap-1 text-[#2b5b84] dark:text-[#7cb3e0]">
+                        <Sparkles className="h-3.5 w-3.5" /> 이 블록 AI 공동 집필
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setOpenAiId(null)}
+                        className="text-[11px] text-[#787774] hover:text-[#191919]"
+                      >
+                        닫기
+                      </button>
+                    </div>
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['deepen_source', '+ 원문 근거 보강'],
+                          ['pulpit_tone', '구어체 강단 톤'],
+                          ['add_questions', '+ 토의 질문 2개'],
+                          ['condense', '간결하게 압축'],
+                        ] as const
+                      ).map(([act, lbl]) => (
+                        <button
+                          key={act}
+                          type="button"
+                          disabled={aiBusyBlockId === blk.id}
+                          onClick={() => {
+                            onTriggerBlockAi(blk.id, act);
+                            setOpenAiId(null);
+                          }}
+                          className="rounded-full border border-[#d5d1c8] bg-white px-2.5 py-1 text-[11px] font-medium hover:border-[#2b5b84] hover:text-[#2b5b84] dark:border-[#3f3e39] dark:bg-[#1f1f1d]"
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={aiInput}
+                        onChange={(e) => setAiInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && aiInput.trim()) {
+                            onTriggerBlockAi(blk.id, 'custom', aiInput.trim());
+                            setAiInput('');
+                            setOpenAiId(null);
+                          }
+                        }}
+                        placeholder="예: 원문 p.11~14 반영해서 직분자 예화 1개 추가해 줘"
+                        className="h-8 flex-1 rounded-[6px] border border-[#d5d1c8] bg-white px-2.5 text-[12px] outline-none dark:border-[#3f3e39] dark:bg-[#1f1f1d]"
+                      />
+                      <button
+                        type="button"
+                        disabled={aiBusyBlockId === blk.id || !aiInput.trim()}
+                        onClick={() => {
+                          onTriggerBlockAi(blk.id, 'custom', aiInput.trim());
+                          setAiInput('');
+                          setOpenAiId(null);
+                        }}
+                        className="rounded-[6px] bg-[#191919] px-3 text-[12px] font-semibold text-white disabled:opacity-40 dark:bg-[#ecebe6] dark:text-[#191919]"
+                      >
+                        제안 받기
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {aiBusyBlockId === blk.id && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 text-[11.5px] text-[#2b5b84]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> AI가 해당 블록 제안을 작성 중입니다...
+                  </div>
+                )}
+
+                {/* Non-destructive Inline AI Diff Comparison Card */}
+                {showDiffHere && pendingDiff && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-3 rounded-[8px] border border-[#2b5b84]/40 bg-[#f4f8fc] p-3 dark:border-[#3c5c7a] dark:bg-[#1b2733]"
+                  >
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11.5px] font-bold text-[#2b5b84] dark:text-[#7cb3e0]">
+                        AI 제안 비교 · {pendingDiff.summary}
+                      </span>
+                      <span className="text-[10.5px] text-[#6b6963]">{pendingDiff.ai_engine}</span>
+                    </div>
+                    <div className="grid gap-2 md:grid-cols-2">
+                      <div className="rounded bg-white/80 p-2 text-[12px] text-[#6b6963] dark:bg-[#202020] dark:text-[#a1a09a]">
+                        <div className="mb-1 text-[10px] font-bold">기존 내용</div>
+                        <div className="whitespace-pre-wrap">{pendingDiff.original_body || '(비어 있음)'}</div>
+                      </div>
+                      <div className="rounded border border-[#2b5b84]/30 bg-white p-2 text-[12px] text-[#191919] dark:bg-[#242422] dark:text-[#ecebe6]">
+                        <div className="mb-1 text-[10px] font-bold text-[#2b5b84] dark:text-[#7cb3e0]">AI 새 제안</div>
+                        <div className="whitespace-pre-wrap">{pendingDiff.proposed_body}</div>
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onApplyDiff('cancel')}
+                        className="rounded-[6px] border border-[#d5d1c8] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#55534e] hover:bg-[#f1efea] dark:border-[#3f3e39] dark:bg-[#262623] dark:text-[#ecebe6]"
+                      >
+                        취소
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onApplyDiff('append')}
+                        className="rounded-[6px] border border-[#2b5b84] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#2b5b84] hover:bg-[#ebf1f6] dark:bg-[#1e2c38] dark:text-[#7cb3e0]"
+                      >
+                        아래에 덧붙이기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onApplyDiff('replace')}
+                        className="rounded-[6px] bg-[#191919] px-3 py-1 text-[11.5px] font-semibold text-white hover:opacity-90 dark:bg-[#ecebe6] dark:text-[#191919]"
+                      >
+                        교체 적용
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Add Block Bar */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-[#d5d1c8] p-2.5 dark:border-[#3a3934]">
+          <span className="mr-1 inline-flex items-center gap-1 text-[11.5px] font-medium text-[#787774]">
+            <Plus className="h-3.5 w-3.5" /> 블록 추가:
+          </span>
+          {BLOCK_TYPE_ORDER.map((bt) => (
+            <button
+              key={bt}
+              type="button"
+              onClick={() => onInsertBlockAfter(blocks[blocks.length - 1]?.id || null, bt)}
+              className={`rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition ${
+                bt === 'private_note'
+                  ? 'bg-[#fef3c7] text-[#92400e] hover:opacity-90'
+                  : 'bg-[#f1efea] text-[#55534e] hover:bg-[#e5e2da] hover:text-[#191919] dark:bg-[#2a2a26] dark:text-[#c7c5bf]'
+              }`}
+            >
+              {BLOCK_TYPE_META[bt].label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

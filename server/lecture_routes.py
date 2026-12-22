@@ -4,22 +4,25 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
-from core.hymn_catalog import get_full_catalog, recommend_verified_hymns
 from core.infographic import (
-    INFOGRAPHIC_TEMPLATES,
-    PALETTES,
     export_infographic_pdf,
     export_infographic_png,
-    generate_optional_illustration,
     render_infographic_html,
 )
-from core.lecture_book import analyze_book_blueprint, extract_book_structure_offline
+from core.lecture_book import (
+    analyze_book_blueprint,
+    extract_book_structure_offline,
+    get_book_page_content,
+    needs_v2_reparse,
+    render_book_page_image,
+)
 from core.lecture_export import (
+    PPTX_THEMES,
     VARIANT_LABELS,
     export_lecture_docx,
     export_lecture_hwpx,
@@ -27,12 +30,25 @@ from core.lecture_export import (
     export_lecture_pptx,
     render_lecture_handout_html,
 )
-from core.lecture_store import LectureStore
+from core.lecture_store import (
+    BLOCK_TYPES,
+    BLOCK_TYPE_LABELS,
+    LectureStore,
+    sanitize_plan_for_viewer,
+)
 from core.lecture_studio import (
     AUDIENCE_PRESETS,
-    PREP_MODES,
+    DENSITY_MODES,
+    EXPORT_THEMES,
+    GENERATION_MODES,
+    LECTURE_MODES,
+    build_kakao_notice_v2,
+    cross_search_books,
+    derive_aux_from_blocks,
     generate_lecture_plan,
     generate_series_curriculum,
+    refine_lecture_block,
+    transform_plan_density,
 )
 from server.auth import AuthUser, require_user
 
@@ -47,12 +63,29 @@ class BookAnalyzeReq(BaseModel):
     use_ai: bool = True
 
 
+class TocUpdateReq(BaseModel):
+    chapters: list[dict[str, Any]] = Field(default_factory=list)
+    page_offset: int = 0
+    lock: bool = True
+    reset_auto: bool = False
+
+
+class CrossSearchReq(BaseModel):
+    doc_ids: list[str] = Field(default_factory=list)
+    query: str = Field(..., min_length=1, max_length=300)
+    top_k: int = Field(default=8, ge=1, le=30)
+
+
 class LectureGenerateReq(BaseModel):
     doc_id: str = Field(..., min_length=1)
+    bound_doc_ids: list[str] = Field(default_factory=list)
     chapter_index: int | None = None
     page_start: int | None = None
     page_end: int | None = None
-    prep_mode: str = Field(default="standard")  # sos_5min | standard | deep
+    prep_mode: str = Field(default="fast_draft")
+    generation_mode: str | None = None  # fast_draft | deep_write
+    lecture_mode: str = Field(default="expository")  # discipleship | expository | sermon_special | freeform
+    density: str = Field(default="pulpit_spoken")  # outline | pulpit_spoken | group_leader
     audience_preset: str = Field(default="discipleship")
     duration_minutes: int = Field(default=50, ge=10, le=240)
     custom_focus: str = Field(default="", max_length=1500)
@@ -66,48 +99,79 @@ class LectureGenerateReq(BaseModel):
 class LectureUpdateReq(BaseModel):
     title: str | None = None
     subtitle: str | None = None
+    lecture_mode: str | None = None
+    density: str | None = None
     audience_preset: str | None = None
     duration_minutes: int | None = None
     author_intent_note: str | None = None
-    core_summary_3lines: list[str] | None = None
-    segments: list[dict[str, Any]] | None = None
-    anticipated_qa: list[dict[str, Any]] | None = None
-    homework: dict[str, Any] | None = None
-    hymns: list[dict[str, Any]] | None = None
-    worksheet: dict[str, Any] | None = None
-    infographic: dict[str, Any] | None = None
-    kakao_cards: dict[str, Any] | None = None
+    bound_docs: list[dict[str, Any]] | None = None
+    blocks: list[dict[str, Any]] | None = None
+    status: str | None = None
+    scheduled_date: str | None = None
     group_id: str | None = None
     is_shared: bool | None = None
     bump_version: bool = False
 
 
+class BlocksAutosaveReq(BaseModel):
+    blocks: list[dict[str, Any]]
+    title: str | None = None
+    subtitle: str | None = None
+    bound_docs: list[dict[str, Any]] | None = None
+    duration_minutes: int | None = None
+    status: str | None = None
+
+
+class BlockAiRefineReq(BaseModel):
+    action: str = Field(default="custom")  # deepen_source | pulpit_tone | add_questions | condense | custom
+    instruction: str = Field(default="", max_length=600)
+    page_start: int | None = None
+    page_end: int | None = None
+    use_ai: bool = True
+
+
+class DensityTransformReq(BaseModel):
+    density: str = Field(...)
+    include_locked: bool = False
+    use_ai: bool = True
+
+
+class SnapshotCreateReq(BaseModel):
+    label: str = Field(default="", max_length=120)
+
+
 class CourseGenerateReq(BaseModel):
-    doc_id: str = Field(..., min_length=1)
+    doc_id: str = Field(default="")
+    doc_ids: list[str] = Field(default_factory=list)
     title: str = Field(default="", max_length=120)
-    total_weeks: int = Field(default=8, ge=1, le=24)
+    total_weeks: int = Field(default=8, ge=1, le=52)
+    lecture_mode: str = Field(default="discipleship")
     audience_preset: str = Field(default="discipleship")
     duration_minutes: int = Field(default=60, ge=15, le=240)
+    start_date: str = Field(default="", max_length=16)
     group_id: str = Field(default="", max_length=60)
     is_shared: bool = False
     use_ai: bool = True
 
 
-class CustomHymnCreateReq(BaseModel):
-    kind: str = Field(default="ccm")  # hymnal | ccm | gospel
-    number: str = Field(default="", max_length=16)
-    title: str = Field(..., min_length=1, max_length=120)
-    artist: str = Field(default="", max_length=80)
-    themes: list[str] = Field(default_factory=list)
-    mood: str = Field(default="경배·은혜", max_length=40)
-    timing: str = Field(default="여는 찬양", max_length=40)
-    note: str = Field(default="", max_length=300)
+class CourseUpdateReq(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    lecture_mode: str | None = None
+    duration_minutes: int | None = None
+    start_date: str | None = None
+    curriculum: list[dict[str, Any]] | None = None
+    bound_docs: list[dict[str, Any]] | None = None
+    group_id: str | None = None
+    is_shared: bool | None = None
+
+
+class ForkReq(BaseModel):
+    group_id: str = Field(default="", max_length=60)
 
 
 def _get_stores(request: Request) -> tuple[Database, LectureStore]:
-    db: Database = request.app.state.db
-    store: LectureStore = request.app.state.lecture_store
-    return db, store
+    return request.app.state.db, request.app.state.lecture_store
 
 
 def _user_group_ids(db: Database, user: AuthUser) -> list[str]:
@@ -127,19 +191,32 @@ def _broadcast(request: Request, action: str, item_id: str = "") -> None:
         pass
 
 
+def _ensure_plan_visible(plan: dict[str, Any], db: Database, user: AuthUser) -> bool:
+    if user.role == "admin":
+        return True
+    if not plan.get("owner_id") and not plan.get("group_id"):
+        return True
+    if plan.get("owner_id") and plan["owner_id"] == user.owner_id:
+        return True
+    if plan.get("is_shared"):
+        return True
+    if plan.get("group_id") and plan["group_id"] in set(_user_group_ids(db, user)):
+        return True
+    return False
+
+
+# ── Meta & Books (4-Tier Hybrid TOC + Reader) ────────────────────────────────
+
 @router.get("/meta")
-async def get_lecture_meta(request: Request, user: AuthUser = Depends(require_user)):
-    _, store = _get_stores(request)
+async def get_lecture_meta(user: AuthUser = Depends(require_user)):
     return {
-        "audience_presets": AUDIENCE_PRESETS,
-        "prep_modes": PREP_MODES,
-        "infographic_templates": INFOGRAPHIC_TEMPLATES,
-        "palettes": [
-            {"id": pid, "primary": p["primary"], "soft": p["soft"]}
-            for pid, p in PALETTES.items()
-        ],
+        "lecture_modes": LECTURE_MODES,
+        "density_modes": DENSITY_MODES,
+        "generation_modes": GENERATION_MODES,
+        "block_types": [{"id": bt, "label": BLOCK_TYPE_LABELS[bt]} for bt in BLOCK_TYPES],
+        "export_themes": EXPORT_THEMES,
         "export_variants": [{"id": k, "label": v} for k, v in VARIANT_LABELS.items()],
-        "custom_hymns_count": len(store.list_custom_hymns()),
+        "audience_presets": AUDIENCE_PRESETS,
     }
 
 
@@ -147,6 +224,7 @@ async def get_lecture_meta(request: Request, user: AuthUser = Depends(require_us
 async def list_lecture_books(
     request: Request,
     notebook_id: str = Query(default=DEFAULT_NOTEBOOK_ID),
+    folder_id: str = Query(default=""),
     user: AuthUser = Depends(require_user),
 ):
     db, store = _get_stores(request)
@@ -154,6 +232,9 @@ async def list_lecture_books(
     bp_map = {bp["doc_id"]: bp for bp in store.list_blueprints()}
     items: list[dict[str, Any]] = []
     for d in docs:
+        doc_folder = str(d.get("folder_id") or "")
+        if folder_id and doc_folder != folder_id:
+            continue
         bp = bp_map.get(d["id"])
         chapters = (bp or {}).get("chapters") or []
         analyzed_ch = sum(1 for c in chapters if c.get("analyzed"))
@@ -162,12 +243,15 @@ async def list_lecture_books(
                 "doc_id": d["id"],
                 "title": d["title"],
                 "category": d.get("category", "일반 자료"),
+                "folder_id": doc_folder,
                 "page_count": int(d.get("page_count") or 0),
                 "file_type": d.get("file_type", ""),
                 "has_blueprint": bp is not None,
                 "blueprint_status": (bp or {}).get("status", "not_started"),
                 "chapter_count": len(chapters),
                 "analyzed_chapters": analyzed_ch,
+                "toc_source": (bp or {}).get("toc_source", "legacy"),
+                "toc_locked": bool((bp or {}).get("toc_locked", False)),
                 "ai_engine": (bp or {}).get("ai_engine", ""),
                 "updated_at": (bp or {}).get("updated_at", d.get("created_at", "")),
             }
@@ -183,12 +267,40 @@ async def get_or_init_book_blueprint(
 ):
     db, store = _get_stores(request)
     bp = store.get_blueprint_by_doc(doc_id)
-    if bp is None:
+    if needs_v2_reparse(bp):
         try:
             struct = extract_book_structure_offline(db, doc_id)
             bp = store.upsert_blueprint(struct)
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
+    return {"blueprint": bp}
+
+
+@router.put("/books/{doc_id}/toc")
+async def update_book_toc(
+    doc_id: str,
+    req: TocUpdateReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    if req.reset_auto:
+        try:
+            struct = extract_book_structure_offline(db, doc_id)
+            struct["toc_locked"] = False
+            struct["force_overwrite_toc"] = True
+            bp = store.upsert_blueprint(struct)
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+    else:
+        bp = store.get_blueprint_by_doc(doc_id)
+        if not bp:
+            try:
+                bp = store.upsert_blueprint(extract_book_structure_offline(db, doc_id))
+            except ValueError as e:
+                raise HTTPException(status_code=404, detail=str(e))
+        bp = store.update_blueprint_toc(doc_id, req.chapters, page_offset=req.page_offset, lock=req.lock)
+    _broadcast(request, "blueprint_toc_updated", doc_id)
     return {"blueprint": bp}
 
 
@@ -215,6 +327,49 @@ async def analyze_book(
         raise HTTPException(status_code=404, detail=str(e))
     _broadcast(request, "blueprint_analyzed", doc_id)
     return {"blueprint": bp}
+
+
+@router.get("/books/{doc_id}/pages/{page_no}")
+async def get_book_page(
+    doc_id: str,
+    page_no: int,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, _ = _get_stores(request)
+    try:
+        return get_book_page_content(db, doc_id, page_no)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/books/{doc_id}/pages/{page_no}/image")
+async def get_book_page_image(
+    doc_id: str,
+    page_no: int,
+    request: Request,
+    zoom: float = Query(default=1.4, ge=0.8, le=2.2),
+    user: AuthUser = Depends(require_user),
+):
+    db, _ = _get_stores(request)
+    try:
+        png = render_book_page_image(db, doc_id, page_no, zoom=zoom)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return Response(content=png, media_type="image/png")
+
+
+@router.post("/search/cross")
+async def search_across_books(
+    req: CrossSearchReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, _ = _get_stores(request)
+    hits = cross_search_books(db, req.doc_ids, req.query, top_k=req.top_k)
+    return {"hits": hits}
 
 
 # ── Series Courses ───────────────────────────────────────────────────────────
@@ -248,10 +403,13 @@ async def create_series_course(
             db=db,
             store=store,
             doc_id=req.doc_id,
+            doc_ids=req.doc_ids,
             title=req.title,
             total_weeks=req.total_weeks,
+            lecture_mode=req.lecture_mode,
             audience_preset=req.audience_preset,
             duration_minutes=req.duration_minutes,
+            start_date=req.start_date,
             group_id=req.group_id,
             is_shared=req.is_shared,
             owner_id=user.owner_id,
@@ -259,9 +417,43 @@ async def create_series_course(
             use_ai=req.use_ai,
         )
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
     _broadcast(request, "course_created", course["id"])
     return {"course": course}
+
+
+@router.patch("/courses/{course_id}")
+async def update_course_detail(
+    course_id: str,
+    req: CourseUpdateReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    existing = store.get_course(course_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="과정을 찾을 수 없습니다.")
+    if user.role != "admin" and existing["owner_id"] and existing["owner_id"] != user.owner_id:
+        raise HTTPException(status_code=403, detail="본인이 만든 과정 또는 관리자만 수정할 수 있습니다.")
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    updated = store.update_course(course_id, updates)
+    _broadcast(request, "course_updated", course_id)
+    return {"course": updated}
+
+
+@router.post("/courses/{course_id}/fork")
+async def fork_course_from_bank(
+    course_id: str,
+    req: ForkReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    forked = store.fork_course(course_id, owner_id=user.owner_id, owner_label=user.label or "교역자", group_id=req.group_id)
+    if not forked:
+        raise HTTPException(status_code=404, detail="복제할 과정을 찾을 수 없습니다.")
+    _broadcast(request, "course_forked", forked["id"])
+    return {"course": forked}
 
 
 @router.delete("/courses/{course_id}")
@@ -277,7 +469,7 @@ async def delete_course(course_id: str, request: Request, user: AuthUser = Depen
     return {"ok": True}
 
 
-# ── Lecture Plans & Lecture Bank ─────────────────────────────────────────────
+# ── Lecture Plans, Blocks, Snapshots & Lecture Bank ──────────────────────────
 
 @router.get("/plans")
 async def list_plans(
@@ -299,7 +491,11 @@ async def list_plans(
         scope=scope,
         group_id=group_id,
     )
-    return {"plans": plans}
+    sanitized = [
+        sanitize_plan_for_viewer(p, viewer_owner_id=user.owner_id, is_admin=(user.role == "admin" and p.get("owner_id") == user.owner_id))
+        for p in plans
+    ]
+    return {"plans": sanitized}
 
 
 @router.post("/plans/generate")
@@ -314,10 +510,14 @@ async def create_lecture_plan(
             db=db,
             store=store,
             doc_id=req.doc_id,
+            bound_doc_ids=req.bound_doc_ids,
             chapter_index=req.chapter_index,
             page_start=req.page_start,
             page_end=req.page_end,
             prep_mode=req.prep_mode,
+            generation_mode=req.generation_mode,
+            lecture_mode=req.lecture_mode,
+            density=req.density,
             audience_preset=req.audience_preset,
             duration_minutes=req.duration_minutes,
             custom_focus=req.custom_focus,
@@ -332,7 +532,6 @@ async def create_lecture_plan(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-    # If generated for a specific week of a series course, link plan_id back into the course curriculum
     if req.course_id:
         course = store.get_course(req.course_id)
         if course:
@@ -341,6 +540,7 @@ async def create_lecture_plan(
             for wk in curr:
                 if int(wk.get("week_no") or 0) == int(req.week_no):
                     wk["plan_id"] = plan["id"]
+                    wk["status"] = "draft"
                     changed = True
             if changed:
                 store.update_course(req.course_id, {"curriculum": curr})
@@ -351,11 +551,18 @@ async def create_lecture_plan(
 
 @router.get("/plans/{plan_id}")
 async def get_plan_detail(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
-    _, store = _get_stores(request)
+    db, store = _get_stores(request)
     plan = store.get_plan(plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
-    return {"plan": plan}
+    if not _ensure_plan_visible(plan, db, user):
+        raise HTTPException(status_code=403, detail="이 강의안에 접근할 권한이 없습니다.")
+    is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
+    if is_owner:
+        store.touch_plan_opened(plan_id)
+    # ALWAYS strip private_note blocks for non-owners (even admins viewing another pastor's lecture bank item)
+    safe_plan = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, is_admin=False, force_strip_private=(not is_owner))
+    return {"plan": safe_plan}
 
 
 @router.patch("/plans/{plan_id}")
@@ -369,20 +576,155 @@ async def update_plan_detail(
     existing = store.get_plan(plan_id)
     if not existing:
         raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    if user.role != "admin" and existing["owner_id"] and existing["owner_id"] != user.owner_id:
+        raise HTTPException(status_code=403, detail="본인이 작성한 강의안만 수정할 수 있습니다.")
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    if "blocks" in updates:
+        updates.update(derive_aux_from_blocks({**existing, **updates}))
     updated = store.update_plan(plan_id, updates)
     _broadcast(request, "plan_updated", plan_id)
     return {"plan": updated}
 
 
-@router.post("/plans/{plan_id}/clone")
-async def clone_plan_from_bank(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
+@router.patch("/plans/{plan_id}/blocks")
+async def autosave_plan_blocks(
+    plan_id: str,
+    req: BlocksAutosaveReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
     _, store = _get_stores(request)
-    cloned = store.clone_plan(plan_id, owner_id=user.owner_id, owner_label=user.label or "교역자")
-    if not cloned:
+    existing = store.get_plan(plan_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    if user.role != "admin" and existing["owner_id"] and existing["owner_id"] != user.owner_id:
+        raise HTTPException(status_code=403, detail="본인이 작성한 강의안만 편집할 수 있습니다.")
+    updates: dict[str, Any] = {"blocks": req.blocks}
+    if req.title is not None:
+        updates["title"] = req.title
+    if req.subtitle is not None:
+        updates["subtitle"] = req.subtitle
+    if req.bound_docs is not None:
+        updates["bound_docs"] = req.bound_docs
+    if req.duration_minutes is not None:
+        updates["duration_minutes"] = req.duration_minutes
+    if req.status is not None:
+        updates["status"] = req.status
+    updates.update(derive_aux_from_blocks({**existing, **updates}))
+    updated = store.update_plan(plan_id, updates)
+    return {"plan": updated}
+
+
+@router.post("/plans/{plan_id}/blocks/{block_id}/ai-refine")
+async def ai_refine_block(
+    plan_id: str,
+    block_id: str,
+    req: BlockAiRefineReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    plan = store.get_plan(plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    try:
+        diff = await refine_lecture_block(
+            db=db,
+            plan=plan,
+            block_id=block_id,
+            action=req.action,
+            instruction=req.instruction,
+            page_start=req.page_start,
+            page_end=req.page_end,
+            use_ai=req.use_ai,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"diff": diff}
+
+
+@router.post("/plans/{plan_id}/transform-density")
+async def transform_density_endpoint(
+    plan_id: str,
+    req: DensityTransformReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    try:
+        res = await transform_plan_density(
+            db=db,
+            store=store,
+            plan_id=plan_id,
+            target_density=req.density,
+            include_locked=req.include_locked,
+            use_ai=req.use_ai,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _broadcast(request, "plan_updated", plan_id)
+    return res
+
+
+@router.get("/plans/{plan_id}/snapshots")
+async def list_plan_snapshots(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
+    _, store = _get_stores(request)
+    return {"snapshots": store.list_snapshots(plan_id)}
+
+
+@router.post("/plans/{plan_id}/snapshots")
+async def create_plan_snapshot(
+    plan_id: str,
+    req: SnapshotCreateReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    snap = store.create_snapshot(plan_id, label=req.label, trigger_kind="manual")
+    if not snap:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    return {"snapshot": snap}
+
+
+@router.post("/plans/{plan_id}/snapshots/{snap_id}/restore")
+async def restore_plan_snapshot(
+    plan_id: str,
+    snap_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    restored = store.restore_snapshot(plan_id, snap_id)
+    if not restored:
+        raise HTTPException(status_code=404, detail="복원할 스냅샷을 찾을 수 없습니다.")
+    _broadcast(request, "plan_updated", plan_id)
+    return {"plan": restored}
+
+
+@router.post("/plans/{plan_id}/fork")
+async def fork_plan_from_bank(
+    plan_id: str,
+    request: Request,
+    req: ForkReq | None = None,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    gid = req.group_id if req else ""
+    forked = store.fork_plan(plan_id, owner_id=user.owner_id, owner_label=user.label or "교역자", group_id=gid)
+    if not forked:
         raise HTTPException(status_code=404, detail="복제할 강의안을 찾을 수 없습니다.")
-    _broadcast(request, "plan_cloned", cloned["id"])
-    return {"plan": cloned}
+    _broadcast(request, "plan_forked", forked["id"])
+    return {"plan": forked}
+
+
+@router.post("/plans/{plan_id}/clone")
+async def clone_plan_alias(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
+    _, store = _get_stores(request)
+    forked = store.fork_plan(plan_id, owner_id=user.owner_id, owner_label=user.label or "교역자")
+    if not forked:
+        raise HTTPException(status_code=404, detail="복제할 강의안을 찾을 수 없습니다.")
+    _broadcast(request, "plan_forked", forked["id"])
+    return {"plan": forked}
 
 
 @router.delete("/plans/{plan_id}")
@@ -398,13 +740,24 @@ async def delete_plan(plan_id: str, request: Request, user: AuthUser = Depends(r
     return {"ok": True}
 
 
-# ── Infographic Preview & 7-Format Exports ───────────────────────────────────
+# ── Deliverables & Exports (strictly non-private on audience surfaces) ───────
+
+@router.get("/plans/{plan_id}/kakao")
+async def get_kakao_copy(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
+    _, store = _get_stores(request)
+    plan = store.get_plan(plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
+    return {"kakao_cards": build_kakao_notice_v2(safe)}
+
 
 @router.get("/plans/{plan_id}/infographic/html")
 async def get_infographic_html(
     plan_id: str,
     request: Request,
     template: str | None = None,
+    theme: str | None = None,
     palette: str = "navy",
     user: AuthUser = Depends(require_user),
 ):
@@ -412,74 +765,50 @@ async def get_infographic_html(
     plan = store.get_plan(plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
-    illust = str((plan.get("infographic") or {}).get("illustration_data_uri") or "")
-    html_str = render_infographic_html(plan, template_id=template, palette_id=palette, illustration_data_uri=illust)
+    safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
+    tmpl = theme or template or "academy_quadrant"
+    html_str = render_infographic_html(safe, template_id=tmpl, palette_id=palette)
     return JSONResponse({"html": html_str})
-
-
-@router.post("/plans/{plan_id}/infographic/illustrate")
-async def generate_plan_illustration(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
-    db, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
-    data_uri, message = await generate_optional_illustration(db, f"{plan.get('title', '')} {plan.get('subtitle', '')}")
-    if data_uri:
-        ig = dict(plan.get("infographic") or {})
-        ig["illustration_data_uri"] = data_uri
-        store.update_plan(plan_id, {"infographic": ig})
-    return {"ok": bool(data_uri), "has_illustration": bool(data_uri), "message": message}
 
 
 @router.get("/plans/{plan_id}/handout/html")
 async def get_handout_preview_html(
     plan_id: str,
     request: Request,
-    variant: str = "teacher",
+    variant: str = "student_worksheet",
+    theme: str = "academy_workbook",
     user: AuthUser = Depends(require_user),
 ):
     _, store = _get_stores(request)
     plan = store.get_plan(plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
-    return JSONResponse({"html": render_lecture_handout_html(plan, variant=variant)})
+    safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
+    return JSONResponse({"html": render_lecture_handout_html(safe, variant=variant, theme=theme)})
 
 
-@router.get("/plans/{plan_id}/export")
-async def export_lecture_file(
-    plan_id: str,
-    request: Request,
-    format: str = Query(default="docx"),  # docx | pdf | hwpx | pptx | png | infographic_pdf
-    variant: str = Query(default="teacher"),
-    template: str | None = None,
-    palette: str = "navy",
-    user: AuthUser = Depends(require_user),
-):
-    _, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
-
-    fmt = format.lower().strip()
-    illust = str((plan.get("infographic") or {}).get("illustration_data_uri") or "")
-
-    if fmt == "docx":
-        path = export_lecture_docx(plan, variant=variant)
+def _run_export(plan: dict[str, Any], fmt: str, variant: str, theme: str, palette: str, template: str | None) -> FileResponse:
+    f = fmt.lower().strip()
+    if f == "docx":
+        path = export_lecture_docx(plan, variant=variant, theme=theme or "academy_workbook")
         media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    elif fmt == "pdf":
-        path = export_lecture_pdf(plan, variant=variant)
+    elif f == "pdf":
+        path = export_lecture_pdf(plan, variant=variant, theme=theme or "academy_workbook")
         media = "application/pdf"
-    elif fmt == "hwpx":
-        path = export_lecture_hwpx(plan, variant=variant)
+    elif f == "hwpx":
+        path = export_lecture_hwpx(plan, variant=variant, theme=theme or "academy_workbook")
         media = "application/hwp+zip"
-    elif fmt == "pptx":
-        path = export_lecture_pptx(plan)
+    elif f == "pptx":
+        pptx_theme = theme if theme in PPTX_THEMES else "sanctuary_dark"
+        path = export_lecture_pptx(plan, theme=pptx_theme)
         media = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-    elif fmt == "png":
-        path = export_infographic_png(plan, template_id=template, palette_id=palette, illustration_data_uri=illust)
+    elif f == "png":
+        safe = sanitize_plan_for_viewer(plan, force_strip_private=True)
+        path = export_infographic_png(safe, template_id=(theme or template or "academy_quadrant"), palette_id=palette)
         media = "image/png"
-    elif fmt == "infographic_pdf":
-        path = export_infographic_pdf(plan, template_id=template, palette_id=palette, illustration_data_uri=illust)
+    elif f == "infographic_pdf":
+        safe = sanitize_plan_for_viewer(plan, force_strip_private=True)
+        path = export_infographic_pdf(safe, template_id=(theme or template or "academy_quadrant"), palette_id=palette)
         media = "application/pdf"
     else:
         raise HTTPException(status_code=400, detail="지원하지 않는 출력 포맷입니다.")
@@ -492,41 +821,42 @@ async def export_lecture_file(
     )
 
 
-# ── Verified Hymn & Church Favorite Catalog ──────────────────────────────────
-
-@router.get("/hymns")
-async def search_hymns(
+@router.get("/plans/{plan_id}/export")
+async def export_lecture_file(
+    plan_id: str,
     request: Request,
-    q: str = "",
-    audience: str = "discipleship",
+    format: str = Query(default="docx"),
+    variant: str = Query(default="student_worksheet"),
+    theme: str = Query(default=""),
+    template: str | None = None,
+    palette: str = "navy",
     user: AuthUser = Depends(require_user),
 ):
     _, store = _get_stores(request)
-    custom = store.list_custom_hymns()
-    if q.strip():
-        recs = recommend_verified_hymns(q, audience=audience, custom_hymns=custom, top_k=12)
-    else:
-        recs = get_full_catalog(custom)[:60]
-    return {"hymns": recs, "custom_hymns": custom, "total_catalog": len(get_full_catalog(custom))}
+    plan = store.get_plan(plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
+    # Only owner's PPTX export may embed private_note inside speaker notes; all other formats strip automatically
+    export_plan = plan if (is_owner and format.lower() == "pptx") else sanitize_plan_for_viewer(plan, force_strip_private=True)
+    return _run_export(export_plan, format, variant, theme, palette, template)
 
 
-@router.post("/hymns/custom")
-async def add_custom_hymn(
-    req: CustomHymnCreateReq,
+@router.get("/plans/{plan_id}/export/{fmt}")
+async def export_lecture_file_path(
+    plan_id: str,
+    fmt: str,
     request: Request,
+    variant: str = Query(default="student_worksheet"),
+    theme: str = Query(default=""),
+    template: str | None = None,
+    palette: str = "navy",
     user: AuthUser = Depends(require_user),
 ):
     _, store = _get_stores(request)
-    item = store.add_custom_hymn({**req.model_dump(), "created_by": user.label or "교역자"})
-    _broadcast(request, "hymn_added", item["id"])
-    return {"hymn": item}
-
-
-@router.delete("/hymns/custom/{hymn_id}")
-async def delete_custom_hymn(hymn_id: str, request: Request, user: AuthUser = Depends(require_user)):
-    _, store = _get_stores(request)
-    ok = store.delete_custom_hymn(hymn_id)
-    if not ok:
-        raise HTTPException(status_code=404, detail="찬양 항목을 찾을 수 없습니다.")
-    _broadcast(request, "hymn_deleted", hymn_id)
-    return {"ok": True}
+    plan = store.get_plan(plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
+    export_plan = plan if (is_owner and fmt.lower() == "pptx") else sanitize_plan_for_viewer(plan, force_strip_private=True)
+    return _run_export(export_plan, fmt, variant, theme, palette, template)

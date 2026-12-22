@@ -18,11 +18,16 @@ import type {
   FeedbackStatus,
   FormItem,
   GroupsResponse,
+  LectureAiDiff,
+  LectureBlock,
   LectureBookSummary,
+  LectureBoundDoc,
   LectureCourse,
-  LectureHymnRec,
+  LectureCrossHit,
   LectureMetaResponse,
+  LecturePageContent,
   LecturePlan,
+  LectureSnapshot,
   LibraryFolder,
   MeetingQuorumAudit,
   MeetingRecord,
@@ -1058,12 +1063,28 @@ export const api = {
       }
     ),
 
-  // ---- Lecture Preparation Studio v5.0 ----
+  // ---- Lecture Preparation Studio v2 ----
   lectureGetMeta: () => reqJson<LectureMetaResponse>('/api/lecture/meta'),
-  lectureListBooks: (notebookId = 'mokpo-sarang-church') =>
-    reqJson<{ books: LectureBookSummary[] }>(`/api/lecture/books?notebook_id=${encodeURIComponent(notebookId)}`),
+  lectureListBooks: (notebookId = 'mokpo-sarang-church', folderId = '') => {
+    const qs = new URLSearchParams({ notebook_id: notebookId });
+    if (folderId) qs.set('folder_id', folderId);
+    return reqJson<{ books: LectureBookSummary[] }>(`/api/lecture/books?${qs.toString()}`);
+  },
   lectureGetBlueprint: (docId: string) =>
     reqJson<{ blueprint: BookBlueprint }>(`/api/lecture/books/${encodeURIComponent(docId)}/blueprint`),
+  lectureUpdateToc: (
+    docId: string,
+    payload: {
+      chapters?: Array<{ title: string; page_start: number; page_end: number; part?: string }>;
+      page_offset?: number;
+      lock?: boolean;
+      reset_auto?: boolean;
+    }
+  ) =>
+    reqJson<{ blueprint: BookBlueprint }>(`/api/lecture/books/${encodeURIComponent(docId)}/toc`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   lectureAnalyzeBook: (
     docId: string,
     payload: {
@@ -1078,16 +1099,34 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  lectureGetPage: (docId: string, pageNo: number) =>
+    reqJson<LecturePageContent>(`/api/lecture/books/${encodeURIComponent(docId)}/pages/${pageNo}`),
+  lectureFetchPageImageBlob: async (docId: string, pageNo: number, zoom = 1.4): Promise<Blob> => {
+    const resp = await fetch(
+      `/api/lecture/books/${encodeURIComponent(docId)}/pages/${pageNo}/image?zoom=${zoom}`,
+      { headers: authHeaders() }
+    );
+    if (!resp.ok) throw new Error(`PDF 페이지 이미지 로드 실패 (${resp.status})`);
+    return resp.blob();
+  },
+  lectureCrossSearch: (docIds: string[], query: string, topK = 8) =>
+    reqJson<{ hits: LectureCrossHit[] }>('/api/lecture/search/cross', {
+      method: 'POST',
+      body: JSON.stringify({ doc_ids: docIds, query, top_k: topK }),
+    }),
   lectureListCourses: (groupId = '') =>
     reqJson<{ courses: LectureCourse[] }>(
       `/api/lecture/courses${groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''}`
     ),
   lectureGenerateCourse: (payload: {
-    doc_id: string;
+    doc_id?: string;
+    doc_ids?: string[];
     title?: string;
     total_weeks: number;
+    lecture_mode?: string;
     audience_preset: string;
     duration_minutes: number;
+    start_date?: string;
     group_id?: string;
     is_shared?: boolean;
     use_ai?: boolean;
@@ -1095,6 +1134,16 @@ export const api = {
     reqJson<{ course: LectureCourse }>('/api/lecture/courses/generate', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  lectureUpdateCourse: (courseId: string, payload: Record<string, unknown>) =>
+    reqJson<{ course: LectureCourse }>(`/api/lecture/courses/${encodeURIComponent(courseId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  lectureForkCourse: (courseId: string, groupId = '') =>
+    reqJson<{ course: LectureCourse }>(`/api/lecture/courses/${encodeURIComponent(courseId)}/fork`, {
+      method: 'POST',
+      body: JSON.stringify({ group_id: groupId }),
     }),
   lectureDeleteCourse: (courseId: string) =>
     reqJson<{ ok: boolean }>(`/api/lecture/courses/${encodeURIComponent(courseId)}`, { method: 'DELETE' }),
@@ -1107,12 +1156,17 @@ export const api = {
     const s = qs.toString();
     return reqJson<{ plans: LecturePlan[] }>(`/api/lecture/plans${s ? `?${s}` : ''}`);
   },
+  lectureGetPlan: (planId: string) =>
+    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}`),
   lectureGeneratePlan: (payload: {
     doc_id: string;
+    bound_doc_ids?: string[];
     chapter_index?: number;
     page_start?: number;
     page_end?: number;
-    prep_mode: 'sos_5min' | 'standard' | 'deep';
+    generation_mode: 'fast_draft' | 'deep_write';
+    lecture_mode: string;
+    density: string;
     audience_preset: string;
     duration_minutes: number;
     custom_focus?: string;
@@ -1131,33 +1185,82 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  lectureClonePlan: (planId: string) =>
-    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}/clone`, { method: 'POST' }),
-  lectureDeletePlan: (planId: string) =>
-    reqJson<{ ok: boolean }>(`/api/lecture/plans/${encodeURIComponent(planId)}`, { method: 'DELETE' }),
-  lectureGetInfographicHtml: (planId: string, template?: string, palette = 'navy') => {
-    const qs = new URLSearchParams();
-    if (template) qs.set('template', template);
-    if (palette) qs.set('palette', palette);
-    return reqJson<{ html: string }>(`/api/lecture/plans/${encodeURIComponent(planId)}/infographic/html?${qs.toString()}`);
-  },
-  lectureGenerateIllustration: (planId: string) =>
-    reqJson<{ ok: boolean; has_illustration: boolean; message: string }>(
-      `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/illustrate`,
+  lectureAutosaveBlocks: (
+    planId: string,
+    payload: {
+      blocks: LectureBlock[];
+      title?: string;
+      subtitle?: string;
+      bound_docs?: LectureBoundDoc[];
+      duration_minutes?: number;
+      status?: string;
+    }
+  ) =>
+    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}/blocks`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  lectureRefineBlock: (
+    planId: string,
+    blockId: string,
+    payload: {
+      action: 'deepen_source' | 'pulpit_tone' | 'add_questions' | 'condense' | 'custom';
+      instruction?: string;
+      page_start?: number;
+      page_end?: number;
+      use_ai?: boolean;
+    }
+  ) =>
+    reqJson<{ diff: LectureAiDiff }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/blocks/${encodeURIComponent(blockId)}/ai-refine`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  lectureTransformDensity: (
+    planId: string,
+    payload: { density: string; include_locked?: boolean; use_ai?: boolean }
+  ) =>
+    reqJson<{ plan: LecturePlan; snapshot: LectureSnapshot; protected_count: number; changed_count: number }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/transform-density`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  lectureListSnapshots: (planId: string) =>
+    reqJson<{ snapshots: LectureSnapshot[] }>(`/api/lecture/plans/${encodeURIComponent(planId)}/snapshots`),
+  lectureCreateSnapshot: (planId: string, label: string) =>
+    reqJson<{ snapshot: LectureSnapshot }>(`/api/lecture/plans/${encodeURIComponent(planId)}/snapshots`, {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    }),
+  lectureRestoreSnapshot: (planId: string, snapId: string) =>
+    reqJson<{ plan: LecturePlan }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/snapshots/${encodeURIComponent(snapId)}/restore`,
       { method: 'POST' }
     ),
-  lectureGetHandoutHtml: (planId: string, variant = 'teacher') =>
+  lectureForkPlan: (planId: string, groupId = '') =>
+    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}/fork`, {
+      method: 'POST',
+      body: JSON.stringify({ group_id: groupId }),
+    }),
+  lectureDeletePlan: (planId: string) =>
+    reqJson<{ ok: boolean }>(`/api/lecture/plans/${encodeURIComponent(planId)}`, { method: 'DELETE' }),
+  lectureGetKakao: (planId: string) =>
+    reqJson<{ kakao_cards: { pre_notice: string; post_review: string } }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/kakao`
+    ),
+  lectureGetInfographicHtml: (planId: string, theme = 'academy_quadrant') =>
     reqJson<{ html: string }>(
-      `/api/lecture/plans/${encodeURIComponent(planId)}/handout/html?variant=${encodeURIComponent(variant)}`
+      `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/html?theme=${encodeURIComponent(theme)}`
+    ),
+  lectureGetHandoutHtml: (planId: string, variant = 'student_worksheet', theme = 'academy_workbook') =>
+    reqJson<{ html: string }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/handout/html?variant=${encodeURIComponent(variant)}&theme=${encodeURIComponent(theme)}`
     ),
   lectureDownloadExport: async (
     planId: string,
-    opts: { format: string; variant?: string; template?: string; palette?: string; filenameFallback?: string }
+    opts: { format: string; variant?: string; theme?: string; filenameFallback?: string }
   ) => {
     const qs = new URLSearchParams({ format: opts.format });
     if (opts.variant) qs.set('variant', opts.variant);
-    if (opts.template) qs.set('template', opts.template);
-    if (opts.palette) qs.set('palette', opts.palette);
+    if (opts.theme) qs.set('theme', opts.theme);
     const resp = await fetch(`/api/lecture/plans/${encodeURIComponent(planId)}/export?${qs.toString()}`, {
       headers: authHeaders(),
     });
@@ -1184,26 +1287,6 @@ export const api = {
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 15000);
   },
-  lectureSearchHymns: (q = '', audience = 'discipleship') =>
-    reqJson<{ hymns: LectureHymnRec[]; custom_hymns: LectureHymnRec[]; total_catalog: number }>(
-      `/api/lecture/hymns?q=${encodeURIComponent(q)}&audience=${encodeURIComponent(audience)}`
-    ),
-  lectureAddCustomHymn: (payload: {
-    kind: string;
-    number?: string;
-    title: string;
-    artist?: string;
-    themes?: string[];
-    mood?: string;
-    timing?: string;
-    note?: string;
-  }) =>
-    reqJson<{ hymn: LectureHymnRec }>('/api/lecture/hymns/custom', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  lectureDeleteCustomHymn: (hymnId: string) =>
-    reqJson<{ ok: boolean }>(`/api/lecture/hymns/custom/${encodeURIComponent(hymnId)}`, { method: 'DELETE' }),
 
   // ---- Phase 2: Church Profile, OCR Auto-Cleaner, Admin Meeting & Diff OS ----
   getChurchProfile: () => reqJson<{ profile: ChurchProfile }>('/api/profile'),

@@ -1,0 +1,669 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Copy,
+  Download,
+  Loader2,
+  Lock,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { api } from '../../api';
+import type {
+  BookBlueprint,
+  CollabGroup,
+  LectureBlock,
+  LectureBookSummary,
+  LectureMetaResponse,
+  LecturePlan,
+  LectureSnapshot,
+  LibraryFolder,
+} from '../../types';
+import { BLOCK_TYPE_META } from './constants';
+
+/* ── 1. Lectern Presenter View Modal (A Warm Paper ↔ B Dark Teleprompter, 768px) ── */
+export const LecternViewModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  targetMinutes: number;
+  blocks: LectureBlock[];
+}> = ({ open, onClose, title, targetMinutes, blocks }) => {
+  const [theme, setTheme] = useState<'warm' | 'dark'>('warm');
+  const [fontSize, setFontSize] = useState(17);
+  const [ipadMode, setIpadMode] = useState(false);
+  const [sec, setSec] = useState(targetMinutes * 60);
+  const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    setSec(targetMinutes * 60);
+    setRunning(false);
+  }, [open, targetMinutes]);
+
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => setSec((s) => (s > 0 ? s - 1 : 0)), 1000);
+    return () => window.clearInterval(id);
+  }, [running]);
+
+  if (!open) return null;
+  const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+  const ss = String(sec % 60).padStart(2, '0');
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[14px] border shadow-2xl transition-all ${
+          ipadMode ? 'max-w-[768px]' : 'max-w-[920px]'
+        } ${
+          theme === 'dark'
+            ? 'border-[#2d3039] bg-[#111317] text-[#f2f0e9]'
+            : 'border-[#e3dcce] bg-[#faf7f0] text-[#1e1c18]'
+        }`}
+      >
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-current/15 px-5 py-3">
+          <div className="min-w-0">
+            <div className="text-[11px] opacity-65">강단 발표 원고 뷰 (강사 전용 메모 포함)</div>
+            <h2 className="truncate text-[16px] font-bold">{title}</h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+            <button type="button" onClick={() => setTheme((t) => (t === 'warm' ? 'dark' : 'warm'))} className="rounded border border-current/25 px-2 py-1">
+              {theme === 'dark' ? '☀ 웜페이퍼' : '🌙 저눈부심 다크'}
+            </button>
+            <button type="button" onClick={() => setFontSize((f) => Math.max(14, f - 2))} className="rounded border border-current/25 px-2 py-1">A-</button>
+            <button type="button" onClick={() => setFontSize((f) => Math.min(26, f + 2))} className="rounded border border-current/25 px-2 py-1">A+</button>
+            <button type="button" onClick={() => setIpadMode((v) => !v)} className={`rounded border border-current/25 px-2 py-1 ${ipadMode ? 'bg-current/15 font-bold' : ''}`}>
+              768px
+            </button>
+            <span className="px-2 font-mono text-[14px] font-bold tabular-nums">{mm}:{ss}</span>
+            <button type="button" onClick={() => setRunning((r) => !r)} className="inline-flex items-center gap-1 rounded bg-[#c8a464] px-2.5 py-1 font-bold text-[#121419]">
+              {running ? <><Pause className="h-3.5 w-3.5" /> 정지</> : <><Play className="h-3.5 w-3.5" /> 시작</>}
+            </button>
+            <button type="button" onClick={onClose} className="rounded p-1 hover:bg-current/10">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-8 py-6">
+          {blocks.map((b, i) => {
+            const isPriv = b.type === 'private_note' || b.private;
+            return (
+              <div
+                key={b.id}
+                className={
+                  isPriv
+                    ? `rounded-[8px] border-l-4 px-4 py-3 ${
+                        theme === 'dark' ? 'border-[#c8a464] bg-[#262013] text-[#fcd34d]' : 'border-[#d97706] bg-[#fef3c7] text-[#78350f]'
+                      }`
+                    : 'border-b border-current/10 pb-5'
+                }
+              >
+                <div className="mb-1 text-[11.5px] font-bold opacity-70">
+                  {String(i + 1).padStart(2, '0')} · {BLOCK_TYPE_META[b.type]?.label || b.type} · {b.minutes}분
+                </div>
+                {b.title && <h3 className="mb-2 font-bold" style={{ fontSize: fontSize + 3 }}>{b.title}</h3>}
+                {b.quote && (
+                  <blockquote className="mb-2 border-l-2 border-[#c8a464] pl-3 font-serif italic opacity-90" style={{ fontSize }}>
+                    “{b.quote}”
+                  </blockquote>
+                )}
+                <div className="whitespace-pre-wrap leading-[1.85]" style={{ fontSize }}>{b.body}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 2. Inline TOC Calibration Modal ────────────────────────────────────────── */
+export const TocEditorModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  blueprint: BookBlueprint | null;
+  onSaved: (bp: BookBlueprint) => void;
+}> = ({ open, onClose, blueprint, onSaved }) => {
+  const [rows, setRows] = useState<Array<{ title: string; page_start: number; page_end: number; part?: string }>>([]);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (blueprint) {
+      setRows(
+        blueprint.chapters.map((c) => ({
+          title: c.title,
+          page_start: c.page_start,
+          page_end: c.page_end,
+          part: c.part || '',
+        }))
+      );
+    }
+  }, [blueprint, open]);
+
+  if (!open || !blueprint) return null;
+
+  const save = async (resetAuto = false) => {
+    setSaving(true);
+    try {
+      const res = await api.lectureUpdateToc(
+        blueprint.doc_id,
+        resetAuto ? { reset_auto: true } : { chapters: rows, lock: true }
+      );
+      onSaved(res.blueprint);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[85vh] w-full max-w-[660px] flex-col rounded-[12px] border border-[#e6e3dc] bg-white shadow-xl dark:border-[#3a3934] dark:bg-[#202020]">
+        <div className="flex items-center justify-between border-b border-[#e6e3dc] px-5 py-3.5 dark:border-[#333330]">
+          <div>
+            <div className="text-[11px] text-[#787774]">4단 하이브리드 목차 보정 · 잠금 ({blueprint.toc_source})</div>
+            <h3 className="text-[15px] font-bold">{blueprint.book_title}</h3>
+          </div>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
+          {rows.map((r, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <input
+                type="text"
+                value={r.title}
+                onChange={(e) => setRows((prev) => prev.map((x, idx) => (idx === i ? { ...x, title: e.target.value } : x)))}
+                className="h-8 flex-1 rounded border border-[#e6e3dc] px-2 text-[12.5px] dark:border-[#3a3934] dark:bg-[#262623]"
+              />
+              <input
+                type="number"
+                value={r.page_start}
+                onChange={(e) => setRows((prev) => prev.map((x, idx) => (idx === i ? { ...x, page_start: Number(e.target.value) || 1 } : x)))}
+                className="h-8 w-16 rounded border border-[#e6e3dc] px-1.5 text-center text-[12px] dark:border-[#3a3934] dark:bg-[#262623]"
+              />
+              <span className="text-[11px] text-[#9b9a97]">~</span>
+              <input
+                type="number"
+                value={r.page_end}
+                onChange={(e) => setRows((prev) => prev.map((x, idx) => (idx === i ? { ...x, page_end: Number(e.target.value) || 1 } : x)))}
+                className="h-8 w-16 rounded border border-[#e6e3dc] px-1.5 text-center text-[12px] dark:border-[#3a3934] dark:bg-[#262623]"
+              />
+              <button
+                type="button"
+                onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}
+                className="rounded p-1 text-[#9b9a97] hover:text-[#b42318]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => setRows((prev) => [...prev, { title: '새 단원', page_start: 1, page_end: blueprint.total_pages || 10 }])}
+            className="inline-flex items-center gap-1 rounded border border-dashed border-[#d5d1c8] px-3 py-1.5 text-[12px] text-[#6b6963]"
+          >
+            <Plus className="h-3.5 w-3.5" /> 단원 추가
+          </button>
+        </div>
+        <div className="flex items-center justify-between border-t border-[#e6e3dc] px-5 py-3 dark:border-[#333330]">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void save(true)}
+            className="inline-flex items-center gap-1 rounded border border-[#d5d1c8] px-3 py-1.5 text-[12px] font-medium hover:bg-[#f1efea] dark:border-[#3a3934]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> 자동 재추출
+          </button>
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} className="rounded border border-[#d5d1c8] px-3 py-1.5 text-[12px]">취소</button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void save(false)}
+              className="inline-flex items-center gap-1 rounded bg-[#191919] px-3.5 py-1.5 text-[12px] font-semibold text-white dark:bg-[#ecebe6] dark:text-[#191919]"
+            >
+              <Lock className="h-3.5 w-3.5" /> 보정 목차 잠금 저장
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 3. Version Snapshots Modal ─────────────────────────────────────────────── */
+export const SnapshotsModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  planId: string;
+  onRestored: (plan: LecturePlan) => void;
+}> = ({ open, onClose, planId, onRestored }) => {
+  const [snaps, setSnaps] = useState<LectureSnapshot[]>([]);
+  const [label, setLabel] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const r = await api.lectureListSnapshots(planId);
+      setSnaps(r.snapshots);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open && planId) void load();
+  }, [open, planId]);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[80vh] w-full max-w-[520px] flex-col rounded-[12px] border border-[#e6e3dc] bg-white shadow-xl dark:border-[#3a3934] dark:bg-[#202020]">
+        <div className="flex items-center justify-between border-b border-[#e6e3dc] px-5 py-3.5 dark:border-[#333330]">
+          <h3 className="text-[15px] font-bold">버전 스냅샷 복원</h3>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+        <div className="flex gap-2 border-b border-[#e6e3dc] px-5 py-3 dark:border-[#333330]">
+          <input
+            type="text"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="예: 주일 전 최종본"
+            className="h-8 flex-1 rounded border border-[#e6e3dc] px-2.5 text-[12.5px] dark:border-[#3a3934] dark:bg-[#262623]"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              await api.lectureCreateSnapshot(planId, label);
+              setLabel('');
+              await load();
+            }}
+            className="rounded bg-[#191919] px-3 text-[12px] font-semibold text-white dark:bg-[#ecebe6] dark:text-[#191919]"
+          >
+            현재 버전 저장
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
+          {loading ? (
+            <div className="py-8 text-center text-[12px] text-[#787774]">불러오는 중...</div>
+          ) : snaps.length === 0 ? (
+            <div className="py-8 text-center text-[12px] text-[#9b9a97]">저장된 스냅샷이 없습니다.</div>
+          ) : (
+            snaps.map((s) => (
+              <div key={s.id} className="flex items-center justify-between rounded-[8px] border border-[#e6e3dc] p-2.5 dark:border-[#3a3934]">
+                <div>
+                  <div className="text-[13px] font-semibold">{s.label}</div>
+                  <div className="text-[11px] text-[#787774]">
+                    {s.created_at.replace('T', ' ').slice(0, 16)} · 블록 {s.blocks.length}개
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const r = await api.lectureRestoreSnapshot(planId, s.id);
+                    onRestored(r.plan);
+                    onClose();
+                  }}
+                  className="rounded border border-[#2b5b84] bg-[#ebf1f6] px-2.5 py-1 text-[11.5px] font-semibold text-[#2b5b84]"
+                >
+                  이 버전으로 복원
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 4. Export Preview Modal (A4 Worksheet / 1-Page Summary / Kakao Copy) ───── */
+export const ExportPreviewModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  plan: LecturePlan | null;
+  mode: 'worksheet' | 'summary' | 'kakao';
+}> = ({ open, onClose, plan, mode }) => {
+  const [variant, setVariant] = useState<'student_worksheet' | 'teacher_answer_key'>('student_worksheet');
+  const [wsTheme, setWsTheme] = useState<'academy_workbook' | 'bw_copier'>('academy_workbook');
+  const [sumTheme, setSumTheme] = useState<'academy_quadrant' | 'sanctuary_card'>('academy_quadrant');
+  const [html, setHtml] = useState('');
+  const [kakao, setKakao] = useState<{ pre_notice: string; post_review: string } | null>(null);
+  const [copied, setCopied] = useState('');
+
+  useEffect(() => {
+    if (!open || !plan) return;
+    if (mode === 'worksheet') {
+      api.lectureGetHandoutHtml(plan.id, variant, wsTheme).then((r) => setHtml(r.html));
+    } else if (mode === 'summary') {
+      api.lectureGetInfographicHtml(plan.id, sumTheme).then((r) => setHtml(r.html));
+    } else {
+      api.lectureGetKakao(plan.id).then((r) => setKakao(r.kakao_cards));
+    }
+  }, [open, plan, mode, variant, wsTheme, sumTheme]);
+
+  if (!open || !plan) return null;
+
+  const copyText = (text: string, tag: string) => {
+    void navigator.clipboard.writeText(text);
+    setCopied(tag);
+    window.setTimeout(() => setCopied(''), 1800);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="flex h-[88vh] w-full max-w-[920px] flex-col overflow-hidden rounded-[12px] border border-[#e6e3dc] bg-white shadow-2xl dark:border-[#3a3934] dark:bg-[#202020]">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e6e3dc] px-5 py-3 dark:border-[#333330]">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[15px] font-bold">
+              {mode === 'worksheet' ? 'A4 학습지 · 정답지 미리보기' : mode === 'summary' ? '1장 핵심 요약 시각화' : '카톡 예습 · 복습 안내 복사'}
+            </h3>
+            <span className="rounded-full bg-[#fef3c7] px-2 py-0.5 text-[10.5px] font-bold text-[#92400e]">
+              🔒 강사 전용 메모 자동 제외됨
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {mode === 'worksheet' && (
+              <>
+                <button type="button" onClick={() => setVariant(variant === 'student_worksheet' ? 'teacher_answer_key' : 'student_worksheet')} className="rounded border border-[#d5d1c8] px-2 py-1 text-[11.5px] font-semibold">
+                  {variant === 'student_worksheet' ? '수강생용 빈칸' : '강사용 정답지'}
+                </button>
+                <button type="button" onClick={() => setWsTheme(wsTheme === 'academy_workbook' ? 'bw_copier' : 'academy_workbook')} className="rounded border border-[#d5d1c8] px-2 py-1 text-[11.5px]">
+                  {wsTheme === 'academy_workbook' ? '2열 워크북' : '흑백 복사형'}
+                </button>
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'docx', variant, theme: wsTheme })} className="inline-flex items-center gap-1 rounded bg-[#191919] px-2.5 py-1 text-[11.5px] font-semibold text-white">
+                  <Download className="h-3 w-3" /> DOCX
+                </button>
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'pdf', variant, theme: wsTheme })} className="inline-flex items-center gap-1 rounded border border-[#191919] px-2.5 py-1 text-[11.5px] font-semibold">
+                  PDF
+                </button>
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'hwpx', variant, theme: wsTheme })} className="inline-flex items-center gap-1 rounded border border-[#d5d1c8] px-2.5 py-1 text-[11.5px] font-semibold">
+                  HWPX
+                </button>
+              </>
+            )}
+            {mode === 'summary' && (
+              <>
+                <button type="button" onClick={() => setSumTheme(sumTheme === 'academy_quadrant' ? 'sanctuary_card' : 'academy_quadrant')} className="rounded border border-[#d5d1c8] px-2 py-1 text-[11.5px] font-semibold">
+                  {sumTheme === 'academy_quadrant' ? '2x2 사분면' : '다크 카드'}
+                </button>
+                <button type="button" onClick={() => void api.lectureDownloadExport(plan.id, { format: 'png', theme: sumTheme })} className="inline-flex items-center gap-1 rounded bg-[#191919] px-2.5 py-1 text-[11.5px] font-semibold text-white">
+                  <Download className="h-3 w-3" /> PNG
+                </button>
+              </>
+            )}
+            <button type="button" onClick={onClose} className="rounded p-1 hover:bg-[#f1efea]"><X className="h-4 w-4" /></button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f6f3] p-4 dark:bg-[#191919]">
+          {mode === 'kakao' ? (
+            <div className="mx-auto grid max-w-[780px] gap-4 md:grid-cols-2">
+              {(['pre_notice', 'post_review'] as const).map((k) => (
+                <div key={k} className="rounded-[10px] border border-[#e6e3dc] bg-white p-4 dark:border-[#333330] dark:bg-[#202020]">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[13px] font-bold">{k === 'pre_notice' ? '예습 안내 문구' : '복습 · 실천 안내 문구'}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyText(kakao?.[k] || '', k)}
+                      className="inline-flex items-center gap-1 rounded bg-[#191919] px-2.5 py-1 text-[11px] font-semibold text-white"
+                    >
+                      <Copy className="h-3 w-3" /> {copied === k ? '복사됨!' : '복사'}
+                    </button>
+                  </div>
+                  <pre className="whitespace-pre-wrap font-sans text-[12.5px] leading-[1.7] text-[#333] dark:text-[#ecebe6]">
+                    {kakao?.[k] || ''}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <iframe
+              title="preview"
+              srcDoc={html}
+              className="h-full w-full rounded-[8px] border border-[#e6e3dc] bg-white shadow-sm"
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 5. New Lecture / New Series Creation Modal ─────────────────────────────── */
+export const CreateStudioModal: React.FC<{
+  open: boolean;
+  kind: 'lecture' | 'series';
+  onClose: () => void;
+  meta: LectureMetaResponse | null;
+  folders: LibraryFolder[];
+  books: LectureBookSummary[];
+  groups: CollabGroup[];
+  defaultDocId: string;
+  onCreatedPlan: (plan: LecturePlan) => void;
+  onCreatedCourse: (courseId: string) => void;
+}> = ({ open, kind, onClose, meta, folders, books, groups, defaultDocId, onCreatedPlan, onCreatedCourse }) => {
+  const [folderFilter, setFolderFilter] = useState('');
+  const [primaryDocId, setPrimaryDocId] = useState(defaultDocId);
+  const [extraDocIds, setExtraDocIds] = useState<string[]>([]);
+  const [chapterIdx, setChapterIdx] = useState<number | ''>('');
+  const [chapters, setChapters] = useState<Array<{ index: number; title: string; page_start: number; page_end: number }>>([]);
+  const [lectureMode, setLectureMode] = useState('expository');
+  const [density, setDensity] = useState('pulpit_spoken');
+  const [genMode, setGenMode] = useState<'fast_draft' | 'deep_write'>('fast_draft');
+  const [duration, setDuration] = useState(50);
+  const [weeks, setWeeks] = useState(8);
+  const [startDate, setStartDate] = useState('');
+  const [title, setTitle] = useState('');
+  const [focus, setFocus] = useState('');
+  const [useAi, setUseAi] = useState(true);
+  const [groupId, setGroupId] = useState('');
+  const [isShared, setIsShared] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (defaultDocId) setPrimaryDocId(defaultDocId);
+    else if (books[0]?.doc_id) setPrimaryDocId(books[0].doc_id);
+  }, [defaultDocId, books, open]);
+
+  useEffect(() => {
+    if (!open || !primaryDocId) return;
+    api
+      .lectureGetBlueprint(primaryDocId)
+      .then((r) => setChapters(r.blueprint.chapters || []))
+      .catch(() => setChapters([]));
+  }, [open, primaryDocId]);
+
+  if (!open) return null;
+
+  const filteredBooks = folderFilter ? books.filter((b) => b.folder_id === folderFilter) : books;
+
+  const submit = async () => {
+    if (!primaryDocId) return;
+    setBusy(true);
+    try {
+      const boundIds = Array.from(new Set([primaryDocId, ...extraDocIds]));
+      if (kind === 'lecture') {
+        const res = await api.lectureGeneratePlan({
+          doc_id: primaryDocId,
+          bound_doc_ids: boundIds,
+          chapter_index: chapterIdx === '' ? undefined : Number(chapterIdx),
+          generation_mode: genMode,
+          lecture_mode: lectureMode,
+          density,
+          audience_preset: 'discipleship',
+          duration_minutes: duration,
+          custom_focus: focus,
+          group_id: groupId,
+          is_shared: isShared,
+          use_ai: useAi,
+        });
+        onCreatedPlan(res.plan);
+      } else {
+        const res = await api.lectureGenerateCourse({
+          doc_ids: boundIds,
+          title,
+          total_weeks: weeks,
+          lecture_mode: lectureMode,
+          audience_preset: 'discipleship',
+          duration_minutes: duration,
+          start_date: startDate,
+          group_id: groupId,
+          is_shared: isShared,
+          use_ai: useAi,
+        });
+        onCreatedCourse(res.course.id);
+      }
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[88vh] w-full max-w-[580px] flex-col rounded-[12px] border border-[#e6e3dc] bg-white shadow-2xl dark:border-[#3a3934] dark:bg-[#202020]">
+        <div className="flex items-center justify-between border-b border-[#e6e3dc] px-5 py-3.5 dark:border-[#333330]">
+          <h3 className="text-[15px] font-bold">{kind === 'lecture' ? '새 강의안 만들기' : '새 다중 교재 시리즈 만들기'}</h3>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-[12.5px]">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block font-semibold text-[#6b6963]">서고 폴더 필터</label>
+              <select value={folderFilter} onChange={(e) => setFolderFilter(e.target.value)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]">
+                <option value="">전체 서고</option>
+                {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-[#6b6963]">주 교재</label>
+              <select value={primaryDocId} onChange={(e) => { setPrimaryDocId(e.target.value); setChapterIdx(''); }} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]">
+                {filteredBooks.map((b) => <option key={b.doc_id} value={b.doc_id}>{b.title}</option>)}
+              </select>
+            </div>
+          </div>
+
+          {kind === 'lecture' && (
+            <div>
+              <label className="mb-1 block font-semibold text-[#6b6963]">단원 선택 (정확한 인쇄 목차)</label>
+              <select value={chapterIdx} onChange={(e) => setChapterIdx(e.target.value === '' ? '' : Number(e.target.value))} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]">
+                <option value="">전체 앞부분 / 자동 선택</option>
+                {chapters.map((c) => (
+                  <option key={c.index} value={c.index}>{c.title} (p.{c.page_start}~{c.page_end})</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1 block font-semibold text-[#6b6963]">연결할 보조 교재 (다중 교차 참조 · 선택)</label>
+            <div className="max-h-28 overflow-y-auto rounded border border-[#e6e3dc] p-2 dark:border-[#3a3934]">
+              {filteredBooks.filter((b) => b.doc_id !== primaryDocId).map((b) => (
+                <label key={b.doc_id} className="flex cursor-pointer items-center gap-2 py-0.5 text-[12px]">
+                  <input
+                    type="checkbox"
+                    checked={extraDocIds.includes(b.doc_id)}
+                    onChange={(e) =>
+                      setExtraDocIds((prev) => (e.target.checked ? [...prev, b.doc_id] : prev.filter((x) => x !== b.doc_id)))
+                    }
+                  />
+                  <span className="truncate">{b.title}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block font-semibold text-[#6b6963]">강의 유형 (4종)</label>
+              <select value={lectureMode} onChange={(e) => setLectureMode(e.target.value)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]">
+                {(meta?.lecture_modes || []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
+            </div>
+            {kind === 'lecture' ? (
+              <div>
+                <label className="mb-1 block font-semibold text-[#6b6963]">출력 밀도 (3종)</label>
+                <select value={density} onChange={(e) => setDensity(e.target.value)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]">
+                  {(meta?.density_modes || []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block font-semibold text-[#6b6963]">총 주차</label>
+                <input type="number" min={1} max={52} value={weeks} onChange={(e) => setWeeks(Number(e.target.value) || 8)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]" />
+              </div>
+            )}
+          </div>
+
+          {kind === 'lecture' ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block font-semibold text-[#6b6963]">생성 깊이</label>
+                <div className="flex rounded border border-[#e6e3dc] bg-[#f1efea] p-0.5 dark:border-[#3a3934] dark:bg-[#2a2a26]">
+                  <button type="button" onClick={() => setGenMode('fast_draft')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'fast_draft' ? 'bg-white shadow-sm dark:bg-[#191919]' : 'text-[#6b6963]'}`}>빠른 초안</button>
+                  <button type="button" onClick={() => setGenMode('deep_write')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'deep_write' ? 'bg-white shadow-sm dark:bg-[#191919]' : 'text-[#6b6963]'}`}>심층 집필</button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#6b6963]">목표 시간 (분)</label>
+                <input type="number" min={10} max={240} value={duration} onChange={(e) => setDuration(Number(e.target.value) || 50)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]" />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block font-semibold text-[#6b6963]">시리즈 제목 (선택)</label>
+                <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="자동 생성" className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]" />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#6b6963]">개강일 (선택 · +7일 자동)</label>
+                <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]" />
+              </div>
+            </div>
+          )}
+
+          {kind === 'lecture' && (
+            <div>
+              <label className="mb-1 block font-semibold text-[#6b6963]">강사 추가 강조 사항 (선택)</label>
+              <input type="text" value={focus} onChange={(e) => setFocus(e.target.value)} placeholder="예: 직분자 헌신과 연결해서 설명" className="h-8 w-full rounded border border-[#e6e3dc] px-2 dark:border-[#3a3934] dark:bg-[#262623]" />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#f7f6f3] px-3 py-2 dark:bg-[#2a2a26]">
+            <label className="flex items-center gap-2 text-[12px]">
+              <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
+              AI 심층 초안 사용 (끄면 원문 발췌 뼈대 즉시 생성)
+            </label>
+            <div className="flex items-center gap-2">
+              <select value={groupId} onChange={(e) => setGroupId(e.target.value)} className="rounded border border-[#e6e3dc] bg-white px-2 py-0.5 text-[11.5px] dark:border-[#3a3934] dark:bg-[#202020]">
+                <option value="">그룹 없음</option>
+                {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+              <label className="flex items-center gap-1 text-[11.5px]">
+                <input type="checkbox" checked={isShared} onChange={(e) => setIsShared(e.target.checked)} /> 팀 공유
+              </label>
+            </div>
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-[#e6e3dc] px-5 py-3 dark:border-[#333330]">
+          <button type="button" onClick={onClose} className="rounded border border-[#d5d1c8] px-3 py-1.5 text-[12px]">취소</button>
+          <button
+            type="button"
+            disabled={busy || !primaryDocId}
+            onClick={() => void submit()}
+            className="inline-flex items-center gap-1.5 rounded bg-[#191919] px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50 dark:bg-[#ecebe6] dark:text-[#191919]"
+          >
+            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {kind === 'lecture' ? '강의안 생성' : '시리즈 생성'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
