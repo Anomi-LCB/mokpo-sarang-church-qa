@@ -1080,15 +1080,20 @@ export function App() {
             } else if (evName === 'verification') {
               updateAi({ verification: payload });
             } else if (evName === 'done') {
+              const hasPolished = typeof payload.polished_text === 'string' && payload.polished_text.trim().length > 0;
               if (rafId !== null) {
                 window.cancelAnimationFrame(rafId);
-                flushDelta();
+                rafId = null;
+                if (!hasPolished) flushDelta();
+                else pendingDelta = '';
               } else if (pendingDelta) {
-                flushDelta();
+                if (!hasPolished) flushDelta();
+                else pendingDelta = '';
               }
               updateAi({
                 streaming: false,
                 statusText: '',
+                ...(hasPolished ? { content: payload.polished_text } : {}),
                 hasEvidence: payload.has_evidence,
                 provider: payload.provider,
                 verification: payload.verification || undefined,

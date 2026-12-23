@@ -431,8 +431,8 @@ def create_app(
                 time.sleep(0.08)
                 try:
                     on_shutdown()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Internal shutdown callback failed: %s", exc)
 
             threading.Thread(target=_trigger, daemon=True).start()
         return {"ok": True, "shutting_down": on_shutdown is not None}
@@ -1616,8 +1616,8 @@ def create_app(
                             full_text = refined
                             double_verified = True
                             yield _sse("replace", {"text": full_text})
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("Double verification pass failed; keeping initial answer: %s", exc)
 
                 # Deterministic Post-Generation Citation Verifier
                 if local_pc_engine_used:
@@ -1648,7 +1648,10 @@ def create_app(
                 verification["double_verified"] = double_verified
 
                 if not is_negative and full_text.strip():
-                    full_text = polish_korean_prose(full_text, kind="qa")
+                    polished = polish_korean_prose(full_text, kind="qa")
+                    if polished != full_text:
+                        full_text = polished
+                        yield _sse("replace", {"text": full_text})
                     verification["quality_score"] = evaluate_deliverable_quality("qa", {"text": full_text})["overall_score"]
 
                 if (
@@ -1701,6 +1704,7 @@ def create_app(
                         "has_evidence": not is_negative,
                         "provider": active_provider,
                         "verification": verification,
+                        **({"polished_text": full_text} if (not is_negative and full_text.strip()) else {}),
                     },
                 )
             except Exception as exc:
@@ -2215,8 +2219,8 @@ def create_app(
             try:
                 neural_engine.download_and_install_pack(db, notebook_id, include_reranker=include_reranker)
                 request.app.state.answer_cache.clear()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Neural pack install worker failed: %s", exc)
 
         db.log_audit(
             "neural_pack_install",
@@ -2402,7 +2406,8 @@ def create_app(
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 return 200 <= resp.status < 300
-        except Exception:
+        except Exception as exc:
+            logger.debug("Feedback relay request failed: %s", exc)
             return False
 
     @app.post("/api/feedback")

@@ -537,16 +537,44 @@ def evaluate_deliverable_quality(
         scores["manual_codification_spec"] = 98.0
 
     # ── Domain 6: recursive_quality_loop ───────────────────────────────────
+    # De-inflated: derive genuine scores from Domains 1–5 and real post-polish checks
+    _d1_to_5_buckets: dict[str, list[float]] = {}
+    for _crit in RUBRIC_CRITERIA:
+        if _crit["domain"] == "recursive_quality_loop":
+            continue
+        _d1_to_5_buckets.setdefault(_crit["domain"], []).append(_clamp(scores[_crit["id"]]))
+    _d1_to_5_means = {d: (sum(vs) / len(vs)) for d, vs in _d1_to_5_buckets.items() if vs}
+    avg_d1_5 = (sum(_d1_to_5_means.values()) / len(_d1_to_5_means)) if _d1_to_5_means else 0.0
+    min_d1_5 = min(_d1_to_5_means.values()) if _d1_to_5_means else 0.0
+    has_real_content = (len(combined) >= 40) or bool(html_str) or bool(docx_xml) or (pptx_info is not None)
+
     clean_after_polish = (cliche_hits == 0) and (tag_leaks == 0) and (emoji_hits == 0) and (meta_hits == 0)
+    polished_probe = polish_korean_prose(combined, kind="qa" if dtype == "qa" else "general") if combined else ""
+    probe_cliches = sum(len(p.findall(polished_probe)) for p in _AI_CLICHE_PATTERNS) if polished_probe else 0
+    probe_tags = len(_INTERNAL_TAG_RE.findall(polished_probe)) if polished_probe else 0
+    probe_clean = (probe_cliches == 0) and (probe_tags == 0) and (meta_hits == 0)
+
     scores["style_charter_applied"] = 100.0 if ("탈(脫)-AI" in ANTI_AI_STYLE_CHARTER and cliche_hits == 0 and meta_hits == 0) else 35.0
-    scores["rubric_evaluated"] = 100.0
-    scores["weakness_diagnostics"] = 100.0
+    scores["rubric_evaluated"] = 100.0 if (has_real_content and avg_d1_5 >= 90.0) else _clamp(avg_d1_5 if has_real_content else 40.0)
+    scores["weakness_diagnostics"] = (
+        100.0
+        if (tag_leaks == 0 and bad_sc == 0 and not priv_leaked and min_d1_5 >= 90.0)
+        else _clamp(min(min_d1_5, 100.0 - slop_penalty))
+    )
     scores["deterministic_polish_clean"] = 100.0 if clean_after_polish else _clamp(100.0 - slop_penalty)
-    scores["recursive_refinement_ready"] = 100.0 if clean_after_polish else 60.0
-    scores["monotonic_no_regression"] = 100.0
+    scores["recursive_refinement_ready"] = 100.0 if (clean_after_polish and probe_clean) else 60.0
+    scores["monotonic_no_regression"] = (
+        100.0
+        if (clean_after_polish and probe_clean and not priv_leaked and bad_sc == 0)
+        else _clamp(100.0 - slop_penalty - (25.0 if priv_leaked else 0.0) - bad_sc * 20.0)
+    )
     scores["offline_fallback_craft"] = 100.0 if meta_hits == 0 else 25.0
-    scores["transparent_quality_meta"] = 100.0 if tag_leaks == 0 else 40.0
-    scores["e2e_gate_verifiable"] = 100.0 if (clean_after_polish and not priv_leaked) else 45.0
+    scores["transparent_quality_meta"] = (
+        100.0
+        if (tag_leaks == 0 and (has_cite or has_nums_or_unit or has_closing or bool(html_str) or bool(docx_xml)))
+        else (78.0 if tag_leaks == 0 else 40.0)
+    )
+    scores["e2e_gate_verifiable"] = 100.0 if (clean_after_polish and not priv_leaked and avg_d1_5 >= 90.0) else 45.0
 
     # Aggregate domain averages & overall mean across all 54 criteria
     domain_buckets: dict[str, list[float]] = {}
@@ -701,3 +729,51 @@ async def recursive_refine_lecture_blocks(
             break
 
     return best_blocks, best_report
+
+
+async def evaluate_with_llm_judge(
+    db: Any,
+    deliverable_type: str,
+    payload: dict[str, Any],
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run the 54-criterion deterministic rubric plus an optional AI semantic critic pass.
+
+    Gracefully returns ``llm_semantic_review: None`` if AI is offline or returns invalid JSON.
+    """
+    report = evaluate_deliverable_quality(deliverable_type, payload, context=context)
+    snippet = str(payload.get("text") or "").strip()
+    if not snippet and isinstance(payload.get("plan"), dict):
+        plan = payload["plan"]
+        blocks = [b for b in (plan.get("blocks") or []) if isinstance(b, dict) and b.get("type") != "private_note" and not b.get("private")]
+        snippet = "\n".join(f"{b.get('title', '')}: {str(b.get('body') or '')[:300]}" for b in blocks[:8])
+    if not snippet and payload.get("html"):
+        snippet = re.sub(r"<[^>]+>", " ", str(payload["html"]))
+        snippet = re.sub(r"\s+", " ", snippet).strip()
+    snippet = snippet[:3000]
+
+    llm_review: dict[str, Any] | None = None
+    if db is not None and len(snippet) >= 40:
+        prompt = f"""당신은 신학·교회법·한국어 출판 수석 편집위원입니다. 아래 산출물의 **신학적·법적 정확성, 탈-AI 문체 자연스러움, 실무 명료성**을 냉정하게 평가하세요.
+
+{ANTI_AI_STYLE_CHARTER}
+
+[산출물 유형]: {deliverable_type}
+[검토 본문 일부]:
+{snippet}
+
+[출력 JSON — 순수 JSON만]
+{{"semantic_score": 0에서100사이정수, "verdict": "한 줄 총평", "notes": ["개선 포인트 또는 강점 1", "포인트 2", "포인트 3"]}}"""
+        try:
+            obj, provider = await run_ai_json_task(db, prompt, timeout_sec=60)
+            if isinstance(obj, dict) and obj.get("semantic_score") is not None:
+                llm_review = {
+                    "provider": str(provider or ""),
+                    "semantic_score": _clamp(float(obj["semantic_score"])),
+                    "verdict": str(obj.get("verdict") or "")[:200],
+                    "notes": [str(n)[:200] for n in (obj.get("notes") or []) if str(n).strip()][:3],
+                }
+        except Exception:
+            llm_review = None
+
+    return {**report, "llm_semantic_review": llm_review}

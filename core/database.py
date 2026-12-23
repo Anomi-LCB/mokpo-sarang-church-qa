@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import threading
@@ -8,6 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+logger = logging.getLogger(__name__)
 
 from core.config import (
     DEFAULT_HIERARCHY,
@@ -313,8 +316,8 @@ class Database:
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Failed to close SQLite health-check connection: %s", exc)
 
     @classmethod
     def _is_sqlite_file_healthy(cls, path: Path) -> bool:
@@ -403,12 +406,12 @@ class Database:
                 try:
                     c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                     checkpointed = True
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("WAL checkpoint failed during pool close: %s", exc)
             try:
                 c.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to close pooled SQLite connection: %s", exc)
         if hasattr(self._local, "conn"):
             self._local.conn = None
 
@@ -434,8 +437,8 @@ class Database:
             try:
                 if conn.in_transaction:
                     conn.rollback()
-            except Exception:
-                pass
+            except Exception as rb_exc:
+                logger.debug("SQLite rollback failed: %s", rb_exc)
             raise
 
     def _init_schema(self) -> None:

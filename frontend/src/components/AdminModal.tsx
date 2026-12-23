@@ -1047,8 +1047,10 @@ export const AdminModal: React.FC<Props> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5">
       <div
+        role="dialog"
+        aria-modal="true"
         data-modal="settings"
-        className="flex h-[min(86dvh,760px)] w-full max-w-[900px] flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(86dvh,760px)] w-full max-w-[900px] flex-col overflow-hidden rounded-xl border border-black/[0.09] bg-white shadow-2xl"
       >
         {/* Fixed Non-Shrinking Modal Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#eceae4] bg-[#fbfbf9] px-5 py-3.5">
@@ -1169,7 +1171,7 @@ export const AdminModal: React.FC<Props> = ({
           )}
 
           {loading ? (
-            <div className="flex h-48 items-center justify-center text-[#86868b]">
+            <div className="flex h-48 items-center justify-center text-[#787774]">
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>
           ) : tab === 'connect' && network ? (
@@ -1278,7 +1280,7 @@ export const AdminModal: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-[#f5f5f7] px-2.5 py-1.5">
+                    <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-[#f7f6f3] px-2.5 py-1.5">
                       <code className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-[#18181b]">
                         {network.primary_external_url}
                       </code>
@@ -1609,7 +1611,7 @@ export const AdminModal: React.FC<Props> = ({
               {/* Offline PWA Storage Card (iPhone / iPad / Browser) */}
               <div className="rounded-xl border border-black/[0.08] bg-white p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1d1d1f]">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#191919]">
                     <WifiOff className="h-4 w-4 shrink-0 text-[#0f4c81]" />
                     <span>기기 오프라인 저장 (아이폰 PWA · 브라우저)</span>
                   </div>
@@ -1635,7 +1637,7 @@ export const AdminModal: React.FC<Props> = ({
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleSyncAllOfflinePdfs()}
-                      className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-[#1d1d1f] hover:bg-[#f5f5f7] disabled:opacity-45"
+                      className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-[#191919] hover:bg-[#f7f6f3] disabled:opacity-45"
                     >
                       <HardDrive className="h-3.5 w-3.5 text-[#0f4c81]" />
                       <span>{pdfSyncProgress || `서식 PDF ${forms.length}종 오프라인 저장`}</span>
@@ -2649,7 +2651,7 @@ export const AdminModal: React.FC<Props> = ({
 
               {/* PIN & Password Management */}
               <div className="space-y-3 rounded-xl border border-black/[0.08] p-4">
-                <h4 className="text-xs font-semibold text-[#1d1d1f]">PIN · 비밀번호 변경 (숫자 또는 영문 조합 4~32자리)</h4>
+                <h4 className="text-xs font-semibold text-[#191919]">PIN · 비밀번호 변경 (숫자 또는 영문 조합 4~32자리)</h4>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <input
                     type="password"
@@ -2666,12 +2668,12 @@ export const AdminModal: React.FC<Props> = ({
                     className="rounded-lg border border-black/[0.12] px-3 py-2 text-xs"
                   />
                 </div>
-                <label className="flex items-center gap-2 text-xs text-[#424245]">
+                <label className="flex items-center gap-2 text-xs text-[#52514e]">
                   <input
                     type="checkbox"
                     checked={revokeOnPinChange}
                     onChange={(e) => setRevokeOnPinChange(e.target.checked)}
-                    className="accent-[#007AFF]"
+                    className="accent-[#0f4c81]"
                   />
                   <span>변경 즉시 기존에 로그인된 다른 기기 세션 모두 만료</span>
                 </label>
@@ -2680,7 +2682,7 @@ export const AdminModal: React.FC<Props> = ({
                     type="button"
                     disabled={busyAction || (!memberPin && !adminPin)}
                     onClick={() => void handleSavePins()}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#007AFF] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-45"
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-45"
                   >
                     <KeyRound className="h-3.5 w-3.5" />
                     <span>암호 변경 적용</span>
@@ -2702,7 +2704,7 @@ export const AdminModal: React.FC<Props> = ({
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="text-xs font-semibold text-[#1d1d1f]">로컬 PC 실행 시 PIN 없이 바로 열기 (개인용 권장)</p>
+                      <p className="text-xs font-semibold text-[#191919]">로컬 PC 실행 시 PIN 없이 바로 열기 (개인용 권장)</p>
                       <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
                         외부 기기는 PIN 필수
                       </span>
@@ -2720,33 +2722,33 @@ export const AdminModal: React.FC<Props> = ({
                       setLocalAutoLogin(next);
                       void handleSaveSettings(false, { local_auto_login: next });
                     }}
-                    className="h-4 w-4 shrink-0 accent-[#007AFF]"
+                    className="h-4 w-4 shrink-0 accent-[#0f4c81]"
                   />
                 </label>
 
                 <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-black/[0.06] pt-3">
                   <div>
-                    <p className="text-xs font-semibold text-[#1d1d1f]">새 대화 기본 공개 범위: 팀 전체 공유</p>
+                    <p className="text-xs font-semibold text-[#191919]">새 대화 기본 공개 범위: 팀 전체 공유</p>
                     <p className="text-[11px] text-[#6e6e73]">끄면(권장) 새 대화는 본인 기기에 비공개 저장되며 필요 시 개별 공유 가능</p>
                   </div>
                   <input
                     type="checkbox"
                     checked={defaultChatShared}
                     onChange={(e) => setDefaultChatShared(e.target.checked)}
-                    className="h-4 w-4 accent-[#007AFF]"
+                    className="h-4 w-4 accent-[#0f4c81]"
                   />
                 </label>
 
                 <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-black/[0.06] pt-3">
                   <div>
-                    <p className="text-xs font-semibold text-[#1d1d1f]">보안 감사 로그 기록</p>
+                    <p className="text-xs font-semibold text-[#191919]">보안 감사 로그 기록</p>
                     <p className="text-[11px] text-[#6e6e73]">로그인·PIN 실패·문서 변경·질의 이력(메타데이터)을 기록합니다</p>
                   </div>
                   <input
                     type="checkbox"
                     checked={auditLogEnabled}
                     onChange={(e) => setAuditLogEnabled(e.target.checked)}
-                    className="h-4 w-4 accent-[#007AFF]"
+                    className="h-4 w-4 accent-[#0f4c81]"
                   />
                 </label>
 
@@ -2754,7 +2756,7 @@ export const AdminModal: React.FC<Props> = ({
                   type="button"
                   disabled={busyAction}
                   onClick={() => void handleSaveSettings(false)}
-                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#1d1d1f] px-3.5 py-1.5 text-xs font-semibold text-white"
+                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#191919] px-3.5 py-1.5 text-xs font-semibold text-white"
                 >
                   <Save className="h-3.5 w-3.5" />
                   <span>보안 정책 저장</span>

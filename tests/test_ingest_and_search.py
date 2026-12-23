@@ -16,13 +16,17 @@ from core.retriever import retrieve
 def test_default_church_corpus_indexed_cleanly():
     db = Database()
     docs = db.list_documents(DEFAULT_NOTEBOOK_ID)
-    assert len(docs) == 4, f"Expected 4 church PDFs, got {len(docs)}"
+    assert len(docs) >= 4, f"Expected at least 4 core church PDFs, got {len(docs)}"
     by_title = {d["title"]: d for d in docs}
 
-    assert "대한예수교장로회 총회헌법 (2000)" in by_title
-    assert "목포사랑의교회 정관" in by_title
-    assert "2025년 사랑의교회 시행세칙" in by_title
-    assert "총회헌법해설서 (2012)" in by_title
+    for core_title in (
+        "대한예수교장로회 총회헌법 (2000)",
+        "목포사랑의교회 정관",
+        "2025년 사랑의교회 시행세칙",
+        "총회헌법해설서 (2012)",
+    ):
+        assert core_title in by_title
+        assert by_title[core_title]["status"] == "ready"
 
     const_doc = by_title["대한예수교장로회 총회헌법 (2000)"]
     assert const_doc["page_count"] == 344

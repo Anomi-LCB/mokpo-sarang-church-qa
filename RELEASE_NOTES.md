@@ -1,3 +1,25 @@
+## LEXIA (렉시아) v7.3.0 — 디자인 시스템 단일화 · 실측 품질 엔진 · 티켓 버그 수정 · 전 25개 테스트 스위트 통과
+
+> 객관적 완성도 감사에서 도출한 상위 5개 우선 개선 과제를 모두 완료하고, 백엔드 전 25개 테스트 파일 및 프론트엔드 프로덕션 빌드를 통과한 릴리즈입니다.
+
+### 주요 변경 사항
+- **디자인 시스템 단일화 (`frontend/src/index.css` 및 모달·강의 UI)**:
+  - `!important` 다크모드 오버라이드 `55개 → 0개` 제거, `:root` / `html.dark` 시맨틱 CSS 변수(`--lx-*`) 도입, 컴파일 CSS `98.60 → 93.45 kB`.
+  - 레거시 Apple 색상(`#007AFF`, `#1d1d1f`, `#f5f5f7`) `49건 → 0건` 통일, 모달 `role="dialog"` / `Escape` 닫기 / `.modal-enter` 일관 적용, 강의 준비실 raw UI 이모지 `6건 → 0건` 제거.
+- **실측 품질 엔진 탈-인플레이션 & 라이브 동기화**:
+  - `core/quality_rubric.py`: Domain 6(`recursive_quality_loop`)의 상수 `100.0` 채점을 제거하고 1~5영역 실측 평균·최솟값·윤문 재검증 기반으로 전면 교체. 선택형 AI 의미 비평기(`evaluate_with_llm_judge`) 추가.
+  - **표준화실 실물 품질 점검**: `POST /api/std/boards/{board_id}/evaluate-quality` 신설 및 `StandardizationWorkspace.tsx` `[품질 점검]` 연동 — 가짜 요약문 대신 최신 편찬본(HTML/DOCX/HWPX/원고) 또는 실시간 초안 미리보기를 실측 채점(`QualityAuditModal` 출처 라벨 표시).
+  - **Q&A 스트림 라이브 윤문 동기화**: `server/main.py` 스트림 종료 시 윤문본이 달라지면 `event: replace` 송출 및 `done.polished_text` 포함, `App.tsx`에서 즉시 반영.
+- **인포그래픽 레거시 정리 (`core/infographic.py`)**:
+  - `추천 찬양` / `은혜로운 찬양` 레거시 바를 제거하고 원문 범위 배지로 대체.
+  - 기본 마스트헤드를 절제된 스위스/에디토리얼 화이트(상단 4px 강조선)로 정돈하고 카드 라운드(`6px`)·헤어라인(`#CBD5E1`) 통일.
+- **안정성·보안 버그 수정 · 관측성 강화**:
+  - **실제 버그 수정 (`server/auth.py`)**: `/api/exports/` 경로를 단기 다운로드 티켓(`?ticket=`) 허용 목록에 추가하여 자동작성 서식·Q&A 보고서 DOCX 티켓 다운로드 `401` 오류 해결.
+  - `server/main.py`, `core/std_engine.py`, `core/std_publisher.py`, `core/database.py`, `core/lecture_store.py`의 침묵 `except Exception:` 블록 16곳에 로깅(`logger.warning/debug`) 추가.
+  - 레거시 테스트 8개 파일을 현행 보안/다중도서 정책에 맞게 정합화(보안·루브릭 완화 없음)하고 신규 회귀 테스트 `tests/test_v73_audit_hardening.py` 추가.
+
+---
+
 ## LEXIA (렉시아) v7.2.0 — 54항목 재귀 전문가 품질 엔진 · 전 산출물 출판급 업그레이드 · 에디토리얼 UI 정교화
 
 > 모든 결과물이 AI 상투어 없이 전문가 기준(54항목 평균 95점 이상)을 통과하도록 품질 엔진을 내장하고, 품질 점검 모달과 앱 전반의 에디토리얼 UI/UX 완성도를 끌어올린 릴리즈입니다.

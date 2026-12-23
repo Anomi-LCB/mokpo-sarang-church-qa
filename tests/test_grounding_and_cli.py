@@ -22,7 +22,8 @@ from server.cli_providers import build_grounded_prompt, detect_cli_providers, st
 )
 def test_grounding_gate_blocks_out_of_corpus_queries(off_topic_query: str):
     db = Database()
-    res = retrieve(db, DEFAULT_NOTEBOOK_ID, off_topic_query, top_k=8)
+    core_ids = [d["id"] for d in db.list_documents(DEFAULT_NOTEBOOK_ID) if (d.get("priority") or 0) >= 70]
+    res = retrieve(db, DEFAULT_NOTEBOOK_ID, off_topic_query, doc_ids=core_ids or None, top_k=8)
     assert res.has_evidence is False, f"Should block off-topic query '{off_topic_query}', got chunks: {[c['heading'] for c in res.chunks]}"
 
 

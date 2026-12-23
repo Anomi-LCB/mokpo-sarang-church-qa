@@ -970,6 +970,8 @@ export interface QualityAuditReport {
   domain_scores: Record<string, number>;
   criteria_scores: Record<string, number>;
   below_95: QualityCriterionIssue[];
+  source_kind?: string;
+  source_label?: string;
 }
 
 export interface LecturePlan {

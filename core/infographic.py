@@ -107,18 +107,36 @@ def render_infographic_html(
     pal = PALETTES.get(palette_id, PALETTES["navy"])
     tmpl = ig["template"]
     nodes = ig["nodes"]
-    hymns = (plan.get("hymns") or [])[:2]
-    hymn_badge = " · ".join(
-        (f"새찬송가 {h['number']}장 {h['title']}" if h.get("kind") == "hymnal" and h.get("number") else f"CCM {h['title']}")
-        for h in hymns
-    )
-
     safe_illust = _safe_data_uri(illustration_data_uri)
-    hero_bg = (
-        f"linear-gradient(135deg, {pal['dark']}e6 0%, {pal['primary']}d9 100%), url('{safe_illust}') center/cover no-repeat"
-        if safe_illust
-        else f"linear-gradient(135deg, {pal['dark']} 0%, {pal['primary']} 100%)"
-    )
+    if safe_illust:
+        hero_bg = f"linear-gradient(135deg, {pal['dark']}e6 0%, {pal['primary']}d9 100%), url('{safe_illust}') center/cover no-repeat"
+        hero_css = (
+            f"background: {hero_bg};\n"
+            "    color: #FFFFFF;\n"
+            "    padding: 32px 36px 26px;"
+        )
+        hero_chip_css = (
+            "background: rgba(255,255,255,0.18);\n"
+            "    border: 1px solid rgba(255,255,255,0.28);\n"
+            "    color: #FFFFFF;"
+        )
+        hero_top_color = "rgba(255,255,255,0.92)"
+        hero_sub_color = "rgba(255,255,255,0.9)"
+    else:
+        hero_css = (
+            "background: #FFFFFF;\n"
+            "    color: #0F172A;\n"
+            f"    border-top: 4px solid {pal['primary']};\n"
+            "    border-bottom: 1px solid #CBD5E1;\n"
+            "    padding: 30px 36px 24px;"
+        )
+        hero_chip_css = (
+            f"background: {pal['soft']};\n"
+            f"    border: 1px solid {pal['border']};\n"
+            f"    color: {pal['primary']};"
+        )
+        hero_top_color = "#64748B"
+        hero_sub_color = "#475569"
 
     if tmpl == "sanctuary_card":
         tiles = "".join(
@@ -354,9 +372,7 @@ def render_infographic_html(
     border: 1px solid #CBD5E1;
   }}
   .hero {{
-    background: {hero_bg};
-    color: #FFFFFF;
-    padding: 34px 38px 28px;
+    {hero_css}
     position: relative;
   }}
   .hero-top {{
@@ -365,15 +381,14 @@ def render_infographic_html(
     align-items: center;
     gap: 12px;
     font-size: 12px;
-    opacity: 0.9;
+    color: {hero_top_color};
     margin-bottom: 12px;
     letter-spacing: 0.03em;
   }}
   .hero-chip {{
-    background: rgba(255,255,255,0.18);
-    border: 1px solid rgba(255,255,255,0.28);
-    padding: 4px 10px;
-    border-radius: 999px;
+    {hero_chip_css}
+    padding: 3px 9px;
+    border-radius: 4px;
     font-weight: 700;
   }}
   .hero h1 {{
@@ -385,7 +400,7 @@ def render_infographic_html(
   }}
   .hero-sub {{
     font-size: 14px;
-    opacity: 0.9;
+    color: {hero_sub_color};
     line-height: 1.5;
   }}
   .verse-bar {{
@@ -405,8 +420,9 @@ def render_infographic_html(
   }}
   .core-callout {{
     background: #F8FAFC;
-    border-left: 4px solid {pal['primary']};
-    border-radius: 8px;
+    border: 1px solid #CBD5E1;
+    border-left: 3px solid {pal['primary']};
+    border-radius: 6px;
     padding: 14px 18px;
     margin-bottom: 22px;
     font-size: 14px;
@@ -427,22 +443,22 @@ def render_infographic_html(
     gap: 16px;
     align-items: flex-start;
     background: #FFFFFF;
-    border: 1.5px solid #E2E8F0;
-    border-radius: 14px;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
     padding: 16px 20px;
   }}
   .flow-arrow {{ display: flex; justify-content: center; padding: 4px 0; }}
   .step-pill {{
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
+    width: 38px;
+    height: 38px;
+    border-radius: 6px;
     background: {pal['primary']};
     color: #FFFFFF;
     display: flex;
     align-items: center;
     justify-content: center;
     font-weight: 800;
-    font-size: 15px;
+    font-size: 14px;
     flex-shrink: 0;
   }}
   .step-mini {{
@@ -504,8 +520,8 @@ def render_infographic_html(
     display: inline-block;
     max-width: 680px;
     background: {pal['soft']};
-    border: 2px solid {pal['primary']};
-    border-radius: 16px;
+    border: 1px solid {pal['primary']};
+    border-radius: 6px;
     padding: 16px 24px;
   }}
   .mm-hub-label {{ font-size: 11px; font-weight: 800; color: {pal['primary']}; margin-bottom: 4px; }}
@@ -514,8 +530,8 @@ def render_infographic_html(
   .mm-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; text-align: left; }}
   .mm-node {{
     background: #FFFFFF;
-    border: 1.5px solid #E2E8F0;
-    border-radius: 12px;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
     padding: 14px 16px;
   }}
   .mm-node h3 {{ margin: 6px 0; }}
@@ -528,7 +544,7 @@ def render_infographic_html(
     font-weight: 700;
   }}
   .matrix-tbl td {{
-    border: 1px solid #E2E8F0;
+    border: 1px solid #CBD5E1;
     padding: 13px 14px;
     vertical-align: top;
     line-height: 1.55;
@@ -539,35 +555,37 @@ def render_infographic_html(
   .poster-summary {{
     background: {pal['soft']};
     border: 1px solid {pal['border']};
-    border-radius: 14px;
+    border-radius: 6px;
     padding: 18px 22px;
     margin-bottom: 18px;
   }}
   .sec-kicker {{ font-size: 12px; font-weight: 800; color: {pal['primary']}; margin-bottom: 8px; }}
   .poster-summary ul {{ padding-left: 18px; line-height: 1.75; font-size: 14px; color: #1E293B; }}
   .tracker-box {{
-    border: 2px solid {pal['primary']};
-    border-radius: 16px;
+    border: 1px solid #CBD5E1;
+    border-top: 3px solid {pal['primary']};
+    border-radius: 6px;
     padding: 20px 24px;
     background: #FFFFFF;
   }}
   .tracker-title {{ font-size: 16px; font-weight: 800; color: {pal['primary']}; margin-bottom: 14px; }}
   .day-strip {{ display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; margin-bottom: 18px; }}
   .day-box {{
-    border: 1.5px solid {pal['border']};
-    border-radius: 10px;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
     padding: 8px;
     text-align: center;
     background: {pal['soft']};
   }}
   .day-lbl {{ font-size: 12px; font-weight: 800; color: {pal['dark']}; margin-bottom: 8px; }}
-  .day-chk {{ width: 22px; height: 22px; border: 2px solid {pal['primary']}; border-radius: 6px; margin: 0 auto; background: #FFF; }}
+  .day-chk {{ width: 22px; height: 22px; border: 1px solid {pal['primary']}; border-radius: 4px; margin: 0 auto; background: #FFF; }}
   .mission-list {{ display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }}
   .mission-row {{ display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.55; }}
-  .chk-sq {{ width: 16px; height: 16px; border: 2px solid {pal['primary']}; border-radius: 4px; margin-top: 3px; flex-shrink: 0; }}
+  .chk-sq {{ width: 16px; height: 16px; border: 1px solid {pal['primary']}; border-radius: 3px; margin-top: 3px; flex-shrink: 0; }}
   .share-prompt {{
     background: #F8FAFC;
-    border-radius: 10px;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
     padding: 12px 14px;
     font-size: 13px;
     color: #334155;
@@ -602,7 +620,7 @@ def render_infographic_html(
     </div>
     <div class="verse-bar">
       <div><strong>핵심 말씀:</strong> {_esc(ig['key_verse'] or '말씀과 기도로 한 주를 살아갑니다')}</div>
-      <div><strong>추천 찬양:</strong> {_esc(hymn_badge or '은혜로운 찬양')}</div>
+      <div><strong>원문 범위:</strong> {_esc(plan.get('doc_title', ''))} (p.{plan.get('page_start', 1)}~{plan.get('page_end', 1)})</div>
     </div>
     <div class="body">
       <div class="core-callout">

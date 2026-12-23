@@ -60,7 +60,9 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
               {title} · {report.criteria_count}항목 품질 점검
             </h3>
             <p className="mt-0.5 text-[11.5px] text-[#71717a] dark:text-[#9b9a97]">
-              탈-AI 문체 · 근거 검증 · 편집 조판 · 형식 규격 종합 채점
+              {report.source_label
+                ? report.source_label
+                : '탈-AI 문체 · 근거 검증 · 편집 조판 · 형식 규격 종합 채점'}
             </p>
           </div>
           <button

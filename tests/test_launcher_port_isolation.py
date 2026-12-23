@@ -122,20 +122,24 @@ def test_launcher_detects_headless_instance_requiring_new_native_window() -> Non
 def test_internal_show_window_endpoint_invokes_callback(tmp_path: Path) -> None:
     called: list[bool] = []
     app = create_app(db_path=tmp_path / "show_win.db", on_show_window=lambda: (called.append(True) or True))
-    with TestClient(app, client=("127.0.0.1", 54321)) as client:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("127.0.0.1", 54321)) as client:
         res = client.post("/api/internal/show-window")
         assert res.status_code == 200
         assert res.json() == {"ok": True, "shown": True}
         assert len(called) == 1
 
+        # DNS-rebinding Host header must be rejected
+        res_rebind = client.post("/api/internal/show-window", headers={"Host": "evil.example.com"})
+        assert res_rebind.status_code == 403
+
     # Non-loopback client must be forbidden
-    with TestClient(app, client=("192.168.0.55", 54321)) as remote_client:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("192.168.0.55", 54321)) as remote_client:
         res_remote = remote_client.post("/api/internal/show-window")
         assert res_remote.status_code == 403
 
     # Headless app (no callback) returns shown=False cleanly
     app_headless = create_app(db_path=tmp_path / "headless.db", on_show_window=None)
-    with TestClient(app_headless, client=("127.0.0.1", 54321)) as client_hl:
+    with TestClient(app_headless, base_url="http://127.0.0.1:17865", client=("127.0.0.1", 54321)) as client_hl:
         res_hl = client_hl.post("/api/internal/show-window")
         assert res_hl.status_code == 200
         assert res_hl.json() == {"ok": True, "shown": False}

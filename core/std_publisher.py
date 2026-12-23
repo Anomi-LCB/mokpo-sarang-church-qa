@@ -6,6 +6,7 @@ import hashlib
 import html
 import io
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -15,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncIterator
 from xml.sax.saxutils import escape as xml_escape
+
+logger = logging.getLogger(__name__)
 
 import docx
 from docx.enum.table import WD_TABLE_ALIGNMENT
@@ -75,7 +78,8 @@ def _collect_board_image_attachments(submissions: list[dict[str, Any]], max_imag
     attachments: list[dict[str, Any]] = []
     try:
         from PIL import Image, ImageOps
-    except Exception:
+    except Exception as exc:
+        logger.debug("Pillow unavailable for image appendix previews: %s", exc)
         return attachments
 
     for s in submissions:
@@ -110,7 +114,8 @@ def _collect_board_image_attachments(submissions: list[dict[str, Any]], max_imag
                         "data_uri": f"data:image/jpeg;base64,{b64}",
                     }
                 )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Skipping unreadable image attachment %s: %s", p.name, exc)
             continue
     return attachments
 
@@ -941,7 +946,8 @@ def _render_html_to_pdf(html_content: str, out_pdf: Path) -> str:
                     subprocess.run(cmd, capture_output=True, timeout=45, creationflags=creationflags)
                     if out_pdf.exists() and out_pdf.stat().st_size > 2000:
                         return "edge-chromium-headless"
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Headless browser PDF render failed (%s): %s", headless_flag, exc)
                     continue
 
     # Pure-Python fallback via PyMuPDF Story (100% offline guaranteed)
@@ -1158,8 +1164,8 @@ def _render_manuscript_docx(
             try:
                 if Path(img["path"]).exists():
                     d.add_picture(img["path"], width=Cm(14.0))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to embed image %s into DOCX: %s", img.get("path"), exc)
 
     # 신·구조문 대조표 in DOCX
     diff_rows = (diff_report or {}).get("rows") or []

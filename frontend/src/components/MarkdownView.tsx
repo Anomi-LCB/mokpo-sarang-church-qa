@@ -17,13 +17,13 @@ function renderInline(text: string): React.ReactNode[] {
     const token = m[0];
     if (token.startsWith('**') && token.endsWith('**')) {
       parts.push(
-        <strong key={key++} className="font-semibold text-[#1d1d1f]">
+        <strong key={key++} className="font-semibold text-[#191919]">
           {token.slice(2, -2)}
         </strong>
       );
     } else if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(
-        <code key={key++} className="rounded-md bg-[#f5f5f7] px-1.5 py-0.5 text-[0.86em] text-[#1d1d1f]">
+        <code key={key++} className="rounded-md bg-[#f7f6f3] px-1.5 py-0.5 text-[0.86em] text-[#191919]">
           {token.slice(1, -1)}
         </code>
       );
@@ -63,7 +63,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
         out.push(
           <pre
             key={k++}
-            className="my-3 overflow-x-auto rounded-lg border border-black/[0.08] bg-[#f7f6f3] px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-[#1d1d1f]"
+            className="my-3 overflow-x-auto rounded-lg border border-black/[0.08] bg-[#f7f6f3] px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-[#191919]"
           >
             <code>{codeLines.join('\n')}</code>
           </pre>
@@ -83,7 +83,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
         out.push(
           <div key={k++} className="my-3.5 overflow-x-auto rounded-xl border border-black/[0.08]">
             <table className="w-full border-collapse text-left text-xs sm:text-[13.5px]">
-              <thead className="bg-[#f5f5f7] text-[#1d1d1f]">
+              <thead className="bg-[#f7f6f3] text-[#191919]">
                 <tr>
                   {headerCells.map((h, idx) => (
                     <th key={idx} className="border-b border-black/[0.08] px-3 py-2 font-semibold">
@@ -96,7 +96,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
                 {bodyRows.map((row, rIdx) => (
                   <tr key={rIdx} className="transition hover:bg-[#fafaf9]">
                     {row.map((cell, cIdx) => (
-                      <td key={cIdx} className="px-3 py-2 text-[#3a3a3c]">
+                      <td key={cIdx} className="px-3 py-2 text-[#37352f]">
                         {renderInline(cell)}
                       </td>
                     ))}
@@ -111,7 +111,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
 
       if (line.startsWith('### ')) {
         out.push(
-          <h3 key={k++} className="mt-5 mb-1.5 text-[14px] font-semibold tracking-tight text-[#1d1d1f]">
+          <h3 key={k++} className="mt-5 mb-1.5 text-[14px] font-semibold tracking-tight text-[#191919]">
             {renderInline(line.slice(4))}
           </h3>
         );
@@ -120,7 +120,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
       }
       if (line.startsWith('## ')) {
         out.push(
-          <h2 key={k++} className="mt-5 mb-2 border-b border-black/[0.07] pb-1.5 text-[15.5px] font-semibold tracking-tight text-[#1d1d1f]">
+          <h2 key={k++} className="mt-5 mb-2 border-b border-black/[0.07] pb-1.5 text-[15.5px] font-semibold tracking-tight text-[#191919]">
             {renderInline(line.slice(3))}
           </h2>
         );
@@ -129,7 +129,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
       }
       if (line.startsWith('# ')) {
         out.push(
-          <h1 key={k++} className="mt-4 mb-2 text-[17px] font-bold tracking-tight text-[#1d1d1f]">
+          <h1 key={k++} className="mt-4 mb-2 text-[17px] font-bold tracking-tight text-[#191919]">
             {renderInline(line.slice(2))}
           </h1>
         );

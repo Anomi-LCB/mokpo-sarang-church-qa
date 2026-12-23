@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import uuid
@@ -8,6 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+logger = logging.getLogger(__name__)
 
 from core.config import get_data_dir, get_db_path
 
@@ -197,7 +200,8 @@ def _loads_safe(raw: Any, default: Any) -> Any:
     try:
         val = json.loads(str(raw))
         return val if isinstance(val, type(default)) else default
-    except Exception:
+    except Exception as exc:
+        logger.debug("LectureStore JSON decode fallback: %s", exc)
         return default
 
 

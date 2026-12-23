@@ -274,6 +274,7 @@ class PinAuthManager:
                 allowed_prefixes = (
                     "/api/documents/",
                     "/api/forms/",
+                    "/api/exports/",
                     "/api/reports/",
                     "/api/lecture/plans/",
                     "/api/std/publications/",

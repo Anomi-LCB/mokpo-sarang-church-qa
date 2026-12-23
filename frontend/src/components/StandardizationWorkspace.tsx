@@ -2146,22 +2146,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 if (!detail) return;
                                 setCheckingStdQuality(true);
                                 try {
-                                  const churchNm = stdConfig?.pdf_template?.church_name || '';
-                                  const summaryText = [
-                                    `${churchNm} ${detail.board.title} 표준 규정집`,
-                                    `제1조 (목적) ${detail.board.description || detail.board.category + ' 업무 기준과 절차를 규정한다.'}`,
-                                    ...detail.proposals.map(
-                                      (p, i) => `제${i + 2}조 (${p.cluster_title}) ${p.summary || '합의된 표준 규격을 적용한다.'}`
-                                    ),
-                                    '### 점검표 및 근거',
-                                    '☐ 상위 법규(총회헌법 > 정관 > 시행세칙) 정합 확인',
-                                    '☐ 결재 위계 및 서명란 확인',
-                                  ].join('\n');
-                                  const rep = await api.evaluateQuality(
-                                    'manual',
-                                    { text: summaryText },
-                                    churchNm ? { church_name: churchNm } : {}
-                                  );
+                                  const rep = await api.stdEvaluateBoardQuality(detail.board.id);
                                   setStdQualityModal(rep);
                                 } catch (e) {
                                   flashNotice(e instanceof Error ? e.message : '품질 점검에 실패했습니다.');

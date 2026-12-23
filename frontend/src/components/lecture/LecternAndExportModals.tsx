@@ -4,12 +4,14 @@ import {
   Download,
   Loader2,
   Lock,
+  Moon,
   Pause,
   Play,
   Plus,
   Printer,
   RotateCcw,
   Sparkles,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
@@ -175,8 +177,8 @@ export const LecternViewModal: React.FC<{
             <h2 className="truncate text-[16px] font-bold">{title}</h2>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-            <button type="button" onClick={() => setTheme((t) => (t === 'warm' ? 'dark' : 'warm'))} className="rounded border border-current/25 px-2 py-1">
-              {theme === 'dark' ? '☀ 웜페이퍼' : '🌙 저눈부심 다크'}
+            <button type="button" onClick={() => setTheme((t) => (t === 'warm' ? 'dark' : 'warm'))} className="inline-flex items-center gap-1 rounded border border-current/25 px-2 py-1">
+              {theme === 'dark' ? <><Sun className="h-3.5 w-3.5" /> 웜페이퍼</> : <><Moon className="h-3.5 w-3.5" /> 저눈부심 다크</>}
             </button>
             <button type="button" onClick={() => setFontSize((f) => Math.max(14, f - 2))} className="rounded border border-current/25 px-2 py-1">A-</button>
             <button type="button" onClick={() => setFontSize((f) => Math.min(42, f + 2))} className="rounded border border-current/25 px-2 py-1">A+</button>
@@ -511,8 +513,8 @@ export const ExportPreviewModal: React.FC<{
             <h3 className="text-[15px] font-bold">
               {mode === 'worksheet' ? 'A4 학습지 · 출력물 미리보기' : mode === 'summary' ? '1장 핵심 요약 시각화' : '카톡 예습 · 복습 안내 복사'}
             </h3>
-            <span className="rounded-full bg-[#fef3c7] px-2 py-0.5 text-[10.5px] font-bold text-[#92400e]">
-              🔒 강사 전용 메모 자동 제외됨
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#fef3c7] px-2 py-0.5 text-[10.5px] font-bold text-[#92400e]">
+              <Lock className="h-3 w-3" /> 강사 전용 메모 자동 제외됨
             </span>
             {illustMsg && <span className="text-[11px] text-[#2b5b84]">{illustMsg}</span>}
           </div>
@@ -654,7 +656,7 @@ export const BookBlueprintModal: React.FC<{
           <div>
             <div className="text-[11px] text-[#787774]">
               도서 저자 의도 지도 (Book Blueprint) · {blueprint.toc_source}
-              {blueprint.toc_locked ? ' · 🔒 목차 잠금' : ''}
+              {blueprint.toc_locked ? ' · 목차 잠금' : ''}
             </div>
             <h3 className="text-[16px] font-bold">{blueprint.book_title}</h3>
           </div>

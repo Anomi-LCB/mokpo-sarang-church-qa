@@ -4,6 +4,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from core.answer_cache import TwoLayerAnswerCache
+from core.config import APP_VERSION
 from core.database import Database
 from core.ingest import chunk_pages
 from core.korean_nlp import (
@@ -201,7 +202,7 @@ def test_engine_status_and_cache_clear_endpoints(tmp_path):
         r_st = client.get("/api/engine/status", headers=hdrs)
         assert r_st.status_code == 200
         data = r_st.json()
-        assert data["version"].startswith(("4.", "5."))
+        assert data["version"] == APP_VERSION
         assert data["kiwi_active"] is True
         assert "stats" in data and "neural" in data and "cache" in data
 

@@ -15,9 +15,11 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from core.church_profile import load_church_profile
 from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
 from core.ingest import ingest_file, replace_document_file
+from core.quality_rubric import evaluate_deliverable_quality
 from core.std_config import load_std_config, reset_std_config, save_std_config
 from core.std_engine import (
     IMAGE_EXTENSIONS,
@@ -30,6 +32,8 @@ from core.std_engine import (
     rematch_deferred_memories_for_board,
 )
 from core.std_publisher import (
+    _build_offline_manuscript,
+    _render_publication_html,
     generate_committee_draft_stream,
     register_publication_forms_to_vault,
     stream_committee_compile,
@@ -1037,6 +1041,70 @@ async def compile_finalize_manuscript(
         "ok": True,
         "publication": {k: v for k, v in pub.items() if k not in ("html_snapshot", "manuscript")},
     }
+
+
+@router.post("/boards/{board_id}/evaluate-quality")
+def evaluate_board_quality(
+    board_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Evaluate the board's real latest compiled publication (HTML/DOCX/HWPX) or draft preview."""
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    board = store.get_board(board_id)
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    _assert_board_access(board, db, user)
+
+    church_name = (
+        str((load_std_config(db).get("pdf_template") or {}).get("church_name") or "").strip()
+        or str(load_church_profile(db).get("church_name") or "").strip()
+    )
+    pub = store.get_latest_publication(board_id)
+    if pub:
+        payload: dict[str, Any] = {"html": pub.get("html_snapshot", "")}
+        dp = (pub.get("docx_path") or "").strip()
+        hp = (pub.get("hwpx_path") or "").strip()
+        if dp and Path(dp).exists():
+            payload["docx_path"] = dp
+        if hp and Path(hp).exists():
+            payload["hwpx_path"] = hp
+        ms = pub.get("manuscript") or {}
+        if isinstance(ms, dict) and ms:
+            flat_parts: list[str] = [str(ms.get("purpose") or ""), str(ms.get("executive_summary") or "")]
+            for ch in ms.get("chapters") or []:
+                if not isinstance(ch, dict):
+                    continue
+                flat_parts.append(str(ch.get("title") or ""))
+                for art in ch.get("articles") or []:
+                    if isinstance(art, dict):
+                        flat_parts.append(f"{art.get('number', '')} {art.get('title', '')} {art.get('body', '')}")
+            joined = "\n".join(p.strip() for p in flat_parts if p and p.strip())
+            if joined:
+                payload["text"] = joined
+        source_kind = "publication"
+        source_label = f"최신 편찬본 {pub.get('version_label', '')} ({pub.get('title', board['title'])})"
+    else:
+        subs = store.list_submissions(board_id)
+        proposals = store.list_proposals(board_id)
+        ms = _build_offline_manuscript(board, subs, proposals, [], [], church_name=church_name)
+        draft_html = _render_publication_html(
+            board=board,
+            manuscript=ms,
+            law_audit=[],
+            vote_summary=[],
+            version_label="초안",
+            created_by=user.label,
+            pdf_template={"church_name": church_name} if church_name else None,
+        )
+        payload = {"html": draft_html}
+        source_kind = "draft_preview"
+        source_label = "편찬 전 실시간 초안 미리보기"
+
+    ctx = {"church_name": church_name} if church_name else {}
+    report = evaluate_deliverable_quality("manual", payload, context=ctx)
+    return {"ok": True, "source_kind": source_kind, "source_label": source_label, **report}
 
 
 @router.get("/publications/{pub_id}/preview")

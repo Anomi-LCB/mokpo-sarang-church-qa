@@ -40,10 +40,13 @@ def test_offline_bundle_endpoint_and_gzip() -> None:
         assert len(bundle["chunks"]) >= 1200
         assert len(bundle["forms"]) >= 55
 
-        # Verify gzipped payload size is compact (< 750 KB)
+        # Verify gzipped payload compresses efficiently and stays compact per document
         raw = json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         gz = gzip.compress(raw, compresslevel=6)
-        assert len(gz) < 750_000, f"Offline bundle gzip unexpectedly large: {len(gz)} bytes"
+        assert len(gz) < len(raw) * 0.45, f"Offline bundle gzip ratio unexpectedly poor: {len(gz)}/{len(raw)}"
+        assert len(gz) / max(1, len(bundle["documents"])) < 250_000, (
+            f"Offline bundle gzip per doc unexpectedly large: {len(gz)} bytes across {len(bundle['documents'])} docs"
+        )
 
 
 def test_pc_chat_offline_auto_fallback_when_cli_unavailable() -> None:

@@ -64,7 +64,7 @@ export const AdminUpdatesTab: React.FC<AdminUpdatesTabProps> = ({
             <div className="flex items-center gap-2.5">
               <LexiaLogo variant="card" showKorean />
               <span className="rounded bg-[#2f3437] px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
-                v{updateInfo?.current_version || '7.2.0'}
+                v{updateInfo?.current_version || '7.3.0'}
               </span>
             </div>
             <p className="text-[13px] font-semibold text-[#37352f]">
@@ -98,7 +98,7 @@ export const AdminUpdatesTab: React.FC<AdminUpdatesTabProps> = ({
             <p className="text-xs font-semibold text-[#191919]">
               LEXIA (렉시아){' '}
               <span className="rounded-md bg-[#2f3437] px-1.5 py-0.5 text-[11px] font-semibold text-white">
-                v{updateInfo?.current_version || '7.2.0'}
+                v{updateInfo?.current_version || '7.3.0'}
               </span>
             </p>
             <p className="mt-1 text-[11px] text-[#71717a]">

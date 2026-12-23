@@ -1064,6 +1064,11 @@ export const api = {
         body: JSON.stringify({ notebook_id: notebookId }),
       }
     ),
+  stdEvaluateBoardQuality: (boardId: string) =>
+    reqJson<{ ok: boolean } & QualityAuditReport>(
+      `/api/std/boards/${encodeURIComponent(boardId)}/evaluate-quality`,
+      { method: 'POST' }
+    ),
 
   // ---- Lecture Preparation Studio v2 ----
   lectureGetMeta: () => reqJson<LectureMetaResponse>('/api/lecture/meta'),

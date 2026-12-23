@@ -346,10 +346,36 @@ def test_no_plaintext_unlock_codes_committed_and_installer_v460_ready() -> None:
 
 
 def test_mobile_host_startup_toggle_and_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+    import server.tunnel as tunnel_mod
     from server.tunnel import get_windows_startup_status, set_windows_startup_enabled
 
     fake_appdata = tmp_path / "roaming"
     monkeypatch.setenv("APPDATA", str(fake_appdata))
+
+    # Isolate Windows HKCU Run registry in memory so tests never mutate the real OS startup entry
+    fake_reg: dict[str, str] = {}
+
+    class _FakeKey:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    fake_winreg = types.SimpleNamespace(
+        HKEY_CURRENT_USER=0,
+        KEY_READ=1,
+        KEY_SET_VALUE=2,
+        REG_SZ=1,
+        OpenKey=lambda *a, **kw: _FakeKey(),
+        CreateKey=lambda *a, **kw: _FakeKey(),
+        QueryValueEx=lambda _k, name: (fake_reg[name], 1) if name in fake_reg else (_ for _ in ()).throw(OSError("missing")),
+        SetValueEx=lambda _k, name, _r, _t, val: fake_reg.__setitem__(name, val),
+        DeleteValue=lambda _k, name: fake_reg.pop(name, None) if name in fake_reg else (_ for _ in ()).throw(FileNotFoundError()),
+    )
+    monkeypatch.setitem(__import__("sys").modules, "winreg", fake_winreg)
+    monkeypatch.setattr(tunnel_mod, "_windows_startup_status_registry", lambda: bool(fake_reg.get(tunnel_mod._STARTUP_REG_NAME)))
 
     st0 = get_windows_startup_status()
     assert st0["supported"] is True
@@ -386,7 +412,8 @@ def test_mobile_host_startup_toggle_and_api(tmp_path: Path, monkeypatch: pytest.
             body = r_on.json()
             assert body["windows_startup"]["enabled"] is True
             assert body["keep_tray_on_close"] is True
-            assert (startup_dir / "목포사랑의교회 행정Q&A.vbs").exists()
+            assert tunnel_mod._STARTUP_REG_NAME in fake_reg
+            assert not (startup_dir / "목포사랑의교회 행정Q&A.vbs").exists()
 
             r_off = client.put(
                 "/api/admin/network/mobile-host",

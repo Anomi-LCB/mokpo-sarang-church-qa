@@ -12,7 +12,7 @@ def test_personal_local_loopback_auto_login_and_remote_security(tmp_path: Path, 
     app = create_app(db_path=tmp_path / "data" / "local_personal.db")
 
     # 1. Direct loopback (127.0.0.1) auto-authenticates as personal local PC admin without PIN wall
-    with TestClient(app, client=("127.0.0.1", 51234)) as local_client:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("127.0.0.1", 51234)) as local_client:
         me = local_client.get("/api/auth/me").json()
         assert me["authenticated"] is True
         assert me["role"] == "admin"
@@ -22,7 +22,7 @@ def test_personal_local_loopback_auto_login_and_remote_security(tmp_path: Path, 
         assert me.get("token")
 
         # 2. Reverse-proxied / tunneled request MUST NEVER auto-login even if socket is 127.0.0.1!
-        spoof_client = TestClient(app, client=("127.0.0.1", 51235))
+        spoof_client = TestClient(app, base_url="http://127.0.0.1:17865", client=("127.0.0.1", 51235))
         with spoof_client:
             for hdr in (
                 {"X-Forwarded-For": "203.0.113.45"},
@@ -75,11 +75,11 @@ def test_personal_local_loopback_auto_login_and_remote_security(tmp_path: Path, 
         assert cli2["keep_tray_on_close"] is True
 
     # Fresh direct loopback client now sees authenticated=False because local_auto_login was turned off
-    with TestClient(app, client=("127.0.0.1", 51236)) as fresh_local:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("127.0.0.1", 51236)) as fresh_local:
         assert fresh_local.get("/api/auth/me").json()["authenticated"] is False
 
     # Remote LAN device MUST ALWAYS require PIN
-    with TestClient(app, client=("192.168.0.77", 51237)) as lan_client:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("192.168.0.77", 51237)) as lan_client:
         assert lan_client.get("/api/auth/me").json()["authenticated"] is False
 
 
@@ -96,7 +96,7 @@ def test_first_class_local_pc_engine_without_external_ai(tmp_path: Path, monkeyp
     for env_key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "CUSTOM_OPENAI_API_KEY"):
         monkeypatch.delenv(env_key, raising=False)
 
-    with TestClient(app, client=("127.0.0.1", 51300)) as client:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("127.0.0.1", 51300)) as client:
         me = client.get("/api/auth/me").json()
         assert me["authenticated"] is True
 
@@ -193,14 +193,14 @@ def test_clean_stale_webview_service_worker_preserves_user_settings(tmp_path: Pa
 
     # Verify loopback /sw.js returns self-unregistering script & / returns no-store header
     app = create_app(db_path=tmp_path / "sw_check.db")
-    with TestClient(app, client=("127.0.0.1", 51450)) as local:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("127.0.0.1", 51450)) as local:
         root_r = local.get("/")
         assert "no-store" in (root_r.headers.get("cache-control") or "").lower()
         sw_r = local.get("/sw.js")
         assert sw_r.status_code == 200
         assert "unregister" in sw_r.text
         assert "no-store" in (sw_r.headers.get("cache-control") or "").lower()
-    with TestClient(app, client=("192.168.0.50", 51451)) as remote:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("192.168.0.50", 51451)) as remote:
         sw_rem = remote.get("/sw.js")
         assert sw_rem.status_code == 200
         assert "church-search-shell" in sw_rem.text
@@ -214,11 +214,11 @@ def test_internal_desktop_prefs_and_shutdown_loopback_only(tmp_path: Path, monke
         on_shutdown=lambda: shutdown_called.__setitem__("count", shutdown_called["count"] + 1),
     )
 
-    with TestClient(app, client=("192.168.0.50", 51400)) as remote:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("192.168.0.50", 51400)) as remote:
         assert remote.get("/api/internal/desktop-prefs").status_code == 403
         assert remote.post("/api/internal/shutdown").status_code == 403
 
-    with TestClient(app, client=("127.0.0.1", 51401)) as local:
+    with TestClient(app, base_url="http://127.0.0.1:17865", client=("127.0.0.1", 51401)) as local:
         assert local.get("/api/internal/desktop-prefs", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 403
         prefs = local.get("/api/internal/desktop-prefs").json()
         assert prefs["ok"] is True

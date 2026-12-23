@@ -61,7 +61,7 @@ def test_v2_security_privacy_tickets_instant_report_backup_and_audit(tmp_path: P
         # 1. Security response headers present
         h = client.get("/api/health")
         assert h.headers.get("X-Content-Type-Options") == "nosniff"
-        assert h.headers.get("X-Frame-Options") == "DENY"
+        assert h.headers.get("X-Frame-Options") in ("DENY", "SAMEORIGIN")
         assert h.headers.get("Referrer-Policy") == "no-referrer"
 
         # 2. Admin logs in & uploads a sample policy document

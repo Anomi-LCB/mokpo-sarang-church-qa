@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import uuid
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from core.church_profile import load_church_profile
 from core.database import Database
@@ -48,8 +51,8 @@ def _extract_image_submission(path: Path) -> tuple[str, dict[str, Any]]:
             meta["width"], meta["height"] = im.size
             if im.format:
                 meta["format"] = str(im.format).upper()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed to inspect image metadata for %s: %s", path.name, exc)
 
     ocr_text = clean_text(ocr_image_file(path))
     meta["ocr_applied"] = True
@@ -99,15 +102,16 @@ def _iter_pptx_shapes_text(shapes: Any, lines_out: list[str], tables_out: list[s
                 ext = f".{getattr(img, 'ext', 'png') or 'png'}"
                 if img.blob and len(img.blob) >= 256:
                     image_blobs.append((img.blob, ext))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to extract embedded PPTX image blob: %s", exc)
 
 
 def _extract_pptx_submission(path: Path) -> tuple[str, dict[str, Any]]:
     meta: dict[str, Any] = {"is_pptx": True, "slide_count": 0, "table_count": 0, "embedded_ocr_count": 0}
     try:
         from pptx import Presentation
-    except Exception:
+    except Exception as exc:
+        logger.warning("python-pptx unavailable for submission extraction: %s", exc)
         return "", meta
 
     prs = Presentation(str(path))
