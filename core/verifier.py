@@ -57,23 +57,53 @@ def detect_hierarchy_notes(retrieval: RetrievalResult) -> list[str]:
 
 def _number_exists_in_corpus(raw_qty: str, corpus_nospace: str) -> bool:
     norm = re.sub(r"\s+", "", raw_qty)
-    if norm in corpus_nospace:
+    # 1. Explicit exact match with left digit boundary when starting with a digit
+    if norm and norm[0].isdigit():
+        if re.search(rf"(?<!\d){re.escape(norm)}", corpus_nospace):
+            return True
+    elif norm in corpus_nospace:
         return True
-    # Check fraction aliases (e.g., 3분의2 <-> 2/3)
+
+    # 2. Check fraction aliases (e.g., 3분의2 <-> 2/3)
     for k, aliases in _KOR_FRACTION_ALIASES.items():
         if norm == k and any(a in corpus_nospace for a in aliases):
             return True
-    # Check bare digits + unit root (e.g. "만40세" -> "40세")
-    stripped = norm.lstrip("만")
-    if stripped and stripped in corpus_nospace:
-        return True
-    m_num = re.search(r"\d+(?:,\d{3})*", norm)
+
+    # 3. Korean magnitude units (만원 / 억원 / 천원): NEVER strip multiplier to match bare 원!
+    m_mag = re.search(r"(\d+(?:,\d{3})*)(억|만|천)원", norm)
+    if m_mag:
+        base_num = int(m_mag.group(1).replace(",", ""))
+        mult = {"천": 1_000, "만": 10_000, "억": 100_000_000}[m_mag.group(2)]
+        raw_digits = m_mag.group(1).replace(",", "")
+        unit_char = m_mag.group(2)
+        if re.search(rf"(?<!\d){re.escape(raw_digits)}{unit_char}원", corpus_nospace):
+            return True
+        expanded = base_num * mult
+        expanded_plain = f"{expanded}원"
+        expanded_comma = f"{expanded:,}원"
+        if re.search(rf"(?<!\d){re.escape(expanded_plain)}", corpus_nospace):
+            return True
+        if expanded_comma in corpus_nospace:
+            return True
+        return False
+
+    # 4. Bare age prefix "만40세" -> "40세" (only strip leading 만 before 세)
+    if norm.startswith("만") and norm.endswith("세"):
+        stripped = norm[1:]
+        if stripped and re.search(rf"(?<!\d){re.escape(stripped)}", corpus_nospace):
+            return True
+
+    # 5. Plain digits + unit with strict left digit boundary (blocks "3년" matching "13년")
+    m_num = re.search(r"(\d+(?:,\d{3})*)", norm)
     if m_num:
-        digits = m_num.group(0).replace(",", "")
+        digits = m_num.group(1).replace(",", "")
         unit_m = re.search(r"(세|년|개월|일|원|%|분)", norm)
         if unit_m:
             u = unit_m.group(1)
-            if f"{digits}{u}" in corpus_nospace:
+            if re.search(rf"(?<!\d){re.escape(digits)}{re.escape(u)}", corpus_nospace):
+                return True
+            with_comma = f"{int(digits):,}{u}" if digits.isdigit() else ""
+            if with_comma and re.search(rf"(?<!\d){re.escape(with_comma)}", corpus_nospace):
                 return True
     return False
 
@@ -97,13 +127,35 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
             "summary": "근거 미발견 차단 응답",
         }
 
-    # Build ground-truth corpus from retrieved chunks (including full parent_content when present)
+    # Build ground-truth corpus globally AND per document title (for cross-doc attribution verification)
     corpus_parts: list[str] = []
+    doc_corpus_nospace: dict[str, str] = {}
+    doc_valid_pages: dict[str, set[int]] = {}
+    doc_aliases: list[tuple[str, str]] = []  # (alias_nospace, canonical_title_nospace)
+
     for c in retrieval.chunks:
-        corpus_parts.append(
-            f"{c['doc_title']} {c.get('section_path', '')} {c.get('heading', '')} "
+        dtitle = str(c["doc_title"] or "")
+        dkey = re.sub(r"\s+", "", dtitle).lower()
+        piece = (
+            f"{dtitle} {c.get('section_path', '')} {c.get('heading', '')} "
             f"{c.get('parent_content') or ''} {c['content']}"
         )
+        corpus_parts.append(piece)
+        doc_corpus_nospace[dkey] = doc_corpus_nospace.get(dkey, "") + re.sub(r"\s+", "", piece)
+        pset = doc_valid_pages.setdefault(dkey, set())
+        for p in range(int(c["page_start"]), int(c["page_end"]) + 1):
+            pset.add(p)
+            pset.add(max(1, p - 1))
+            pset.add(p + 1)
+
+    for dkey in doc_corpus_nospace:
+        doc_aliases.append((dkey, dkey))
+        for kw in ("총회헌법해설서", "헌법해설서", "총회헌법", "시행세칙", "취업규칙", "위임전결규정", "정관", "헌법"):
+            if kw in dkey:
+                doc_aliases.append((kw, dkey))
+    # Sort longest alias first so "헌법해설서" matches before "헌법"
+    doc_aliases.sort(key=lambda x: -len(x[0]))
+
     corpus_text = "\n".join(corpus_parts)
     corpus_nospace = re.sub(r"\s+", "", corpus_text)
 
@@ -155,6 +207,29 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
             verified_refs.append(label)
         else:
             unverified_refs.append(label)
+
+    # 2b. Verify paired cross-document attributions like [정관 제5조] or [시행세칙 p.12]
+    _paired_re = re.compile(r"\[([^\[\]]{2,40}?)\s+(제\s*\d+\s*조(?:\s*의\s*\d+)?|(?:p\.?|쪽)\s*\d{1,3})\]")
+    for pm in _paired_re.finditer(check_text):
+        cited_doc_ns = re.sub(r"\s+", "", pm.group(1)).lower()
+        cited_ref_raw = re.sub(r"\s+", "", pm.group(2))
+        matched_dkey = ""
+        for alias, canon in doc_aliases:
+            if alias in cited_doc_ns or (len(cited_doc_ns) >= 2 and cited_doc_ns in canon):
+                matched_dkey = canon
+                break
+        if not matched_dkey:
+            continue
+        pair_label = f"{pm.group(1).strip()} {cited_ref_raw}"
+        if pair_label in unverified_refs:
+            continue
+        if cited_ref_raw.startswith("제"):
+            if cited_ref_raw not in doc_corpus_nospace.get(matched_dkey, ""):
+                unverified_refs.append(pair_label)
+        else:
+            pm_num = re.search(r"(\d+)", cited_ref_raw)
+            if pm_num and int(pm_num.group(1)) not in doc_valid_pages.get(matched_dkey, set()):
+                unverified_refs.append(pair_label)
 
     # 3. Verify concrete factual quantities (ages, durations, quorums, money, %)
     verified_numbers: list[str] = []

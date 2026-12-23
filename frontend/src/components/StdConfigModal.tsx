@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FileText,
   FolderKanban,
@@ -12,6 +12,47 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { StdApprovalPreset, StdCategoryItem, StdConfig, StdPdfTemplate } from '../types';
+
+const CommaKeywordInput: React.FC<{
+  values: string[];
+  onCommit: (next: string[]) => void;
+  placeholder?: string;
+  className?: string;
+}> = ({ values, onCommit, placeholder, className }) => {
+  const joined = values.join(', ');
+  const [raw, setRaw] = useState(joined);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setRaw(joined);
+  }, [joined, focused]);
+
+  const parse = (s: string) =>
+    s
+      .split(',')
+      .map((k) => k.trim())
+      .filter(Boolean);
+
+  return (
+    <input
+      type="text"
+      value={raw}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => {
+        setRaw(e.target.value);
+        onCommit(parse(e.target.value));
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = parse(raw);
+        onCommit(parsed);
+        setRaw(parsed.join(', '));
+      }}
+      placeholder={placeholder}
+      className={className}
+    />
+  );
+};
 
 interface Props {
   config: StdConfig;
@@ -232,22 +273,11 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                         <label className="mb-0.5 block text-[10px] font-medium text-[#71717a]">
                           AI 교차 분류 감지 키워드 (쉼표 구분)
                         </label>
-                        <input
-                          type="text"
-                          value={cat.keywords.join(', ')}
-                          onChange={(e) =>
+                        <CommaKeywordInput
+                          values={cat.keywords}
+                          onCommit={(nextKeywords) =>
                             setCategories(
-                              categories.map((c, i) =>
-                                i === idx
-                                  ? {
-                                      ...c,
-                                      keywords: e.target.value
-                                        .split(',')
-                                        .map((k) => k.trim())
-                                        .filter(Boolean),
-                                    }
-                                  : c
-                              )
+                              categories.map((c, i) => (i === idx ? { ...c, keywords: nextKeywords } : c))
                             )
                           }
                           placeholder="예배, 성찬, 찬양, 주보..."

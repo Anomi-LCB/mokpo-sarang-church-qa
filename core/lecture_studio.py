@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 import uuid
@@ -111,11 +112,25 @@ def _sample_pages_evenly(pages: list[dict[str, Any]], max_pages: int = 16) -> li
 def _make_blank_sentence(sentence: str, keyword: str) -> tuple[str, str]:
     kw = (keyword or "").strip()
     s = (sentence or "").strip()
+    # 1. Explicit pastor [[정답]] marker takes highest priority
+    m_explicit = re.search(r"\[\[([^\[\]]{1,24})\]\]", s)
+    if m_explicit:
+        ans = m_explicit.group(1).strip()
+        replaced = s[: m_explicit.start()] + "(          )" + s[m_explicit.end() :]
+        replaced = re.sub(r"\[\[([^\[\]]{1,24})\]\]", r"\1", replaced)
+        return replaced, ans
+    # 2. Keyword match
     if kw and kw in s and 2 <= len(kw) <= 14:
         return s.replace(kw, "(          )", 1), kw
+    # 3. Fallback avoiding verb endings / polite filler phrases
+    bad_stops = (
+        "그리고", "그러나", "하지만", "우리는", "것입니다", "있으며", "합니다", "입니다", "위하여", "대하여",
+        "생각해", "실천해", "있도록", "하도록", "바랍니다", "드립니다", "주십니다",
+    )
+    bad_suffixes = ("습니다", "합니다", "됩니다", "하세요", "봅시다", "입니다", "바랍니다", "해야", "하도록", "있도록", "보시기", "해봅시다")
     words = [
         w for w in re.findall(r"[가-힣]{2,7}", s)
-        if w not in ("그리고", "그러나", "하지만", "우리는", "것입니다", "있으며", "합니다", "입니다", "위하여", "대하여")
+        if w not in bad_stops and not w.endswith(bad_suffixes)
     ]
     if words:
         target = max(words, key=len)
@@ -146,15 +161,38 @@ def cross_search_books(
         if d:
             doc_titles[did] = str(d.get("title") or did)
 
-    placeholders = ",".join("?" for _ in doc_ids if str(x := _).strip()) if False else ",".join("?" for _ in clean_ids)
+    placeholders = ",".join("?" for _ in clean_ids)
+    # Stage 1: Use Kiwi FTS5 index (fast, zero full-book RAM load)
+    fts_tokens = [re.sub(r'["\'()*^:]', "", t) for t in tokens[:10]]
+    fts_tokens = [t for t in fts_tokens if t]
+    candidate_pages: list[dict[str, Any]] = []
     with db.connect() as conn:
-        rows = conn.execute(
-            f"SELECT doc_id, page_no, text FROM pages WHERE doc_id IN ({placeholders})",
-            tuple(clean_ids),
-        ).fetchall()
+        if fts_tokens:
+            match_expr = " OR ".join(dict.fromkeys(f'"{t}"*' for t in fts_tokens))
+            try:
+                fts_rows = conn.execute(
+                    f"""
+                    SELECT c.doc_id, c.page_start AS page_no, c.content AS text
+                    FROM chunks_fts
+                    JOIN chunks c ON c.id = chunks_fts.chunk_id
+                    WHERE chunks_fts MATCH ? AND c.doc_id IN ({placeholders})
+                    ORDER BY bm25(chunks_fts, 1.0, 2.5, 1.5) ASC
+                    LIMIT 60
+                    """,
+                    [match_expr, *clean_ids],
+                ).fetchall()
+                candidate_pages = [dict(r) for r in fts_rows]
+            except Exception:
+                candidate_pages = []
+        if not candidate_pages:
+            rows = conn.execute(
+                f"SELECT doc_id, page_no, text FROM pages WHERE doc_id IN ({placeholders})",
+                tuple(clean_ids),
+            ).fetchall()
+            candidate_pages = [dict(r) for r in rows]
 
     scored: list[tuple[float, dict[str, Any]]] = []
-    for r in rows:
+    for r in candidate_pages:
         did = str(r["doc_id"])
         pno = int(r["page_no"])
         if exclude_doc_range and did == exclude_doc_range[0] and exclude_doc_range[1] <= pno <= exclude_doc_range[2]:
@@ -209,61 +247,89 @@ def cross_search_books(
     return out
 
 
+def _excerpt_matches_page(excerpt_raw: str, page_norm: str) -> bool:
+    needle = _norm_for_match(excerpt_raw)
+    if not needle or not page_norm:
+        return False
+    if len(needle) <= 24:
+        return needle in page_norm
+    if needle[:40] in page_norm:
+        return True
+    # Guard against prefix-copy + fabricated-tail hallucinations
+    head = needle[:16]
+    tail = needle[-12:]
+    if head in page_norm and tail in page_norm:
+        return True
+    # Fallback: 4-gram overlap >= 65%
+    grams = [needle[i : i + 4] for i in range(0, min(len(needle) - 3, 120))]
+    if not grams:
+        return False
+    hit = sum(1 for g in grams if g in page_norm)
+    return (hit / len(grams)) >= 0.65
+
+
 def verify_block_citations(
     db: Database,
     blocks: list[dict[str, Any]],
     bound_doc_ids: list[str],
     default_doc_id: str = "",
 ) -> list[dict[str, Any]]:
-    """Verify each block's citations against real SQLite page text to block hallucinated quotes/pages."""
+    """Verify each block's citations strictly against targeted SQLite pages (±2) to block hallucinations."""
+    norm_blocks = normalize_blocks(blocks)
+    needed_pages: dict[str, set[int]] = {}
+    for b in norm_blocks:
+        for c in b.get("citations") or []:
+            did = c.get("doc_id") or default_doc_id
+            if not did:
+                continue
+            pno = int(c.get("page") or 1)
+            pset = needed_pages.setdefault(did, set())
+            for dlt in range(-2, 3):
+                if pno + dlt >= 1:
+                    pset.add(pno + dlt)
+
     page_cache: dict[str, dict[int, str]] = {}
     title_cache: dict[str, str] = {}
-
-    def _load_doc(did: str) -> dict[int, str]:
-        if did not in page_cache:
+    with db.connect() as conn:
+        for did, pset in needed_pages.items():
             doc = db.get_document(did)
             if doc:
                 title_cache[did] = str(doc.get("title") or did)
-            with db.connect() as conn:
-                rows = conn.execute("SELECT page_no, text FROM pages WHERE doc_id = ?", (did,)).fetchall()
+            if not pset:
+                page_cache[did] = {}
+                continue
+            plist = sorted(pset)
+            ph = ",".join("?" for _ in plist)
+            rows = conn.execute(
+                f"SELECT page_no, text FROM pages WHERE doc_id = ? AND page_no IN ({ph})",
+                [did, *plist],
+            ).fetchall()
             page_cache[did] = {int(r["page_no"]): _norm_for_match(strip_indesign_slugs(str(r["text"] or ""))) for r in rows}
-        return page_cache[did]
-
-    for did in [x for x in [default_doc_id, *bound_doc_ids] if x]:
-        _load_doc(did)
 
     out: list[dict[str, Any]] = []
-    for b in normalize_blocks(blocks):
+    for b in norm_blocks:
         new_cites: list[dict[str, Any]] = []
         for c in b.get("citations") or []:
             did = c.get("doc_id") or default_doc_id
             if not did:
                 new_cites.append({**c, "verified": False})
                 continue
-            pmap = _load_doc(did)
+            pmap = page_cache.get(did, {})
             pno = int(c.get("page") or 1)
             excerpt = str(c.get("excerpt") or b.get("quote") or "").strip()
-            needle = _norm_for_match(excerpt)[:28]
 
             verified = False
             matched_page = pno
-            if pno in pmap:
-                if not needle:
-                    verified = len(pmap[pno]) >= 20
-                elif needle in pmap[pno]:
+            if excerpt and pno in pmap:
+                if _excerpt_matches_page(excerpt, pmap[pno]):
                     verified = True
                 else:
-                    # Try shorter core substring and ±2 nearby pages
-                    short_needle = needle[:16]
-                    if len(short_needle) >= 10 and short_needle in pmap[pno]:
-                        verified = True
-                    else:
-                        for delta in (-1, 1, -2, 2):
-                            cand = pno + delta
-                            if cand in pmap and (needle in pmap[cand] or (len(short_needle) >= 10 and short_needle in pmap[cand])):
-                                verified = True
-                                matched_page = cand
-                                break
+                    for delta in (-1, 1, -2, 2):
+                        cand = pno + delta
+                        if cand in pmap and _excerpt_matches_page(excerpt, pmap[cand]):
+                            verified = True
+                            matched_page = cand
+                            break
             new_cites.append(
                 {
                     "doc_id": did,
@@ -380,6 +446,21 @@ def derive_aux_from_blocks(plan: dict[str, Any]) -> dict[str, Any]:
         for i, b in enumerate(safe_blocks[:4])
     ]
 
+    existing_ig = plan.get("infographic") or {}
+    existing_illust = str(existing_ig.get("illustration_data_uri") or "").strip()
+    next_ig: dict[str, Any] = {
+        "template": str(existing_ig.get("template") or "academy_quadrant"),
+        "headline": title,
+        "subhead": str(plan.get("subtitle") or plan.get("doc_title") or ""),
+        "key_verse": key_verse,
+        "author_core": summary_3[0] if summary_3 else title,
+        "nodes": nodes,
+        "takeaways": summary_3[:4],
+        "weekly_action": actions[:4],
+    }
+    if existing_illust:
+        next_ig["illustration_data_uri"] = existing_illust
+
     return {
         "core_summary_3lines": summary_3,
         "worksheet": {
@@ -394,16 +475,7 @@ def derive_aux_from_blocks(plan: dict[str, Any]) -> dict[str, Any]:
             "daily_missions": actions[:5],
             "next_week_share_prompt": "지난 한 주 실천하며 경험한 변화나 기도제목을 짧게 나눠 주세요.",
         },
-        "infographic": {
-            "template": "academy_quadrant",
-            "headline": title,
-            "subhead": str(plan.get("subtitle") or plan.get("doc_title") or ""),
-            "key_verse": key_verse,
-            "author_core": summary_3[0] if summary_3 else title,
-            "nodes": nodes,
-            "takeaways": summary_3[:4],
-            "weekly_action": actions[:4],
-        },
+        "infographic": next_ig,
         "kakao_cards": build_kakao_notice_v2({**plan, "blocks": safe_blocks}),
     }
 
@@ -934,26 +1006,37 @@ async def transform_plan_density(
         trigger_kind="pre_density_transform",
     )
     blocks = normalize_blocks(plan.get("blocks") or [])
-    new_blocks: list[dict[str, Any]] = []
+    new_blocks: list[dict[str, Any]] = list(blocks)
     protected_count = 0
     changed_count = 0
+    pending_jobs: list[tuple[int, dict[str, Any], str]] = []
 
-    for b in blocks:
+    for idx, b in enumerate(blocks):
         if b["type"] == "private_note" or b.get("private"):
-            new_blocks.append(b)
             protected_count += 1
             continue
         if b.get("locked_by_human") and not include_locked:
-            new_blocks.append(b)
             protected_count += 1
             continue
         action = "condense" if target_density == "outline" else ("add_questions" if target_density == "group_leader" else "pulpit_tone")
-        diff = await refine_lecture_block(db, {**plan, "density": target_density}, b["id"], action=action, use_ai=use_ai)
-        updated_b = dict(b)
-        updated_b["body"] = diff["proposed_body"]
-        updated_b["title"] = diff["proposed_title"]
-        new_blocks.append(updated_b)
-        changed_count += 1
+        pending_jobs.append((idx, b, action))
+
+    if pending_jobs:
+        sem = asyncio.Semaphore(3)
+        plan_ctx = {**plan, "density": target_density}
+
+        async def _transform_one(i: int, blk: dict[str, Any], act: str) -> tuple[int, dict[str, Any]]:
+            async with sem:
+                diff = await refine_lecture_block(db, plan_ctx, blk["id"], action=act, use_ai=use_ai)
+            updated_b = dict(blk)
+            updated_b["body"] = diff["proposed_body"]
+            updated_b["title"] = diff["proposed_title"]
+            return i, updated_b
+
+        results = await asyncio.gather(*(_transform_one(i, b, a) for i, b, a in pending_jobs))
+        for i, updated_b in results:
+            new_blocks[i] = updated_b
+            changed_count += 1
 
     updated_plan = store.update_plan(
         plan_id,

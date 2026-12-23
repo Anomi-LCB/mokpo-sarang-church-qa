@@ -16,6 +16,16 @@ def _normalize_query(q: str) -> str:
     return s
 
 
+def _unit_vec(v: np.ndarray | None) -> np.ndarray | None:
+    if v is None or v.size == 0:
+        return None
+    f = v.astype(np.float32, copy=False)
+    norm = float(np.linalg.norm(f))
+    if norm <= 1e-9:
+        return None
+    return (f / norm).astype(np.float32)
+
+
 class TwoLayerAnswerCache:
     """
     Ultra-fast Two-Layer Grounded Answer Cache:
@@ -42,9 +52,12 @@ class TwoLayerAnswerCache:
         doc_ids: list[str] | None,
         mode: str,
         double_verify: bool,
+        provider: str = "",
+        model: str = "",
+        rules_hash: str = "",
     ) -> str:
         docs_part = ",".join(sorted(doc_ids)) if doc_ids else "ALL"
-        raw = f"{notebook_id}|{corpus_fp}|{docs_part}|{mode}|{int(bool(double_verify))}"
+        raw = f"{notebook_id}|{corpus_fp}|{docs_part}|{mode}|{int(bool(double_verify))}|{provider}|{model}|{rules_hash}"
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
     def _exact_key(self, scope: str, norm_q: str) -> str:
@@ -59,13 +72,17 @@ class TwoLayerAnswerCache:
         double_verify: bool,
         query: str,
         query_vec: np.ndarray | None = None,
+        provider: str = "",
+        model: str = "",
+        rules_hash: str = "",
     ) -> dict[str, Any] | None:
         norm_q = _normalize_query(query)
         if not norm_q:
             return None
-        scope = self._scope_key(notebook_id, corpus_fp, doc_ids, mode, double_verify)
+        scope = self._scope_key(notebook_id, corpus_fp, doc_ids, mode, double_verify, provider=provider, model=model, rules_hash=rules_hash)
         ekey = self._exact_key(scope, norm_q)
         now = time.time()
+        q_unit = _unit_vec(query_vec)
 
         with self._lock:
             entry = self._exact.get(ekey)
@@ -75,12 +92,12 @@ class TwoLayerAnswerCache:
                 return dict(entry)
 
             # Layer 2: Semantic near-duplicate lookup
-            if query_vec is not None and query_vec.size > 0 and scope in self._semantic:
+            if q_unit is not None and scope in self._semantic:
                 best_sim = 0.0
                 best_key = ""
                 for vec, cand_key in self._semantic[scope]:
-                    if vec.shape == query_vec.shape:
-                        sim = float(np.dot(vec, query_vec))
+                    if vec.shape == q_unit.shape:
+                        sim = float(np.dot(vec, q_unit))
                         if sim > best_sim:
                             best_sim = sim
                             best_key = cand_key
@@ -106,22 +123,27 @@ class TwoLayerAnswerCache:
         query: str,
         payload: dict[str, Any],
         query_vec: np.ndarray | None = None,
+        provider: str = "",
+        model: str = "",
+        rules_hash: str = "",
     ) -> None:
         norm_q = _normalize_query(query)
         if not norm_q:
             return
-        scope = self._scope_key(notebook_id, corpus_fp, doc_ids, mode, double_verify)
+        scope = self._scope_key(notebook_id, corpus_fp, doc_ids, mode, double_verify, provider=provider, model=model, rules_hash=rules_hash)
         ekey = self._exact_key(scope, norm_q)
+        q_unit = _unit_vec(query_vec)
 
         with self._lock:
             rec = {**payload, "ts": time.time(), "scope": scope}
             self._exact[ekey] = rec
             self._exact.move_to_end(ekey)
-            if query_vec is not None and query_vec.size > 0:
-                lst = self._semantic.setdefault(scope, [])
-                lst.append((query_vec.astype(np.float32), ekey))
+            if q_unit is not None:
+                lst = [item for item in self._semantic.get(scope, []) if item[1] != ekey]
+                lst.append((q_unit, ekey))
                 if len(lst) > 64:
                     del lst[: len(lst) - 64]
+                self._semantic[scope] = lst
             while len(self._exact) > self._max:
                 old_k, old_v = self._exact.popitem(last=False)
                 old_scope = old_v.get("scope", "")

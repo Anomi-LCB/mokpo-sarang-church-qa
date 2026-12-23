@@ -460,8 +460,9 @@ class LectureStore:
     def connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA busy_timeout = 15000")
         try:
             yield conn
             conn.commit()
@@ -473,6 +474,7 @@ class LectureStore:
 
     def _init_schema(self) -> None:
         with self._lock, self.connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(LECTURE_SCHEMA_SQL)
             # Non-destructive v2 column migrations for existing databases
             _ensure_column(conn, "lecture_blueprints", "toc_source", "TEXT NOT NULL DEFAULT 'legacy'")
@@ -802,6 +804,38 @@ class LectureStore:
                     course_id,
                 ),
             )
+            if "curriculum" in updates:
+                valid_statuses = {"unwritten", "draft", "confirmed", "delivered"}
+                linked_ids: list[str] = []
+                for wk in curriculum:
+                    pid = str(wk.get("plan_id") or "").strip()
+                    if not pid:
+                        continue
+                    linked_ids.append(pid)
+                    wk_no = max(1, int(wk.get("week_no") or 1))
+                    wk_date = str(wk.get("scheduled_date") or "")
+                    wk_status = str(wk.get("status") or "")
+                    if wk_status in valid_statuses:
+                        conn.execute(
+                            "UPDATE lecture_plans SET week_no = ?, scheduled_date = ?, status = ?, updated_at = ? WHERE id = ? AND course_id = ?",
+                            (wk_no, wk_date, wk_status, now, pid, course_id),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE lecture_plans SET week_no = ?, scheduled_date = ?, updated_at = ? WHERE id = ? AND course_id = ?",
+                            (wk_no, wk_date, now, pid, course_id),
+                        )
+                if linked_ids:
+                    placeholders = ",".join("?" for _ in linked_ids)
+                    conn.execute(
+                        f"UPDATE lecture_plans SET course_id = '', week_no = 0, updated_at = ? WHERE course_id = ? AND id NOT IN ({placeholders})",
+                        (now, course_id, *linked_ids),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE lecture_plans SET course_id = '', week_no = 0, updated_at = ? WHERE course_id = ?",
+                        (now, course_id),
+                    )
         return self.get_course(course_id)
 
     def fork_course(self, course_id: str, owner_id: str, owner_label: str, group_id: str = "") -> dict[str, Any] | None:

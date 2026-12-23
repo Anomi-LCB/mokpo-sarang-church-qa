@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
+import threading
 from pathlib import Path
+
+_DATA_DIR_LOCK = threading.Lock()
+_CACHED_DATA_DIR: Path | None = None
+_CACHED_OVERRIDE: str | None = None
 
 os.environ.setdefault("PYTHONUTF8", "1")
 
 APP_NAME = "LEXIA (렉시아)"
 APP_TAGLINE = "말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실"
-APP_VERSION = "6.0.1"
+APP_VERSION = "7.0.0"
 DEFAULT_UPDATE_REPO = "Anomi-LCB/mokpo-sarang-church-qa"
 DEFAULT_UPDATE_MANIFEST_URL = (
     f"https://github.com/{DEFAULT_UPDATE_REPO}/releases/latest/download/update-manifest.json"
@@ -95,48 +101,59 @@ def get_resource_dir() -> Path:
 def _is_dir_writable(path: Path) -> bool:
     try:
         path.mkdir(parents=True, exist_ok=True)
-        probe = path / f".write_probe_{os.getpid()}"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(dir=str(path), prefix=".write_probe_", delete=True) as tmp:
+            tmp.write(b"ok")
+            tmp.flush()
         return True
     except OSError:
         return False
 
 
 def get_data_dir() -> Path:
+    global _CACHED_DATA_DIR, _CACHED_OVERRIDE
     override = os.environ.get("CHURCH_SEARCH_DATA_DIR")
-    if override:
-        p = Path(override).resolve()
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+    with _DATA_DIR_LOCK:
+        if _CACHED_DATA_DIR is not None and _CACHED_OVERRIDE == override and _CACHED_DATA_DIR.exists():
+            return _CACHED_DATA_DIR
 
-    primary = get_base_dir() / "data"
-    if _is_dir_writable(primary):
-        return primary
+        if override:
+            p = Path(override).resolve()
+            p.mkdir(parents=True, exist_ok=True)
+            _CACHED_DATA_DIR = p
+            _CACHED_OVERRIDE = override
+            return p
 
-    # Safe fallback if installed inside a read-only folder (e.g., C:\Program Files under non-admin user)
-    local_app = os.environ.get("LOCALAPPDATA")
-    fallback = (
-        Path(local_app) / "MokpoSarangChurchQA" / "data"
-        if local_app
-        else Path.home() / ".mokpo_sarang_church_qa" / "data"
-    )
-    fallback.mkdir(parents=True, exist_ok=True)
-    # Seed initial DB/docs once from read-only install dir if present
-    src_db = primary / "church_search.db"
-    dst_db = fallback / "church_search.db"
-    if src_db.exists() and not dst_db.exists():
-        import shutil
+        primary = get_base_dir() / "data"
+        if _is_dir_writable(primary):
+            _CACHED_DATA_DIR = primary
+            _CACHED_OVERRIDE = override
+            return primary
 
-        try:
-            shutil.copy2(src_db, dst_db)
-            src_nb = primary / "notebooks"
-            dst_nb = fallback / "notebooks"
-            if src_nb.exists() and not dst_nb.exists():
-                shutil.copytree(src_nb, dst_nb, dirs_exist_ok=True)
-        except OSError:
-            pass
-    return fallback
+        # Safe fallback if installed inside a read-only folder (e.g., C:\Program Files under non-admin user)
+        local_app = os.environ.get("LOCALAPPDATA")
+        fallback = (
+            Path(local_app) / "MokpoSarangChurchQA" / "data"
+            if local_app
+            else Path.home() / ".mokpo_sarang_church_qa" / "data"
+        )
+        fallback.mkdir(parents=True, exist_ok=True)
+        # Seed initial DB/docs once from read-only install dir if present
+        src_db = primary / "church_search.db"
+        dst_db = fallback / "church_search.db"
+        if src_db.exists() and not dst_db.exists():
+            import shutil
+
+            try:
+                shutil.copy2(src_db, dst_db)
+                src_nb = primary / "notebooks"
+                dst_nb = fallback / "notebooks"
+                if src_nb.exists() and not dst_nb.exists():
+                    shutil.copytree(src_nb, dst_nb, dirs_exist_ok=True)
+            except OSError:
+                pass
+        _CACHED_DATA_DIR = fallback
+        _CACHED_OVERRIDE = override
+        return fallback
 
 
 def get_db_path() -> Path:

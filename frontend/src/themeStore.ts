@@ -32,7 +32,7 @@ export function applyThemeMode(mode: ThemeMode): boolean {
     document.documentElement.classList.toggle('dark', dark);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#141416' : '#18181b');
+    if (meta) meta.setAttribute('content', dark ? '#141416' : '#ffffff');
   }
   return dark;
 }

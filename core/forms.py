@@ -712,10 +712,16 @@ def export_editable_hwpx(
                 if ln:
                     body_blocks.append(_hwpx_para(ln, para_pr_id=0, char_pr_id=2))
 
+    return write_hwpx_package(out_path, doc_title, body_blocks)
+
+
+def write_hwpx_package(out_path: Path, doc_title: str, body_blocks: list[str]) -> Path:
+    """Write a standards-compliant KS X 6101 OWPML (.hwpx) ZIP package readable by Hancom Hangul."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     version_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
         '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" '
-        'tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.4" application="Hancom Office Hangul"/>'
+        'targetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.4" application="Hancom Office Hangul"/>'
     )
     container_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -798,6 +804,9 @@ def export_editable_hwpx(
         '<hh:paraPr id="2" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">'
         '<hh:align horizontal="RIGHT" vertical="BASELINE"/><hh:lineSpacing type="PERCENT" value="150" unit="HWPUNIT"/></hh:paraPr>'
         "</hh:paraProperties>"
+        '<hh:styles itemCnt="1">'
+        '<hh:style id="0" type="PARA" name="바탕글" engName="Normal" paraPrIDRef="0" charPrIDRef="2" nextStyleIDRef="0" langID="1042" lockForm="0"/>'
+        "</hh:styles>"
         "</hh:refList></hh:head>"
     )
     section0_xml = (

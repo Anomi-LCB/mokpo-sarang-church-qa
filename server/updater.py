@@ -229,7 +229,7 @@ def validate_and_extract_patch_zip(zip_path: Path, staging_dir: Path) -> dict[st
                 has_app_payload = True
 
             target = (staging_dir / Path(*parts)).resolve()
-            if not str(target).startswith(str(staging_dir.resolve())):
+            if not target.is_relative_to(staging_dir.resolve()):
                 raise ValueError("경로 이탈이 감지되어 업데이트를 중단했습니다.")
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info, "r") as src, target.open("wb") as dst:
@@ -591,6 +591,10 @@ class UpdateManager:
             raise RuntimeError("안전하지 않은 업데이트 다운로드 주소입니다.")
 
         target_ver = str(manifest.get("version") or "latest")
+        if target_ver != "latest" and parse_version(target_ver) < parse_version(APP_VERSION):
+            raise RuntimeError(
+                f"다운그레이드 업데이트(v{target_ver} < 현재 v{APP_VERSION})는 보안상 허용되지 않습니다."
+            )
         expected_sha = str(patch.get("sha256") or "").strip().lower()
         expected_size = int(patch.get("size_bytes") or 0)
 

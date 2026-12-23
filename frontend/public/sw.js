@@ -77,7 +77,14 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(async () => {
           const cached = await caches.match('/index.html');
-          return cached || (await caches.match('/')) || new Response('오프라인 상태입니다.', { status: 503 });
+          return (
+            cached ||
+            (await caches.match('/')) ||
+            new Response('오프라인 상태입니다.', {
+              status: 503,
+              headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+            })
+          );
         })
     );
     return;

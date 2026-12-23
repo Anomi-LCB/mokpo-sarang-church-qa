@@ -59,6 +59,14 @@ _COMPOUND_SPLITS: dict[str, tuple[str, ...]] = {
     "당회서기": ("당회", "서기"),
 }
 
+_PROTECTED_DOMAIN_SUFFIXES: tuple[str, ...] = (
+    "장로", "집사", "권사", "목사", "전도사",
+    "청원서", "보고서", "해설서", "신청서", "이력서", "추천서",
+    "서약서", "증명서", "동의서", "확인서", "결의서", "기안서",
+    "회의록", "시행세칙", "정관", "헌법",
+    "교회", "노회", "당회", "총회", "제직회", "공동의회",
+)
+
 _KOR_PARTICLES = re.compile(
     r"(으로서|으로써|에서부터|으로부터|에게는|에서는|으로는|이라도|까지도|"
     r"에서|에게|으로|부터|까지|처럼|만큼|보다|라도|마저|조차|이나|든지|"
@@ -184,8 +192,8 @@ def tokenize_korean_morphemes(text: str) -> list[str]:
     kiwi = get_kiwi()
     if kiwi is not None:
         try:
-            # Cap extremely long chunks cleanly for speed
-            sample = text if len(text) <= 4500 else text[:4500]
+            # Cap extremely long chunks cleanly for speed (raised to 24,000 chars)
+            sample = text if len(text) <= 24000 else text[:24000]
             for tok in kiwi.tokenize(sample):
                 tag = tok.tag
                 form = tok.form.strip()
@@ -203,11 +211,12 @@ def tokenize_korean_morphemes(text: str) -> list[str]:
         except Exception:
             pass
 
-    # 3. Regex stem + compound split (avoid emitting redundant particle-attached surface duplicates)
+    # 3. Regex stem + compound split (avoid stripping protected domain nouns & redundant duplicates)
     for raw in _WORD_RE.findall(text):
         w = raw.lower()
         has_kor = any("\uac00" <= ch <= "\ud7a3" for ch in w)
-        stem = _KOR_PARTICLES.sub("", w) if (len(w) >= 3 and has_kor) else w
+        is_protected = has_kor and w.endswith(_PROTECTED_DOMAIN_SUFFIXES)
+        stem = _KOR_PARTICLES.sub("", w) if (len(w) >= 3 and has_kor and not is_protected) else w
         if stem and len(stem) >= 2 and stem != w:
             _add(stem)
             if stem in _COMPOUND_SPLITS:
@@ -322,8 +331,33 @@ def decompose_compound_query(query: str) -> list[str]:
         return [q]
 
     has_multi_cue = bool(re.search(r"(비교|차이|각각|둘\s*다|함께|및|그리고)", q))
-    # Split on Korean conjunctions connecting substantive clauses
-    parts = re.split(r"(?:과\s+|와\s+|하고\s+|이랑\s+|랑\s+|,\s*|및\s+|그리고\s+)", q)
+    # Split on Korean conjunctions connecting substantive clauses (never mid-word like 결과/효과/교과)
+    parts: list[str] = []
+    kiwi = get_kiwi()
+    if kiwi is not None:
+        try:
+            toks = list(kiwi.tokenize(q))
+            split_spans: list[tuple[int, int]] = []
+            for t in toks:
+                if t.tag in ("JC", "MAJ") and t.form in ("과", "와", "하고", "이랑", "랑", "및", "그리고"):
+                    split_spans.append((t.start, t.start + t.len))
+            if split_spans:
+                cur = 0
+                for s_i, e_i in split_spans:
+                    seg = q[cur:s_i].strip(" ,")
+                    if seg:
+                        parts.append(seg)
+                    cur = e_i
+                tail = q[cur:].strip(" ,")
+                if tail:
+                    parts.append(tail)
+        except Exception:
+            parts = []
+    if not parts:
+        parts = re.split(
+            r"(?:(?<![결효교학부통초경])(?:과|와)\s+|하고\s+|이랑\s+|랑\s+|,\s*|및\s+|그리고\s+)",
+            q,
+        )
     clean_parts: list[str] = []
     for p in parts:
         cleaned = re.sub(r"(을|를|은|는|이|가)?\s*(함께|각각)?\s*(비교|차이|정리|알려줘|알려주세요|설명해줘).*$", "", p).strip()

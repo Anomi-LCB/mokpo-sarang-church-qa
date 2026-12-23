@@ -51,7 +51,7 @@ from core.lecture_studio import (
     refine_lecture_block,
     transform_plan_density,
 )
-from server.auth import AuthUser, require_user
+from server.auth import AuthUser, require_admin, require_user
 
 router = APIRouter(prefix="/api/lecture", tags=["lecture-studio"])
 
@@ -178,18 +178,27 @@ def _get_stores(request: Request) -> tuple[Database, LectureStore]:
 def _user_group_ids(db: Database, user: AuthUser) -> list[str]:
     if not user.owner_id:
         return []
-    try:
-        groups = db.list_groups_for_user(user.owner_id, is_admin=(user.role == "admin"))
-        return [str(g["id"]) for g in groups]
-    except Exception:
-        return []
+    return list(db.get_user_group_ids(user.owner_id))
 
 
 def _broadcast(request: Request, action: str, item_id: str = "") -> None:
-    try:
-        request.app.state.events.publish("lecture_updated", {"action": action, "id": item_id})
-    except Exception:
-        pass
+    bus = getattr(request.app.state, "events", None)
+    if bus is not None:
+        bus.publish("lecture_updated", action=action, item_id=item_id)
+
+
+def _ensure_course_visible(course: dict[str, Any], db: Database, user: AuthUser) -> bool:
+    if user.role == "admin":
+        return True
+    if not course.get("owner_id") and not course.get("group_id"):
+        return True
+    if course.get("owner_id") and course["owner_id"] == user.owner_id:
+        return True
+    if course.get("is_shared"):
+        return True
+    if course.get("group_id") and course["group_id"] in set(_user_group_ids(db, user)):
+        return True
+    return False
 
 
 def _ensure_plan_visible(plan: dict[str, Any], db: Database, user: AuthUser) -> bool:
@@ -204,6 +213,24 @@ def _ensure_plan_visible(plan: dict[str, Any], db: Database, user: AuthUser) -> 
     if plan.get("group_id") and plan["group_id"] in set(_user_group_ids(db, user)):
         return True
     return False
+
+
+def _require_plan_read(plan_id: str, db: Database, store: LectureStore, user: AuthUser) -> dict[str, Any]:
+    plan = store.get_plan(plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    if not _ensure_plan_visible(plan, db, user):
+        raise HTTPException(status_code=403, detail="이 강의안에 접근할 권한이 없습니다.")
+    return plan
+
+
+def _require_plan_write(plan_id: str, store: LectureStore, user: AuthUser) -> dict[str, Any]:
+    existing = store.get_plan(plan_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    if user.role != "admin" and existing.get("owner_id") and existing.get("owner_id") != user.owner_id:
+        raise HTTPException(status_code=403, detail="본인이 작성한 강의안만 수정할 수 있습니다.")
+    return existing
 
 
 # ── Meta & Books (4-Tier Hybrid TOC + Reader) ────────────────────────────────
@@ -282,7 +309,7 @@ async def update_book_toc(
     doc_id: str,
     req: TocUpdateReq,
     request: Request,
-    user: AuthUser = Depends(require_user),
+    user: AuthUser = Depends(require_admin),
 ):
     db, store = _get_stores(request)
     if req.reset_auto:
@@ -449,7 +476,12 @@ async def fork_course_from_bank(
     request: Request,
     user: AuthUser = Depends(require_user),
 ):
-    _, store = _get_stores(request)
+    db, store = _get_stores(request)
+    course = store.get_course(course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="복제할 과정을 찾을 수 없습니다.")
+    if not _ensure_course_visible(course, db, user):
+        raise HTTPException(status_code=403, detail="이 과정에 접근할 권한이 없습니다.")
     forked = store.fork_course(course_id, owner_id=user.owner_id, owner_label=user.label or "교역자", group_id=req.group_id)
     if not forked:
         raise HTTPException(status_code=404, detail="복제할 과정을 찾을 수 없습니다.")
@@ -625,9 +657,7 @@ async def ai_refine_block(
     user: AuthUser = Depends(require_user),
 ):
     db, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    plan = _require_plan_write(plan_id, store, user)
     try:
         diff = await refine_lecture_block(
             db=db,
@@ -652,6 +682,7 @@ async def transform_density_endpoint(
     user: AuthUser = Depends(require_user),
 ):
     db, store = _get_stores(request)
+    _require_plan_write(plan_id, store, user)
     try:
         res = await transform_plan_density(
             db=db,
@@ -669,8 +700,22 @@ async def transform_density_endpoint(
 
 @router.get("/plans/{plan_id}/snapshots")
 async def list_plan_snapshots(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
-    _, store = _get_stores(request)
-    return {"snapshots": store.list_snapshots(plan_id)}
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
+    snaps = store.list_snapshots(plan_id)
+    is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
+    if not is_owner:
+        cleaned: list[dict[str, Any]] = []
+        for s in snaps:
+            s_copy = dict(s)
+            if isinstance(s_copy.get("blocks"), list):
+                s_copy["blocks"] = [
+                    b for b in s_copy["blocks"]
+                    if b.get("type") != "private_note" and not b.get("private")
+                ]
+            cleaned.append(s_copy)
+        snaps = cleaned
+    return {"snapshots": snaps}
 
 
 @router.post("/plans/{plan_id}/snapshots")
@@ -681,6 +726,7 @@ async def create_plan_snapshot(
     user: AuthUser = Depends(require_user),
 ):
     _, store = _get_stores(request)
+    _require_plan_write(plan_id, store, user)
     snap = store.create_snapshot(plan_id, label=req.label, trigger_kind="manual")
     if not snap:
         raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
@@ -695,6 +741,7 @@ async def restore_plan_snapshot(
     user: AuthUser = Depends(require_user),
 ):
     _, store = _get_stores(request)
+    _require_plan_write(plan_id, store, user)
     restored = store.restore_snapshot(plan_id, snap_id)
     if not restored:
         raise HTTPException(status_code=404, detail="복원할 스냅샷을 찾을 수 없습니다.")
@@ -709,7 +756,8 @@ async def fork_plan_from_bank(
     req: ForkReq | None = None,
     user: AuthUser = Depends(require_user),
 ):
-    _, store = _get_stores(request)
+    db, store = _get_stores(request)
+    _require_plan_read(plan_id, db, store, user)
     gid = req.group_id if req else ""
     forked = store.fork_plan(plan_id, owner_id=user.owner_id, owner_label=user.label or "교역자", group_id=gid)
     if not forked:
@@ -720,7 +768,8 @@ async def fork_plan_from_bank(
 
 @router.post("/plans/{plan_id}/clone")
 async def clone_plan_alias(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
-    _, store = _get_stores(request)
+    db, store = _get_stores(request)
+    _require_plan_read(plan_id, db, store, user)
     forked = store.fork_plan(plan_id, owner_id=user.owner_id, owner_label=user.label or "교역자")
     if not forked:
         raise HTTPException(status_code=404, detail="복제할 강의안을 찾을 수 없습니다.")
@@ -745,10 +794,8 @@ async def delete_plan(plan_id: str, request: Request, user: AuthUser = Depends(r
 
 @router.get("/plans/{plan_id}/kakao")
 async def get_kakao_copy(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
-    _, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
     safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
     return {"kakao_cards": build_kakao_notice_v2(safe)}
 
@@ -762,10 +809,8 @@ async def get_infographic_html(
     palette: str = "navy",
     user: AuthUser = Depends(require_user),
 ):
-    _, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
     safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
     tmpl = theme or template or "academy_quadrant"
     illust = str((safe.get("infographic") or {}).get("illustration_data_uri") or "")
@@ -776,9 +821,7 @@ async def get_infographic_html(
 @router.post("/plans/{plan_id}/infographic/illustrate")
 async def generate_plan_illustration(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
     db, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    plan = _require_plan_write(plan_id, store, user)
     data_uri, message = await generate_optional_illustration(
         db, f"{plan.get('title', '')} {plan.get('subtitle', '')}"
     )
@@ -797,10 +840,8 @@ async def get_handout_preview_html(
     theme: str = "academy_workbook",
     user: AuthUser = Depends(require_user),
 ):
-    _, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
     safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
     return JSONResponse({"html": render_lecture_handout_html(safe, variant=variant, theme=theme)})
 
@@ -856,10 +897,8 @@ async def export_lecture_file(
     palette: str = "navy",
     user: AuthUser = Depends(require_user),
 ):
-    _, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
     is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
     # Only owner's PPTX export may embed private_note inside speaker notes; all other formats strip automatically
     export_plan = plan if (is_owner and format.lower() == "pptx") else sanitize_plan_for_viewer(plan, force_strip_private=True)
@@ -877,10 +916,8 @@ async def export_lecture_file_path(
     palette: str = "navy",
     user: AuthUser = Depends(require_user),
 ):
-    _, store = _get_stores(request)
-    plan = store.get_plan(plan_id)
-    if not plan:
-        raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
     is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
     export_plan = plan if (is_owner and fmt.lower() == "pptx") else sanitize_plan_for_viewer(plan, force_strip_private=True)
     return _run_export(export_plan, fmt, variant, theme, palette, template)

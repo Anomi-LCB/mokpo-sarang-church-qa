@@ -696,6 +696,7 @@ export const LibraryModal: React.FC<Props> = ({
                                 }
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') {
+                                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                     e.preventDefault();
                                     handleDownloadSelected();
                                   }

@@ -1,3 +1,22 @@
+## LEXIA (렉시아) v7.0.0 — 보안·DB·동시성 전면 강화, RAG/검증 2.0, 강의 스튜디오·UX 대규모 업그레이드
+
+> 4개 서브시스템 전면 감사(125개 개선 항목)를 바탕으로 **Phase 1(치명적 결함·보안·출력물) → Phase 2(RAG 2.0·검증 2.0·병렬 강의 합성·UX 2.0) → Phase 3A(RBAC·DB 인덱스·회의/표준화 로직·로깅·업데이터·단일 인스턴스)**를 일괄 반영한 메이저 릴리즈입니다.
+
+### 주요 변경 사항
+- **Phase 1 — 핵심 보안·DB·동시성·출력물·강의 스튜디오 안정화**:
+  - **보안·서버·동시성**: `serve_spa` 경로 이탈 차단, 와일드카드 CORS(`*.trycloudflare.com`, `*.ts.net`) 제거, `X-Frame-Options: SAMEORIGIN`, 루프백 Host/Origin 검증, `local_pc_owner`/관리자 ID 보호, `queue_manager` 락 해제 및 멱등 티켓 반환, `std_store` 풀 정상 종료.
+  - **DB·엔진·조용한 버그 수정**: SQLite `locked`/`corrupt` 구분(잠금 시 WAL 격리 방지), `upsert_member` 관리자 강등 방지, `get_data_dir()` 스레드 안전 캐시, `lecture_store`/`meeting_os` PRAGMA 초기화 일원화, `ocr_cleaner` FTS5 갱신 수정, `neural_engine` `max_length=512` 및 설치 락, `lecture_routes` 권한 검증·`private_note` 차단, `phase2_routes`/`std_routes`/`packs_routes` 조용한 버그 수정.
+  - **문서 출력·강의 준비실·프론트 안정성**: KS X 6101 `write_hwpx_package()` 추출 및 HWPX/DOCX/PDF/HTML 변형 필터 통일, PPTX `<a:ea>` 한글 폰트·연속 슬라이드 분할·`private_note` 발표자 노트 격리, 인포그래픽 `x-goog-api-key` 헤더·안전 데이터 URI 검증, `LectureStudioV2` `flushAutosave`/이탈 경고/스냅샷 복원/단일 `Ctrl+Z`, 강단 뷰 Wake Lock·드리프트 없는 타이머·클리커 단축키, 전역 `ErrorBoundary`, 스트리밍 `AbortController`·중단 버튼, IME 조합 가드, 터치 액션 노출 및 모달 `role="dialog"`/`Escape` 지원.
+- **Phase 2 — RAG 2.0, 검증 2.0, 공통 LLM 계층, UX 2.0**:
+  - **검색·검증·LLM**: 보호 도메인 접미사 및 Kiwi 캡 `24000` 상향, 2단계 가중치 `bm25(1.0, 2.5, 1.5)`, 적응형 `max_per_doc` 및 부모 컨텍스트 `4000` 확대, 리랭커 부재 시 밀집 점수 게이트, 검증기 좌측 숫자 경계·`천원/만원/억원` 단위 환산·문서별 출처 대조, `answer_cache` 스코프 분리(`provider`/`model`/`rules_hash`).
+  - **병렬 강의 엔진**: `core/llm.py` 균형 중괄호 JSON 추출 및 1회 자동 복구, CLI 서브프로세스 4 MB 버퍼 및 재시도 백오프, `analyze_book_blueprint` / `transform_plan_density` `Semaphore(3)` 병렬 처리 + 증분 체크포인트, PDF `±2`쪽 인용 검증 강화.
+  - **프론트 UX 2.0**: 노트북 전환 이중 fetch 제거, `CommandPalette` 키보드 탐색·빠른 실행 8종, `PageViewerModal` 확대/축소(`75–225%`)·페이지 점프·방향키/프리페치·텍스트 폴백, `ChatPanel` 자동 확장 입력창, `CommaListInput` 쉼표 입력 수정, 다크모드 대비 보강 및 `sw.js` UTF-8 헤더 수정.
+- **Phase 3A — 플랫폼 RBAC·인덱스·비즈니스 로직·운영 안정성**:
+  - **보안·운영**: 회전 로그(`data/logs/lexia.log`, 5 MB × 5) 및 전역 500 예외 핸들러, `?ticket=` GET 다운로드/이미지 경로 제한, `GET /api/admin/cli` 민감 필드 마스킹, `override_base_url` 키 검증, 비관리자 SSRF 차단, 업로드 100 MB 제한 및 ZIP 폭탄 방어(100파일/100 MB/총 250 MB), 복구 코드 관리자 탈취 차단 및 `/events/stream` 그룹 필터링.
+  - **DB 인덱스·회의/표준화·설치/실행**: `database.py` 4종 + `std_store.py` 3종 복합 인덱스 추가, `delete_group` 강의 연결 해제, `당회`/임원선거 위임투표 제외·`부서회의` 재적 과반 검증·회의록 재발행 중복 문서 방지(`replace_document_file`), 표준화 다중 이동·UUID 복사·익명성 개별 체크, 업데이터 경로 검증/다운그레이드 차단, Windows 레지스트리 자동 시작 전환, 런처 단일 인스턴스 뮤텍스(`Local\LEXIA_ChurchQA_Singleton`) 적용.
+
+---
+
 ## LEXIA (렉시아) v6.0.1 — 좌측 패널 미니멀 개편 및 기존 강의 기능 8건 복원
 
 > 좌측 사료 패널의 겹침 툴바와 카드 박스를 걷어내고 **울트라 미니멀 1줄 행(스타일 3)**으로 정돈했으며, `v6.0.0` 리메이크 과정에서 누락되었던 기존 강의 준비실 핵심 기능 8건을 복원했습니다.

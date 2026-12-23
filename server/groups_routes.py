@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import secrets
+import time
 from typing import Any
 
 import qrcode
@@ -302,10 +303,17 @@ def claim_personal_recovery_code(
 ) -> dict[str, Any]:
     db: Database = request.app.state.db
     auth: PinAuthManager = request.app.state.auth
+    client_ip = get_client_ip(request)
+    auth._check_rate_limit(client_ip)
     raw = body.code.strip()
     found = db.find_member_by_recovery_code(lambda h: _verify_secret(raw, h))
     if not found:
+        auth._failed_attempts[client_ip].append(time.time())
         raise HTTPException(status_code=404, detail="일치하는 개인 복구 코드를 찾을 수 없습니다.")
+    if found.get("role") == "admin" and user.role != "admin":
+        auth._failed_attempts[client_ip].append(time.time())
+        raise HTTPException(status_code=403, detail="관리자 계정은 일반 팀원 세션에서 복구할 수 없습니다.")
+    auth._failed_attempts.pop(client_ip, None)
     merged_user = AuthUser(
         role=user.role,
         label=found.get("label") or user.label,
@@ -380,8 +388,9 @@ def quick_search_all(
 @router.get("/events/stream")
 async def realtime_events_stream(
     request: Request,
-    _: AuthUser = Depends(require_user),
+    user: AuthUser = Depends(require_user),
 ) -> StreamingResponse:
+    db: Database = request.app.state.db
     bus: RealtimeEventBus = request.app.state.events
     queue = bus.subscribe()
 
@@ -393,6 +402,9 @@ async def realtime_events_stream(
                     break
                 try:
                     evt = await asyncio.wait_for(queue.get(), timeout=25.0)
+                    gid = str(evt.get("group_id") or "").strip()
+                    if gid and user.role != "admin" and not db.is_group_member(gid, user.owner_id):
+                        continue
                     yield f"event: {evt['type']}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"
                 except TimeoutError:
                     yield ": ping\n\n"

@@ -90,7 +90,34 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   const undoRef = useRef<LectureBlock[][]>([]);
   const redoRef = useRef<LectureBlock[][]>([]);
   const saveTimerRef = useRef<number | null>(null);
+  const activePlanIdRef = useRef<string | null>(null);
+  const pendingSaveRef = useRef<{ planId: string; blocks: LectureBlock[]; title: string; boundDocs?: LectureBoundDoc[] } | null>(null);
+  const saveSeqRef = useRef(0);
+  const undoActionRef = useRef<() => void>(() => {});
+  const redoActionRef = useRef<() => void>(() => {});
   const didResumeRef = useRef(false);
+
+  useEffect(() => {
+    activePlanIdRef.current = activePlan?.id || null;
+  }, [activePlan?.id]);
+
+  // Warn before closing tab with unsaved changes
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (pendingSaveRef.current || saveState !== 'saved') {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [saveState]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
 
   // AI Co-Author Diff State
   const [aiBusyBlockId, setAiBusyBlockId] = useState<string | null>(null);
@@ -194,11 +221,48 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     };
   }, [activeBookId]);
 
-  // Select Plan (loads full detail & touches last_opened_at)
+  // Flush pending autosave strictly bound to the originating planId
+  const flushAutosave = useCallback(async () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const payload = pendingSaveRef.current;
+    if (!payload) return;
+    pendingSaveRef.current = null;
+    const seq = ++saveSeqRef.current;
+    if (activePlanIdRef.current === payload.planId) {
+      setSaveState('saving');
+    }
+    try {
+      const res = await api.lectureAutosaveBlocks(payload.planId, {
+        blocks: payload.blocks,
+        title: payload.title,
+        bound_docs: payload.boundDocs,
+      });
+      setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
+      if (activePlanIdRef.current === payload.planId && saveSeqRef.current === seq) {
+        setActivePlan(res.plan);
+        setSaveState('saved');
+      }
+    } catch {
+      if (activePlanIdRef.current === payload.planId) {
+        pendingSaveRef.current = payload;
+        setSaveState('dirty');
+        toast('저장에 실패했습니다. 잠시 후 다시 시도하세요.');
+      }
+    }
+  }, [toast]);
+
+  // Select Plan (flushes prior plan edits first & guards against stale async overwrite)
   const openPlan = async (planId: string) => {
+    if (activePlanIdRef.current && activePlanIdRef.current !== planId) {
+      await flushAutosave();
+    }
     setActiveCourseId(null);
     const res = await api.lectureGetPlan(planId);
     const p = res.plan;
+    activePlanIdRef.current = p.id;
     setActivePlan(p);
     setDraftTitle(p.title);
     setDraftBlocks(p.blocks || []);
@@ -215,26 +279,16 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   // Debounced 0.8s Autosave
   const scheduleAutosave = useCallback(
     (nextBlocks: LectureBlock[], nextTitle: string, nextBoundDocs?: LectureBoundDoc[]) => {
-      if (!activePlan) return;
+      const planId = activePlanIdRef.current;
+      if (!planId) return;
+      pendingSaveRef.current = { planId, blocks: nextBlocks, title: nextTitle, boundDocs: nextBoundDocs };
       setSaveState('dirty');
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(async () => {
-        setSaveState('saving');
-        try {
-          const res = await api.lectureAutosaveBlocks(activePlan.id, {
-            blocks: nextBlocks,
-            title: nextTitle,
-            bound_docs: nextBoundDocs,
-          });
-          setActivePlan(res.plan);
-          setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
-          setSaveState('saved');
-        } catch {
-          setSaveState('dirty');
-        }
+      saveTimerRef.current = window.setTimeout(() => {
+        void flushAutosave();
       }, 800);
     },
-    [activePlan]
+    [flushAutosave]
   );
 
   const pushUndo = (snapshot: LectureBlock[]) => {
@@ -266,19 +320,22 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     toast('다시 실행했습니다.');
   };
 
-  // Keyboard Ctrl+Z / Ctrl+Shift+Z
+  undoActionRef.current = handleUndo;
+  redoActionRef.current = handleRedo;
+
+  // Keyboard Ctrl+Z / Ctrl+Shift+Z (bound once via refs)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
       const el = document.activeElement;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
       e.preventDefault();
-      if (e.shiftKey) handleRedo();
-      else handleUndo();
+      if (e.shiftKey) redoActionRef.current();
+      else undoActionRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, []);
 
   // Bound multi-book docs for active workspace
   const filteredBooks = selectedFolderId
@@ -362,6 +419,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     if (!activePlan) return;
     setAiBusyBlockId(blockId);
     try {
+      await flushAutosave();
       const res = await api.lectureRefineBlock(activePlan.id, blockId, {
         action,
         instruction,
@@ -406,6 +464,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     setDensityConfirm(null);
     toast('밀도를 안전하게 변환 중입니다 (자동 백업됨)...');
     try {
+      await flushAutosave();
       const res = await api.lectureTransformDensity(activePlan.id, {
         density: target,
         include_locked: includeLocked,
@@ -572,7 +631,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               <button type="button" onClick={handleRedo} className="rounded p-1.5 text-[#6b6963] hover:bg-[#f1efea] dark:hover:bg-[#2a2a26]" title="다시 실행 (Ctrl+Shift+Z)">
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
-              <button type="button" onClick={() => setShowSnapshots(true)} className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium hover:bg-[#f1efea] dark:border-[#3a3934]" title="버전 스냅샷">
+              <button type="button" onClick={() => void flushAutosave().then(() => setShowSnapshots(true))} className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium hover:bg-[#f1efea] dark:border-[#3a3934]" title="버전 스냅샷">
                 <History className="h-3.5 w-3.5" /> 버전
               </button>
               <button
@@ -914,8 +973,18 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         onClose={() => setShowSnapshots(false)}
         planId={activePlan?.id || ''}
         onRestored={(p) => {
+          if (saveTimerRef.current) {
+            window.clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = null;
+          }
+          pendingSaveRef.current = null;
+          undoRef.current = [];
+          redoRef.current = [];
+          activePlanIdRef.current = p.id;
           setActivePlan(p);
+          setDraftTitle(p.title);
           setDraftBlocks(p.blocks || []);
+          setSaveState('saved');
           toast('선택한 버전으로 복원했습니다.');
         }}
       />
@@ -959,7 +1028,9 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               type="button"
               onClick={() => {
                 setExportOpen(false);
-                void api.lectureDownloadExport(activePlan.id, { format: 'pptx', theme: th.id });
+                void flushAutosave()
+                  .then(() => api.lectureDownloadExport(activePlan.id, { format: 'pptx', theme: th.id }))
+                  .catch(() => toast('PPTX 내보내기에 실패했습니다.'));
                 toast(`PPTX 저장 시작 (${th.label})`);
               }}
               className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
@@ -972,7 +1043,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             type="button"
             onClick={() => {
               setExportOpen(false);
-              setExportPreview('worksheet');
+              void flushAutosave().then(() => setExportPreview('worksheet'));
             }}
             className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] font-medium hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
           >
@@ -984,7 +1055,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             type="button"
             onClick={() => {
               setExportOpen(false);
-              setExportPreview('kakao');
+              void flushAutosave().then(() => setExportPreview('kakao'));
             }}
             className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
           >

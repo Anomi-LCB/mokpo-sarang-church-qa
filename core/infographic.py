@@ -5,10 +5,18 @@ import hashlib
 import html
 import io
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
+
+_SAFE_DATA_URI_RE = re.compile(r"^data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$")
+
+
+def _safe_data_uri(uri: str) -> str:
+    clean = (uri or "").strip()
+    return clean if _SAFE_DATA_URI_RE.match(clean) else ""
 
 import httpx
 import pymupdf
@@ -105,9 +113,10 @@ def render_infographic_html(
         for h in hymns
     )
 
+    safe_illust = _safe_data_uri(illustration_data_uri)
     hero_bg = (
-        f"linear-gradient(135deg, {pal['dark']}e6 0%, {pal['primary']}d9 100%), url('{illustration_data_uri}') center/cover no-repeat"
-        if illustration_data_uri
+        f"linear-gradient(135deg, {pal['dark']}e6 0%, {pal['primary']}d9 100%), url('{safe_illust}') center/cover no-repeat"
+        if safe_illust
         else f"linear-gradient(135deg, {pal['dark']} 0%, {pal['primary']} 100%)"
     )
 
@@ -119,12 +128,19 @@ def render_infographic_html(
             f'<div style="font-size:13px;color:#CFCBC0;line-height:1.6;">{_esc(n.get("body",""))}</div></div>'
             for n in nodes[:4]
         )
+        sanc_head_style = (
+            f"background:linear-gradient(135deg,rgba(18,20,25,0.88),rgba(27,31,39,0.78)),url('{safe_illust}') center/cover no-repeat;padding:24px;border-radius:10px;border:1px solid #2E3440;margin-bottom:20px;"
+            if safe_illust
+            else "margin-bottom:18px;"
+        )
         return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8" /></head>
 <body style="margin:0;padding:36px;background:#121419;color:#F4F3EE;font-family:'Pretendard','Malgun Gothic',sans-serif;">
   <div style="max-width:860px;margin:0 auto;">
-    <div style="color:#C8A464;font-size:12px;font-weight:700;letter-spacing:0.12em;">LEXIA SUMMARY CARD · {_esc(plan.get('doc_title',''))}</div>
-    <h1 style="font-size:28px;margin:8px 0 6px;">{_esc(ig['headline'])}</h1>
-    <div style="width:54px;height:2px;background:#C8A464;margin:12px 0 22px;"></div>
+    <div style="{sanc_head_style}">
+      <div style="color:#C8A464;font-size:12px;font-weight:700;letter-spacing:0.12em;">LEXIA SUMMARY CARD · {_esc(plan.get('doc_title',''))}</div>
+      <h1 style="font-size:28px;margin:8px 0 6px;">{_esc(ig['headline'])}</h1>
+      <div style="width:54px;height:2px;background:#C8A464;margin:12px 0 0;"></div>
+    </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:20px;">{tiles}</div>
     {f'<div style="padding:14px 18px;background:#1B1F27;border-radius:8px;font-size:13.5px;color:#EAE8E0;">{_esc(ig["key_verse"])}</div>' if ig.get('key_verse') else ''}
   </div></body></html>"""
@@ -138,10 +154,15 @@ def render_infographic_html(
             f'<div style="font-size:13px;color:#334155;line-height:1.6;">{_esc(n.get("body",""))}</div></div>'
             for n in nodes[:4]
         )
+        acad_banner_style = (
+            f"background:linear-gradient(135deg,rgba(30,58,95,0.90),rgba(15,23,42,0.78)),url('{safe_illust}') center/cover no-repeat;color:#fff;padding:22px 24px;border-radius:8px;margin-bottom:20px;"
+            if safe_illust
+            else "background:#1E3A5F;color:#fff;padding:18px 22px;border-radius:8px;margin-bottom:20px;"
+        )
         return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8" /></head>
 <body style="margin:0;padding:36px;background:#FFFFFF;color:#111827;font-family:'Pretendard','Malgun Gothic',sans-serif;">
   <div style="max-width:860px;margin:0 auto;">
-    <div style="background:#1E3A5F;color:#fff;padding:18px 22px;border-radius:8px;margin-bottom:20px;">
+    <div style="{acad_banner_style}">
       <div style="font-size:11.5px;opacity:0.85;">LEXIA · 1장 핵심 요약 · {_esc(plan.get('doc_title',''))}</div>
       <h1 style="margin:4px 0 0;font-size:24px;">{_esc(ig['headline'])}</h1>
     </div>
@@ -576,7 +597,7 @@ def render_infographic_html(
       <div class="footer-title">이번 주 삶으로 실천할 한 걸음</div>
       <div class="act-grid">{action_pills}</div>
       <div class="meta-line">
-        <span>목포사랑의교회 행정Q&amp;A · 강의 준비실 v5.0</span>
+        <span>LEXIA · 강의 준비실</span>
         <span>원문 근거(p.{plan.get('page_start', 1)}~{plan.get('page_end', 1)}) 기반 제작</span>
       </div>
     </div>
@@ -721,6 +742,7 @@ async def generate_optional_illustration(db: Any, topic: str) -> tuple[str, str]
         "Soft sunlight, calm navy and gold tones, peaceful atmosphere, NO text, NO letters, NO words, NO numbers."
     )
 
+    errors: list[str] = []
     openai_key = cfg.get_api_key("openai")
     if openai_key:
         try:
@@ -735,16 +757,20 @@ async def generate_optional_illustration(db: Any, topic: str) -> tuple[str, str]
                     b64 = data[0].get("b64_json") if data else ""
                     if b64:
                         return f"data:image/png;base64,{b64}", "OpenAI 일러스트 배경을 합성했습니다."
-        except Exception:
-            pass
+                    errors.append("OpenAI 응답에 이미지 데이터가 비어 있습니다.")
+                else:
+                    errors.append(f"OpenAI 이미지 생성 오류 (HTTP {resp.status_code})")
+        except Exception as exc:
+            errors.append(f"OpenAI 요청 실패: {exc}")
 
     gemini_key = cfg.get_api_key("gemini_api")
     if gemini_key:
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={gemini_key}"
+            url = "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict"
             async with httpx.AsyncClient(timeout=45.0) as client:
                 resp = await client.post(
                     url,
+                    headers={"x-goog-api-key": gemini_key, "Content-Type": "application/json"},
                     json={"instances": [{"prompt": prompt}], "parameters": {"sampleCount": 1, "aspectRatio": "16:9"}},
                 )
                 if resp.status_code == 200:
@@ -752,7 +778,12 @@ async def generate_optional_illustration(db: Any, topic: str) -> tuple[str, str]
                     b64 = preds[0].get("bytesBase64Encoded") if preds else ""
                     if b64:
                         return f"data:image/png;base64,{b64}", "Gemini Imagen 일러스트 배경을 합성했습니다."
-        except Exception:
-            pass
+                    errors.append("Gemini 응답에 이미지 데이터가 비어 있습니다.")
+                else:
+                    errors.append(f"Gemini Imagen 오류 (HTTP {resp.status_code})")
+        except Exception as exc:
+            errors.append(f"Gemini 요청 실패: {exc}")
 
+    if errors:
+        return "", f"이미지 API 호출에 실패해 기본 디자인으로 유지했습니다 ({'; '.join(errors)})."
     return "", "외부 이미지 API 키가 연결되어 있지 않아 기본 출판급 로컬 디자인으로 렌더링했습니다."

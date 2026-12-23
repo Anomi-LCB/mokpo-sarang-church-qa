@@ -2021,7 +2021,10 @@ export const AdminModal: React.FC<Props> = ({
                       setCreatorErr('');
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleUnlockCreatorInbox();
+                      if (e.key === 'Enter') {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        void handleUnlockCreatorInbox();
+                      }
                     }}
                     placeholder="제작자 전용 암호 입력"
                     className="w-full rounded-lg border border-black/[0.12] bg-white px-3 py-2 text-center text-sm tracking-widest outline-none focus:border-[#18181b]"

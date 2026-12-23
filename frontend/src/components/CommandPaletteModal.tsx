@@ -1,12 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileEdit,
   FileText,
   FolderKanban,
+  GraduationCap,
   Library,
   Loader2,
   MessageSquare,
+  Moon,
   Search,
+  Settings,
+  Shield,
   SquarePen,
   Users,
   X,
@@ -14,15 +18,31 @@ import {
 import { api } from '../api';
 import type { ChatSession, DocumentItem, FormItem, QuickSearchResult, StdBoard } from '../types';
 
+export type CommandQuickAction =
+  | 'new_chat'
+  | 'library'
+  | 'groups'
+  | 'std'
+  | 'lecture'
+  | 'admin_os'
+  | 'settings'
+  | 'toggle_dark';
+
 interface Props {
   notebookId: string;
   onSelectDocument: (doc: DocumentItem) => void;
   onSelectForm: (form: FormItem) => void;
   onSelectSession: (session: ChatSession) => void;
   onSelectBoard: (board: StdBoard) => void;
-  onQuickAction: (action: 'new_chat' | 'library' | 'groups' | 'std') => void;
+  onQuickAction: (action: CommandQuickAction) => void;
   onClose: () => void;
 }
+
+type FlatItem =
+  | { kind: 'doc'; key: string; item: DocumentItem }
+  | { kind: 'form'; key: string; item: FormItem }
+  | { kind: 'session'; key: string; item: ChatSession }
+  | { kind: 'board'; key: string; item: StdBoard };
 
 export const CommandPaletteModal: React.FC<Props> = ({
   notebookId,
@@ -34,32 +54,35 @@ export const CommandPaletteModal: React.FC<Props> = ({
   onClose,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [res, setRes] = useState<QuickSearchResult | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setError('');
     const timer = window.setTimeout(() => {
       void api
         .quickSearch(query, notebookId)
         .then((data) => {
-          if (!cancelled) setRes(data);
+          if (!cancelled) {
+            setRes(data);
+            setActiveIndex(0);
+          }
         })
-        .catch(() => {})
+        .catch((err) => {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : '검색을 불러오지 못했습니다.');
+          }
+        })
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
@@ -70,12 +93,63 @@ export const CommandPaletteModal: React.FC<Props> = ({
     };
   }, [query, notebookId]);
 
-  const hasAny =
-    res &&
-    (res.documents.length > 0 || res.forms.length > 0 || res.sessions.length > 0 || res.boards.length > 0);
+  const flatItems = useMemo<FlatItem[]>(() => {
+    if (!res) return [];
+    const out: FlatItem[] = [];
+    for (const d of res.documents) out.push({ kind: 'doc', key: `doc:${d.id}`, item: d });
+    for (const f of res.forms) out.push({ kind: 'form', key: `form:${f.id}`, item: f });
+    for (const s of res.sessions) out.push({ kind: 'session', key: `sess:${s.id}`, item: s });
+    for (const b of res.boards) out.push({ kind: 'board', key: `board:${b.id}`, item: b });
+    return out;
+  }, [res]);
+
+  const triggerFlatItem = (entry: FlatItem) => {
+    if (entry.kind === 'doc') onSelectDocument(entry.item);
+    else if (entry.kind === 'form') onSelectForm(entry.item);
+    else if (entry.kind === 'session') onSelectSession(entry.item);
+    else onSelectBoard(entry.item);
+    onClose();
+  };
+
+  useEffect(() => {
+    itemRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'ArrowDown') {
+        if (flatItems.length === 0) return;
+        e.preventDefault();
+        setActiveIndex((idx) => (idx + 1) % flatItems.length);
+      } else if (e.key === 'ArrowUp') {
+        if (flatItems.length === 0) return;
+        e.preventDefault();
+        setActiveIndex((idx) => (idx - 1 + flatItems.length) % flatItems.length);
+      } else if (e.key === 'Enter') {
+        const current = flatItems[activeIndex];
+        if (current) {
+          e.preventDefault();
+          triggerFlatItem(current);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, flatItems, activeIndex]);
+
+  const hasAny = flatItems.length > 0;
+  let runningIdx = 0;
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="빠른 검색 및 명령 팔레트"
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-4 pt-[10vh] backdrop-blur-xs"
       onClick={onClose}
     >
@@ -91,7 +165,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="서고 문서, 서식, 저장된 대화, 표준화 과제를 빠르게 검색..."
+            placeholder="서고 문서, 서식, 저장된 대화, 표준화 과제를 빠르게 검색... (↑↓ 이동 · Enter 실행)"
             className="min-w-0 flex-1 bg-transparent text-sm text-[#18181b] placeholder-[#a1a1aa] outline-none"
           />
           {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#8a8a8e]" />}
@@ -110,55 +184,40 @@ export const CommandPaletteModal: React.FC<Props> = ({
 
         {/* Quick Actions Bar */}
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-black/[0.06] bg-[#fafaf9] px-4 py-2">
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onQuickAction('new_chat');
-            }}
-            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181b] hover:bg-[#f4f4f2]"
-          >
-            <SquarePen className="h-3 w-3 text-[#0f4c81]" />
-            <span>새 대화</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onQuickAction('library');
-            }}
-            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181b] hover:bg-[#f4f4f2]"
-          >
-            <Library className="h-3 w-3 text-[#0f4c81]" />
-            <span>전체 자료 라이브러리</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onQuickAction('groups');
-            }}
-            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181b] hover:bg-[#f4f4f2]"
-          >
-            <Users className="h-3 w-3 text-[#0f4c81]" />
-            <span>그룹 · 초대 관리</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onQuickAction('std');
-            }}
-            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181b] hover:bg-[#f4f4f2]"
-          >
-            <FolderKanban className="h-3 w-3 text-[#0f4c81]" />
-            <span>행정 표준화실</span>
-          </button>
+          {(
+            [
+              { id: 'new_chat', label: '새 대화', icon: SquarePen },
+              { id: 'library', label: '전체 자료', icon: Library },
+              { id: 'groups', label: '그룹 · 초대', icon: Users },
+              { id: 'std', label: '표준화실', icon: FolderKanban },
+              { id: 'lecture', label: '강의 준비실', icon: GraduationCap },
+              { id: 'admin_os', label: '행정 OS', icon: Shield },
+              { id: 'toggle_dark', label: '다크 모드', icon: Moon },
+              { id: 'settings', label: '환경 설정', icon: Settings },
+            ] as Array<{ id: CommandQuickAction; label: string; icon: React.ComponentType<{ className?: string }> }>
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                onClose();
+                onQuickAction(id);
+              }}
+              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181b] hover:bg-[#f4f4f2]"
+            >
+              <Icon className="h-3 w-3 text-[#0f4c81]" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
         {/* Results */}
         <div className="settings-scroll flex-1 space-y-4 overflow-y-auto p-4">
-          {!res ? (
+          {error ? (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-center text-xs text-red-700">
+              {error}
+            </div>
+          ) : !res ? (
             <div className="py-8 text-center text-xs text-[#8a8a8e]">검색 준비 중...</div>
           ) : !hasAny ? (
             <div className="py-10 text-center text-xs text-[#8a8a8e]">일치하는 문서·서식·대화·과제가 없습니다.</div>
@@ -170,25 +229,35 @@ export const CommandPaletteModal: React.FC<Props> = ({
                     서고 문서 (클릭 시 작업대로 불러오고 원문 열기)
                   </p>
                   <div className="space-y-0.5">
-                    {res.documents.map((d) => (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectDocument(d);
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-[#f7f7f5]"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
-                          <span className="truncate font-semibold text-[#18181b]">{d.title}</span>
-                        </div>
-                        <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
-                          {d.category} · {d.page_count}쪽
-                        </span>
-                      </button>
-                    ))}
+                    {res.documents.map((d) => {
+                      const idx = runningIdx++;
+                      const isActive = idx === activeIndex;
+                      return (
+                        <button
+                          key={d.id}
+                          ref={(el) => {
+                            itemRefs.current[idx] = el;
+                          }}
+                          type="button"
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => {
+                            onSelectDocument(d);
+                            onClose();
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                            isActive ? 'bg-[#f1f0ec] ring-1 ring-black/10' : 'hover:bg-[#f7f7f5]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
+                            <span className="truncate font-semibold text-[#18181b]">{d.title}</span>
+                          </div>
+                          <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                            {d.category} · {d.page_count}쪽
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -197,25 +266,35 @@ export const CommandPaletteModal: React.FC<Props> = ({
                 <div>
                   <p className="mb-1.5 px-2 text-[10.5px] font-semibold text-[#71717a]">행정 서식 · 표 (바로 작성)</p>
                   <div className="space-y-0.5">
-                    {res.forms.map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectForm(f);
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-[#f7f7f5]"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <FileEdit className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
-                          <span className="truncate font-medium text-[#18181b]">{f.title}</span>
-                        </div>
-                        <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
-                          {f.doc_title} p.{f.page_start}
-                        </span>
-                      </button>
-                    ))}
+                    {res.forms.map((f) => {
+                      const idx = runningIdx++;
+                      const isActive = idx === activeIndex;
+                      return (
+                        <button
+                          key={f.id}
+                          ref={(el) => {
+                            itemRefs.current[idx] = el;
+                          }}
+                          type="button"
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => {
+                            onSelectForm(f);
+                            onClose();
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                            isActive ? 'bg-[#f1f0ec] ring-1 ring-black/10' : 'hover:bg-[#f7f7f5]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <FileEdit className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
+                            <span className="truncate font-medium text-[#18181b]">{f.title}</span>
+                          </div>
+                          <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                            {f.doc_title} p.{f.page_start}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -224,25 +303,35 @@ export const CommandPaletteModal: React.FC<Props> = ({
                 <div>
                   <p className="mb-1.5 px-2 text-[10.5px] font-semibold text-[#71717a]">저장된 대화 · 그룹 채팅방</p>
                   <div className="space-y-0.5">
-                    {res.sessions.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectSession(s);
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-[#f7f7f5]"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#52525b]" />
-                          <span className="truncate font-medium text-[#18181b]">{s.title}</span>
-                        </div>
-                        <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
-                          {s.group_name ? `[${s.group_name}]` : s.is_shared ? '전체 공유' : '내 대화'}
-                        </span>
-                      </button>
-                    ))}
+                    {res.sessions.map((s) => {
+                      const idx = runningIdx++;
+                      const isActive = idx === activeIndex;
+                      return (
+                        <button
+                          key={s.id}
+                          ref={(el) => {
+                            itemRefs.current[idx] = el;
+                          }}
+                          type="button"
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => {
+                            onSelectSession(s);
+                            onClose();
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                            isActive ? 'bg-[#f1f0ec] ring-1 ring-black/10' : 'hover:bg-[#f7f7f5]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#52525b]" />
+                            <span className="truncate font-medium text-[#18181b]">{s.title}</span>
+                          </div>
+                          <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                            {s.group_name ? `[${s.group_name}]` : s.is_shared ? '전체 공유' : '내 대화'}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -251,26 +340,36 @@ export const CommandPaletteModal: React.FC<Props> = ({
                 <div>
                   <p className="mb-1.5 px-2 text-[10.5px] font-semibold text-[#71717a]">행정 표준화 과제</p>
                   <div className="space-y-0.5">
-                    {res.boards.map((b) => (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectBoard(b);
-                          onClose();
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-[#f7f7f5]"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
-                          <span className="truncate font-medium text-[#18181b]">{b.title}</span>
-                        </div>
-                        <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
-                          {b.group_name ? `[${b.group_name}] · ` : ''}
-                          {b.category}
-                        </span>
-                      </button>
-                    ))}
+                    {res.boards.map((b) => {
+                      const idx = runningIdx++;
+                      const isActive = idx === activeIndex;
+                      return (
+                        <button
+                          key={b.id}
+                          ref={(el) => {
+                            itemRefs.current[idx] = el;
+                          }}
+                          type="button"
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => {
+                            onSelectBoard(b);
+                            onClose();
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                            isActive ? 'bg-[#f1f0ec] ring-1 ring-black/10' : 'hover:bg-[#f7f7f5]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
+                            <span className="truncate font-medium text-[#18181b]">{b.title}</span>
+                          </div>
+                          <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                            {b.group_name ? `[${b.group_name}] · ` : ''}
+                            {b.category}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}

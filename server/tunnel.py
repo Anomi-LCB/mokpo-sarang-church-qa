@@ -48,11 +48,30 @@ def _windows_startup_dir() -> Path | None:
     return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 
 
+_STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_STARTUP_REG_NAME = "LEXIA_ChurchQA"
+
+
+def _windows_startup_status_registry() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _STARTUP_REG_PATH, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, _STARTUP_REG_NAME)
+            return bool(str(val or "").strip())
+    except OSError:
+        return False
+
+
 def get_windows_startup_status() -> dict[str, Any]:
-    """Check whether Windows auto-start on login is enabled (supports both Inno Setup .lnk and tray .vbs)."""
+    """Check whether Windows auto-start on login is enabled (Registry Unicode Run key + legacy .lnk/.vbs)."""
     st_dir = _windows_startup_dir()
     if st_dir is None:
         return {"supported": False, "enabled": False, "path": ""}
+    if _windows_startup_status_registry():
+        return {"supported": True, "enabled": True, "path": f"HKCU\\{_STARTUP_REG_PATH}\\{_STARTUP_REG_NAME}"}
     for ext in (".lnk", ".vbs"):
         cand = st_dir / f"{_STARTUP_BASENAME}{ext}"
         if cand.exists():
@@ -61,17 +80,24 @@ def get_windows_startup_status() -> dict[str, Any]:
 
 
 def set_windows_startup_enabled(enabled: bool) -> dict[str, Any]:
-    """Enable or disable Windows background auto-start for smartphone server access."""
+    """Enable or disable Windows auto-start using HKCU Run registry key (full Unicode Korean path support)."""
     st_dir = _windows_startup_dir()
     if st_dir is None:
         return {"ok": False, "supported": False, "enabled": False, "message": "Windows 환경에서만 설정할 수 있습니다."}
-    st_dir.mkdir(parents=True, exist_ok=True)
     lnk_path = st_dir / f"{_STARTUP_BASENAME}.lnk"
     vbs_path = st_dir / f"{_STARTUP_BASENAME}.vbs"
+    # Always remove legacy .lnk/.vbs to prevent duplicate launches or UTF-8 Korean path mojibake
+    lnk_path.unlink(missing_ok=True)
+    vbs_path.unlink(missing_ok=True)
+
+    import winreg
 
     if not enabled:
-        lnk_path.unlink(missing_ok=True)
-        vbs_path.unlink(missing_ok=True)
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _STARTUP_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, _STARTUP_REG_NAME)
+        except OSError:
+            pass
         return {
             "ok": True,
             "supported": True,
@@ -79,16 +105,16 @@ def set_windows_startup_enabled(enabled: bool) -> dict[str, Any]:
             "message": "Windows 시작 시 자동 실행을 껐습니다. (필요할 때 직접 아이콘을 눌러 실행하세요.)",
         }
 
-    # Remove any prior Inno Setup .lnk to prevent duplicate launches, then write clean silent .vbs launcher
-    lnk_path.unlink(missing_ok=True)
     if getattr(sys, "frozen", False):
         target_exe = Path(sys.executable).resolve()
-        vbs_cmd = f'"""{target_exe}"" --headless"'
+        cmd_str = f'"{target_exe}" --headless'
     else:
         launcher_py = Path(__file__).resolve().parent.parent / "packaging" / "windows" / "launcher.py"
-        vbs_cmd = f'"""{sys.executable}"" ""{launcher_py}"" --headless"'
-    vbs = f'Set WshShell = CreateObject("WScript.Shell")\nWshShell.Run {vbs_cmd}, 0, False\n'
-    vbs_path.write_text(vbs, encoding="utf-8")
+        cmd_str = f'"{sys.executable}" "{launcher_py}" --headless'
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _STARTUP_REG_PATH) as key:
+        winreg.SetValueEx(key, _STARTUP_REG_NAME, 0, winreg.REG_SZ, cmd_str)
+
     return {
         "ok": True,
         "supported": True,

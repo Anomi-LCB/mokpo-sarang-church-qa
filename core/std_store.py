@@ -168,8 +168,11 @@ CREATE TABLE IF NOT EXISTS std_publications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_std_sub_board ON std_submissions(board_id, status);
+CREATE INDEX IF NOT EXISTS idx_std_sub_board_owner ON std_submissions(board_id, owner_id);
 CREATE INDEX IF NOT EXISTS idx_std_mem_status ON std_cross_memory(status, target_board_id);
 CREATE INDEX IF NOT EXISTS idx_std_prop_board ON std_proposals(board_id);
+CREATE INDEX IF NOT EXISTS idx_std_votes_proposal ON std_votes(proposal_id);
+CREATE INDEX IF NOT EXISTS idx_std_comments_board ON std_comments(board_id);
 CREATE INDEX IF NOT EXISTS idx_std_pub_board ON std_publications(board_id);
 """
 

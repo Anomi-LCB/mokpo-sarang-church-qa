@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections import Counter
@@ -11,8 +12,8 @@ import pymupdf
 from core.config import resolve_stored_path
 from core.database import Database
 from core.lecture_store import LectureStore, get_lecture_exports_dir
+from core.llm import extract_json_object as parse_json_from_llm, run_ai_json_task
 from core.ocr_cleaner import clean_chapter_heading, clean_ocr_text
-from server.cli_providers import load_ai_config, stream_cli_with_failover
 
 # Comprehensive Korean Bible book names & common abbreviations for exact scripture extraction
 _BIBLE_BOOKS = (
@@ -774,55 +775,6 @@ def render_book_page_image(db: Database, doc_id: str, page_no: int, zoom: float 
     return png_bytes
 
 
-def parse_json_from_llm(raw_text: str) -> dict[str, Any] | None:
-    text = (raw_text or "").strip()
-    if not text:
-        return None
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
-    if fenced:
-        try:
-            obj = json.loads(fenced.group(1))
-            if isinstance(obj, dict):
-                return obj
-        except Exception:
-            pass
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end > start:
-        try:
-            obj = json.loads(text[start : end + 1])
-            if isinstance(obj, dict):
-                return obj
-        except Exception:
-            pass
-    return None
-
-
-async def run_ai_json_task(db: Database, prompt: str, timeout_sec: int = 120) -> tuple[dict[str, Any] | None, str]:
-    """Call configured AI engine (CLI/API/Ollama failover) and parse structured JSON safely."""
-    cfg = load_ai_config(db)
-    chunks: list[str] = []
-    engine_used = "offline"
-    try:
-        async for engine_label, chunk in stream_cli_with_failover(
-            primary_id=cfg.cli_provider or "claude",
-            prompt=prompt,
-            model=cfg.cli_model or None,
-            failover_enabled=cfg.failover_enabled,
-            timeout_sec=timeout_sec,
-            ai_config=cfg,
-        ):
-            engine_used = str(engine_label or engine_used)
-            if chunk:
-                chunks.append(str(chunk))
-        parsed = parse_json_from_llm("".join(chunks))
-        if parsed is not None:
-            return parsed, engine_used
-    except Exception:
-        return None, "offline"
-    return None, "offline"
-
-
 def _pack_pages_text(pages: list[dict[str, Any]], max_chars: int = 16000) -> str:
     parts: list[str] = []
     used = 0
@@ -930,8 +882,12 @@ async def analyze_book_blueprint(
 
     engine_used = base.get("ai_engine", "offline")
     batch_size = 3
-    for i in range(0, len(target_chapters), batch_size):
-        batch = target_chapters[i : i + batch_size]
+    batches = [target_chapters[i : i + batch_size] for i in range(0, len(target_chapters), batch_size)]
+    sem = asyncio.Semaphore(3)
+    merge_lock = asyncio.Lock()
+
+    async def _run_batch(batch: list[dict[str, Any]]) -> None:
+        nonlocal engine_used
         batch_sections: list[str] = []
         per_ch_budget = max(3500, 14000 // max(1, len(batch)))
         for c in batch:
@@ -965,31 +921,71 @@ async def analyze_book_blueprint(
     }}
   ]
 }}"""
-        ai_batch, eng = await run_ai_json_task(db, map_prompt, timeout_sec=110)
+        async with sem:
+            ai_batch, eng = await run_ai_json_task(db, map_prompt, timeout_sec=110)
         if ai_batch and isinstance(ai_batch.get("chapters"), list):
-            engine_used = eng
-            by_idx = {int(item.get("index") or 0): item for item in ai_batch["chapters"] if isinstance(item, dict)}
-            for c in chapters:
-                upd = by_idx.get(int(c["index"]))
-                if upd:
-                    c["summary"] = str(upd.get("summary") or c["summary"])
-                    c["author_purpose"] = str(upd.get("author_purpose") or c["author_purpose"])
-                    if upd.get("key_concepts"):
-                        c["key_concepts"] = [str(x) for x in upd["key_concepts"][:6]]
-                    if upd.get("key_quotes"):
-                        c["key_quotes"] = [
-                            {"quote": str(q.get("quote", "")), "page": int(q.get("page") or c["page_start"]), "source_basis": "book_quote"}
-                            for q in upd["key_quotes"]
-                            if isinstance(q, dict) and q.get("quote")
-                        ][:3]
-                    if upd.get("scriptures"):
-                        merged_sc = list(dict.fromkeys([str(s) for s in upd["scriptures"]] + (c.get("scriptures") or [])))
-                        c["scriptures"] = merged_sc[:10]
-                    c["analyzed"] = True
+            async with merge_lock:
+                engine_used = eng
+                by_idx = {int(item.get("index") or 0): item for item in ai_batch["chapters"] if isinstance(item, dict)}
+                for c in chapters:
+                    upd = by_idx.get(int(c["index"]))
+                    if upd:
+                        c["summary"] = str(upd.get("summary") or c["summary"])
+                        c["author_purpose"] = str(upd.get("author_purpose") or c["author_purpose"])
+                        if upd.get("key_concepts"):
+                            c["key_concepts"] = [str(x) for x in upd["key_concepts"][:6]]
+                        if upd.get("key_quotes"):
+                            c["key_quotes"] = [
+                                {"quote": str(q.get("quote", "")), "page": int(q.get("page") or c["page_start"]), "source_basis": "book_quote"}
+                                for q in upd["key_quotes"]
+                                if isinstance(q, dict) and q.get("quote")
+                            ][:3]
+                        if upd.get("scriptures"):
+                            merged_sc = list(dict.fromkeys([str(s) for s in upd["scriptures"]] + (c.get("scriptures") or [])))
+                            c["scriptures"] = merged_sc[:10]
+                        c["analyzed"] = True
+                # Incremental checkpoint save so long books never lose completed batches
+                base["chapters"] = chapters
+                base["ai_engine"] = engine_used
+                store.upsert_blueprint(base)
+
+    if batches:
+        await asyncio.gather(*(_run_batch(b) for b in batches))
+
+    analyzed_cnt = sum(1 for c in chapters if c.get("analyzed"))
+    # Reduce pass: synthesize book-level thesis/intent/misconceptions from analyzed chapter summaries
+    if analyzed_cnt > 0 and (mode == "full" or "AI 정밀 해부를 실행하면" in str(base.get("author_intent") or "")):
+        ch_digest = "\n".join(
+            f"- {c['index']}장 {c['title']}: {c.get('summary', '')} / 의도: {c.get('author_purpose', '')}"
+            for c in chapters
+            if c.get("analyzed")
+        )[:10000]
+        reduce_prompt = f"""아래는 도서 '{doc['title']}' 각 단원의 분석 결과입니다.
+이를 종합하여 도서 전체의 저자 의도와 핵심 구조를 순수 JSON으로만 정리하세요.
+
+[단원별 분석 요약]
+{ch_digest}
+
+[출력 JSON]
+{{
+  "author_name": "저자명 (모르면 빈 문자열)",
+  "author_intent": "책 전체를 통해 저자가 독자에게 일으키려는 변화와 집필 의도 (3~4문장)",
+  "core_thesis": "도서 전체 핵심 명제 1문장",
+  "target_readers": "주요 독자층",
+  "common_misconceptions": ["저자가 바로잡으려는 흔한 오해 1", "흔한 오해 2"]
+}}"""
+        reduce_obj, r_eng = await run_ai_json_task(db, reduce_prompt, timeout_sec=75)
+        if reduce_obj:
+            engine_used = r_eng or engine_used
+            base["author_name"] = reduce_obj.get("author_name") or base.get("author_name", "")
+            base["author_intent"] = reduce_obj.get("author_intent") or base["author_intent"]
+            base["core_thesis"] = reduce_obj.get("core_thesis") or base["core_thesis"]
+            base["target_readers"] = reduce_obj.get("target_readers") or base["target_readers"]
+            if reduce_obj.get("common_misconceptions"):
+                base["common_misconceptions"] = [str(x) for x in reduce_obj["common_misconceptions"][:5]]
 
     base["chapters"] = chapters
     base["analysis_mode"] = mode
-    analyzed_cnt = sum(1 for c in chapters if c.get("analyzed"))
     base["status"] = "full_analyzed" if (chapters and analyzed_cnt == len(chapters)) else (
         "partial_analyzed" if analyzed_cnt > 0 else "structure_ready"
     )

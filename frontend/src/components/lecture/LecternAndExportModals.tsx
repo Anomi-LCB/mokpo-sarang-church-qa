@@ -26,7 +26,11 @@ import type {
 } from '../../types';
 import { BLOCK_TYPE_META } from './constants';
 
-/* ── 1. Lectern Presenter View Modal (A Warm Paper ↔ B Dark Teleprompter, 768px) ── */
+/* ── 1. Lectern Presenter View Modal (A Warm Paper ↔ B Dark Teleprompter, Wake Lock, Clicker, Overtime) ── */
+const LECTERN_PREFS_KEY = 'lexia_lectern_prefs_v1';
+type WakeLockSentinelLike = { release: () => Promise<void> };
+type NavigatorWithWakeLock = Navigator & { wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> } };
+
 export const LecternViewModal: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -34,29 +38,127 @@ export const LecternViewModal: React.FC<{
   targetMinutes: number;
   blocks: LectureBlock[];
 }> = ({ open, onClose, title, targetMinutes, blocks }) => {
-  const [theme, setTheme] = useState<'warm' | 'dark'>('warm');
-  const [fontSize, setFontSize] = useState(17);
-  const [ipadMode, setIpadMode] = useState(false);
+  const loadPrefs = () => {
+    try {
+      const raw = localStorage.getItem(LECTERN_PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { theme?: 'warm' | 'dark'; fontSize?: number; ipadMode?: boolean };
+        return {
+          theme: parsed.theme === 'dark' ? ('dark' as const) : ('warm' as const),
+          fontSize: typeof parsed.fontSize === 'number' ? Math.min(42, Math.max(14, parsed.fontSize)) : 18,
+          ipadMode: Boolean(parsed.ipadMode),
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { theme: 'warm' as const, fontSize: 18, ipadMode: false };
+  };
+
+  const initialPrefs = loadPrefs();
+  const [theme, setTheme] = useState<'warm' | 'dark'>(initialPrefs.theme);
+  const [fontSize, setFontSize] = useState(initialPrefs.fontSize);
+  const [ipadMode, setIpadMode] = useState(initialPrefs.ipadMode);
   const [sec, setSec] = useState(targetMinutes * 60);
   const [running, setRunning] = useState(false);
+  const endTsRef = useRef<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LECTERN_PREFS_KEY, JSON.stringify({ theme, fontSize, ipadMode }));
+    } catch {
+      // ignore
+    }
+  }, [theme, fontSize, ipadMode]);
 
   useEffect(() => {
     setSec(targetMinutes * 60);
     setRunning(false);
+    endTsRef.current = null;
   }, [open, targetMinutes]);
 
+  // Drift-free Date.now() countdown supporting negative overtime (+MM:SS)
   useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => setSec((s) => (s > 0 ? s - 1 : 0)), 1000);
+    if (!running) {
+      endTsRef.current = null;
+      return;
+    }
+    if (endTsRef.current === null) {
+      endTsRef.current = Date.now() + sec * 1000;
+    }
+    const id = window.setInterval(() => {
+      if (endTsRef.current === null) return;
+      const remain = Math.round((endTsRef.current - Date.now()) / 1000);
+      setSec(remain);
+    }, 250);
     return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running]);
 
+  // Screen Wake Lock while lectern is open
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const acquire = async () => {
+      try {
+        const wl = (navigator as NavigatorWithWakeLock).wakeLock;
+        if (wl && active && !document.hidden) {
+          wakeLockRef.current = await wl.request('screen');
+        }
+      } catch {
+        // unsupported or denied
+      }
+    };
+    void acquire();
+    const onVis = () => {
+      if (!document.hidden && active) void acquire();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVis);
+      void wakeLockRef.current?.release().catch(() => {});
+      wakeLockRef.current = null;
+    };
+  }, [open]);
+
+  // Keyboard / Bluetooth clicker navigation & Escape close
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !running) {
+        onClose();
+      } else if (e.key === ' ' && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
+        e.preventDefault();
+        setRunning((r) => !r);
+      } else if (e.key === 'PageDown' || e.key === 'ArrowDown') {
+        scrollRef.current?.scrollBy({ top: Math.round((scrollRef.current.clientHeight || 480) * 0.7), behavior: 'smooth' });
+      } else if (e.key === 'PageUp' || e.key === 'ArrowUp') {
+        scrollRef.current?.scrollBy({ top: -Math.round((scrollRef.current.clientHeight || 480) * 0.7), behavior: 'smooth' });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, running, onClose]);
+
   if (!open) return null;
-  const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-  const ss = String(sec % 60).padStart(2, '0');
+  const isOver = sec < 0;
+  const absSec = Math.abs(sec);
+  const mm = String(Math.floor(absSec / 60)).padStart(2, '0');
+  const ss = String(absSec % 60).padStart(2, '0');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`강단 발표 뷰: ${title}`}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onClick={() => {
+        if (!running) onClose();
+      }}
+    >
       <div
         onClick={(e) => e.stopPropagation()}
         className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[14px] border shadow-2xl transition-all ${
@@ -69,7 +171,7 @@ export const LecternViewModal: React.FC<{
       >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-current/15 px-5 py-3">
           <div className="min-w-0">
-            <div className="text-[11px] opacity-65">강단 발표 원고 뷰 (강사 전용 메모 포함)</div>
+            <div className="text-[11px] opacity-65">강단 발표 원고 뷰 (강사 전용 메모 포함 · 화면 꺼짐 방지)</div>
             <h2 className="truncate text-[16px] font-bold">{title}</h2>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
@@ -77,20 +179,34 @@ export const LecternViewModal: React.FC<{
               {theme === 'dark' ? '☀ 웜페이퍼' : '🌙 저눈부심 다크'}
             </button>
             <button type="button" onClick={() => setFontSize((f) => Math.max(14, f - 2))} className="rounded border border-current/25 px-2 py-1">A-</button>
-            <button type="button" onClick={() => setFontSize((f) => Math.min(26, f + 2))} className="rounded border border-current/25 px-2 py-1">A+</button>
+            <button type="button" onClick={() => setFontSize((f) => Math.min(42, f + 2))} className="rounded border border-current/25 px-2 py-1">A+</button>
             <button type="button" onClick={() => setIpadMode((v) => !v)} className={`rounded border border-current/25 px-2 py-1 ${ipadMode ? 'bg-current/15 font-bold' : ''}`}>
               768px
             </button>
-            <span className="px-2 font-mono text-[14px] font-bold tabular-nums">{mm}:{ss}</span>
+            <span className={`px-2 font-mono text-[14px] font-bold tabular-nums ${isOver ? 'text-red-500' : sec <= 60 ? 'text-amber-500' : ''}`}>
+              {isOver ? `+${mm}:${ss}` : `${mm}:${ss}`}
+            </span>
             <button type="button" onClick={() => setRunning((r) => !r)} className="inline-flex items-center gap-1 rounded bg-[#c8a464] px-2.5 py-1 font-bold text-[#121419]">
               {running ? <><Pause className="h-3.5 w-3.5" /> 정지</> : <><Play className="h-3.5 w-3.5" /> 시작</>}
             </button>
-            <button type="button" onClick={onClose} className="rounded p-1 hover:bg-current/10">
+            <button
+              type="button"
+              onClick={() => {
+                setRunning(false);
+                endTsRef.current = null;
+                setSec(targetMinutes * 60);
+              }}
+              className="rounded border border-current/25 px-2 py-1"
+              title="타이머 초기화"
+            >
+              초기화
+            </button>
+            <button type="button" onClick={onClose} className="rounded p-1 hover:bg-current/10" aria-label="강단 뷰 닫기">
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-8 py-6">
+        <div ref={scrollRef} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-8 py-6">
           {blocks.map((b, i) => {
             const isPriv = b.type === 'private_note' || b.private;
             return (

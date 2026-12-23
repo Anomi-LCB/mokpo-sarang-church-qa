@@ -405,37 +405,58 @@ def ingest_file(
     if not db.get_notebook(notebook_id):
         raise ValueError(f"노트북을 찾을 수 없습니다: {notebook_id}")
 
-    # Handle ZIP archives by unpacking supported inner documents
+    # Handle ZIP archives safely with zip-bomb limits and subfolder disambiguation
     if ext == ".zip":
+        max_zip_files = 100
+        max_entry_bytes = 100 * 1024 * 1024
+        max_total_bytes = 250 * 1024 * 1024
         results: list[dict[str, Any]] = []
         extract_dir = get_docs_dir(notebook_id) / f"_unzip_{source_path.stem}"
         extract_dir.mkdir(parents=True, exist_ok=True)
         try:
             with zipfile.ZipFile(str(source_path), "r") as z:
                 inner_entries = [info for info in z.infolist() if not info.is_dir()]
+                if len(inner_entries) > max_zip_files:
+                    raise ValueError(f"ZIP 파일 내 항목 수가 제한({max_zip_files}개)을 초과했습니다.")
                 has_primary_docs = any(
                     Path(info.filename).suffix.lower() in {".pdf", ".docx", ".xlsx", ".hwpx"}
                     for info in inner_entries
                 )
-                for info in inner_entries:
+                total_uncompressed = 0
+                for idx, info in enumerate(inner_entries):
                     inner_name = Path(info.filename).name
-                    if has_primary_docs and inner_name.lower() == "skill.md":
+                    if not inner_name or (has_primary_docs and inner_name.lower() == "skill.md"):
                         continue
                     inner_ext = Path(inner_name).suffix.lower()
-                    if inner_ext in (SUPPORTED_EXTENSIONS - {".zip"}):
-                        target = extract_dir / inner_name
-                        target.write_bytes(z.read(info))
-                        res = ingest_file(
-                            db=db,
-                            notebook_id=notebook_id,
-                            source_path=target,
-                            title=title or Path(inner_name).stem,
-                            category=category,
-                            priority=priority,
-                            progress_cb=progress_cb,
-                            ocr_dpi=ocr_dpi,
-                        )
-                        results.extend(res)
+                    if inner_ext not in (SUPPORTED_EXTENSIONS - {".zip"}):
+                        continue
+                    if info.file_size > max_entry_bytes:
+                        raise ValueError(f"ZIP 내부 파일 크기가 제한(100MB)을 초과했습니다: {inner_name}")
+                    target = extract_dir / f"{idx:03d}_{inner_name}"
+                    entry_written = 0
+                    with z.open(info, "r") as src_z, target.open("wb") as dst_f:
+                        while True:
+                            buf = src_z.read(1024 * 1024)
+                            if not buf:
+                                break
+                            entry_written += len(buf)
+                            total_uncompressed += len(buf)
+                            if entry_written > max_entry_bytes:
+                                raise ValueError(f"ZIP 압축 해제 크기가 파일 제한(100MB)을 초과했습니다: {inner_name}")
+                            if total_uncompressed > max_total_bytes:
+                                raise ValueError("ZIP 전체 압축 해제 크기가 제한(250MB)을 초과했습니다.")
+                            dst_f.write(buf)
+                    res = ingest_file(
+                        db=db,
+                        notebook_id=notebook_id,
+                        source_path=target,
+                        title=(title if (title and len(inner_entries) == 1) else Path(inner_name).stem),
+                        category=category,
+                        priority=priority,
+                        progress_cb=progress_cb,
+                        ocr_dpi=ocr_dpi,
+                    )
+                    results.extend(res)
             return results
         finally:
             shutil.rmtree(extract_dir, ignore_errors=True)

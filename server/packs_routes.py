@@ -75,9 +75,11 @@ async def get_remote_pack_catalog(
     request: Request,
     url: str = "",
     notebook_id: str = DEFAULT_NOTEBOOK_ID,
-    _: AuthUser = Depends(require_user),
+    user: AuthUser = Depends(require_user),
 ) -> dict[str, Any]:
     """Fetch remote (or local-hosted) PDF pack catalog and annotate which packs are already installed."""
+    if url.strip() and user.role != "admin":
+        raise HTTPException(status_code=403, detail="사용자 지정 카탈로그 URL 조회는 관리자만 가능합니다.")
     db: Database = request.app.state.db
     saved_url = (db.get_setting("pdf_pack_catalog_url", "") or "").strip()
     pending = get_pending_pack_requests(db.db_path.parent)
@@ -288,7 +290,7 @@ async def publish_new_pdf_pack(
                     merged_by_id.values(),
                     key=lambda x: (-int(x.get("priority", 0)), str(x.get("pack_id", ""))),
                 )
-                _save_local_catalog(packs_dir, merged_list)
+                _save_local_catalog(packs_dir, {"version": 1, "packs": merged_list})
         except Exception:
             pass
 

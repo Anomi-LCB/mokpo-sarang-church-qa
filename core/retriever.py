@@ -124,32 +124,32 @@ def _lexical_candidates_for_subquery(
     q_bigrams = _char_bigrams(substantive or all_stems)
     syn_bigrams = _char_bigrams(synonyms)
 
-    fts_terms: list[str] = []
+    primary_terms: list[str] = []
     for c in clause_refs:
         e = _fts_escape(c)
         if e:
-            fts_terms.append(e)
+            primary_terms.append(e)
     for k in (substantive or all_stems)[:12]:
         e = _fts_escape(k)
         if e:
-            fts_terms.append(e)
+            primary_terms.append(e)
     for s in synonyms[:8]:
         e = _fts_escape(s)
         if e:
-            fts_terms.append(e)
-    for bg in list(q_bigrams | syn_bigrams)[:20]:
-        fts_terms.append(_fts_escape("bg_" + bg))
+            primary_terms.append(e)
+    bigram_terms: list[str] = [_fts_escape("bg_" + bg) for bg in list(q_bigrams | syn_bigrams)[:20]]
 
     candidates: dict[int, dict[str, Any]] = {}
     placeholders = ",".join("?" for _ in allowed_doc_ids)
 
     with db.connect() as conn:
-        if fts_terms:
-            match_expr = " OR ".join(dict.fromkeys(fts_terms))
+        # Stage 1: High-precision weighted BM25 over clause refs, morphemes, and synonyms
+        if primary_terms:
+            match_expr = " OR ".join(dict.fromkeys(primary_terms))
             sql = f"""
                 SELECT c.id, c.doc_id, c.page_start, c.page_end, c.heading, c.section_path, c.content,
                        c.parent_key, c.context_header, c.parent_content, c.chunk_type,
-                       bm25(chunks_fts) AS raw_bm25
+                       bm25(chunks_fts, 1.0, 2.5, 1.5) AS raw_bm25
                 FROM chunks_fts
                 JOIN chunks c ON c.id = chunks_fts.chunk_id
                 WHERE chunks_fts MATCH ?
@@ -161,6 +161,25 @@ def _lexical_candidates_for_subquery(
             for r in conn.execute(sql, [match_expr, notebook_id, *allowed_doc_ids]).fetchall():
                 d = dict(r)
                 candidates[d["id"]] = d
+
+        # Stage 2: Character bigram fallback ONLY when primary recall is low (< 35 candidates)
+        if bigram_terms and len(candidates) < 35:
+            bg_expr = " OR ".join(dict.fromkeys(bigram_terms))
+            bg_sql = f"""
+                SELECT c.id, c.doc_id, c.page_start, c.page_end, c.heading, c.section_path, c.content,
+                       c.parent_key, c.context_header, c.parent_content, c.chunk_type,
+                       bm25(chunks_fts, 1.0, 2.5, 1.5) AS raw_bm25
+                FROM chunks_fts
+                JOIN chunks c ON c.id = chunks_fts.chunk_id
+                WHERE chunks_fts MATCH ?
+                  AND c.notebook_id = ?
+                  AND c.doc_id IN ({placeholders})
+                ORDER BY raw_bm25 ASC
+                LIMIT 100
+            """
+            for r in conn.execute(bg_sql, [bg_expr, notebook_id, *allowed_doc_ids]).fetchall():
+                d = dict(r)
+                candidates.setdefault(d["id"], d)
 
         # Direct LIKE lookup for exact clause refs (제124조, 별표1, 부칙)
         for ref in clause_refs[:4]:
@@ -357,7 +376,7 @@ def _expand_parent_and_adjacent_context(db: Database, selected: list[dict[str, A
         for idx, ch in enumerate(selected):
             item = dict(ch)
             p_content = (item.get("parent_content") or "").strip()
-            if idx < 6 and p_content and len(p_content) > len(item["content"]) + 60 and len(p_content) <= 2200:
+            if idx < 6 and p_content and len(p_content) > len(item["content"]) + 60 and len(p_content) <= 4000:
                 item["content"] = p_content
             elif idx < 4 and len(item["content"]) < 720:
                 nxt = conn.execute(
@@ -513,19 +532,24 @@ def retrieve(
                 used_dense = True
                 missing_ids = [cid for cid, _ in dense_hits if cid not in fused_candidates]
                 if missing_ids:
+                    q_syns = expand_synonyms(all_kw_list)
                     for row in db.get_chunks_by_ids(missing_ids):
                         did = row["doc_id"]
                         if did not in doc_map:
                             continue
                         doc_info = doc_map[did]
+                        txt_l = f"{row.get('context_header') or ''} {row.get('heading') or ''} {row.get('section_path') or ''} {row.get('content') or ''}".lower()
+                        txt_ns = re.sub(r"\s+", "", txt_l)
+                        m_kws = [k for k in all_kw_list if (k in txt_l or k in txt_ns)]
+                        m_syns = [s for s in q_syns if (s in txt_l or s in txt_ns)]
                         row["doc_title"] = doc_info["title"]
                         row["doc_category"] = doc_info["category"]
                         row["doc_priority"] = doc_info["priority"]
                         row["lex_score"] = 0.0
                         row["score"] = 0.0
-                        row["matched_keywords"] = []
-                        row["matched_synonyms"] = []
-                        row["kw_coverage"] = 0.0
+                        row["matched_keywords"] = m_kws
+                        row["matched_synonyms"] = m_syns
+                        row["kw_coverage"] = round(len(m_kws) / max(1, len(all_kw_list)), 3) if all_kw_list else 0.0
                         row["bg_coverage"] = 0.0
                         row["clause_hit"] = False
                         fused_candidates[int(row["id"])] = row
@@ -537,11 +561,12 @@ def retrieve(
                             float(fused_candidates[cid].get("dense_sim") or 0.0), round(cos_sim, 4)
                         )
 
-    # Combine lexical relevance + normalized RRF fusion score
+    # Combine lexical relevance + magnitude-calibrated RRF fusion score
     ranked_pool: list[dict[str, Any]] = []
     max_rrf = max(rrf_scores.values()) if rrf_scores else 1.0
+    rrf_ceiling = 4.5 if max_rrf >= 0.012 else 2.8
     for cid, cand in fused_candidates.items():
-        rrf_norm = (rrf_scores.get(cid, 0.0) / max(1e-9, max_rrf)) * 4.5
+        rrf_norm = (rrf_scores.get(cid, 0.0) / max(1e-9, max_rrf)) * rrf_ceiling
         dense_boost = max(0.0, (float(cand.get("dense_sim") or 0.0) - 0.74) * 14.0)
         combined = float(cand.get("lex_score") or 0.0) * 0.72 + rrf_norm + dense_boost
         cand["score"] = round(combined, 4)
@@ -567,6 +592,12 @@ def retrieve(
     per_doc_count: dict[str, int] = {}
     seen_parents: set[tuple[str, str]] = set()
     max_per_doc = 4 if len(allowed_doc_ids) > 1 else top_k
+    if len(allowed_doc_ids) > 1 and len(ranked_pool) >= 3:
+        top_doc = ranked_pool[0]["doc_id"]
+        if all(x["doc_id"] == top_doc for x in ranked_pool[:3]):
+            other_scores = [x["score"] for x in ranked_pool if x["doc_id"] != top_doc]
+            if not other_scores or ranked_pool[0]["score"] >= 1.35 * max(0.01, other_scores[0]):
+                max_per_doc = min(top_k, 6)
     base_k = max(1, top_k - 1) if len(ranked_pool) >= 3 else top_k
 
     for item in ranked_pool:
@@ -651,7 +682,11 @@ def retrieve(
         has_evidence = True
         confidence = 0.65
     elif best is not None:
-        neural_strong = (best_rerank >= 0.62 and best_dense >= 0.80) or (best_dense >= 0.85 and best_kw_cnt >= 1)
+        neural_strong = (
+            (best_rerank >= 0.62 and best_dense >= 0.80)
+            or (best_dense >= 0.85 and best_kw_cnt >= 1)
+            or (best_dense >= 0.88 and not used_reranker)
+        )
         if best.get("clause_hit") or neural_strong:
             has_evidence = True
         elif best_kw_cnt == 0 and best_syn_cnt == 0 and best_bg_cov < 0.45:

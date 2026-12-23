@@ -74,6 +74,10 @@ class PinAuthManager:
 
     def _check_rate_limit(self, client_ip: str) -> None:
         now = time.time()
+        if len(self._failed_attempts) > 500:
+            stale_keys = [k for k, ts_list in self._failed_attempts.items() if not any(now - t < 60.0 for t in ts_list)]
+            for k in stale_keys:
+                self._failed_attempts.pop(k, None)
         recent = [t for t in self._failed_attempts[client_ip] if now - t < 60.0]
         self._failed_attempts[client_ip] = recent
         if len(recent) >= 5:
@@ -89,15 +93,32 @@ class PinAuthManager:
         member_hash = self.db.get_setting("pin_member_hash", "") or ""
 
         clean_cid = "".join(ch for ch in (client_id or "") if ch.isalnum() or ch in "-_")[:32]
-        owner_id = clean_cid or f"usr_{secrets.token_hex(6)}"
 
         if _verify_secret(pin_clean, admin_hash):
             self._failed_attempts.pop(client_ip, None)
+            owner_id = clean_cid or f"usr_{secrets.token_hex(6)}"
             user = AuthUser(role="admin", label=label.strip() or "관리자", owner_id=owner_id)
             self.db.log_audit("login_ok", user.role, user.label, client_ip, "관리자 로그인")
             return user
         if _verify_secret(pin_clean, member_hash):
             self._failed_attempts.pop(client_ip, None)
+            if clean_cid == "local_pc_owner":
+                owner_id = f"usr_{secrets.token_hex(6)}"
+            elif clean_cid:
+                existing = self.db.get_member(clean_cid)
+                if existing and (
+                    existing.get("role") == "admin"
+                    or int(existing.get("can_create_group") or 0) == 1
+                    or bool(existing.get("recovery_code_hash"))
+                ):
+                    self.db.log_audit("login_impersonation_block", "member", label.strip() or "-", client_ip, f"보호 ID 사칭 차단: {clean_cid}")
+                    raise HTTPException(
+                        status_code=403,
+                        detail="보호된 사용자 ID는 사용할 수 없습니다. 복구 코드를 통해 기기를 연결하세요.",
+                    )
+                owner_id = clean_cid
+            else:
+                owner_id = f"usr_{secrets.token_hex(6)}"
             user = AuthUser(role="member", label=label.strip() or "교역자/행정팀", owner_id=owner_id)
             self.db.log_audit("login_ok", user.role, user.label, client_ip, "팀원 로그인")
             return user
@@ -245,11 +266,23 @@ class PinAuthManager:
             u = self.verify_token(cookie_tok, allow_ticket=False)
             if u:
                 return u
-        # 3. Short-lived ?ticket=... ONLY on safe GET file/image download routes
+        # 3. Short-lived ?ticket=... ONLY on safe GET file/download/image routes (never admin/JSON state routes)
         if request.method == "GET":
             ticket = request.query_params.get("ticket")
             if ticket:
-                return self.verify_token(ticket, allow_ticket=True)
+                path = request.url.path
+                allowed_prefixes = (
+                    "/api/documents/",
+                    "/api/forms/",
+                    "/api/reports/",
+                    "/api/lecture/plans/",
+                    "/api/std/publications/",
+                    "/api/admin-os/meetings/",
+                    "/downloads/",
+                )
+                blocked_suffixes = ("/snapshots", "/messages")
+                if any(path.startswith(p) for p in allowed_prefixes) and not path.endswith(blocked_suffixes):
+                    return self.verify_token(ticket, allow_ticket=True)
         return None
 
     def set_cookie(self, response: Response, token: str, is_https: bool = False) -> None:
@@ -268,10 +301,16 @@ class PinAuthManager:
 
 
 def get_client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.client.host if request.client else "127.0.0.1"
+    direct = (request.client.host if request.client else "127.0.0.1") or "127.0.0.1"
+    # Trust proxy headers ONLY when the direct TCP peer is local loopback (e.g. cloudflared / local reverse proxy)
+    if direct in ("127.0.0.1", "::1", "localhost"):
+        cf_ip = request.headers.get("cf-connecting-ip")
+        if cf_ip and cf_ip.strip():
+            return cf_ip.strip()
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            return fwd.split(",")[0].strip()
+    return direct
 
 
 def require_user(request: Request) -> AuthUser:

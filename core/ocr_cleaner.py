@@ -112,6 +112,8 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
     total_fixes = 0
 
     with db.connect() as conn:
+        doc_row = conn.execute("SELECT id, notebook_id, title FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        notebook_id = str(doc_row["notebook_id"]) if doc_row else str(doc.get("notebook_id") or "")
         page_rows = conn.execute("SELECT id, text FROM pages WHERE doc_id = ?", (doc_id,)).fetchall()
         for r in page_rows:
             cleaned, cnt = clean_ocr_text(str(r["text"] or ""))
@@ -140,17 +142,24 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
                     """,
                     (c_head, c_sec, c_body, c_par, new_tokens, len(c_body), r["id"]),
                 )
-                # Keep FTS5 index synchronized if chunks_fts exists
-                try:
-                    conn.execute("DELETE FROM chunks_fts WHERE rowid = ?", (r["id"],))
-                    conn.execute(
-                        "INSERT INTO chunks_fts(rowid, content, heading, section_path, search_tokens) VALUES (?, ?, ?, ?, ?)",
-                        (r["id"], c_body, c_head, c_sec, new_tokens),
-                    )
-                except Exception:
-                    pass
+                # Keep FTS5 index synchronized matching exact chunks_fts columns
+                conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (r["id"],))
+                conn.execute(
+                    "INSERT INTO chunks_fts(content, heading, search_tokens, doc_id, notebook_id, chunk_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    (c_body, c_head, new_tokens, doc_id, notebook_id, r["id"]),
+                )
                 chunks_fixed += 1
                 total_fixes += c_sum
+
+        if pages_fixed > 0:
+            total_row = conn.execute(
+                "SELECT COALESCE(SUM(LENGTH(text)), 0) AS tc FROM pages WHERE doc_id = ?",
+                (doc_id,),
+            ).fetchone()
+            conn.execute(
+                "UPDATE documents SET total_chars = ? WHERE id = ?",
+                (int(total_row["tc"] if total_row else 0), doc_id),
+            )
 
     return {
         "doc_id": doc_id,

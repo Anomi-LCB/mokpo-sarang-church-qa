@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileText, Highlighter, Image as ImageIcon, Loader2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText, Highlighter, Image as ImageIcon, Loader2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, safeAssetUrl } from '../api';
 import { getOfflinePageText, type OfflineBundle } from '../offlineStore';
 
@@ -188,9 +188,61 @@ export const PageViewerModal: React.FC<Props> = ({
   }, [viewMode, highlightedNodes.matchCount, pageNo]);
 
   const pageCount = meta?.page_count || pageNo;
+  const [zoom, setZoom] = useState(100);
+  const [imgLoading, setImgLoading] = useState(false);
+  const [imgNotice, setImgNotice] = useState('');
+  const [pageDraft, setPageDraft] = useState(String(pageNo));
+
+  useEffect(() => {
+    setPageDraft(String(pageNo));
+    if (viewMode === 'image' && meta?.file_type === 'pdf') {
+      setImgLoading(true);
+      setImgNotice('');
+    }
+  }, [pageNo, viewMode, meta?.file_type]);
+
+  // Prefetch adjacent PDF page images in online mode
+  useEffect(() => {
+    if (isOfflineMode || viewMode !== 'image' || meta?.file_type !== 'pdf') return;
+    for (const target of [pageNo + 1, pageNo - 1]) {
+      if (target >= 1 && target <= pageCount) {
+        const img = new window.Image();
+        img.src = safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${target}.png?dpi=180`);
+      }
+    }
+  }, [docId, pageNo, pageCount, viewMode, meta?.file_type, isOfflineMode]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft') setPageNo((p) => Math.max(1, p - 1));
+      else if (e.key === 'ArrowRight') setPageNo((p) => Math.min(pageCount, p + 1));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, pageCount]);
+
+  const commitPageJump = () => {
+    const parsed = parseInt(pageDraft, 10);
+    if (!Number.isNaN(parsed)) {
+      const clamped = Math.min(pageCount, Math.max(1, parsed));
+      setPageNo(clamped);
+      setPageDraft(String(clamped));
+    } else {
+      setPageDraft(String(pageNo));
+    }
+  };
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={meta?.doc_title || '원본 페이지 보기'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-6"
       onClick={onClose}
     >
@@ -208,6 +260,34 @@ export const PageViewerModal: React.FC<Props> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {meta?.file_type === 'pdf' && viewMode === 'image' && (
+              <div className="hidden items-center gap-0.5 rounded-lg border border-black/[0.08] bg-[#fafaf9] px-1 py-0.5 sm:inline-flex">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(75, z - 25))}
+                  aria-label="축소"
+                  className="rounded p-1 text-[#52525b] hover:bg-black/[0.06]"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(100)}
+                  title="100% 맞춤"
+                  className="px-1 text-[10.5px] font-semibold tabular-nums text-[#3f3f46]"
+                >
+                  {zoom}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(225, z + 25))}
+                  aria-label="확대"
+                  className="rounded p-1 text-[#52525b] hover:bg-black/[0.06]"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             {meta?.file_type === 'pdf' && (
               <div className="inline-flex rounded-lg bg-[#f0f0ee] p-0.5">
                 <button
@@ -271,16 +351,35 @@ export const PageViewerModal: React.FC<Props> = ({
         )}
 
         <div className="flex-1 overflow-auto bg-[#f4f4f2] p-3 sm:p-5">
+          {imgNotice && (
+            <div className="mx-auto mb-3 max-w-2xl rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-center text-[11px] text-amber-900">
+              {imgNotice}
+            </div>
+          )}
           {loading ? (
             <div className="flex h-64 items-center justify-center text-[#71717a]">
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>
           ) : viewMode === 'image' && meta?.file_type === 'pdf' ? (
-            <div className="flex justify-center">
+            <div className="relative flex min-h-[200px] justify-center">
+              {imgLoading && (
+                <div className="pointer-events-none absolute inset-x-0 top-10 flex justify-center">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#71717a]" />
+                </div>
+              )}
               <img
                 src={safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}.png?dpi=180`)}
                 alt={`${meta.doc_title} ${pageNo}쪽`}
-                className="max-w-full rounded-lg border border-black/[0.1] bg-white shadow-sm"
+                onLoad={() => setImgLoading(false)}
+                onError={() => {
+                  setImgLoading(false);
+                  setImgNotice('스캔 이미지를 불러오지 못해 텍스트 원문 보기로 전환했습니다.');
+                  setViewMode('text');
+                }}
+                style={zoom === 100 ? undefined : { width: `${zoom}%`, maxWidth: 'none' }}
+                className={`${zoom === 100 ? 'max-w-full' : ''} rounded-lg border border-black/[0.1] bg-white shadow-sm transition-opacity ${
+                  imgLoading ? 'opacity-50' : 'opacity-100'
+                }`}
               />
             </div>
           ) : (
@@ -304,9 +403,24 @@ export const PageViewerModal: React.FC<Props> = ({
             <span>이전 쪽</span>
           </button>
 
-          <span className="text-xs font-medium text-[#52525b]">
-            {pageNo} / {pageCount}
-          </span>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              commitPageJump();
+            }}
+            className="flex items-center gap-1.5 text-xs font-medium text-[#52525b]"
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="이동할 페이지 번호"
+              value={pageDraft}
+              onChange={(e) => setPageDraft(e.target.value.replace(/[^\d]/g, ''))}
+              onBlur={commitPageJump}
+              className="w-12 rounded-md border border-black/[0.15] bg-[#fafaf9] px-1.5 py-0.5 text-center text-xs font-semibold tabular-nums text-[#18181b] outline-none focus:border-[#0f4c81]"
+            />
+            <span>/ {pageCount}</span>
+          </form>
 
           <button
             type="button"

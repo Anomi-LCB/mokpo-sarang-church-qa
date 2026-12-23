@@ -31,7 +31,25 @@ def _embed_dir() -> Path:
 
 
 def _rerank_dir() -> Path:
-    return get_models_dir() / "mmarco-reranker"
+    return get_models_dir() / "jina-reranker-v2"
+
+
+def _manifest_ok(model_dir: Path, expected_model_id: str) -> bool:
+    mf = model_dir / "manifest.json"
+    if not mf.exists():
+        return True
+    try:
+        data = json.loads(mf.read_text(encoding="utf-8"))
+        return str(data.get("model_id") or "") == expected_model_id
+    except Exception:
+        return False
+
+
+def _write_manifest(model_dir: Path, model_id: str) -> None:
+    (model_dir / "manifest.json").write_text(
+        json.dumps({"model_id": model_id}, ensure_ascii=False),
+        encoding="utf-8",
+    )
 
 
 def _file_ok(p: Path, min_bytes: int = 1024) -> bool:
@@ -48,6 +66,9 @@ class NeuralSearchEngine:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._install_lock = threading.Lock()
+        self._embed_tok_lock = threading.Lock()
+        self._rerank_tok_lock = threading.Lock()
         self._embed_sess: Any = None
         self._embed_tok: Any = None
         self._rerank_sess: Any = None
@@ -63,11 +84,19 @@ class NeuralSearchEngine:
 
     def is_embed_installed(self) -> bool:
         d = _embed_dir()
-        return _file_ok(d / "model_quantized.onnx", 1_000_000) and _file_ok(d / "tokenizer.json", 10_000)
+        return (
+            _file_ok(d / "model_quantized.onnx", 1_000_000)
+            and _file_ok(d / "tokenizer.json", 10_000)
+            and _manifest_ok(d, EMBED_MODEL_ID)
+        )
 
     def is_rerank_installed(self) -> bool:
         d = _rerank_dir()
-        return _file_ok(d / "model_quantized.onnx", 1_000_000) and _file_ok(d / "tokenizer.json", 10_000)
+        return (
+            _file_ok(d / "model_quantized.onnx", 1_000_000)
+            and _file_ok(d / "tokenizer.json", 10_000)
+            and _manifest_ok(d, RERANK_MODEL_ID)
+        )
 
     def is_available(self) -> bool:
         return self.is_embed_installed()
@@ -129,7 +158,7 @@ class NeuralSearchEngine:
                     providers=["CPUExecutionProvider"],
                 )
                 tok = Tokenizer.from_file(str(d / "tokenizer.json"))
-                tok.enable_truncation(max_length=256)
+                tok.enable_truncation(max_length=512)
                 tok.enable_padding(pad_id=1, pad_token="<pad>")
                 self._embed_tok = tok
                 return True
@@ -158,7 +187,7 @@ class NeuralSearchEngine:
                     providers=["CPUExecutionProvider"],
                 )
                 tok = Tokenizer.from_file(str(d / "tokenizer.json"))
-                tok.enable_truncation(max_length=320)
+                tok.enable_truncation(max_length=512)
                 tok.enable_padding(pad_id=1, pad_token="<pad>")
                 self._rerank_tok = tok
                 return True
@@ -171,13 +200,14 @@ class NeuralSearchEngine:
             return np.zeros((0, EMBED_DIM), dtype=np.float32)
 
         prefix = "query: " if is_query else "passage: "
-        prefixed = [prefix + (t[:900] if t else "") for t in texts]
+        prefixed = [prefix + (t[:1800] if t else "") for t in texts]
         input_names = {inp.name for inp in self._embed_sess.get_inputs()}
 
         all_vecs: list[np.ndarray] = []
         for i in range(0, len(prefixed), batch_size):
             batch = prefixed[i : i + batch_size]
-            encs = self._embed_tok.encode_batch(batch)
+            with self._embed_tok_lock:
+                encs = self._embed_tok.encode_batch(batch)
             ids = np.array([e.ids for e in encs], dtype=np.int64)
             mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
             feeds: dict[str, Any] = {"input_ids": ids, "attention_mask": mask}
@@ -198,8 +228,9 @@ class NeuralSearchEngine:
         if not passages or not self._ensure_rerank_loaded():
             return None
         try:
-            pairs = [(query[:240], (p or "")[:900]) for p in passages]
-            encs = self._rerank_tok.encode_batch(pairs)
+            pairs = [(query[:240], (p or "")[:1800]) for p in passages]
+            with self._rerank_tok_lock:
+                encs = self._rerank_tok.encode_batch(pairs)
             ids = np.array([e.ids for e in encs], dtype=np.int64)
             mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
             input_names = {inp.name for inp in self._rerank_sess.get_inputs()}
@@ -315,6 +346,9 @@ class NeuralSearchEngine:
         """Download quantized ONNX models from HuggingFace Hub into data/models/ and vector-index corpus."""
         from huggingface_hub import hf_hub_download
 
+        if not self._install_lock.acquire(blocking=False):
+            raise RuntimeError("신경망 팩 설치가 이미 진행 중입니다.")
+
         self.install_state = {
             "status": "downloading",
             "progress": 5,
@@ -330,6 +364,7 @@ class NeuralSearchEngine:
                 self.install_state.update({"progress": 15, "message": "임베딩 ONNX 가중치 다운로드 중..."})
                 onnx_p = hf_hub_download(repo_id=EMBED_MODEL_ID, filename=EMBED_ONNX_FILE)
                 shutil.copy2(onnx_p, ed / "model_quantized.onnx")
+                _write_manifest(ed, EMBED_MODEL_ID)
 
             self.install_state.update({"progress": 35, "message": "임베딩 모델 준비 완료"})
 
@@ -343,6 +378,7 @@ class NeuralSearchEngine:
                 shutil.copy2(rtok, rd / "tokenizer.json")
                 ronnx = hf_hub_download(repo_id=RERANK_MODEL_ID, filename=RERANK_ONNX_FILE)
                 shutil.copy2(ronnx, rd / "model_quantized.onnx")
+                _write_manifest(rd, RERANK_MODEL_ID)
 
             self.install_state.update({"status": "indexing", "progress": 55, "message": "문서 벡터 색인 구축 시작..."})
 
@@ -365,6 +401,8 @@ class NeuralSearchEngine:
                 "error": f"신경망 팩 설치 오류: {exc}",
             }
             raise
+        finally:
+            self._install_lock.release()
 
     def remove_pack(self, db: Any = None) -> None:
         with self._lock:

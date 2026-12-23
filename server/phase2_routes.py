@@ -96,7 +96,7 @@ async def update_church_profile(
     payload = {k: v for k, v in req.model_dump().items() if k != "sync_default_notebook" and v is not None}
     saved = save_church_profile(db, payload, sync_default_notebook=req.sync_default_notebook)
     try:
-        request.app.state.events.publish("profile_updated", {"church_name": saved["church_name"]})
+        request.app.state.events.publish("profile_updated", church_name=saved["church_name"])
     except Exception:
         pass
     return {"ok": True, "profile": saved}
@@ -193,6 +193,11 @@ async def update_meeting(
 ):
     db: Database = request.app.state.db
     store: MeetingStore = request.app.state.meeting_store
+    existing = store.get_meeting(meeting_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="회의록을 찾을 수 없습니다.")
+    if user.role != "admin" and existing.get("owner_id") and existing.get("owner_id") != user.owner_id:
+        raise HTTPException(status_code=403, detail="본인이 작성한 회의록 또는 관리자만 수정할 수 있습니다.")
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
     updated = store.update_meeting(db, meeting_id, updates)
     if not updated:
@@ -203,8 +208,12 @@ async def update_meeting(
 @router.delete("/api/admin-os/meetings/{meeting_id}")
 async def delete_meeting(meeting_id: str, request: Request, user: AuthUser = Depends(require_user)):
     store: MeetingStore = request.app.state.meeting_store
-    if not store.delete_meeting(meeting_id):
+    existing = store.get_meeting(meeting_id)
+    if not existing:
         raise HTTPException(status_code=404, detail="회의록을 찾을 수 없습니다.")
+    if user.role != "admin" and existing.get("owner_id") and existing.get("owner_id") != user.owner_id:
+        raise HTTPException(status_code=403, detail="본인이 작성한 회의록 또는 관리자만 삭제할 수 있습니다.")
+    store.delete_meeting(meeting_id)
     return {"ok": True}
 
 
@@ -229,7 +238,7 @@ async def publish_meeting_resolutions(
     meeting_id: str,
     request: Request,
     notebook_id: str = Query(default=DEFAULT_NOTEBOOK_ID),
-    user: AuthUser = Depends(require_user),
+    admin: AuthUser = Depends(require_admin),
 ):
     db: Database = request.app.state.db
     store: MeetingStore = request.app.state.meeting_store

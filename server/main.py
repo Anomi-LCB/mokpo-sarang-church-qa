@@ -12,13 +12,15 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+from server.logging_config import configure_logging
 
 from core.config import (
     APP_NAME,
@@ -312,9 +314,21 @@ def create_app(
             discovery.stop()
             tunnel_mgr.stop_cloudflare_tunnel()
             await close_shared_http_client()
+            std_s = getattr(app.state, "std_store", None)
+            if std_s is not None and hasattr(std_s, "close_pooled_connections"):
+                std_s.close_pooled_connections()
             db.close_pooled_connections()
 
+    logger = configure_logging()
     app = FastAPI(title=APP_NAME, lifespan=lifespan)
+
+    @app.exception_handler(Exception)
+    async def global_unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "서버 내부 오류가 발생했습니다. 잠시 후 다시 시도하세요."},
+        )
     app.include_router(std_router)
     app.include_router(groups_router)
     app.include_router(packs_router)
@@ -322,10 +336,10 @@ def create_app(
     app.include_router(library_folder_router)
     app.include_router(phase2_router)
 
-    # Hardened CORS: reflect local/LAN/Tailscale/HTTPS origins safely instead of wildcard "*" with credentials
+    # Hardened CORS: reflect only local/LAN/Tailscale-IP origins (never wildcard *.trycloudflare.com / *.ts.net)
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|100\.\d+\.\d+\.\d+|[^/]+\.(ts\.net|trycloudflare\.com))(:\d+)?$",
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|100\.\d+\.\d+\.\d+)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Admin-Pin", "X-Creator-Pin", "X-Creator-Token"],
@@ -335,7 +349,7 @@ def create_app(
     async def security_and_perf_middleware(request: Request, call_next):
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
         path = request.url.path
@@ -416,12 +430,22 @@ def create_app(
         return {"ok": True, "shutting_down": on_shutdown is not None}
 
     def _is_direct_loopback(request: Request) -> bool:
-        """Return True ONLY for direct local-PC requests (never via reverse proxy, tunnel, or LAN)."""
+        """Return True ONLY for direct local-PC requests (never via reverse proxy, tunnel, LAN, or DNS rebinding)."""
         host = ((request.client.host if request.client else "") or "").strip().lower()
         if host not in ("127.0.0.1", "::1", "localhost"):
             return False
         for hdr in ("x-forwarded-for", "x-forwarded-host", "cf-connecting-ip", "true-client-ip"):
             if request.headers.get(hdr):
+                return False
+        hdr_host = (request.headers.get("host") or "").strip().lower()
+        if hdr_host:
+            parsed_host = urlparse(f"http://{hdr_host}").hostname or ""
+            if parsed_host not in ("127.0.0.1", "localhost", "::1"):
+                return False
+        origin = (request.headers.get("origin") or "").strip()
+        if origin:
+            origin_host = (urlparse(origin).hostname or "").lower()
+            if origin_host not in ("127.0.0.1", "localhost", "::1"):
                 return False
         return True
 
@@ -678,21 +702,37 @@ def create_app(
         if not db.get_notebook(notebook_id):
             raise HTTPException(status_code=404, detail="노트북을 찾을 수 없습니다.")
 
+        max_upload_bytes = 100 * 1024 * 1024
         job_id = "job_" + uuid.uuid4().hex[:10]
         tmp_dir = Path(tempfile.mkdtemp(prefix="church_up_"))
         saved_paths: list[tuple[Path, str]] = []
-        for uf in files:
-            orig_name = Path(uf.filename or "document.pdf").name
-            ext = Path(orig_name).suffix.lower()
-            if ext not in SUPPORTED_EXTENSIONS:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"지원하지 않는 파일 형식입니다({orig_name}). 지원: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
-                )
-            dest = tmp_dir / orig_name
-            with dest.open("wb") as out_f:
-                shutil.copyfileobj(uf.file, out_f)
-            saved_paths.append((dest, orig_name))
+        try:
+            for idx, uf in enumerate(files):
+                orig_name = Path(uf.filename or "document.pdf").name
+                ext = Path(orig_name).suffix.lower()
+                if ext not in SUPPORTED_EXTENSIONS:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"지원하지 않는 파일 형식입니다({orig_name}). 지원: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
+                    )
+                dest = tmp_dir / f"{idx:03d}_{orig_name}"
+                total_written = 0
+                with dest.open("wb") as out_f:
+                    while True:
+                        chunk = await uf.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        total_written += len(chunk)
+                        if total_written > max_upload_bytes:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"파일 크기가 제한(100MB)을 초과했습니다: {orig_name}",
+                            )
+                        out_f.write(chunk)
+                saved_paths.append((dest, orig_name))
+        except Exception:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
 
         db.log_audit(
             "doc_upload",
@@ -1412,8 +1452,10 @@ def create_app(
                         body.doc_ids,
                         body.mode,
                         body.double_verify,
-                        body.query,
+                        retrieval.effective_query,
                         query_vec=query_vec,
+                        provider=provider_id,
+                        model=cli_model or "",
                     )
                     if cached_ans:
                         c_text = str(cached_ans["text"])
@@ -1610,13 +1652,15 @@ def create_app(
                         body.doc_ids,
                         body.mode,
                         body.double_verify,
-                        body.query,
+                        retrieval.effective_query,
                         payload={
                             "text": full_text,
                             "verification": verification,
                             "provider": active_provider,
                         },
                         query_vec=query_vec,
+                        provider=provider_id,
+                        model=cli_model or "",
                     )
 
                 db.add_message(
@@ -1650,7 +1694,7 @@ def create_app(
                 yield _sse("error", {"message": str(exc)})
             finally:
                 if acquired:
-                    await q_mgr.release()
+                    await q_mgr.release(ticket)
 
         return StreamingResponse(
             event_gen(),
@@ -1660,7 +1704,7 @@ def create_app(
 
     # ---- Admin Settings, CLI/API Engines, Security, Audit Logs & Backups ----
     @app.get("/api/admin/cli")
-    def get_cli_settings(request: Request, _: AuthUser = Depends(require_user)) -> dict[str, Any]:
+    def get_cli_settings(request: Request, user: AuthUser = Depends(require_user)) -> dict[str, Any]:
         db: Database = request.app.state.db
         q_mgr: QueryQueueManager = request.app.state.queue
         auth: PinAuthManager = request.app.state.auth
@@ -1699,26 +1743,37 @@ def create_app(
             else:
                 active_summary = "PC 로컬 내장 엔진 v4.0 (인터넷·토큰 0원 · 완전 오프라인)"
 
+        is_admin = user.role == "admin"
+        safe_providers = (
+            providers
+            if is_admin
+            else [{k: v for k, v in p.items() if k != "binary_path"} for p in providers]
+        )
+        safe_api_providers = (
+            api_providers
+            if is_admin
+            else [{k: v for k, v in a.items() if k not in ("masked_key", "key_preview")} for a in api_providers]
+        )
         return {
             "connection_mode": ai_cfg.connection_mode,
             "provider": ai_cfg.cli_provider,
             "model": ai_cfg.cli_model,
             "api_provider": ai_cfg.api_provider,
             "api_model": ai_cfg.api_model,
-            "api_base_url": ai_cfg.api_base_url,
+            "api_base_url": ai_cfg.api_base_url if is_admin else "",
             "active_engine_summary": active_summary,
             "max_concurrent": q_mgr.max_concurrent,
-            "custom_public_url": db.get_setting("custom_public_url", ""),
+            "custom_public_url": db.get_setting("custom_public_url", "") if is_admin else "",
             "cli_failover_enabled": ai_cfg.failover_enabled,
             "default_double_verify": db.get_setting("default_double_verify", "0") == "1",
             "default_chat_shared": db.get_setting("default_chat_shared", "0") == "1",
-            "audit_log_enabled": db.get_setting("audit_log_enabled", "1") == "1",
-            "local_auto_login": db.get_setting("local_auto_login", "1") == "1",
-            "keep_tray_on_close": db.get_setting("keep_tray_on_close", "0") == "1",
-            "is_default_pin": auth.is_using_default_pins(),
+            "audit_log_enabled": (db.get_setting("audit_log_enabled", "1") == "1") if is_admin else False,
+            "local_auto_login": (db.get_setting("local_auto_login", "1") == "1") if is_admin else False,
+            "keep_tray_on_close": (db.get_setting("keep_tray_on_close", "0") == "1") if is_admin else False,
+            "is_default_pin": auth.is_using_default_pins() if is_admin else False,
             "queue": q_mgr.status(),
-            "providers": providers,
-            "api_providers": api_providers,
+            "providers": safe_providers,
+            "api_providers": safe_api_providers,
         }
 
     @app.put("/api/admin/cli")
@@ -1766,6 +1821,13 @@ def create_app(
     ) -> dict[str, Any]:
         db: Database = request.app.state.db
         ai_cfg = load_ai_config(db)
+        override_url = (body.base_url or "").strip().rstrip("/")
+        saved_url = (ai_cfg.effective_api_base_url() or "").strip().rstrip("/")
+        if override_url and override_url != saved_url and not (body.api_key or "").strip():
+            raise HTTPException(
+                status_code=400,
+                detail="사용자 지정 엔드포인트 테스트 시에는 API 키를 직접 입력해야 합니다.",
+            )
         return await test_ai_connection(
             ai_config=ai_cfg,
             mode=body.mode,
@@ -2049,6 +2111,9 @@ def create_app(
         user: AuthUser = Depends(require_admin),
     ) -> dict[str, Any]:
         db: Database = request.app.state.db
+        std_s = getattr(request.app.state, "std_store", None)
+        if std_s is not None and hasattr(std_s, "close_pooled_connections"):
+            std_s.close_pooled_connections()
         db.close_pooled_connections()
         try:
             res = restore_backup(db.db_path, name)
@@ -2586,16 +2651,22 @@ def create_app(
                         media_type="application/javascript",
                         headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
                     )
-            candidate = dist_dir / full_path
-            if full_path and candidate.exists() and candidate.is_file():
-                if candidate.name == "index.html":
-                    return FileResponse(
-                        str(candidate),
-                        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-                    )
-                return FileResponse(str(candidate))
+            dist_root = dist_dir.resolve()
+            if full_path:
+                if "\\" in full_path or ":" in full_path or ".." in full_path.split("/") or Path(full_path).is_absolute():
+                    raise HTTPException(status_code=404, detail="Not found")
+                candidate = (dist_root / full_path).resolve()
+                if not candidate.is_relative_to(dist_root):
+                    raise HTTPException(status_code=404, detail="Not found")
+                if candidate.exists() and candidate.is_file():
+                    if candidate.name == "index.html":
+                        return FileResponse(
+                            str(candidate),
+                            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                        )
+                    return FileResponse(str(candidate))
             return FileResponse(
-                str(dist_dir / "index.html"),
+                str(dist_root / "index.html"),
                 headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
             )
     else:

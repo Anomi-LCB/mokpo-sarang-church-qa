@@ -468,6 +468,9 @@ def _format_http_api_error(provider_name: str, status_code: int, body_text: str)
     return f"{provider_name} 오류 (HTTP {status_code}): {snippet}"
 
 
+_RETRYABLE_HTTP_STATUSES = {429, 500, 502, 503, 529}
+
+
 async def stream_api_response(
     provider_id: str,
     prompt: str,
@@ -477,7 +480,43 @@ async def stream_api_response(
     timeout_sec: int = 150,
     max_tokens: int = 4096,
 ) -> AsyncIterator[str]:
-    """Stream text chunks directly from Anthropic / OpenAI / Gemini / OpenAI-compatible (Ollama) APIs."""
+    """Stream text chunks from Anthropic/OpenAI/Gemini/OpenAI-compatible APIs with bounded retry before first byte."""
+    delays = (0.8, 2.0)
+    for attempt in range(len(delays) + 1):
+        emitted = False
+        try:
+            async for piece in _stream_api_once(
+                provider_id=provider_id,
+                prompt=prompt,
+                api_key=api_key,
+                model=model,
+                base_url=base_url,
+                timeout_sec=timeout_sec,
+                max_tokens=max_tokens,
+            ):
+                emitted = True
+                yield piece
+            return
+        except RuntimeError as exc:
+            msg = str(exc)
+            retryable = any(f"({code})" in msg or f" {code}" in msg for code in _RETRYABLE_HTTP_STATUSES) or (
+                "연결할 수 없습니다" in msg or "시간이 초과" in msg
+            )
+            if emitted or not retryable or attempt >= len(delays):
+                raise
+            await asyncio.sleep(delays[attempt])
+
+
+async def _stream_api_once(
+    provider_id: str,
+    prompt: str,
+    api_key: str,
+    model: str | None = None,
+    base_url: str | None = None,
+    timeout_sec: int = 150,
+    max_tokens: int = 4096,
+) -> AsyncIterator[str]:
+    """Single streaming attempt against Anthropic / OpenAI / Gemini / OpenAI-compatible (Ollama) APIs."""
     meta = API_PROVIDER_BY_ID.get(provider_id)
     if not meta:
         raise RuntimeError(f"지원하지 않는 API 공급자입니다: {provider_id}")
@@ -691,6 +730,7 @@ async def stream_cli_response(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
+        limit=4 * 1024 * 1024,
         creationflags=creationflags,
     )
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None

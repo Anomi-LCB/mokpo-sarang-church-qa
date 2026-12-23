@@ -207,7 +207,7 @@ def _invalidate_qa_cache_and_notify(request: Request, notebook_id: str, actor_la
     cache = getattr(request.app.state, "answer_cache", None)
     if cache is not None:
         try:
-            cache.invalidate_all()
+            cache.clear()
         except Exception:
             pass
     bus = getattr(request.app.state, "events", None)

@@ -22,7 +22,7 @@ from docx.shared import Cm, Pt, RGBColor
 from core.church_profile import load_church_profile
 from core.config import DEFAULT_NOTEBOOK_ID, get_data_dir, get_db_path
 from core.database import Database
-from core.ingest import ingest_file
+from core.ingest import ingest_file, replace_document_file
 from core.retriever import retrieve
 
 
@@ -104,11 +104,19 @@ def check_meeting_quorum_and_rules(
 ) -> dict[str, Any]:
     """Audit meeting attendance and quorum strictly against church bylaws/constitution in DB."""
     meta = MEETING_TYPE_MAP.get(meeting_type, MEETING_TYPES[0])
-    effective_present = max(0, int(present_members)) + max(0, int(proxy_members))
+    proxy_cnt = max(0, int(proxy_members))
+    proxy_excluded = (meeting_type == "당회") or (resolution_kind == "officer_election")
+    effective_present = max(0, int(present_members)) + (0 if proxy_excluded else proxy_cnt)
     total = max(0, int(total_members))
 
     status = "확인 필요"
     checks: list[dict[str, str]] = []
+    if proxy_excluded and proxy_cnt > 0:
+        checks.append({
+            "item": "위임장 산입 제외",
+            "status": "주의",
+            "detail": f"{meeting_type}/직원선거는 위임 {proxy_cnt}명을 출석 성수에서 제외하여 계산합니다.",
+        })
 
     if total <= 0 and effective_present <= 0:
         status = "인원 미입력"
@@ -142,8 +150,16 @@ def check_meeting_quorum_and_rules(
                 status = "정족수 충족" if effective_present > 0 else "정족수 미달"
                 checks.append({"item": "공동의회 일반결의", "status": "충족" if effective_present > 0 else "미달", "detail": f"출석 {effective_present}명으로 개회 · 과반수({(effective_present // 2) + 1}표 이상) 찬성 가결"})
         else:
-            status = "정족수 충족" if effective_present > 0 else "정족수 미달"
-            checks.append({"item": f"{meeting_type} 개회 · 의결", "status": "충족" if effective_present > 0 else "미달", "detail": f"출석 {effective_present}명 · 출석 과반수({(effective_present // 2) + 1}표 이상) 찬성 가결"})
+            if meeting_type == "부서회의" and total > 0:
+                if effective_present >= majority_needed:
+                    status = "정족수 충족"
+                    checks.append({"item": "부서회의 개회 성수", "status": "충족", "detail": f"재적 {total}명 중 {effective_present}명 출석 (과반수 {majority_needed}명 충족)"})
+                else:
+                    status = "정족수 미달"
+                    checks.append({"item": "부서회의 개회 성수", "status": "미달", "detail": f"과반수({majority_needed}명) 필요 — 현재 {effective_present}명 (부족 {majority_needed - effective_present}명)"})
+            else:
+                status = "정족수 충족" if effective_present > 0 else "정족수 미달"
+                checks.append({"item": f"{meeting_type} 개회 · 의결", "status": "충족" if effective_present > 0 else "미달", "detail": f"출석 {effective_present}명 · 출석 과반수({(effective_present // 2) + 1}표 이상) 찬성 가결"})
 
     # Grounded bylaw citations from DB
     citations: list[dict[str, Any]] = []
@@ -184,7 +200,9 @@ class MeetingStore:
     def connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA busy_timeout = 15000")
         try:
             yield conn
             conn.commit()
@@ -196,6 +214,7 @@ class MeetingStore:
 
     def _init_schema(self) -> None:
         with self._lock, self.connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(MEETING_SCHEMA_SQL)
 
     def _row_to_meeting(self, r: sqlite3.Row) -> dict[str, Any]:
@@ -441,15 +460,26 @@ def publish_meeting_to_qa(
         safe = re.sub(r'[\\/:*?"<>|\s]+', "_", meeting["title"])[:40]
         src = Path(td) / f"{meeting['meeting_date']}_{meeting['meeting_type']}_{safe}.txt"
         src.write_text("\n".join(lines), encoding="utf-8")
-        res = ingest_file(
-            db=db,
-            notebook_id=notebook_id,
-            source_path=src,
-            title=f"[{meeting['meeting_date']} {meeting['meeting_type']}] {meeting['title']}",
-            category="회의록·결의록",
-            priority=85,
-        )
-    doc_id = str(res[0].get("doc_id") or res[0].get("id"))
+        pub_title = f"[{meeting['meeting_date']} {meeting['meeting_type']}] {meeting['title']}"
+        existing_doc_id = str(meeting.get("published_doc_id") or "").strip()
+        if existing_doc_id and db.get_document(existing_doc_id):
+            replaced = replace_document_file(
+                db=db,
+                doc_id=existing_doc_id,
+                source_path=src,
+                title=pub_title,
+            )
+            doc_id = str(replaced.get("doc_id") or replaced.get("id") or existing_doc_id)
+        else:
+            res = ingest_file(
+                db=db,
+                notebook_id=notebook_id,
+                source_path=src,
+                title=pub_title,
+                category="회의록·결의록",
+                priority=85,
+            )
+            doc_id = str(res[0].get("doc_id") or res[0].get("id"))
     updated = store.update_meeting(db, meeting_id, {"published_doc_id": doc_id})
     return {"meeting": updated, "doc_id": doc_id}
 

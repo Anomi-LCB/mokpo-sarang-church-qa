@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -549,23 +550,25 @@ def execute_cross_action_sync(
     done_status = "auto_applied" if mark_auto else "applied"
 
     if action == "move":
-        moved_sub = store.move_submission_board(subs[0]["id"], target_board_id, origin_tag="moved")
-        if memory_id and moved_sub:
+        moved_last = None
+        for s in subs:
+            moved_last = store.move_submission_board(s["id"], target_board_id, origin_tag="moved")
+        if memory_id and moved_last:
             store.update_cross_memory(
                 memory_id,
                 status=done_status,
                 target_board_id=target_board_id,
                 action_type="move",
-                applied_submission_id=moved_sub["id"],
+                applied_submission_id=moved_last["id"],
             )
-        return moved_sub
+        return moved_last
 
     if action == "copy":
         created_last = None
         for s in subs:
             new_stored = ""
             if s.get("stored_path") and Path(s["stored_path"]).exists():
-                dst = get_std_uploads_dir(target_board_id) / f"copy_{Path(s['stored_path']).name}"
+                dst = get_std_uploads_dir(target_board_id) / f"copy_{uuid.uuid4().hex[:8]}_{Path(s['stored_path']).name}"
                 shutil.copy2(s["stored_path"], dst)
                 new_stored = str(dst)
             created_last = store.create_submission(
@@ -686,7 +689,7 @@ async def generate_voting_proposals_for_board(
                             label=lbl,
                             title=f"{s['title']} (추가 원안)",
                             content_md=(
-                                f"**제출자**: {'익명 교역자' if board.get('submission_anonymous') else s['author_label']}\n"
+                                f"**제출자**: {'익명 교역자' if (board.get('submission_anonymous') or s.get('is_anonymous')) else s['author_label']}\n"
                                 f"**핵심 요약**: {s['ai_summary'] or s['title']}\n\n"
                                 f"{excerpt}"
                             ),
@@ -707,7 +710,7 @@ async def generate_voting_proposals_for_board(
                     "label": lbl,
                     "title": f"{s['title']} (원안)",
                     "content_md": (
-                        f"**제출자**: {'익명 교역자' if board.get('submission_anonymous') else s['author_label']}\n"
+                        f"**제출자**: {'익명 교역자' if (board.get('submission_anonymous') or s.get('is_anonymous')) else s['author_label']}\n"
                         f"**핵심 요약**: {s['ai_summary'] or s['title']}\n\n"
                         f"{excerpt}"
                     ),

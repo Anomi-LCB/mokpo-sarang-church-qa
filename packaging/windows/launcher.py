@@ -622,6 +622,29 @@ def _parse_flag_int(flag: str, default: int) -> int:
     return default
 
 
+_SINGLETON_MUTEX_HANDLE = None
+
+
+def _acquire_singleton_mutex(name: str = "Local\\LEXIA_ChurchQA_Singleton") -> bool:
+    """Acquire an OS-level Windows named mutex so rapid double-clicks never spawn duplicate DB workers."""
+    global _SINGLETON_MUTEX_HANDLE
+    if sys.platform != "win32":
+        return True
+    try:
+        k32 = ctypes.windll.kernel32
+        handle = k32.CreateMutexW(None, False, name)
+        if not handle:
+            return True
+        already_exists = k32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+        if already_exists:
+            k32.CloseHandle(handle)
+            return False
+        _SINGLETON_MUTEX_HANDLE = handle
+        return True
+    except Exception:
+        return True
+
+
 def main() -> None:
     if "--server-worker" in sys.argv:
         w_port = _parse_flag_int("--port", int(os.environ.get("CHURCH_SEARCH_PORT", str(DEFAULT_PORT))))
@@ -634,11 +657,20 @@ def main() -> None:
     headless = "--headless" in sys.argv
     preferred_port = int(os.environ.get("CHURCH_SEARCH_PORT", str(DEFAULT_PORT)))
 
+    mutex_acquired = _acquire_singleton_mutex()
     port, already_running = _pick_port_or_existing(preferred_port)
-    if already_running:
+    if already_running or not mutex_acquired:
         if headless:
             return
+        if not already_running:
+            for _ in range(25):
+                port, already_running = _pick_port_or_existing(preferred_port)
+                if already_running:
+                    break
+                time.sleep(0.15)
         if _notify_existing_show_window(port):
+            return
+        if not already_running:
             return
         ok = _run_native_window(
             f"http://127.0.0.1:{port}",

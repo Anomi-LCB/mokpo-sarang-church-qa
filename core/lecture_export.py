@@ -22,10 +22,13 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor as PptRGB
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN
+from pptx.oxml import parse_xml as ppt_parse_xml
+from pptx.oxml.ns import nsdecls as ppt_nsdecls
 from pptx.util import Inches, Pt as PptPt
 
-from core.forms import _hwpx_para, _hwpx_table
+from core.forms import _hwpx_para, _hwpx_table, write_hwpx_package
 from core.lecture_store import (
+    BLOCK_TYPE_LABELS,
     convert_v1_segments_to_blocks,
     get_lecture_exports_dir,
     normalize_blocks,
@@ -239,11 +242,8 @@ def export_lecture_docx(
             _set_kr_font(pm.add_run(f"☐ {m}"), size_pt=9.5)
     else:
         # Teacher master / group guide / homework card (strictly non-private blocks!)
-        for idx, b in enumerate(blocks, start=1):
-            if variant == "group_guide" and b["type"] not in ("discussion", "scripture", "application", "quote"):
-                continue
-            if variant == "homework_card" and b["type"] not in ("application", "scripture"):
-                continue
+        filtered_blocks = _filter_blocks_for_variant(blocks, variant)
+        for idx, b in enumerate(filtered_blocks, start=1):
             pt_h = doc.add_paragraph()
             pt_h.paragraph_format.space_before = Pt(8)
             pt_h.paragraph_format.space_after = Pt(2)
@@ -292,7 +292,7 @@ def render_lecture_handout_html(
 
     if variant in ("student_worksheet", "teacher_answer_key"):
         items_html = "".join(
-            f'<div class="q-item"><strong>({it.get("no", i)})</strong> {_blank_html(it)}'
+            f'<div class="q-item"><strong>({_esc(it.get("no", i))})</strong> {_blank_html(it)}'
             + (f' <span class="pg">p.{_esc(it.get("page_ref"))}</span>' if it.get("page_ref") else "")
             + "</div>"
             for i, it in enumerate(ws.get("items") or [], start=1)
@@ -324,12 +324,13 @@ def render_lecture_handout_html(
           {refl_html}
         </div>"""
     else:
+        filtered_blocks = _filter_blocks_for_variant(blocks, variant)
         body_html = "".join(
             f'<div class="box" style="margin-bottom:10px;">'
-            f'<h3>{i:02d}. {_esc(b.get("title") or b["type"])} <span class="pg">{b.get("minutes", 0)}분</span></h3>'
+            f'<h3>{i:02d}. {_esc(b.get("title") or BLOCK_TYPE_LABELS.get(b["type"], b["type"]))} <span class="pg">{_esc(b.get("minutes", 0))}분</span></h3>'
             + (f'<blockquote>“{_esc(b["quote"])}”</blockquote>' if b.get("quote") else "")
             + f'<p style="white-space:pre-wrap; margin:6px 0 0;">{_esc(b.get("body") or "")}</p></div>'
-            for i, b in enumerate(blocks, start=1)
+            for i, b in enumerate(filtered_blocks, start=1)
         )
 
     return f"""<!DOCTYPE html>
@@ -345,17 +346,18 @@ def render_lecture_handout_html(
   .wb-grid {{ display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px; }}
   .bw-stack {{ display: flex; flex-direction: column; gap: 12px; }}
   .side-col {{ display: flex; flex-direction: column; gap: 12px; }}
-  .box {{ background: {card_bg}; border: {'1.5px' if is_bw else '1px'} solid {card_bd}; border-radius: {'0' if is_bw else '6px'}; padding: 12px 14px; }}
-  .box h3 {{ margin: 0 0 8px; font-size: 12px; color: {accent}; letter-spacing: 0.02em; }}
-  .q-item {{ margin-bottom: 10px; line-height: 1.85; }}
+  .box {{ background: {card_bg}; border: {'1.5px' if is_bw else '1px'} solid {card_bd}; border-radius: {'0' if is_bw else '6px'}; padding: 12px 14px; break-inside: avoid; page-break-inside: avoid; }}
+  .box h3 {{ margin: 0 0 8px; font-size: 12px; color: {accent}; letter-spacing: 0.02em; break-after: avoid; page-break-after: avoid; }}
+  .q-item {{ margin-bottom: 10px; line-height: 1.85; break-inside: avoid; page-break-inside: avoid; }}
   .blank {{ display: inline-block; min-width: 78px; border-bottom: 1.5px solid #111; margin: 0 2px; }}
   .ans {{ display: inline-block; padding: 0 6px; background: {'#e5e5e5' if is_bw else '#EBF1F6'}; color: {accent}; font-weight: 700; border-radius: 3px; }}
   .pg {{ font-size: 10.5px; color: #6B7280; font-weight: 400; }}
   .verse {{ margin: 0; font-size: 12px; color: #334155; }}
   .chk {{ font-size: 12px; margin-bottom: 5px; }}
-  .refl {{ margin-bottom: 12px; }}
+  .refl {{ margin-bottom: 12px; break-inside: avoid; page-break-inside: avoid; }}
   .line {{ height: 22px; border-bottom: 1px solid #CBD5E1; }}
-  blockquote {{ margin: 6px 0; padding: 7px 10px; border-left: 3px solid {accent}; background: #fff; font-size: 12px; color: #374151; }}
+  blockquote {{ margin: 6px 0; padding: 7px 10px; border-left: 3px solid {accent}; background: #fff; font-size: 12px; color: #374151; break-inside: avoid; page-break-inside: avoid; }}
+  p {{ orphans: 3; widows: 3; }}
 </style></head>
 <body>
   <div class="banner">
@@ -426,8 +428,8 @@ def export_lecture_pdf(
         for i, q in enumerate(ws.get("reflection_questions") or [], start=1):
             lines.append(f"Q{i}. {q}")
     else:
-        for i, b in enumerate(blocks, start=1):
-            lines.append(f"{i:02d}. {b.get('title') or b['type']}")
+        for i, b in enumerate(_filter_blocks_for_variant(blocks, variant), start=1):
+            lines.append(f"{i:02d}. {b.get('title') or BLOCK_TYPE_LABELS.get(b['type'], b['type'])}")
             if b.get("quote"):
                 lines.append(f'  “{b["quote"]}”')
             if b.get("body"):
@@ -447,7 +449,69 @@ def export_lecture_pdf(
     return out_path
 
 
-# ── 4. HWPX Exporter (Clean Korean Hangul ZIP XML) ───────────────────────────
+def _filter_blocks_for_variant(blocks: list[dict[str, Any]], variant: str) -> list[dict[str, Any]]:
+    if variant == "group_guide":
+        filtered = [b for b in blocks if b.get("type") in ("discussion", "scripture", "application", "quote")]
+        return filtered or blocks
+    if variant == "homework_card":
+        filtered = [b for b in blocks if b.get("type") in ("application", "scripture")]
+        return filtered or blocks
+    return blocks
+
+
+def _split_slide_text(text: str, max_chars: int) -> list[str]:
+    clean = str(text or "").strip()
+    if not clean:
+        return []
+    if len(clean) <= max_chars:
+        return [clean]
+    chunks: list[str] = []
+    cur = ""
+    parts = re.split(r"(\n+)", clean)
+    for part in parts:
+        if not part:
+            continue
+        if len(cur) + len(part) <= max_chars:
+            cur += part
+            continue
+        if cur.strip():
+            chunks.append(cur.strip())
+            cur = ""
+        if len(part) <= max_chars:
+            cur = part
+        else:
+            # Break overly long single paragraph cleanly along sentences or fixed width
+            sentences = re.split(r"(?<=[.!?다요])\s+", part)
+            for s in sentences:
+                if not s:
+                    continue
+                if len(cur) + len(s) + 1 <= max_chars:
+                    cur = f"{cur} {s}".strip() if cur else s
+                else:
+                    if cur.strip():
+                        chunks.append(cur.strip())
+                    while len(s) > max_chars:
+                        chunks.append(s[:max_chars].strip())
+                        s = s[max_chars:].strip()
+                    cur = s
+    if cur.strip():
+        chunks.append(cur.strip())
+    return chunks or [clean[:max_chars]]
+
+
+def _set_ppt_ea_font(run: Any, font_name: str) -> None:
+    try:
+        rPr = run._r.get_or_add_rPr()
+        for child in list(rPr):
+            if child.tag.endswith("}ea"):
+                rPr.remove(child)
+        ea_el = ppt_parse_xml(f'<a:ea {ppt_nsdecls("a")} typeface="{xml_escape(font_name)}"/>')
+        rPr.append(ea_el)
+    except Exception:
+        pass
+
+
+# ── 4. HWPX Exporter (KS X 6101 Valid Hancom Hangul ZIP XML) ─────────────────
 
 def export_lecture_hwpx(
     plan: dict[str, Any],
@@ -465,10 +529,10 @@ def export_lecture_hwpx(
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{VARIANT_LABELS[variant].replace(' ', '_')}_{uid}.hwpx"
 
     parts: list[str] = [
-        _hwpx_para(f"LEXIA · {VARIANT_LABELS[variant]}"),
-        _hwpx_para(str(plan.get("title") or "강의안")),
-        _hwpx_para(f"{plan.get('doc_title', '')} (p.{plan.get('page_start', 1)}~{plan.get('page_end', 1)}) · {plan.get('duration_minutes', 50)}분"),
-        _hwpx_para(""),
+        _hwpx_para(f"LEXIA · {VARIANT_LABELS[variant]}", para_pr_id=0, char_pr_id=4),
+        _hwpx_para(str(plan.get("title") or "강의안"), para_pr_id=0, char_pr_id=0),
+        _hwpx_para(f"{plan.get('doc_title', '')} (p.{plan.get('page_start', 1)}~{plan.get('page_end', 1)}) · {plan.get('duration_minutes', 50)}분", para_pr_id=0, char_pr_id=1),
+        _hwpx_para("", para_pr_id=0, char_pr_id=2),
     ]
     if variant in ("student_worksheet", "teacher_answer_key"):
         is_key = variant == "teacher_answer_key"
@@ -476,54 +540,82 @@ def export_lecture_hwpx(
         for it in ws.get("items") or []:
             txt = _fill_blank_with_answer(str(it.get("prompt_with_blank") or ""), str(it.get("answer") or "")) if is_key else str(it.get("prompt_with_blank") or "")
             rows.append([str(it.get("no", "")), txt, f"p.{it.get('page_ref', '')}"])
-        parts.append(_hwpx_table(rows))
-        parts.append(_hwpx_para(""))
-        parts.append(_hwpx_para("■ 소그룹 나눔 질문"))
+        parts.append(_hwpx_table(rows, header_row=True))
+        parts.append(_hwpx_para("", para_pr_id=0, char_pr_id=2))
+        parts.append(_hwpx_para("■ 소그룹 나눔 질문", para_pr_id=0, char_pr_id=3))
         for i, q in enumerate(ws.get("reflection_questions") or [], start=1):
-            parts.append(_hwpx_para(f"Q{i}. {q}"))
-        parts.append(_hwpx_para(""))
-        parts.append(_hwpx_para("■ 주중 실천 체크"))
+            parts.append(_hwpx_para(f"Q{i}. {q}", para_pr_id=0, char_pr_id=2))
+        parts.append(_hwpx_para("", para_pr_id=0, char_pr_id=2))
+        parts.append(_hwpx_para("■ 주중 실천 체크", para_pr_id=0, char_pr_id=3))
         for m in hw.get("daily_missions") or []:
-            parts.append(_hwpx_para(f"☐ {m}"))
+            parts.append(_hwpx_para(f"☐ {m}", para_pr_id=0, char_pr_id=2))
     else:
-        for i, b in enumerate(blocks, start=1):
-            parts.append(_hwpx_para(f"{i:02d}. {b.get('title') or b['type']} ({b.get('minutes', 0)}분)"))
+        filtered_blocks = _filter_blocks_for_variant(blocks, variant)
+        for i, b in enumerate(filtered_blocks, start=1):
+            parts.append(_hwpx_para(f"{i:02d}. {b.get('title') or BLOCK_TYPE_LABELS.get(b['type'], b['type'])} ({b.get('minutes', 0)}분)", para_pr_id=0, char_pr_id=3))
             if b.get("quote"):
-                parts.append(_hwpx_para(f'“{b["quote"]}”'))
+                parts.append(_hwpx_para(f'“{b["quote"]}”', para_pr_id=0, char_pr_id=4))
             if b.get("body"):
-                parts.append(_hwpx_para(str(b["body"])))
-            parts.append(_hwpx_para(""))
+                parts.append(_hwpx_para(str(b["body"]), para_pr_id=0, char_pr_id=2))
+            parts.append(_hwpx_para("", para_pr_id=0, char_pr_id=2))
 
-    section_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>'
-        '<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" '
-        'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">'
-        + "".join(parts)
-        + "</hs:sec>"
-    )
-    content_hpf = (
-        '<?xml version="1.0" encoding="UTF-8"?>'
-        '<opf:package xmlns:opf="http://www.idpf.org/2007/opf/">'
-        f'<opf:metadata><opf:title>{xml_escape(str(plan.get("title") or "강의안"))}</opf:title></opf:metadata>'
-        '<opf:manifest><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest>'
-        '<opf:spine><opf:itemref idref="section0"/></opf:spine></opf:package>'
-    )
-    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("mimetype", "application/hwp+zip", compress_type=zipfile.ZIP_STORED)
-        zf.writestr("Contents/content.hpf", content_hpf.encode("utf-8"))
-        zf.writestr("Contents/section0.xml", section_xml.encode("utf-8"))
-    return out_path
+    return write_hwpx_package(out_path, str(plan.get("title") or "강의안"), parts)
 
 
 # ── 5. 16:9 PPTX Exporter (Sanctuary Dark Default + Editorial + Academy) ─────
 
 def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> Path:
-    """Export publication-grade 16:9 PPTX. Private notes go ONLY into slide speaker notes."""
+    """Export publication-grade 16:9 PPTX. Private notes go ONLY into adjacent slide speaker notes."""
     t_key = theme if theme in PPTX_THEMES else "sanctuary_dark"
     th = PPTX_THEMES[t_key]
-    public_blocks = _public_blocks(plan)
-    private_notes = _private_notes(plan)
+    all_blocks = normalize_blocks(plan.get("blocks") or [])
+    if not all_blocks and (plan.get("segments") or []):
+        all_blocks = normalize_blocks(convert_v1_segments_to_blocks(plan))
 
+    # Map private_note blocks to cover (if before first public block) or preceding public block
+    cover_notes: list[str] = []
+    public_entries: list[dict[str, Any]] = []
+    for blk in all_blocks:
+        is_priv = blk.get("type") == "private_note" or bool(blk.get("private"))
+        if is_priv:
+            note_txt = f"[강사 전용 메모] {blk.get('title', '')}\n{blk.get('body', '')}".strip()
+            if public_entries:
+                public_entries[-1]["notes"].append(note_txt)
+            else:
+                cover_notes.append(note_txt)
+        else:
+            public_entries.append({"block": blk, "notes": []})
+
+    # Pre-paginate public blocks so long text never gets truncated or overflows footer
+    slide_specs: list[dict[str, Any]] = []
+    for b_idx, entry in enumerate(public_entries, start=1):
+        b = entry["block"]
+        quote_text = str(b.get("quote") or "").strip()
+        body_text = str(b.get("body") or "").strip()
+        first_budget = 250 if quote_text else 420
+        if not body_text:
+            slide_specs.append({"b_idx": b_idx, "block": b, "quote": quote_text, "body": "", "part": 1, "total": 1, "notes": entry["notes"]})
+            continue
+        first_parts = _split_slide_text(body_text, first_budget)
+        if len(first_parts) == 1:
+            slide_specs.append({"b_idx": b_idx, "block": b, "quote": quote_text, "body": first_parts[0], "part": 1, "total": 1, "notes": entry["notes"]})
+        else:
+            # First slide holds quote + first chunk; remaining chunks get spacious 420-char continuation slides
+            remainder = body_text[len(first_parts[0]):].lstrip()
+            cont_parts = _split_slide_text(remainder, 420) if quote_text and remainder else first_parts[1:]
+            all_parts = [first_parts[0]] + cont_parts
+            for p_i, chunk_txt in enumerate(all_parts, start=1):
+                slide_specs.append({
+                    "b_idx": b_idx,
+                    "block": b,
+                    "quote": quote_text if p_i == 1 else "",
+                    "body": chunk_txt,
+                    "part": p_i,
+                    "total": len(all_parts),
+                    "notes": entry["notes"] if p_i == 1 else [],
+                })
+
+    total_slides = len(slide_specs) + 1
     out_dir = get_lecture_exports_dir() / "pptx"
     out_dir.mkdir(parents=True, exist_ok=True)
     uid = hashlib.sha1(f"{plan.get('id')}:{t_key}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
@@ -545,7 +637,7 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
         sh.fill.fore_color.rgb = PptRGB(*th["accent"])
         sh.line.fill.background()
 
-    def _add_text(slide: Any, x: float, y: float, w: float, h: float, text: str, size: int, bold: bool = False, color: tuple[int, int, int] | None = None, align: Any = PP_ALIGN.LEFT) -> None:
+    def _add_text(slide: Any, x: float, y: float, w: float, h: float, text: str, size: float, bold: bool = False, color: tuple[int, int, int] | None = None, align: Any = PP_ALIGN.LEFT) -> None:
         tb = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
         tf = tb.text_frame
         tf.word_wrap = True
@@ -557,8 +649,9 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
         r.font.size = PptPt(size)
         r.font.bold = bold
         r.font.color.rgb = PptRGB(*(color or th["text"]))
+        _set_ppt_ea_font(r, th["font"])
 
-    # Slide 1: Cover (private_note summary attached ONLY to speaker notes!)
+    # Slide 1: Cover
     cover = prs.slides.add_slide(blank)
     _paint_bg(cover)
     if t_key == "academy_grid":
@@ -569,44 +662,53 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
         _add_accent_bar(cover, 1.0, 2.2, 1.1, 0.06)
     _add_text(cover, 1.0, 2.55, 11.3, 1.8, str(plan.get("title") or "강의안"), 40, True, th["text"])
     _add_text(cover, 1.0, 4.45, 11.0, 0.9, str(plan.get("subtitle") or ""), 20, False, th["muted"])
-    _add_text(cover, 1.0, 6.55, 11.3, 0.45, f"{plan.get('duration_minutes', 50)}분 강의 · 01 / {len(public_blocks) + 1}", 13, False, th["muted"])
+    _add_text(cover, 1.0, 6.55, 11.3, 0.45, f"{plan.get('duration_minutes', 50)}분 강의 · 01 / {total_slides}", 13, False, th["muted"])
 
-    if private_notes:
-        notes_text = "\n\n".join(
-            f"[강사 전용 메모] {n.get('title', '')}\n{n.get('body', '')}".strip()
-            for n in private_notes
-        )
-        cover.notes_slide.notes_text_frame.text = notes_text
+    if cover_notes:
+        cover.notes_slide.notes_text_frame.text = "\n\n".join(cover_notes)
 
-    # Content Slides: strictly ONLY public_blocks on slide shapes
-    for idx, b in enumerate(public_blocks, start=1):
+    # Content Slides: strictly ONLY public blocks on slide shapes; private_note attached to adjacent speaker notes
+    for s_idx, spec in enumerate(slide_specs, start=1):
+        b = spec["block"]
+        b_idx = spec["b_idx"]
+        part_suffix = f" ({spec['part']}/{spec['total']})" if spec["total"] > 1 else ""
+        type_ko = BLOCK_TYPE_LABELS.get(str(b.get("type") or ""), str(b.get("type") or ""))
+
         sl = prs.slides.add_slide(blank)
         _paint_bg(sl)
         cite_str = " · ".join(f"{c.get('book_title', '')} p.{c.get('page', '')}" for c in (b.get("citations") or [])[:2])
         if t_key == "academy_grid":
             _add_accent_bar(sl, 0, 0, 13.333, 0.72)
             _add_text(sl, 0.7, 0.18, 9.5, 0.4, str(plan.get("title") or ""), 13, True, (255, 255, 255))
-            _add_text(sl, 10.8, 0.18, 1.8, 0.4, f"{idx:02d} / {len(public_blocks):02d}", 12, True, (220, 230, 244), PP_ALIGN.RIGHT)
+            _add_text(sl, 10.8, 0.18, 1.8, 0.4, f"{s_idx:02d} / {len(slide_specs):02d}", 12, True, (220, 230, 244), PP_ALIGN.RIGHT)
         else:
-            _add_text(sl, 0.95, 0.58, 9.5, 0.4, f"{idx:02d} · {b.get('type', '').upper()}", 13, True, th["accent"])
+            _add_text(sl, 0.95, 0.58, 9.5, 0.4, f"{b_idx:02d} · {type_ko}", 13, True, th["accent"])
             _add_text(sl, 10.6, 0.58, 1.8, 0.4, f"{b.get('minutes', 0)}분", 13, False, th["muted"], PP_ALIGN.RIGHT)
             _add_accent_bar(sl, 0.95, 1.08, 11.4, 0.025)
 
-        _add_text(sl, 0.95, 1.32, 11.4, 0.95, str(b.get("title") or ""), 28, True, th["text"])
+        title_text = f"{b.get('title') or type_ko}{part_suffix}"
+        title_size = 28 if len(title_text) <= 32 else 23
+        _add_text(sl, 0.95, 1.32, 11.4, 0.95, title_text, title_size, True, th["text"])
 
         y_body = 2.42
-        if b.get("quote"):
+        if spec["quote"]:
+            q_len = len(spec["quote"])
+            q_size = 17 if q_len <= 170 else 14.5
             q_box = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.95), Inches(y_body), Inches(11.4), Inches(1.55))
             q_box.fill.solid()
             q_box.fill.fore_color.rgb = PptRGB(*th["surface"])
             q_box.line.color.rgb = PptRGB(*th["border"])
-            _add_text(sl, 1.25, y_body + 0.2, 10.8, 1.15, f"“{str(b['quote'])[:260]}”", 18, False, th["text"])
+            _add_text(sl, 1.25, y_body + 0.16, 10.8, 1.25, f"“{spec['quote']}”", q_size, False, th["text"])
             y_body += 1.78
 
-        if b.get("body"):
-            _add_text(sl, 0.95, y_body, 11.4, 3.6 - (y_body - 2.42), str(b["body"])[:540], 18, False, th["text"])
+        if spec["body"]:
+            b_size = 18 if len(spec["body"]) <= 220 else 15.5
+            _add_text(sl, 0.95, y_body, 11.4, max(1.6, 6.55 - y_body), spec["body"], b_size, False, th["text"])
 
-        _add_text(sl, 0.95, 6.72, 11.4, 0.4, f"{cite_str or plan.get('doc_title', '')}    |    {idx + 1} / {len(public_blocks) + 1}", 12, False, th["muted"])
+        _add_text(sl, 0.95, 6.72, 11.4, 0.4, f"{cite_str or plan.get('doc_title', '')}    |    {s_idx + 1} / {total_slides}", 12, False, th["muted"])
+
+        if spec["notes"]:
+            sl.notes_slide.notes_text_frame.text = "\n\n".join(spec["notes"])
 
     prs.save(str(out_path))
     return out_path

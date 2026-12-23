@@ -241,8 +241,19 @@ export const AutofillModal: React.FC<Props> = ({ form, onClose }) => {
     }, 120);
   };
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="서식 자동 채움 편집기"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-2.5 backdrop-blur-xs sm:p-5"
       onClick={onClose}
     >

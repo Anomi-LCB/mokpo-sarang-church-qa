@@ -373,10 +373,25 @@ export function App() {
   sessionIdRef.current = sessionId;
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const globalNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+      if (globalNoticeTimerRef.current !== null) window.clearTimeout(globalNoticeTimerRef.current);
+    };
+  }, []);
 
   const flashGlobalNotice = useCallback((msg: string) => {
     setGlobalNotice(msg);
-    window.setTimeout(() => setGlobalNotice(''), 4200);
+    if (globalNoticeTimerRef.current !== null) {
+      window.clearTimeout(globalNoticeTimerRef.current);
+    }
+    globalNoticeTimerRef.current = window.setTimeout(() => {
+      setGlobalNotice('');
+      globalNoticeTimerRef.current = null;
+    }, 4200);
   }, []);
 
   const loadGroups = useCallback(async () => {
@@ -656,11 +671,12 @@ export function App() {
       try {
         const list = await api.listNotebooks();
         setNotebooks(list);
+        const curId = activeNbIdRef.current;
         const targetId =
           selectId && list.some((n) => n.id === selectId)
             ? selectId
-            : list.some((n) => n.id === activeNbId)
-              ? activeNbId
+            : list.some((n) => n.id === curId)
+              ? curId
               : list[0]?.id || 'mokpo-sarang-church';
         setActiveNbId(targetId);
         await loadNotebookData(targetId, restoreSavedChat);
@@ -668,7 +684,7 @@ export function App() {
         // ignore
       }
     },
-    [activeNbId, loadNotebookData]
+    [loadNotebookData]
   );
 
   useEffect(() => {
@@ -802,6 +818,7 @@ export function App() {
   }, [auth?.authenticated, isOfflineMode, loadGroups, loadSessionMessages, refreshSessions]);
 
   const handleNotebookSwitch = async (nbId: string) => {
+    chatAbortRef.current?.abort();
     setActiveNbId(nbId);
     setMessages([]);
     setSessionId(null);
@@ -814,6 +831,7 @@ export function App() {
   };
 
   const handleNewChat = () => {
+    chatAbortRef.current?.abort();
     setMessages([]);
     setSessionId(null);
     try {
@@ -984,11 +1002,16 @@ export function App() {
       return;
     }
 
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
     try {
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         credentials: 'include',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
+        signal: controller.signal,
         body: JSON.stringify({
           notebook_id: activeNbId,
           session_id: sessionId,
@@ -1085,6 +1108,15 @@ export function App() {
       updateAi({ streaming: false, statusText: '' });
       void refreshSessions(activeNbId);
     } catch (err) {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      pendingDelta = '';
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        updateAi({ streaming: false, statusText: '응답 생성이 중지되었습니다.' });
+        return;
+      }
       if (offlineBundle) {
         setIsOfflineMode(true);
         setInstantMode(true);
@@ -1095,6 +1127,14 @@ export function App() {
           statusText: '',
           content: `요청 처리 중 오류가 발생했습니다: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
         });
+      }
+    } finally {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
       }
     }
   };
@@ -1272,7 +1312,7 @@ export function App() {
           {/* Feedback icon moved right next to 표준화실 on the left (Group is in left sidebar beside 대화) */}
           {!isOfflineMode && (
             <div className="flex shrink-0 items-center gap-0.5">
-              <ToolbarTip label="제보 · 오류 및 개선사항 전달" align="left" className="hidden sm:inline-flex">
+              <ToolbarTip label="제보 · 오류 및 개선사항 전달" align="left" className="inline-flex">
                 <button
                   type="button"
                   onClick={() => setShowFeedbackModal(true)}
@@ -1291,7 +1331,7 @@ export function App() {
               title="검색할 노트북 선택"
               value={activeNbId}
               onChange={(e) => void handleNotebookSwitch(e.target.value)}
-              className="hidden min-w-0 max-w-[150px] truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[12px] font-semibold text-[#3f3f46] outline-none transition hover:bg-black/[0.045] focus:border-black/[0.12] focus:bg-[#f7f7f5] 2xl:block 2xl:max-w-[190px]"
+              className="block min-w-0 max-w-[120px] truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[12px] font-semibold text-[#3f3f46] outline-none transition hover:bg-black/[0.045] focus:border-black/[0.12] focus:bg-[#f7f7f5] sm:max-w-[155px] xl:max-w-[190px]"
             >
               {notebooks.map((nb) => (
                 <option key={nb.id} value={nb.id}>
@@ -1665,6 +1705,7 @@ export function App() {
               setViewerTarget({ docId, pageNo });
             }}
             onSelectSession={(sid) => {
+              chatAbortRef.current?.abort();
               setMobileDrawer('none');
               void loadSessionMessages(sid, activeNbId);
             }}
@@ -1707,6 +1748,7 @@ export function App() {
             onTokenSaverToggle={handleTokenSaverMode}
             onDoubleVerifyToggle={setDoubleVerify}
             onSend={(q) => void handleSend(q)}
+            onStopStream={() => chatAbortRef.current?.abort()}
             onUpgradeWithAi={(msgId, q) => void handleUpgradeMessageWithAi(msgId, q)}
             onOpenAiSettings={() => setAdminModalTab('cli')}
             onOpenPackDownload={() =>
@@ -1798,7 +1840,15 @@ export function App() {
         </>
       )}
 
-      <Suspense fallback={null}>
+      <Suspense
+        fallback={
+          <div className="pointer-events-none fixed inset-x-0 top-14 z-50 flex justify-center">
+            <div className="rounded-full bg-[#18181b]/90 px-3 py-1 text-xs font-medium text-white shadow">
+              화면 불러오는 중...
+            </div>
+          </div>
+        }
+      >
         {viewerTarget && (
           <PageViewerModal
             docId={viewerTarget.docId}
@@ -1882,6 +1932,16 @@ export function App() {
                 setShowGroupsModal(true);
               } else if (action === 'std') {
                 setWorkspace('std');
+              } else if (action === 'lecture') {
+                setWorkspace('lecture');
+              } else if (action === 'admin_os') {
+                setShowAdminOsModal(true);
+              } else if (action === 'settings') {
+                setAdminModalTab(isAdmin ? 'cli' : 'profile');
+              } else if (action === 'toggle_dark') {
+                const nextMode: ThemeMode = isDark ? 'light' : 'dark';
+                setThemeMode(nextMode);
+                setIsDark(applyThemeMode(nextMode));
               }
             }}
             onClose={() => setShowCommandPalette(false)}

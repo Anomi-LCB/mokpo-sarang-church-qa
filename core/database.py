@@ -266,9 +266,13 @@ CREATE TABLE IF NOT EXISTS collab_group_members (
 );
 
 CREATE INDEX IF NOT EXISTS idx_docs_notebook ON documents(notebook_id);
+CREATE INDEX IF NOT EXISTS idx_docs_nb_folder_status ON documents(notebook_id, folder_id, status);
 CREATE INDEX IF NOT EXISTS idx_pages_doc ON pages(doc_id, page_no);
 CREATE INDEX IF NOT EXISTS idx_chunks_notebook_doc ON chunks(notebook_id, doc_id);
+CREATE INDEX IF NOT EXISTS idx_chunks_nb_doc_parent ON chunks(notebook_id, doc_id, parent_key);
 CREATE INDEX IF NOT EXISTS idx_forms_notebook ON forms_catalog(notebook_id);
+CREATE INDEX IF NOT EXISTS idx_forms_doc ON forms_catalog(doc_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_nb_updated ON chat_sessions(notebook_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback_reports(created_at DESC);
@@ -287,17 +291,24 @@ class Database:
         self._init_schema()
 
     @staticmethod
-    def _is_sqlite_file_healthy(path: Path) -> bool:
-        """Verify that a SQLite file opens cleanly and passes PRAGMA quick_check."""
+    def _check_sqlite_health(path: Path) -> str:
+        """Verify SQLite health while distinguishing transient lock/busy states ('locked') from corruption ('corrupt')."""
         if not path.exists() or path.stat().st_size == 0:
-            return True
+            return "ok"
         conn: sqlite3.Connection | None = None
         try:
             conn = sqlite3.connect(str(path), timeout=5.0)
             rows = conn.execute("PRAGMA quick_check;").fetchall()
-            return bool(rows and len(rows) == 1 and str(rows[0][0]).lower() == "ok")
+            if rows and len(rows) == 1 and str(rows[0][0]).lower() == "ok":
+                return "ok"
+            return "corrupt"
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            if "locked" in msg or "busy" in msg:
+                return "locked"
+            return "corrupt"
         except sqlite3.Error:
-            return False
+            return "corrupt"
         finally:
             if conn is not None:
                 try:
@@ -305,11 +316,17 @@ class Database:
                 except Exception:
                     pass
 
+    @classmethod
+    def _is_sqlite_file_healthy(cls, path: Path) -> bool:
+        """Verify that a SQLite file opens cleanly and passes PRAGMA quick_check."""
+        return cls._check_sqlite_health(path) == "ok"
+
     def _ensure_healthy_db_file(self) -> None:
-        """Auto-heal corrupted SQLite files or stale WAL/SHM sidecars so the app NEVER fails to start."""
+        """Auto-heal corrupted SQLite files or stale WAL/SHM sidecars without ever clobbering a transiently locked DB."""
         if not self.db_path.exists() or self.db_path.stat().st_size == 0:
             return
-        if self._is_sqlite_file_healthy(self.db_path):
+        state = self._check_sqlite_health(self.db_path)
+        if state in ("ok", "locked"):
             return
 
         import shutil
@@ -1433,8 +1450,15 @@ class Database:
                 INSERT INTO member_directory(owner_id, label, role, can_create_group, last_seen_at)
                 VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(owner_id) DO UPDATE SET
-                    label = CASE WHEN excluded.label != '' THEN excluded.label ELSE member_directory.label END,
-                    role = excluded.role,
+                    label = CASE
+                        WHEN member_directory.role = 'admin' AND excluded.role != 'admin' THEN member_directory.label
+                        WHEN excluded.label != '' THEN excluded.label
+                        ELSE member_directory.label
+                    END,
+                    role = CASE
+                        WHEN member_directory.role = 'admin' THEN 'admin'
+                        ELSE excluded.role
+                    END,
                     last_seen_at = excluded.last_seen_at
                 """,
                 (oid, clean_label, clean_role, 1 if clean_role == "admin" else 0, ts),
@@ -1666,12 +1690,13 @@ class Database:
 
     def delete_group(self, group_id: str) -> bool:
         with self.connect() as conn:
-            # Unlink sessions so chats aren't broken when a group is deleted
+            # Unlink sessions, standardization boards, and lecture courses/plans when a group is deleted
             conn.execute("UPDATE chat_sessions SET group_id = '' WHERE group_id = ?", (group_id,))
-            try:
-                conn.execute("UPDATE std_boards SET group_id = '' WHERE group_id = ?", (group_id,))
-            except sqlite3.OperationalError:
-                pass
+            for tbl in ("std_boards", "lecture_courses", "lecture_plans"):
+                try:
+                    conn.execute(f"UPDATE {tbl} SET group_id = '' WHERE group_id = ?", (group_id,))
+                except sqlite3.OperationalError:
+                    pass
             cur = conn.execute("DELETE FROM collab_groups WHERE id = ?", (group_id,))
             return cur.rowcount > 0
 

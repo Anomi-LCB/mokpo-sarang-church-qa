@@ -23,6 +23,7 @@ import {
   Scale,
   ShieldCheck,
   Sparkles,
+  Square,
   Users,
   X,
   Zap,
@@ -49,6 +50,7 @@ interface Props {
   onTokenSaverToggle?: (v: boolean) => void;
   onDoubleVerifyToggle: (v: boolean) => void;
   onSend: (query: string) => void;
+  onStopStream?: () => void;
   onUpgradeWithAi?: (msgId: string, query: string) => void;
   onOpenAiSettings?: () => void;
   onOpenPackDownload?: () => void;
@@ -88,8 +90,17 @@ const ChatComposer = memo<{
   onTokenSaverToggle?: (v: boolean) => void;
   onDoubleVerifyToggle: (v: boolean) => void;
   onSend: (query: string) => void;
-}>(({ busy, instantMode, tokenSaverMode, doubleVerify, selectedDocCount, onInstantToggle, onTokenSaverToggle, onDoubleVerifyToggle, onSend }) => {
+  onStopStream?: () => void;
+}>(({ busy, instantMode, tokenSaverMode, doubleVerify, selectedDocCount, onInstantToggle, onTokenSaverToggle, onDoubleVerifyToggle, onSend, onStopStream }) => {
   const [input, setInput] = useState('');
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(112, Math.max(38, el.scrollHeight))}px`;
+  }, [input]);
 
   const submit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -143,11 +154,13 @@ const ChatComposer = memo<{
         <form onSubmit={submit}>
           <div className="flex items-end gap-2 rounded-2xl border border-black/[0.12] bg-[#fafaf9] p-1.5 pl-3.5 transition focus-within:border-[#18181b]/50 focus-within:bg-white focus-within:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
             <textarea
+              ref={textareaRef}
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   e.preventDefault();
                   submit();
                 }
@@ -160,16 +173,28 @@ const ChatComposer = memo<{
                     : '법규·행정 규정에 대해 질문하세요...'
               }
               disabled={selectedDocCount === 0}
-              className="h-[38px] max-h-28 min-w-0 flex-1 resize-none bg-transparent py-2 text-[16px] leading-5 text-[#18181b] placeholder-[#a1a1aa] outline-none disabled:opacity-45 lg:text-[14px]"
+              className="min-h-[38px] max-h-28 min-w-0 flex-1 resize-none bg-transparent py-2 text-[16px] leading-5 text-[#18181b] placeholder-[#a1a1aa] outline-none disabled:opacity-45 lg:text-[14px]"
             />
-            <button
-              type="submit"
-              disabled={!input.trim() || busy || selectedDocCount === 0}
-              aria-label="질문 전송"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#18181b] text-white transition hover:bg-[#27272a] disabled:bg-black/[0.08] disabled:text-[#a1a1aa]"
-            >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.2} />}
-            </button>
+            {busy && onStopStream ? (
+              <button
+                type="button"
+                onClick={onStopStream}
+                aria-label="응답 중지"
+                title="응답 생성 중지"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white transition hover:bg-red-700"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim() || busy || selectedDocCount === 0}
+                aria-label="질문 전송"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#18181b] text-white transition hover:bg-[#27272a] disabled:bg-black/[0.08] disabled:text-[#a1a1aa]"
+              >
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.2} />}
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -196,6 +221,7 @@ export const ChatPanel: React.FC<Props> = memo(({
   onTokenSaverToggle,
   onDoubleVerifyToggle,
   onSend,
+  onStopStream,
   onUpgradeWithAi,
   onOpenAiSettings,
   onOpenPackDownload,
@@ -219,7 +245,9 @@ export const ChatPanel: React.FC<Props> = memo(({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) {
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 110) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages]);
@@ -277,7 +305,7 @@ export const ChatPanel: React.FC<Props> = memo(({
               title={opt.desc}
               onClick={() => onModeChange(opt.id)}
               className={`chip-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                mode === opt.id ? 'bg-white text-[#18181b] shadow-2xs' : 'text-[#71717a]'
+                mode === opt.id && !instantMode ? 'bg-white text-[#18181b] shadow-2xs' : 'text-[#71717a]'
               }`}
             >
               {opt.label}
@@ -741,6 +769,7 @@ export const ChatPanel: React.FC<Props> = memo(({
         onTokenSaverToggle={onTokenSaverToggle}
         onDoubleVerifyToggle={onDoubleVerifyToggle}
         onSend={onSend}
+        onStopStream={onStopStream}
       />
 
       {/* Evidence Citations Popup Modal (when '팝업창으로 보기' is selected in Settings) */}

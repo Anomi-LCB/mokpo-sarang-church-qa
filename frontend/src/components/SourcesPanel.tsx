@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -108,6 +108,19 @@ export const SourcesPanel: React.FC<Props> = memo(({
   const [editingTitle, setEditingTitle] = useState('');
   const [shareMenuSessionId, setShareMenuSessionId] = useState<string | null>(null);
   const [docMenuId, setDocMenuId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!docMenuId) return;
+    const onDocClick = () => setDocMenuId(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDocMenuId(null);
+    };
+    window.addEventListener('click', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [docMenuId]);
   const [updateTarget, setUpdateTarget] = useState<DocumentItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null);
   const [sourcesCollapsed, setSourcesCollapsed] = useState<boolean>(() => {
@@ -260,19 +273,19 @@ export const SourcesPanel: React.FC<Props> = memo(({
           )}
         </div>
 
-        {/* Muted page count shown at rest, hides cleanly on hover */}
+        {/* Muted page count shown at rest on desktop, hides cleanly on hover */}
         <span
           className={`shrink-0 text-[10.5px] tabular-nums text-[#9b9a97] ${
-            menuOpen ? 'hidden' : 'group-hover:hidden'
+            menuOpen ? 'hidden' : 'hidden lg:inline lg:group-hover:hidden'
           }`}
         >
           {doc.page_count}쪽
         </span>
 
-        {/* Inline hover actions: Eye + More (zero overlay box!) */}
+        {/* Inline hover actions on desktop, always visible on touch/mobile (< lg) */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`shrink-0 items-center gap-0.5 ${menuOpen ? 'flex' : 'hidden group-hover:flex'}`}
+          className={`shrink-0 items-center gap-0.5 ${menuOpen ? 'flex' : 'flex lg:hidden lg:group-hover:flex'}`}
         >
           <button
             type="button"
@@ -302,7 +315,6 @@ export const SourcesPanel: React.FC<Props> = memo(({
         {menuOpen && (
           <div
             onClick={(e) => e.stopPropagation()}
-            onMouseLeave={() => setDocMenuId(null)}
             className="absolute right-1 top-[calc(100%+2px)] z-30 w-36 rounded-[8px] border border-[#e6e3dc] bg-white p-1 shadow-[0_8px_20px_rgba(0,0,0,0.12)]"
           >
             <button
@@ -409,7 +421,10 @@ export const SourcesPanel: React.FC<Props> = memo(({
                 value={editingTitle}
                 onChange={(e) => setEditingTitle(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void commitEditSession(s.id);
+                  if (e.key === 'Enter') {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    void commitEditSession(s.id);
+                  }
                   if (e.key === 'Escape') setEditingSessionId(null);
                 }}
                 autoFocus
@@ -433,7 +448,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               </div>
 
               {canModify && (
-                <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                <div className="flex shrink-0 items-center gap-0.5 lg:hidden lg:group-hover:flex">
                   <button
                     type="button"
                     onClick={(e) => {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BookCheck,
@@ -12,6 +12,47 @@ import {
   X,
 } from 'lucide-react';
 import type { StdDiffReport, StdManuscriptDraft } from '../types';
+
+const CommaListInput: React.FC<{
+  values: string[];
+  onCommit: (next: string[]) => void;
+  placeholder?: string;
+  className?: string;
+}> = ({ values, onCommit, placeholder, className }) => {
+  const joined = values.join(', ');
+  const [raw, setRaw] = useState(joined);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setRaw(joined);
+  }, [joined, focused]);
+
+  const parse = (s: string) =>
+    s
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+
+  return (
+    <input
+      type="text"
+      value={raw}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => {
+        setRaw(e.target.value);
+        onCommit(parse(e.target.value));
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = parse(raw);
+        onCommit(parsed);
+        setRaw(parsed.join(', '));
+      }}
+      placeholder={placeholder}
+      className={className}
+    />
+  );
+};
 
 interface EditorProps {
   versionLabel: string;
@@ -330,17 +371,10 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                     <label className="mb-1 block text-[11px] font-medium text-[#71717a]">
                       기입 항목 (쉼표로 구분)
                     </label>
-                    <input
-                      type="text"
-                      value={(fm.fields || []).join(', ')}
-                      onChange={(e) =>
-                        updateForm(fIdx, {
-                          fields: e.target.value
-                            .split(',')
-                            .map((x) => x.trim())
-                            .filter(Boolean),
-                        })
-                      }
+                    <CommaListInput
+                      values={fm.fields || []}
+                      onCommit={(nextFields) => updateForm(fIdx, { fields: nextFields })}
+                      placeholder="성명, 소속, 사유, 날짜..."
                       className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs"
                     />
                   </div>
