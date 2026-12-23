@@ -4,12 +4,9 @@ import {
   Download,
   Eye,
   FileEdit,
-  FileSpreadsheet,
   FileText,
-  FileType2,
   Search,
   Table,
-  X,
 } from 'lucide-react';
 import { triggerTicketDownload } from '../api';
 import type { FormItem } from '../types';
@@ -32,59 +29,121 @@ const FormRow = memo<{
     data-form-card={f.id}
     className={`cv-auto relative transition-colors ${isActive ? 'z-20 py-1.5' : 'py-1'}`}
   >
-    {/* Clean Resting Form Card (Click anywhere to open 5-action frosted overlay) */}
+    {/* Clean Resting Form Card (expands inline drawer without duplicate title) */}
     <div
-      role="button"
-      tabIndex={0}
-      aria-expanded={isActive}
-      onClick={(e) => {
-        e.stopPropagation();
-        onToggleActive(f.id);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onToggleActive(f.id);
-        }
-      }}
-      title="클릭하여 작성·미리보기 및 파일 다운로드 메뉴 열기"
-      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-2.5 transition outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--lx-focus-ring)] ${
+      className={`group rounded-xl border transition ${
         isActive
-          ? 'bg-white shadow-[0_1px_3px_rgba(0,0,0,0.06)]'
-          : 'hover:bg-white hover:shadow-[0_1px_3px_rgba(0,0,0,0.05)]'
+          ? 'border-[var(--lx-accent-border)] bg-lx-elevated shadow-[var(--lx-shadow-xs)]'
+          : 'border-transparent hover:border-lx-border hover:bg-lx-elevated/80'
       }`}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2">
-        <div className="mt-0.5 shrink-0 text-[#71717a] group-hover:text-[#0f4c81]">
-          {f.form_type === 'table' ? (
-            <Table className="h-3.5 w-3.5" strokeWidth={1.8} />
-          ) : (
-            <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />
-          )}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isActive}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleActive(f.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onToggleActive(f.id);
+          }
+        }}
+        className="flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--lx-focus-ring)] rounded-xl"
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          <div className={`mt-0.5 shrink-0 ${isActive ? 'text-lx-accent' : 'text-lx-muted group-hover:text-lx-accent'}`}>
+            {f.form_type === 'table' ? (
+              <Table className="h-3.5 w-3.5" strokeWidth={1.8} />
+            ) : (
+              <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-[12.5px] font-medium text-lx-ink">{f.title}</h3>
+            <p className="mt-0.5 truncate font-mono text-[10.5px] text-lx-faint">
+              {f.doc_title} · p.{f.page_start}
+            </p>
+          </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[12.5px] font-medium text-[#18181b]">{f.title}</h3>
-          <p className="mt-0.5 truncate text-[10.5px] text-[#8a8a8e]">
-            {f.doc_title} · p.{f.page_start}
-          </p>
-        </div>
+
+        <ChevronRight
+          className={`h-3.5 w-3.5 shrink-0 text-lx-faint transition-transform ${
+            isActive ? 'rotate-90 text-lx-accent' : 'group-hover:translate-x-0.5 group-hover:text-lx-accent'
+          }`}
+        />
       </div>
 
-      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa] transition group-hover:translate-x-0.5 group-hover:text-[#0f4c81]" />
-    </div>
+      {/* Inline expanded 5-action drawer (single title, no redundant frosted overlay) */}
+      {isActive && (
+        <div
+          data-form-overlay={f.id}
+          onClick={(e) => e.stopPropagation()}
+          className="lx-tray-enter space-y-2 border-t border-lx-border px-2.5 pt-2 pb-2.5"
+        >
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onCloseActive();
+                onOpenAutofill(f);
+              }}
+              title="서식 항목 입력 및 실시간 A4 미리보기"
+              className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg bg-lx-accent px-2 py-1.5 text-[11px] font-semibold text-lx-accent-ink transition hover:opacity-90"
+            >
+              <FileEdit className="h-3 w-3 shrink-0" />
+              <span>작성·미리보기</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onCloseActive();
+                void triggerTicketDownload(`/api/forms/${f.id}/download/pdf`, `${f.title}.pdf`);
+              }}
+              title="원본 서식 PDF 다운로드"
+              className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg border border-lx-border bg-lx-surface px-2 py-1.5 text-[11px] font-semibold text-lx-ink transition hover:bg-lx-hover"
+            >
+              <Download className="h-3 w-3 shrink-0 text-lx-accent" />
+              <span>PDF 다운</span>
+            </button>
+          </div>
 
-    {/* Clean expandable frosted 5-action tray (no -mt-12 ghost sliver) */}
-    {isActive && (
-      <div
-        data-form-overlay={f.id}
-        onClick={(e) => e.stopPropagation()}
-        className="form-glass-overlay mt-1.5 relative z-20 space-y-2 rounded-xl p-2.5"
-      >
-        <div className="flex items-center justify-between gap-1.5">
-          <p className="min-w-0 flex-1 truncate text-[11.5px] font-semibold text-[#18181b]">
-            {f.title}
-          </p>
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="grid grid-cols-4 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                onCloseActive();
+                void triggerTicketDownload(`/api/forms/${f.id}/download/docx`, `${f.title}.docx`);
+              }}
+              title="편집용 워드(DOCX) 파일 다운로드"
+              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[10px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
+            >
+              DOCX
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onCloseActive();
+                void triggerTicketDownload(`/api/forms/${f.id}/download/hwpx`, `${f.title}.hwpx`);
+              }}
+              title="한컴 한글(HWPX) 편집 서식 다운로드"
+              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[10px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
+            >
+              HWPX
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onCloseActive();
+                void triggerTicketDownload(`/api/forms/${f.id}/download/xlsx`, `${f.title}.xlsx`);
+              }}
+              title="엑셀(XLSX) 표 파일 다운로드"
+              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[10px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
+            >
+              XLSX
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -93,91 +152,14 @@ const FormRow = memo<{
               }}
               title="원본 PDF 페이지 보기"
               aria-label="원본 페이지 보기"
-              className="rounded-md p-1 text-[#52525b] transition hover:bg-black/[0.06] hover:text-[#18181b]"
+              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 text-[10px] font-semibold text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
             >
               <Eye className="h-3.5 w-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={onCloseActive}
-              title="메뉴 닫기"
-              aria-label="서식 메뉴 닫기"
-              className="rounded-md p-1 text-[#52525b] transition hover:bg-black/[0.06] hover:text-[#18181b]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
           </div>
         </div>
-
-        {/* Row 1: Primary 2 actions */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              onCloseActive();
-              onOpenAutofill(f);
-            }}
-            title="서식 항목 입력 및 실시간 A4 미리보기"
-            className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg bg-[#18181b] px-2 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#27272a]"
-          >
-            <FileEdit className="h-3 w-3 shrink-0" />
-            <span>작성·미리보기</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onCloseActive();
-              void triggerTicketDownload(`/api/forms/${f.id}/download/pdf`, `${f.title}.pdf`);
-            }}
-            title="원본 서식 PDF 다운로드"
-            className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#18181b] transition hover:bg-[#f7f7f5]"
-          >
-            <Download className="h-3 w-3 shrink-0 text-[#0f4c81]" />
-            <span>PDF 다운</span>
-          </button>
-        </div>
-
-        {/* Row 2: Editable format exports (DOCX · HWPX · XLSX) */}
-        <div className="grid grid-cols-3 gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              onCloseActive();
-              void triggerTicketDownload(`/api/forms/${f.id}/download/docx`, `${f.title}.docx`);
-            }}
-            title="편집용 워드(DOCX) 파일 다운로드"
-            className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg border border-black/[0.1] bg-white/95 px-1.5 py-1.5 text-[10.5px] font-semibold text-[#3f3f46] transition hover:border-[#0f4c81]/40 hover:text-[#0f4c81]"
-          >
-            <FileText className="h-3 w-3 shrink-0" />
-            <span>DOCX</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onCloseActive();
-              void triggerTicketDownload(`/api/forms/${f.id}/download/hwpx`, `${f.title}.hwpx`);
-            }}
-            title="한컴 한글(HWPX) 편집 서식 다운로드"
-            className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg border border-black/[0.1] bg-white/95 px-1.5 py-1.5 text-[10.5px] font-semibold text-[#3f3f46] transition hover:border-[#0f4c81]/40 hover:text-[#0f4c81]"
-          >
-            <FileType2 className="h-3 w-3 shrink-0" />
-            <span>HWPX</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onCloseActive();
-              void triggerTicketDownload(`/api/forms/${f.id}/download/xlsx`, `${f.title}.xlsx`);
-            }}
-            title="엑셀(XLSX) 표 파일 다운로드"
-            className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg border border-black/[0.1] bg-white/95 px-1.5 py-1.5 text-[10.5px] font-semibold text-[#3f3f46] transition hover:border-[#0f4c81]/40 hover:text-[#0f4c81]"
-          >
-            <FileSpreadsheet className="h-3 w-3 shrink-0" />
-            <span>XLSX</span>
-          </button>
-        </div>
-      </div>
-    )}
+      )}
+    </div>
   </div>
 ));
 FormRow.displayName = 'FormRow';
@@ -224,33 +206,32 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col bg-[#fbfbf9]"
+      className="flex h-full min-h-0 flex-col bg-lx-rail"
       onClick={() => {
         if (activeFormId) setActiveFormId(null);
       }}
     >
-      <div className="space-y-2.5 border-b border-[#eceae4] px-3.5 py-3">
+      <div className="space-y-2.5 border-b border-lx-border px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <h2 className="text-[12px] font-semibold tracking-tight text-[#18181b]">서식 · 표</h2>
-            <span className="chip-nowrap tabular-nums-safe text-[11px] font-medium text-[#6b6a66]">{filtered.length}</span>
+            <h2 className="text-[12px] font-semibold tracking-tight text-lx-ink">서식 · 표</h2>
+            <span className="chip-nowrap tabular-nums-safe font-mono text-[11px] font-medium text-lx-muted">{filtered.length}</span>
           </div>
-          <span className="chip-nowrap text-[10.5px] text-[#6b6a66]">클릭해서 선택</span>
         </div>
 
         {/* Quiet minimal search */}
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#a1a1aa]" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-lx-faint" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="서식 검색..."
-            className="w-full rounded-lg border border-black/[0.07] bg-white py-1.5 pr-3 pl-8 text-[16px] text-[#18181b] placeholder-[#a1a1aa] outline-none transition focus:border-[#18181b]/40 lg:text-xs"
+            className="w-full rounded-lg border border-lx-border bg-lx-elevated py-1.5 pr-3 pl-8 text-[16px] text-lx-ink placeholder:text-lx-faint outline-none transition focus:border-lx-accent-border lg:text-xs"
           />
         </div>
 
-        <div className="scroll-fade-r flex gap-1 overflow-x-auto pb-1.5">
+        <div className="scroll-fade-r flex gap-1 overflow-x-auto pb-1">
           {categories.map((cat) => (
             <button
               key={cat}
@@ -261,8 +242,8 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
               }}
               className={`chip-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition ${
                 category === cat
-                  ? 'bg-[#18181b] text-white'
-                  : 'text-[#71717a] hover:bg-black/[0.05] hover:text-[#18181b]'
+                  ? 'bg-lx-ink text-lx-surface'
+                  : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
               }`}
             >
               {cat}
@@ -271,8 +252,8 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
         </div>
       </div>
 
-      {/* Calm hairline list with click-to-reveal frosted 5-button overlay */}
-      <div className="flex-1 divide-y divide-[#f1f0ec] overflow-y-auto px-2 py-1">
+      {/* Calm hairline list with inline expandable drawer */}
+      <div className="flex-1 space-y-1 overflow-y-auto px-2 py-2">
         {filtered.length === 0 ? (
           <div className="p-8 text-center text-xs text-[#8a8a8e]">검색 결과와 일치하는 서식이 없습니다.</div>
         ) : (

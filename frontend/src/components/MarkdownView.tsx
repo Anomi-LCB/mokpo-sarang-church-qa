@@ -5,7 +5,7 @@ interface Props {
   size?: 'default' | 'compact';
 }
 
-const INLINE_REGEX = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+const INLINE_REGEX = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g;
 
 function renderInline(text: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
@@ -20,13 +20,22 @@ function renderInline(text: string): React.ReactNode[] {
     const token = m[0];
     if (token.startsWith('**') && token.endsWith('**')) {
       parts.push(
-        <strong key={key++} className="font-semibold text-[#191919]">
+        <strong key={key++} className="font-semibold text-lx-ink">
           {token.slice(2, -2)}
         </strong>
       );
+    } else if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
+      parts.push(
+        <em key={key++} className="italic text-lx-ink-2">
+          {token.slice(1, -1)}
+        </em>
+      );
     } else if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(
-        <code key={key++} className="rounded-md bg-[#f7f6f3] px-1.5 py-0.5 text-[0.86em] text-[#191919]">
+        <code
+          key={key++}
+          className="rounded-[5px] border border-lx-border bg-lx-pill px-1.5 py-[1px] font-mono text-[0.84em] text-lx-ink"
+        >
           {token.slice(1, -1)}
         </code>
       );
@@ -47,14 +56,14 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
     let k = 0;
 
     const pCls = compact
-      ? 'my-1 text-[12.5px] leading-[1.62] text-[#27272a]'
-      : 'my-1.5 text-[14.5px] leading-[1.78] text-[#27272a]';
+      ? 'my-1 text-[12.5px] leading-[1.64] text-lx-ink-2'
+      : 'my-2 text-[14.5px] leading-[1.80] text-lx-ink-2';
     const ulCls = compact
-      ? 'my-1.5 list-disc space-y-1 pl-5 text-[12.5px] leading-[1.62] text-[#27272a]'
-      : 'my-2 list-disc space-y-1.5 pl-5 text-[14.5px] leading-[1.76] text-[#27272a]';
+      ? 'my-1.5 list-disc space-y-1 pl-5 text-[12.5px] leading-[1.64] text-lx-ink-2'
+      : 'my-2.5 list-disc space-y-1.5 pl-5 text-[14.5px] leading-[1.78] text-lx-ink-2';
     const olCls = compact
-      ? 'my-1.5 space-y-1 text-[12.5px] leading-[1.62] text-[#27272a]'
-      : 'my-2 space-y-1.5 text-[14.5px] leading-[1.76] text-[#27272a]';
+      ? 'my-1.5 space-y-1 text-[12.5px] leading-[1.64] text-lx-ink-2'
+      : 'my-2.5 space-y-1.5 text-[14.5px] leading-[1.78] text-lx-ink-2';
 
     while (i < lines.length) {
       const line = lines[i].trim();
@@ -74,7 +83,7 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
         out.push(
           <pre
             key={k++}
-            className="my-3 overflow-x-auto rounded-lg border border-black/[0.08] bg-[#f7f6f3] px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-[#191919]"
+            className="my-3 overflow-x-auto rounded-lg border border-lx-border bg-lx-rail px-3.5 py-3 font-mono text-[12px] leading-[1.62] text-lx-ink"
           >
             <code>{codeLines.join('\n')}</code>
           </pre>
@@ -92,22 +101,22 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
           i++;
         }
         out.push(
-          <div key={k++} className="my-3 overflow-x-auto rounded-xl border border-black/[0.08]">
+          <div key={k++} className="my-3.5 overflow-x-auto rounded-xl border border-lx-border">
             <table className={`w-full border-collapse text-left ${compact ? 'text-[11.5px]' : 'text-xs sm:text-[13.5px]'}`}>
-              <thead className="bg-[#f7f6f3] text-[#191919]">
+              <thead className="bg-lx-rail text-lx-ink">
                 <tr>
                   {headerCells.map((h, idx) => (
-                    <th key={idx} className="align-top border-b border-black/[0.08] px-3 py-2 font-semibold leading-relaxed">
+                    <th key={idx} className="align-top border-b border-lx-border px-3.5 py-2.5 font-semibold leading-relaxed">
                       {renderInline(h)}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/[0.05] bg-white tabular-nums-safe">
+              <tbody className="divide-y divide-lx-border bg-lx-surface tabular-nums-safe">
                 {bodyRows.map((row, rIdx) => (
-                  <tr key={rIdx} className="transition hover:bg-[#fafaf9]">
+                  <tr key={rIdx} className="transition hover:bg-lx-hover">
                     {row.map((cell, cIdx) => (
-                      <td key={cIdx} className="align-top px-3 py-2 leading-relaxed text-[#37352f]">
+                      <td key={cIdx} className="align-top px-3.5 py-2.5 leading-relaxed text-lx-ink-2">
                         {renderInline(cell)}
                       </td>
                     ))}
@@ -126,8 +135,8 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
             key={k++}
             className={
               compact
-                ? 'mt-3 mb-1 text-[12.5px] font-semibold tracking-tight text-[#191919]'
-                : 'mt-5 mb-1.5 text-[14px] font-semibold tracking-tight text-[#191919]'
+                ? 'mt-3 mb-1 text-[13px] font-semibold tracking-[-0.015em] text-lx-ink'
+                : 'mt-5 mb-1.5 text-[15px] font-semibold tracking-[-0.015em] text-lx-ink'
             }
           >
             {renderInline(line.slice(4))}
@@ -142,8 +151,8 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
             key={k++}
             className={
               compact
-                ? 'mt-3.5 mb-1.5 border-b border-black/[0.07] pb-1 text-[13.5px] font-semibold tracking-tight text-[#191919]'
-                : 'mt-5 mb-2 border-b border-black/[0.07] pb-1.5 text-[15.5px] font-semibold tracking-tight text-[#191919]'
+                ? 'mt-4 mb-1.5 border-b border-lx-border pb-1 text-[14px] font-semibold tracking-[-0.02em] text-lx-ink'
+                : 'mt-6 mb-2.5 border-b border-lx-border pb-1.5 text-[16.5px] font-semibold tracking-[-0.02em] text-lx-ink'
             }
           >
             {renderInline(line.slice(3))}
@@ -158,8 +167,8 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
             key={k++}
             className={
               compact
-                ? 'mt-2.5 mb-1.5 text-[14.5px] font-bold tracking-tight text-[#191919]'
-                : 'mt-4 mb-2 text-[17px] font-bold tracking-tight text-[#191919]'
+                ? 'mt-3 mb-1.5 text-[15.5px] font-bold tracking-[-0.022em] text-lx-ink'
+                : 'mt-5 mb-2.5 text-[20px] font-bold tracking-[-0.024em] text-lx-ink'
             }
           >
             {renderInline(line.slice(2))}
@@ -170,7 +179,7 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
       }
 
       if (/^(-{3,}|\*{3,})$/.test(line)) {
-        out.push(<hr key={k++} className={compact ? 'my-2.5 border-black/[0.07]' : 'my-4 border-black/[0.07]'} />);
+        out.push(<hr key={k++} className={compact ? 'my-3 border-lx-border' : 'my-5 border-lx-border'} />);
         i++;
         continue;
       }
@@ -184,10 +193,10 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
         out.push(
           <blockquote
             key={k++}
-            className="my-2.5 rounded-r-lg border-l-2 border-[#0f4c81] bg-[#f7f7f5] px-3.5 py-2 text-[0.94em] text-[#3f3f46]"
+            className="lx-legal-callout my-3 px-4 py-2.5 text-[0.95em] text-lx-ink-2"
           >
             {qLines.map((ql, idx) => (
-              <p key={idx} className="leading-relaxed">
+              <p key={idx} className="leading-[1.78]">
                 {renderInline(ql)}
               </p>
             ))}

@@ -86,9 +86,9 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
   };
 
   return (
-    <div className="h-full flex-1 overflow-y-auto bg-white px-8 py-7 pb-24 dark:bg-[#202020]">
+    <div className="h-full flex-1 overflow-y-auto bg-white px-8 py-7 pb-24 dark:bg-[#161b23]">
       <div className="mx-auto max-w-[920px]">
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-[#e6e3dc] pb-5 dark:border-[#333330]">
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-[#dfe2dd] pb-5 dark:border-white/10">
           <div>
             <div className="mb-1 text-[11.5px] font-semibold text-[#787774]">
               시리즈 과정 · 연결 교재 {(course.bound_docs || []).map((b) => b.title).join(', ') || course.doc_title}
@@ -102,7 +102,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
                 <span className="font-semibold text-[#191919] dark:text-[#ecebe6]">
                   진도 {completedCount} / {weeks.length}주 ({pct}%)
                 </span>
-                <span className="inline-block h-1.5 w-28 overflow-hidden rounded-full bg-[#f1efea] dark:bg-[#2d2d29]">
+                <span className="inline-block h-1.5 w-28 overflow-hidden rounded-full bg-[#f2f3f0] dark:bg-[#2d2d29]">
                   <span className="block h-full rounded-full bg-[#191919] dark:bg-[#ecebe6]" style={{ width: `${pct}%` }} />
                 </span>
               </div>
@@ -112,7 +112,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
                   type="date"
                   value={course.start_date || ''}
                   onChange={(e) => applyStartDate(e.target.value)}
-                  className="rounded border border-[#e6e3dc] bg-[#f7f6f3] px-2 py-0.5 text-[12px] outline-none dark:border-[#3a3934] dark:bg-[#2a2a26]"
+                  className="rounded border border-[#dfe2dd] bg-[#f7f6f3] px-2 py-0.5 text-[12px] outline-none dark:border-white/12 dark:bg-[#1c232d]"
                 />
               </label>
             </div>
@@ -126,7 +126,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
                 else if (v === 'team') onUpdateCurriculum(weeks, { is_shared: true, group_id: '' });
                 else if (v.startsWith('group:')) onUpdateCurriculum(weeks, { is_shared: false, group_id: v.slice(6) });
               }}
-              className="rounded-[7px] border border-[#d5d1c8] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#191919] outline-none dark:border-[#3f3e39] dark:bg-[#262623] dark:text-[#ecebe6]"
+              className="rounded-[7px] border border-[#cfd4cc] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#191919] outline-none dark:border-[#3f3e39] dark:bg-[#1f2632] dark:text-[#ecebe6]"
               title="시리즈 공유 범위"
             >
               <option value="private">비공개 (나만)</option>
@@ -140,7 +140,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
             <button
               type="button"
               onClick={onForkCourse}
-              className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#d5d1c8] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#191919] hover:bg-[#f7f6f3] dark:border-[#3f3e39] dark:bg-[#262623] dark:text-[#ecebe6]"
+              className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#cfd4cc] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#191919] hover:bg-[#f7f6f3] dark:border-[#3f3e39] dark:bg-[#1f2632] dark:text-[#ecebe6]"
             >
               <Copy className="h-3.5 w-3.5" /> 내 작업실로 복제
             </button>
@@ -153,7 +153,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
             return (
               <div
                 key={`${wk.week_no}-${idx}`}
-                className="group flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#e6e3dc] bg-[#faf9f6] px-4 py-3 transition hover:bg-white hover:shadow-sm dark:border-[#333330] dark:bg-[#252522] dark:hover:bg-[#292925]"
+                className="group flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#dfe2dd] bg-[#faf9f6] px-4 py-3 transition hover:bg-white hover:shadow-sm dark:border-white/10 dark:bg-[#252522] dark:hover:bg-[#292925]"
               >
                 <div className="min-w-[240px] flex-1">
                   <div className="flex items-center gap-2">
@@ -175,7 +175,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
                         const next = weeks.map((x, i) => (i === idx ? { ...x, scheduled_date: e.target.value } : x));
                         onUpdateCurriculum(next);
                       }}
-                      className="rounded border border-transparent bg-transparent px-1 py-0.5 text-[11px] text-[#787774] hover:border-[#e6e3dc] focus:border-[#d5d1c8]"
+                      className="rounded border border-transparent bg-transparent px-1 py-0.5 text-[11px] text-[#787774] hover:border-[#dfe2dd] focus:border-[#cfd4cc]"
                     />
                   </div>
                   <div className="mt-1 text-[14px] font-bold text-[#191919] dark:text-[#ecebe6]">{wk.title}</div>
@@ -186,23 +186,23 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <div className="hidden items-center gap-1 group-hover:flex">
-                    <button type="button" onClick={() => moveWeek(idx, -1)} className="rounded border border-[#e6e3dc] bg-white p-1 hover:bg-[#f1efea] dark:border-[#3a3934] dark:bg-[#202020]" title="위로">
+                  <div className="mac-hover-reveal flex items-center gap-1">
+                    <button type="button" onClick={() => moveWeek(idx, -1)} className="rounded border border-[#dfe2dd] bg-white p-1 hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#161b23]" title="위로">
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
-                    <button type="button" onClick={() => moveWeek(idx, 1)} className="rounded border border-[#e6e3dc] bg-white p-1 hover:bg-[#f1efea] dark:border-[#3a3934] dark:bg-[#202020]" title="아래로">
+                    <button type="button" onClick={() => moveWeek(idx, 1)} className="rounded border border-[#dfe2dd] bg-white p-1 hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#161b23]" title="아래로">
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
-                    <button type="button" onClick={() => mergeWithNext(idx)} disabled={idx >= weeks.length - 1} className="rounded border border-[#e6e3dc] bg-white p-1 hover:bg-[#f1efea] disabled:opacity-30 dark:border-[#3a3934] dark:bg-[#202020]" title="다음 주차와 병합">
+                    <button type="button" onClick={() => mergeWithNext(idx)} disabled={idx >= weeks.length - 1} className="rounded border border-[#dfe2dd] bg-white p-1 hover:bg-[#f2f3f0] disabled:opacity-30 dark:border-white/12 dark:bg-[#161b23]" title="다음 주차와 병합">
                       <Merge className="h-3.5 w-3.5" />
                     </button>
-                    <button type="button" onClick={() => splitWeek(idx)} className="rounded border border-[#e6e3dc] bg-white p-1 hover:bg-[#f1efea] dark:border-[#3a3934] dark:bg-[#202020]" title="2주로 분할">
+                    <button type="button" onClick={() => splitWeek(idx)} className="rounded border border-[#dfe2dd] bg-white p-1 hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#161b23]" title="2주로 분할">
                       <Split className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => onUpdateCurriculum(renumber(weeks.filter((_, i) => i !== idx)))}
-                      className="rounded border border-[#e6e3dc] bg-white p-1 text-[#8c8982] hover:text-[#b42318] dark:border-[#3a3934] dark:bg-[#202020]"
+                      className="rounded border border-[#dfe2dd] bg-white p-1 text-[#8c8982] hover:text-[#b42318] dark:border-white/12 dark:bg-[#161b23]"
                       title="주차 삭제"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -221,7 +221,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onGenerateWeekPlan(wk)}
-                      className="rounded-[6px] border border-[#2b5b84] bg-[#ebf1f6] px-3 py-1.5 text-[12px] font-semibold text-[#2b5b84] hover:opacity-90 dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]"
+                      className="rounded-[6px] border border-[#134b7a] bg-[#eaf1f6] px-3 py-1.5 text-[12px] font-semibold text-[#134b7a] hover:opacity-90 dark:border-[#66b2d8]/40 dark:bg-[#66b2d8]/15 dark:text-[#66b2d8]"
                     >
                       초안 생성
                     </button>

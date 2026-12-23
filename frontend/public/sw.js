@@ -1,5 +1,6 @@
-const SHELL_CACHE = 'church-search-shell-v3';
-const ASSET_CACHE = 'church-search-assets-v3';
+const SHELL_CACHE = 'church-search-shell-v4';
+const ASSET_CACHE = 'church-search-assets-v4';
+const FONT_CACHE = 'church-search-fonts-v1';
 const SHELL_URLS = [
   '/',
   '/index.html',
@@ -28,6 +29,7 @@ self.addEventListener('activate', (event) => {
             (k) =>
               k !== SHELL_CACHE &&
               k !== ASSET_CACHE &&
+              k !== FONT_CACHE &&
               k !== 'church-search-offline-pdfs-v1'
           )
           .map((k) => caches.delete(k))
@@ -42,6 +44,29 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+  // Persist webfonts (Pretendard / Gowun Batang / IBM Plex Mono) cache-first for offline resilience
+  if (
+    url.hostname === 'cdn.jsdelivr.net' ||
+    url.hostname === 'fonts.googleapis.com' ||
+    url.hostname === 'fonts.gstatic.com'
+  ) {
+    event.respondWith(
+      caches.open(FONT_CACHE).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        try {
+          const fresh = await fetch(req);
+          if (fresh && (fresh.ok || fresh.type === 'opaque')) {
+            cache.put(req, fresh.clone()).catch(() => {});
+          }
+          return fresh;
+        } catch {
+          return cached || Response.error();
+        }
+      })
+    );
+    return;
+  }
   if (url.origin !== self.location.origin) return;
 
   // Never intercept live API calls or APK binaries (offline data lives in IndexedDB / dedicated PDF cache)

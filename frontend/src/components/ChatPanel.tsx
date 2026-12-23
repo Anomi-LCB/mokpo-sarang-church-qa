@@ -81,17 +81,19 @@ const MOBILE_MODE_OPTS: Array<{ id: AnswerMode; label: string; desc: string }> =
 ];
 
 const ChatComposer = memo<{
+  mode: AnswerMode;
   busy: boolean;
   instantMode: boolean;
   tokenSaverMode: boolean;
   doubleVerify: boolean;
   selectedDocCount: number;
+  onModeChange: (m: AnswerMode) => void;
   onInstantToggle: (v: boolean) => void;
   onTokenSaverToggle?: (v: boolean) => void;
   onDoubleVerifyToggle: (v: boolean) => void;
   onSend: (query: string) => void;
   onStopStream?: () => void;
-}>(({ busy, instantMode, tokenSaverMode, doubleVerify, selectedDocCount, onInstantToggle, onTokenSaverToggle, onDoubleVerifyToggle, onSend, onStopStream }) => {
+}>(({ mode, busy, instantMode, tokenSaverMode, doubleVerify, selectedDocCount, onModeChange, onInstantToggle, onTokenSaverToggle, onDoubleVerifyToggle, onSend, onStopStream }) => {
   const [input, setInput] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -99,7 +101,7 @@ const ChatComposer = memo<{
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(112, Math.max(38, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(148, Math.max(44, el.scrollHeight))}px`;
   }, [input]);
 
   const submit = (e?: React.FormEvent) => {
@@ -111,53 +113,10 @@ const ChatComposer = memo<{
   };
 
   return (
-    <div className="bg-gradient-to-t from-white via-white to-white/85 px-3.5 pt-1.5 pb-3 sm:px-6 sm:pb-4">
-      <div className="mx-auto max-w-[700px] space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-1.5 px-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (tokenSaverMode && onTokenSaverToggle) {
-                onTokenSaverToggle(false);
-              } else {
-                onInstantToggle(!instantMode);
-              }
-            }}
-            title="토큰 0원으로 0.04초 만에 원문 조항을 먼저 찾고, 필요할 때만 [AI로 정리하기]를 누를 수 있습니다"
-            className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
-              instantMode || tokenSaverMode
-                ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-300/80'
-                : 'text-[#71717a] hover:bg-black/[0.045] hover:text-[#18181b]'
-            }`}
-          >
-            <Zap className="h-3 w-3" />
-            <span>{tokenSaverMode ? '토큰 절약 (0원 우선)' : '즉시 원문 검색'}</span>
-          </button>
-
-          {!instantMode && !tokenSaverMode && (
-            <button
-              type="button"
-              onClick={() => onDoubleVerifyToggle(!doubleVerify)}
-              title="답변 생성 후 AI가 원본 조항·숫자·쪽수를 1:1 재대조합니다"
-              className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
-                doubleVerify
-                  ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
-                  : 'text-[#71717a] hover:bg-black/[0.045] hover:text-[#18181b]'
-              }`}
-            >
-              <ShieldCheck className="h-3 w-3" />
-              <span>이중 원문 재대조</span>
-            </button>
-          )}
-          </div>
-            <span className="hidden text-[10.5px] text-[#6b6a66] sm:inline">
-              Enter 전송 · Shift+Enter 줄바꿈
-            </span>
-        </div>
-
+    <div className="bg-gradient-to-t from-[var(--lx-surface)] via-[var(--lx-surface)]/92 to-transparent px-3.5 pt-4 pb-3 sm:px-6 sm:pb-4">
+      <div className="mx-auto max-w-[700px]">
         <form onSubmit={submit}>
-          <div className="flex items-end gap-2 rounded-xl border border-[#e6e3dc] bg-[#f7f6f3] p-1.5 pl-3.5 transition focus-within:border-[#191919]/40 focus-within:bg-white focus-within:shadow-[0_4px_16px_rgba(0,0,0,0.05)] dark:focus-within:border-white/30 dark:focus-within:bg-[#23232a]">
+          <div className="overflow-hidden rounded-2xl border border-lx-border-strong bg-lx-elevated shadow-[var(--lx-shadow-composer)] transition focus-within:border-lx-accent-border focus-within:shadow-[0_0_0_3px_var(--lx-accent-ring),var(--lx-shadow-composer)]">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -175,31 +134,97 @@ const ChatComposer = memo<{
                   ? '검색 자료를 먼저 선택하세요'
                   : instantMode || tokenSaverMode
                     ? '0원 즉시 원문 검색 (필요 시 결과에서 1클릭 AI 정리)...'
-                    : '법규·행정 규정에 대해 질문하세요...'
+                    : '법규·행정 규정 또는 문서에 대해 질문하세요...'
               }
               disabled={selectedDocCount === 0}
-              className="min-h-[38px] max-h-42 min-w-0 flex-1 resize-none bg-transparent py-2 text-[16px] leading-5 text-[#18181b] placeholder-[#a1a1aa] outline-none disabled:opacity-45 lg:text-[14px]"
+              className="min-h-[44px] max-h-36 w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[16px] leading-[1.6] text-lx-ink placeholder:text-lx-faint outline-none disabled:opacity-45 lg:text-[14.5px]"
             />
-            {busy && onStopStream ? (
-              <button
-                type="button"
-                onClick={onStopStream}
-                aria-label="응답 중지"
-                title="응답 생성 중지"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white transition hover:bg-red-700"
-              >
-                <Square className="h-3.5 w-3.5 fill-current" />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!input.trim() || busy || selectedDocCount === 0}
-                aria-label="질문 전송"
-                className="mb-[3px] flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#18181b] text-white transition hover:bg-[#27272a] disabled:bg-black/[0.08] disabled:text-[#a1a1aa] dark:disabled:bg-white/10 dark:disabled:text-white/30"
-              >
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.2} />}
-              </button>
-            )}
+
+            {/* Integrated Bottom Utility Rail */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-lx-border px-2.5 py-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* Unified 4-Mode Switcher (moved cleanly from crowded top header) */}
+                <div className="hidden items-center rounded-lg border border-lx-border bg-lx-rail p-0.5 sm:inline-flex">
+                  {MOBILE_MODE_OPTS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.desc}
+                      onClick={() => onModeChange(opt.id)}
+                      className={`chip-nowrap rounded-[6px] px-2 py-0.5 text-[11px] transition ${
+                        mode === opt.id && !instantMode
+                          ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                          : 'font-medium text-lx-muted hover:text-lx-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tokenSaverMode && onTokenSaverToggle) {
+                      onTokenSaverToggle(false);
+                    } else {
+                      onInstantToggle(!instantMode);
+                    }
+                  }}
+                  title="토큰 0원으로 0.04초 만에 원문 조항을 먼저 찾고, 필요할 때만 [AI로 정리하기]를 누를 수 있습니다"
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                    instantMode || tokenSaverMode
+                      ? 'bg-lx-positive-bg text-lx-positive-ink ring-1 ring-emerald-500/25'
+                      : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
+                  }`}
+                >
+                  <Zap className="h-3 w-3" />
+                  <span>{tokenSaverMode ? '토큰 절약' : '즉시 원문'}</span>
+                </button>
+
+                {!instantMode && !tokenSaverMode && (
+                  <button
+                    type="button"
+                    onClick={() => onDoubleVerifyToggle(!doubleVerify)}
+                    title="답변 생성 후 AI가 원본 조항·숫자·쪽수를 1:1 재대조합니다"
+                    className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                      doubleVerify
+                        ? 'bg-lx-positive-bg text-lx-positive-ink ring-1 ring-emerald-500/25'
+                        : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3 w-3" />
+                    <span>이중 재대조</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="hidden font-mono text-[10.5px] text-lx-faint md:inline">
+                  Enter ↵
+                </span>
+                {busy && onStopStream ? (
+                  <button
+                    type="button"
+                    onClick={onStopStream}
+                    aria-label="응답 중지"
+                    title="응답 생성 중지"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-red-600 text-white transition hover:bg-red-700 active:scale-95"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!input.trim() || busy || selectedDocCount === 0}
+                    aria-label="질문 전송"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-lx-accent text-lx-accent-ink transition hover:opacity-90 active:scale-95 disabled:bg-lx-pill disabled:text-lx-faint"
+                  >
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.2} />}
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </form>
       </div>
@@ -307,10 +332,10 @@ export const ChatPanel: React.FC<Props> = memo(({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
+    <div className="flex h-full min-h-0 flex-col bg-lx-surface">
       {/* Mobile-only compact 4-mode bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] bg-[#fafaf9] px-3 py-1.5 lg:hidden">
-        <div className="inline-flex rounded-lg bg-black/[0.05] p-0.5">
+      <div className="flex items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-3 py-1.5 sm:hidden">
+        <div className="inline-flex rounded-lg bg-lx-pill p-0.5">
           {MOBILE_MODE_OPTS.map((opt) => (
             <button
               key={opt.id}
@@ -318,14 +343,14 @@ export const ChatPanel: React.FC<Props> = memo(({
               title={opt.desc}
               onClick={() => onModeChange(opt.id)}
               className={`chip-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                mode === opt.id && !instantMode ? 'bg-white text-[#18181b] shadow-2xs' : 'text-[#71717a]'
+                mode === opt.id && !instantMode ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)]' : 'text-lx-muted'
               }`}
             >
               {opt.label}
             </button>
           ))}
         </div>
-        <span className="chip-nowrap text-[11px] font-medium text-[#8a8a8e]">
+        <span className="chip-nowrap font-mono text-[11px] font-medium text-lx-muted tabular-nums-safe">
           {selectedDocCount}/{totalDocCount}
         </span>
       </div>
@@ -351,17 +376,24 @@ export const ChatPanel: React.FC<Props> = memo(({
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         <div className="mx-auto w-full max-w-[700px] space-y-6">
           {messages.length === 0 ? (
-            <div className="my-auto py-10">
-              <div className="mb-8 space-y-1.5">
-                <h2 className="text-[24px] font-bold tracking-[-0.025em] text-[#191919] sm:text-[28px]">
-                  {notebook?.name || (
-                    <>
-                      LEXIA <span className="text-[18px] font-medium text-[#6b6a66] sm:text-[20px]">렉시아</span>
-                    </>
+            <div className="my-auto py-12">
+              <div className="mb-9 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[10.5px] font-semibold tracking-[0.12em] text-lx-accent">
+                    LEXIA · INTELLIGENT ARCHIVE
+                  </span>
+                  {totalDocCount > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-lx-positive-bg px-2 py-0.5 font-mono text-[10.5px] font-medium text-lx-positive-ink tabular-nums-safe">
+                      <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+                      활성 {selectedDocCount}/{totalDocCount}권 색인됨
+                    </span>
                   )}
+                </div>
+                <h2 className="font-serif text-[26px] font-bold leading-[1.32] tracking-[-0.028em] text-lx-ink sm:text-[30px]">
+                  {notebook?.name || '무엇을 근거와 함께 살펴볼까요?'}
                 </h2>
-                <p className="text-[13.5px] leading-relaxed text-[#6b6a66]">
-                  {notebook?.description || '문서와 책에서 지혜를 길어 올리는 지능형 작업실 · 원문 근거 답변과 공문 서식 작성'}
+                <p className="max-w-[560px] text-[13.5px] leading-[1.68] text-lx-muted">
+                  {notebook?.description || '문서와 책에서 지혜를 길어 올리는 지능형 작업실 · 원문 조항과 쪽수를 대조해 답합니다.'}
                 </p>
               </div>
 
@@ -387,25 +419,26 @@ export const ChatPanel: React.FC<Props> = memo(({
                 </div>
               )}
 
-              {/* Refined Editorial Hairline Quick Prompts (No boxy ChatGPT starter cards) */}
-              <div className="divide-y divide-black/[0.06] border-y border-black/[0.06]">
-                {DEFAULT_PROMPTS.map((item) => (
+              {/* Editorial Hairline Starter Ledger */}
+              <div className="divide-y divide-lx-border border-y border-lx-border">
+                {DEFAULT_PROMPTS.map((item, idx) => (
                   <button
                     key={item.query}
                     type="button"
                     disabled={busy || selectedDocCount === 0}
                     onClick={() => onSend(item.query)}
-                    className="group flex w-full items-start justify-between gap-3 py-3 text-left transition hover:bg-[#fafaf9] disabled:opacity-40 sm:px-2"
+                    className="group flex w-full items-start justify-between gap-3 py-3.5 text-left transition hover:bg-lx-hover disabled:opacity-40 sm:px-2.5"
                   >
                     <div className="flex min-w-0 items-start gap-3">
-                      <span className="chip-nowrap mt-0.5 w-9 shrink-0 text-[11px] font-semibold text-[#6b6a66] group-hover:text-[#0f4c81]">
-                        {item.tag}
+                      <span className="chip-nowrap mt-0.5 flex items-center gap-1.5 font-mono text-[11px] font-semibold text-lx-muted group-hover:text-lx-accent">
+                        <span className="text-lx-faint">0{idx + 1}</span>
+                        <span>{item.tag}</span>
                       </span>
-                      <span className="line-clamp-2 text-[13.5px] leading-snug font-medium text-[#27272a] group-hover:text-[#18181b]">
+                      <span className="line-clamp-2 text-[13.5px] leading-snug font-medium text-lx-ink-2 group-hover:text-lx-ink">
                         {item.query}
                       </span>
                     </div>
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-[#a1a1aa] transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#18181b]" />
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-lx-faint transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-lx-accent" />
                   </button>
                 ))}
               </div>
@@ -414,13 +447,13 @@ export const ChatPanel: React.FC<Props> = memo(({
             messages.map((msg, msgIdx) => (
               <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 {msg.role === 'user' ? (
-                  <div className="flex max-w-[85%] flex-col items-end gap-1 sm:max-w-[76%]">
+                  <div className="flex max-w-[88%] flex-col items-end gap-1 sm:max-w-[78%]">
                     {msg.author_label && (activeSession?.group_id || activeSession?.is_shared) && (
-                      <span className="px-1 text-[10.5px] font-medium text-[#71717a]">{msg.author_label}</span>
+                      <span className="px-1 text-[10.5px] font-medium text-lx-muted">{msg.author_label}</span>
                     )}
                     <div
                       data-bubble="user"
-                      className="rounded-2xl rounded-br-sm bg-[#18181b] px-4 py-2.5 text-[14px] leading-relaxed text-white"
+                      className="rounded-2xl rounded-br-sm border border-lx-border bg-lx-rail px-4 py-2.5 text-[14.5px] font-medium leading-[1.6] text-lx-ink shadow-[var(--lx-shadow-xs)]"
                     >
                       {msg.content}
                     </div>
@@ -428,7 +461,7 @@ export const ChatPanel: React.FC<Props> = memo(({
                 ) : (
                   <div className="group w-full min-w-0 space-y-3">
                     {/* Clean borderless editorial reading block */}
-                    <div className="border-b border-black/[0.06] pb-4">
+                    <div className="border-b border-lx-border pb-5">
                       {msg.statusText && msg.streaming && (
                         <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-[#f7f7f5] px-3 py-1 text-xs font-medium text-[#3f3f46] ring-1 ring-black/[0.06]">
                           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0f4c81]" />
@@ -620,11 +653,7 @@ export const ChatPanel: React.FC<Props> = memo(({
                             {typeof msg.verification?.quality_score === 'number' && (
                               <span
                                 title="54항목 전문가 문체·근거·구조 자동 채점 결과"
-                                className={`tabular-nums-safe chip-nowrap rounded-md px-1.5 py-0.5 text-[10.5px] font-medium ${
-                                  msg.verification.quality_score >= 95
-                                    ? 'bg-[#0f4c81]/[0.07] text-[#0f4c81]'
-                                    : 'bg-zinc-100 text-zinc-600'
-                                }`}
+                                className="tabular-nums-safe chip-nowrap font-mono text-[10.5px] text-lx-faint"
                               >
                                 품질 {msg.verification.quality_score.toFixed(1)}
                               </span>
@@ -791,11 +820,13 @@ export const ChatPanel: React.FC<Props> = memo(({
 
       {/* Isolated Editorial Composer (typing never re-renders chat messages!) */}
       <ChatComposer
+        mode={mode}
         busy={busy}
         instantMode={instantMode}
         tokenSaverMode={tokenSaverMode}
         doubleVerify={doubleVerify}
         selectedDocCount={selectedDocCount}
+        onModeChange={onModeChange}
         onInstantToggle={onInstantToggle}
         onTokenSaverToggle={onTokenSaverToggle}
         onDoubleVerifyToggle={onDoubleVerifyToggle}

@@ -8,40 +8,28 @@ interface LexiaLogoProps {
 }
 
 /**
- * Bespoke LEXIA brand mark:
- * Architectural geometric "L" formed by an open parchment spine + refined prism spark.
- * Sits directly on the canvas (no button pill box) like a true editorial software wordmark.
+ * Bespoke LEXIA "L-Folio" architectural codex monogram (24x24 optical grid):
+ * Monolithic lectern/L frame with Oxford Prussian rubrication bookmark bars.
+ * Zero generic AI sparkle clichés — timeless scholarly & legal gravitas.
  */
-export const LexiaMarkSvg: React.FC<{ className?: string }> = ({ className = 'h-5 w-5' }) => (
+export const LexiaMarkSvg: React.FC<{ className?: string }> = ({ className = 'h-[18px] w-[18px]' }) => (
   <svg
-    viewBox="0 0 28 28"
+    viewBox="0 0 24 24"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     aria-hidden="true"
     className={className}
   >
-    {/* Subtle open-book / parchment frame */}
+    {/* Outer architectural folio frame */}
     <path
-      d="M5.5 5.25C5.5 4.55964 6.05964 4 6.75 4H12.5C13.8807 4 15 5.11929 15 6.5V22.75C15 21.7835 14.2165 21 13.25 21H6.75C6.05964 21 5.5 20.4404 5.5 19.75V5.25Z"
+      d="M4.5 3.5H13.5V5.5H6.5V18.5H19.5V15H21.5V19.25C21.5 19.94 20.94 20.5 20.25 20.5H5.75C5.06 20.5 4.5 19.94 4.5 19.25V3.5Z"
       fill="currentColor"
     />
-    {/* Architectural "L" base stroke sweeping across the right page */}
-    <path
-      d="M15 22.75C15 21.7835 15.7835 21 16.75 21H22.25C22.9404 21 23.5 21.5596 23.5 22.25C23.5 22.9404 22.9404 23.5 22.25 23.5H15V22.75Z"
-      fill="currentColor"
-    />
-    {/* Fine right-page hairline */}
-    <path
-      d="M15 6.5C15 5.11929 16.1193 4 17.5 4H21.25C21.9404 4 22.5 4.55964 22.5 5.25V17.5"
-      stroke="currentColor"
-      strokeWidth="1.85"
-      strokeLinecap="round"
-    />
-    {/* Wisdom prism spark accent */}
-    <path
-      d="M19.2 9.2L19.85 11.15L21.8 11.8L19.85 12.45L19.2 14.4L18.55 12.45L16.6 11.8L18.55 11.15L19.2 9.2Z"
-      fill="var(--lx-accent)"
-    />
+    {/* Inner 'L' lectern pillar */}
+    <path d="M9.5 8H11.5V14.5H16.5V16.5H9.5V8Z" fill="currentColor" />
+    {/* Editorial rubrication / bookmark bars */}
+    <rect x="16" y="3.5" width="5.5" height="2.25" rx="0.75" fill="var(--lx-accent)" />
+    <rect x="16" y="7.75" width="3.5" height="2" rx="0.65" fill="var(--lx-accent)" fillOpacity="0.45" />
   </svg>
 );
 
@@ -53,11 +41,15 @@ export const LexiaLogo: React.FC<LexiaLogoProps> = ({
   if (variant === 'hero') {
     return (
       <div className={`inline-flex flex-col items-center select-none ${className}`}>
-        <LexiaMarkSvg className="h-9 w-9 text-[#191919]" />
-        <div className="mt-2.5 flex items-baseline gap-1.5">
-          <span className="text-[20px] font-bold tracking-[0.22em] text-[#191919]">LEXIA</span>
+        <div className="flex h-[54px] w-[54px] items-center justify-center rounded-2xl border border-lx-border bg-lx-rail shadow-[var(--lx-shadow-xs)]">
+          <LexiaMarkSvg className="h-8 w-8 text-lx-ink" />
+        </div>
+        <div className="mt-3 flex flex-col items-center gap-1">
+          <span className="text-[21px] font-semibold tracking-[0.24em] text-lx-ink">LEXIA</span>
           {showKorean && (
-            <span className="text-[12.5px] font-medium tracking-normal text-[#787774]">렉시아</span>
+            <span className="font-serif text-[12.5px] font-medium tracking-normal text-lx-muted">
+              렉시아 · 지능형 문서 작업실
+            </span>
           )}
         </div>
       </div>
@@ -67,23 +59,26 @@ export const LexiaLogo: React.FC<LexiaLogoProps> = ({
   if (variant === 'card') {
     return (
       <div className={`inline-flex items-center gap-2 select-none ${className}`}>
-        <LexiaMarkSvg className="h-5 w-5 shrink-0 text-[#191919]" />
-        <span className="text-[15.5px] font-bold tracking-[0.18em] text-[#191919]">LEXIA</span>
+        <LexiaMarkSvg className="h-5 w-5 shrink-0 text-lx-ink" />
+        <span className="text-[15px] font-semibold tracking-[0.18em] text-lx-ink">LEXIA</span>
         {showKorean && (
-          <span className="text-[12.5px] font-medium text-[#787774]">렉시아</span>
+          <>
+            <span className="h-3 w-px bg-lx-border-strong" aria-hidden="true" />
+            <span className="font-serif text-[12.5px] font-medium text-lx-muted">렉시아</span>
+          </>
         )}
       </div>
     );
   }
 
-  // Default: ultra-clean frameless top-bar brand wordmark
+  // Default: calm frameless top-bar architectural wordmark
   return (
     <div
       aria-label="LEXIA (렉시아)"
-      className={`inline-flex shrink-0 items-center gap-1.5 px-1 select-none ${className}`}
+      className={`inline-flex shrink-0 items-center gap-2 px-0.5 select-none ${className}`}
     >
-      <LexiaMarkSvg className="h-[19px] w-[19px] shrink-0 text-[#191919]" />
-      <span className="hidden text-[13.5px] font-bold tracking-[0.2em] text-[#191919] md:inline">
+      <LexiaMarkSvg className="h-[18px] w-[18px] shrink-0 text-lx-ink" />
+      <span className="hidden text-[13px] font-semibold tracking-[0.20em] text-lx-ink sm:inline">
         LEXIA
       </span>
     </div>

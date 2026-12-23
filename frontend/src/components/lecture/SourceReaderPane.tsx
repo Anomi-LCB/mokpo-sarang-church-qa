@@ -89,15 +89,15 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
   const pulseNeedle = (pulsedExcerpt || '').replace(/\s+/g, '').slice(0, 18);
 
   return (
-    <div className="flex h-full min-w-0 flex-col bg-[#f7f6f3] dark:bg-[#191919]">
+    <div className="flex h-full min-w-0 flex-col bg-[#f7f6f3] dark:bg-[#161b23]">
       {/* Reader Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e6e3dc] bg-white px-3 py-2 dark:border-[#333330] dark:bg-[#202020]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#dfe2dd] bg-white px-3 py-2 dark:border-white/10 dark:bg-[#161b23]">
         <div className="flex min-w-0 items-center gap-1.5">
           {boundDocs.length > 1 ? (
             <select
               value={activeBookId}
               onChange={(e) => onSelectBook(e.target.value)}
-              className="max-w-[180px] truncate rounded-[6px] border border-[#e6e3dc] bg-[#f7f6f3] px-2 py-1 text-[12px] font-semibold text-[#191919] outline-none dark:border-[#3a3934] dark:bg-[#2a2a26] dark:text-[#ecebe6]"
+              className="max-w-[180px] truncate rounded-[6px] border border-[#dfe2dd] bg-[#f7f6f3] px-2 py-1 text-[12px] font-semibold text-[#191919] outline-none dark:border-white/12 dark:bg-[#1c232d] dark:text-[#ecebe6]"
             >
               {boundDocs.map((d) => (
                 <option key={d.doc_id} value={d.doc_id}>
@@ -110,13 +110,13 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
               {activeBookTitle}
             </span>
           )}
-          <div className="flex rounded-[6px] border border-[#e6e3dc] bg-[#f1efea] p-0.5 dark:border-[#3a3934] dark:bg-[#2a2a26]">
+          <div className="flex rounded-[6px] border border-[#dfe2dd] bg-[#f2f3f0] p-0.5 dark:border-white/12 dark:bg-[#1c232d]">
             <button
               type="button"
               onClick={() => setViewMode('text')}
               className={`inline-flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium ${
                 viewMode === 'text'
-                  ? 'bg-white text-[#191919] shadow-sm dark:bg-[#191919] dark:text-[#ecebe6]'
+                  ? 'bg-white text-[#191919] shadow-sm dark:bg-[#161b23] dark:text-[#ecebe6]'
                   : 'text-[#6b6963]'
               }`}
               title="텍스트 문단 뷰 (호버 인용 삽입)"
@@ -129,7 +129,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
               disabled={pageData ? !pageData.has_pdf_image : false}
               className={`inline-flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium disabled:opacity-40 ${
                 viewMode === 'image'
-                  ? 'bg-white text-[#191919] shadow-sm dark:bg-[#191919] dark:text-[#ecebe6]'
+                  ? 'bg-white text-[#191919] shadow-sm dark:bg-[#161b23] dark:text-[#ecebe6]'
                   : 'text-[#6b6963]'
               }`}
               title="실제 PDF 페이지 이미지 보기"
@@ -144,7 +144,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
             type="button"
             disabled={pageNo <= 1}
             onClick={() => onPageChange(Math.max(1, pageNo - 1))}
-            className="rounded p-1 text-[#6b6963] hover:bg-[#f1efea] disabled:opacity-35 dark:hover:bg-[#2a2a26]"
+            className="rounded p-1 text-[#6b6963] hover:bg-[#f2f3f0] disabled:opacity-35 dark:hover:bg-white/6"
             title="이전 쪽"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -165,14 +165,14 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
               const n = Math.max(1, Math.min(totalPages, Number(pageInput) || 1));
               if (n !== pageNo) onPageChange(n);
             }}
-            className="w-12 rounded border border-[#e6e3dc] bg-white px-1 py-0.5 text-center text-[11.5px] tabular-nums outline-none dark:border-[#3a3934] dark:bg-[#262623]"
+            className="w-12 rounded border border-[#dfe2dd] bg-white px-1 py-0.5 text-center text-[11.5px] tabular-nums outline-none dark:border-white/12 dark:bg-[#1f2632]"
           />
           <span className="text-[11px] text-[#9b9a97]">/ {totalPages}</span>
           <button
             type="button"
             disabled={pageNo >= totalPages}
             onClick={() => onPageChange(Math.min(totalPages, pageNo + 1))}
-            className="rounded p-1 text-[#6b6963] hover:bg-[#f1efea] disabled:opacity-35 dark:hover:bg-[#2a2a26]"
+            className="rounded p-1 text-[#6b6963] hover:bg-[#f2f3f0] disabled:opacity-35 dark:hover:bg-white/6"
             title="다음 쪽"
           >
             <ChevronRight className="h-4 w-4" />
@@ -181,7 +181,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
             <button
               type="button"
               onClick={() => onOpenViewer(activeBookId, pageNo, pulsedExcerpt || undefined)}
-              className="ml-0.5 rounded p-1 text-[#6b6963] hover:bg-[#f1efea] hover:text-[#191919] dark:hover:bg-[#2a2a26]"
+              className="ml-0.5 rounded p-1 text-[#6b6963] hover:bg-[#f2f3f0] hover:text-[#191919] dark:hover:bg-white/6"
               title="전체화면 원본 뷰어로 크게 보기"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -206,7 +206,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
               <img
                 src={imgUrl}
                 alt={`${activeBookTitle} p.${pageNo}`}
-                className="max-w-full rounded-[8px] border border-[#e6e3dc] bg-white shadow-sm"
+                className="max-w-full rounded-[8px] border border-[#dfe2dd] bg-white shadow-sm"
               />
             ) : (
               <div className="py-16 text-[12.5px] text-[#9b9a97]">PDF 원본 이미지를 표시할 수 없습니다.</div>
@@ -221,8 +221,8 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
             {err}
           </div>
         ) : (
-          <div className="mx-auto max-w-[640px] rounded-[10px] border border-[#e6e3dc] bg-white p-5 shadow-sm dark:border-[#333330] dark:bg-[#202020]">
-            <div className="mb-4 flex items-center justify-between border-b border-[#e6e3dc] pb-2 text-[11px] text-[#9b9a97] dark:border-[#333330]">
+          <div className="mx-auto max-w-[640px] rounded-[10px] border border-[#dfe2dd] bg-white p-5 shadow-sm dark:border-white/10 dark:bg-[#161b23]">
+            <div className="mb-4 flex items-center justify-between border-b border-[#dfe2dd] pb-2 text-[11px] text-[#9b9a97] dark:border-white/10">
               <span className="truncate">{pageData?.running_header}</span>
               <span className="shrink-0 font-semibold">p.{pageNo}</span>
             </div>
@@ -242,22 +242,22 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                       className={`group relative rounded-[6px] border p-2.5 transition ${
                         isPulsed
                           ? 'border-[#f59e0b] bg-[#fef3c7]/70 dark:bg-[#423315]'
-                          : 'border-transparent hover:border-[#e6e3dc] hover:bg-[#f7f6f3] dark:hover:border-[#3a3934] dark:hover:bg-[#262623]'
+                          : 'border-transparent hover:border-[#dfe2dd] hover:bg-[#f7f6f3] dark:hover:border-[#3a3934] dark:hover:bg-[#262623]'
                       }`}
                     >
                       {para.kind === 'verse' ? (
-                        <div>
+                        <div className="lx-scripture-callout px-3.5 py-2.5">
                           {para.ref && (
-                            <div className="mb-1 text-[11px] font-bold text-[#2b5b84] dark:text-[#7cb3e0]">
+                            <div className="mb-1 font-mono text-[10.5px] font-semibold text-lx-scripture-ink">
                               {para.ref}
                             </div>
                           )}
-                          <div className="border-l-2 border-[#2b5b84] pl-3 font-serif text-[13px] leading-[1.7] text-[#3f3d38] dark:text-[#dcdad4]">
+                          <div className="font-serif text-[14px] leading-[1.86] text-lx-ink">
                             {para.text}
                           </div>
                         </div>
                       ) : (
-                        <p className="font-serif text-[13.5px] leading-[1.75] text-[#191919] dark:text-[#ecebe6]">
+                        <p className="font-serif text-[14px] leading-[1.82] text-lx-ink-2">
                           {para.text}
                         </p>
                       )}

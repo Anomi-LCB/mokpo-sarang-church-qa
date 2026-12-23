@@ -264,13 +264,13 @@ export const SourcesPanel: React.FC<Props> = memo(({
             : 'text-[#787774] opacity-65 hover:bg-black/[0.04] hover:opacity-100'
         }`}
       >
-        {/* Minimal charcoal checkbox */}
+        {/* Minimal Monograph checkbox */}
         <span
           aria-hidden="true"
-          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3.5px] border transition ${
+          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition ${
             selected
-              ? 'border-[#191919] bg-[#191919] text-white'
-              : 'border-[#c8c5bc] bg-transparent text-transparent group-hover:border-[#8a8882]'
+              ? 'border-lx-accent bg-lx-accent text-lx-accent-ink'
+              : 'border-lx-border-strong bg-transparent text-transparent group-hover:border-lx-accent'
           }`}
         >
           <Check className="h-2.5 w-2.5" strokeWidth={2.8} />
@@ -429,10 +429,18 @@ export const SourcesPanel: React.FC<Props> = memo(({
               onSelectSession(s.id);
             }
           }}
-          className={`group relative flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
-            isActive ? 'bg-white text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.05)]' : 'text-[#52525b] hover:bg-black/[0.04]'
+          className={`group relative flex cursor-pointer items-center gap-2 rounded-md pl-3 pr-2 py-1.5 transition ${
+            isActive
+              ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)]'
+              : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
           }`}
         >
+          {isActive && (
+            <span
+              aria-hidden="true"
+              className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-lx-accent"
+            />
+          )}
           {gid ? (
             <Users className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-[#0f4c81]' : 'text-[#0f4c81]/70'}`} strokeWidth={1.9} />
           ) : isShared ? (
@@ -603,7 +611,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
         setDragging(false);
         void handleFiles(e.dataTransfer.files);
       }}
-      className="relative flex h-full min-h-0 flex-col bg-[#f7f6f3] select-none"
+      className="relative flex h-full min-h-0 flex-col bg-lx-rail select-none"
     >
       {isAdmin && (
         <input
@@ -717,19 +725,19 @@ export const SourcesPanel: React.FC<Props> = memo(({
 
           {!sourcesCollapsed && (
             <>
-              {/* Prominent Library (서고) Drawer Button */}
+              {/* Refined Library (서고) Drawer Trigger */}
               <button
                 type="button"
                 onClick={() => onOpenLibrary('library')}
                 title="전체 자료 라이브러리(서고) 열기"
-                className="mb-2.5 flex w-full items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-white px-2.5 py-2 text-left transition hover:border-[#0f4c81]/40 hover:bg-[#fafaf9]"
+                className="mb-2.5 flex w-full items-center justify-between gap-2 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-2 text-left shadow-[var(--lx-shadow-xs)] transition hover:border-lx-accent-border"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <Library className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
-                  <span className="truncate text-[12px] font-semibold text-[#18181b]">자료 라이브러리</span>
+                  <Library className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
+                  <span className="truncate text-[12px] font-semibold text-lx-ink">자료 라이브러리</span>
                 </div>
-                <div className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#71717a]">
-                  <span className="chip-nowrap">전체 {allDocumentCount}권</span>
+                <div className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] font-medium text-lx-muted tabular-nums-safe">
+                  <span className="chip-nowrap">{allDocumentCount}권</span>
                   <ChevronRight className="h-3.5 w-3.5" />
                 </div>
               </button>

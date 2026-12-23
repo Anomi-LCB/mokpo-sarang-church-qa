@@ -541,9 +541,9 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   }, [exportOpen]);
 
   return (
-    <div className="relative flex min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden bg-[#f7f6f3] text-[#191919] dark:bg-[#191919] dark:text-[#ecebe6]">
+    <div className="relative flex min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden bg-[#f7f6f3] text-[#191919] dark:bg-[#161b23] dark:text-[#ecebe6]">
       {/* Slim Studio Bar */}
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e6e3dc] bg-white px-3 py-1.5 dark:border-[#333330] dark:bg-[#202020]">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#dfe2dd] bg-white px-3 py-1.5 dark:border-white/10 dark:bg-[#161b23]">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -551,7 +551,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-medium transition ${
               leftOpen
                 ? 'border-[#191919] bg-[#191919] text-white dark:border-[#ecebe6] dark:bg-[#ecebe6] dark:text-[#191919]'
-                : 'border-[#e6e3dc] bg-white text-[#55534e] hover:bg-[#f1efea] dark:border-[#3a3934] dark:bg-[#262623]'
+                : 'border-[#dfe2dd] bg-white text-[#55534e] hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#1f2632]'
             }`}
             title="내 강의 / 교재·목차 레일 토글"
           >
@@ -567,14 +567,14 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                   const res = await api.lectureUpdatePlan(activePlan.id, { lecture_mode: e.target.value });
                   setActivePlan(res.plan);
                 }}
-                className="h-7 rounded-[6px] border border-[#e6e3dc] bg-white px-2 text-[11.5px] outline-none dark:border-[#3a3934] dark:bg-[#262623]"
+                className="h-7 rounded-[6px] border border-[#dfe2dd] bg-white px-2 text-[11.5px] outline-none dark:border-white/12 dark:bg-[#1f2632]"
               >
                 {(meta?.lecture_modes || []).map((m) => (
                   <option key={m.id} value={m.id}>{m.label}</option>
                 ))}
               </select>
 
-              <div className="flex rounded-[6px] border border-[#e6e3dc] bg-[#f1efea] p-0.5 dark:border-[#3a3934] dark:bg-[#2a2a26]">
+              <div className="flex rounded-[6px] border border-[#dfe2dd] bg-[#f2f3f0] p-0.5 dark:border-white/12 dark:bg-[#1c232d]">
                 {(meta?.density_modes || []).map((d) => (
                   <button
                     key={d.id}
@@ -584,7 +584,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                     }}
                     className={`rounded-[4px] px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
                       activePlan.density === d.id
-                        ? 'bg-white text-[#191919] shadow-sm dark:bg-[#191919] dark:text-[#ecebe6]'
+                        ? 'bg-white text-[#191919] shadow-sm dark:bg-[#161b23] dark:text-[#ecebe6]'
                         : 'text-[#6b6963] hover:text-[#191919]'
                     }`}
                   >
@@ -623,7 +623,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                   toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
                 }}
                 title="공유 범위 변경"
-                className="h-7 rounded-[6px] border border-[#e6e3dc] bg-white px-2 text-[11.5px] font-medium outline-none dark:border-[#3a3934] dark:bg-[#262623]"
+                className="h-7 rounded-[6px] border border-[#dfe2dd] bg-white px-2 text-[11.5px] font-medium outline-none dark:border-white/12 dark:bg-[#1f2632]"
               >
                 <option value="private">비공개 (나만)</option>
                 {groups.map((g) => (
@@ -640,19 +640,19 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           {activePlan && !activeCourse && (
             <>
-              <button type="button" onClick={handleUndo} className="rounded p-1.5 text-[#6b6963] hover:bg-[#f1efea] dark:hover:bg-[#2a2a26]" title="실행 취소 (Ctrl+Z)">
+              <button type="button" onClick={handleUndo} className="rounded p-1.5 text-[#6b6963] hover:bg-[#f2f3f0] dark:hover:bg-white/6" title="실행 취소 (Ctrl+Z)">
                 <Undo2 className="h-3.5 w-3.5" />
               </button>
-              <button type="button" onClick={handleRedo} className="rounded p-1.5 text-[#6b6963] hover:bg-[#f1efea] dark:hover:bg-[#2a2a26]" title="다시 실행 (Ctrl+Shift+Z)">
+              <button type="button" onClick={handleRedo} className="rounded p-1.5 text-[#6b6963] hover:bg-[#f2f3f0] dark:hover:bg-white/6" title="다시 실행 (Ctrl+Shift+Z)">
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
-              <button type="button" onClick={() => void flushAutosave().then(() => setShowSnapshots(true))} className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium hover:bg-[#f1efea] dark:border-[#3a3934]" title="버전 스냅샷">
+              <button type="button" onClick={() => void flushAutosave().then(() => setShowSnapshots(true))} className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#dfe2dd] px-2 text-[11.5px] font-medium hover:bg-[#f2f3f0] dark:border-white/12" title="버전 스냅샷">
                 <History className="h-3.5 w-3.5" /> 버전
               </button>
               <button
                 type="button"
                 onClick={() => setShowLectern(true)}
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium hover:bg-[#f1efea] dark:border-[#3a3934]"
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#dfe2dd] px-2 text-[11.5px] font-medium hover:bg-[#f2f3f0] dark:border-white/12"
               >
                 <Mic className="h-3.5 w-3.5" /> 강단 뷰
               </button>
@@ -674,12 +674,12 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                   }
                 }}
                 title="54항목 전문가 품질 점검 실행"
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium text-[#27272a] hover:bg-[#f1efea] disabled:opacity-50 dark:border-[#3a3934] dark:text-[#ecebe6] dark:hover:bg-[#2a2a26]"
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#dfe2dd] px-2 text-[11.5px] font-medium text-[#27272a] hover:bg-[#f2f3f0] disabled:opacity-50 dark:border-white/12 dark:text-[#ecebe6] dark:hover:bg-white/6"
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-[#0f4c81] dark:text-[#7cb3e0]" />
+                <ShieldCheck className="h-3.5 w-3.5 text-[#0f4c81] dark:text-[#66b2d8]" />
                 <span>품질 점검</span>
                 {activePlan.quality_report && (
-                  <span className="tabular-nums-safe rounded bg-[#0f4c81]/10 px-1 text-[10.5px] font-semibold text-[#0f4c81] dark:bg-[#7cb3e0]/20 dark:text-[#7cb3e0]">
+                  <span className="tabular-nums-safe rounded bg-[#0f4c81]/10 px-1 text-[10.5px] font-semibold text-[#0f4c81] dark:bg-[#7cb3e0]/20 dark:text-[#66b2d8]">
                     {activePlan.quality_report.overall_score.toFixed(0)}
                   </span>
                 )}
@@ -691,8 +691,8 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 onClick={() => setRightOpen((v) => !v)}
                 className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-semibold transition ${
                   rightOpen
-                    ? 'border-[#2b5b84] bg-[#ebf1f6] text-[#2b5b84] dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]'
-                    : 'border-[#e6e3dc] bg-white text-[#55534e] hover:bg-[#f1efea] dark:border-[#3a3934] dark:bg-[#262623]'
+                    ? 'border-[#134b7a] bg-[#eaf1f6] text-[#134b7a] dark:border-[#66b2d8]/40 dark:bg-[#66b2d8]/15 dark:text-[#66b2d8]'
+                    : 'border-[#dfe2dd] bg-white text-[#55534e] hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#1f2632]'
                 }`}
               >
                 <PanelRight className="h-3.5 w-3.5" />
@@ -834,12 +834,14 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               />
             </div>
 
-            {/* Draggable Splitter */}
+            {/* 1px Hairline Draggable Splitter inside 9px hit zone */}
             <div
               onMouseDown={startSplitDrag}
               title="좌우 폭 드래그 조절"
-              className="w-[6px] shrink-0 cursor-col-resize bg-[#e6e3dc] transition hover:bg-[#2b5b84] dark:bg-[#333330]"
-            />
+              className="group relative flex w-[9px] shrink-0 cursor-col-resize items-center justify-center bg-transparent"
+            >
+              <span className="h-full w-px bg-lx-border transition group-hover:w-[2px] group-hover:bg-lx-accent" />
+            </div>
 
             {/* Right: Editable Block Canvas OR First-Run Guide */}
             {activePlan ? (
@@ -918,26 +920,45 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 forkedFromAuthor={activePlan.forked_from_author}
               />
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center bg-white px-6 text-center dark:bg-[#202020]">
-                <h2 className="text-[20px] font-bold">강의 준비실 v2 시작하기</h2>
-                <p className="mt-2 max-w-md text-[13px] text-[#6b6963] dark:text-[#a1a09a]">
-                  서고의 `강의자료` 교재를 선택해 정확한 인쇄 목차를 확인하고, 원문과 나란히 보며 AI와 함께 강의를 집필해 보세요.
-                </p>
-                <div className="mt-5 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCreateModalKind('lecture')}
-                    className="inline-flex items-center gap-1 rounded-[8px] bg-[#191919] px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 dark:bg-[#ecebe6] dark:text-[#191919]"
-                  >
-                    <Plus className="h-4 w-4" /> 새 강의안 만들기
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCreateModalKind('series')}
-                    className="inline-flex items-center gap-1 rounded-[8px] border border-[#d5d1c8] bg-white px-4 py-2 text-[13px] font-semibold hover:bg-[#f7f6f3] dark:border-[#3a3934] dark:bg-[#262623]"
-                  >
-                    <Plus className="h-4 w-4" /> 다중 교재 시리즈
-                  </button>
+              <div className="flex flex-1 flex-col items-center justify-center bg-lx-surface px-6 text-center">
+                <div className="max-w-lg space-y-3">
+                  <div className="font-mono text-[10.5px] font-semibold tracking-[0.14em] text-lx-accent">
+                    LECTURE STUDIO · 원문 공동 집필
+                  </div>
+                  <h2 className="font-serif text-[26px] font-bold leading-[1.32] tracking-[-0.028em] text-lx-ink">
+                    원문을 곁에 두고 강의를 설계합니다
+                  </h2>
+                  <p className="text-[13.5px] leading-[1.7] text-lx-muted">
+                    서고의 강의 교재를 선택해 인쇄 목차를 확인하고, 원본 페이지와 나란히 보며 블록 단위로 원고·PPT·학습지를 집필하세요.
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 pt-4 text-left sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setCreateModalKind('lecture')}
+                      className="group rounded-xl border border-lx-border bg-lx-elevated p-4 shadow-[var(--lx-shadow-xs)] transition hover:-translate-y-0.5 hover:border-lx-accent-border"
+                    >
+                      <div className="flex items-center gap-2 text-[13px] font-semibold text-lx-ink group-hover:text-lx-accent">
+                        <Plus className="h-4 w-4 text-lx-accent" />
+                        <span>새 강의안 집필</span>
+                      </div>
+                      <p className="mt-1.5 text-[11.5px] leading-relaxed text-lx-muted">
+                        단일 교재의 목차·원문을 대조하며 원고·인포그래픽·강단 뷰를 제작합니다.
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCreateModalKind('series')}
+                      className="group rounded-xl border border-lx-border bg-lx-rail p-4 transition hover:-translate-y-0.5 hover:border-lx-accent-border hover:bg-lx-elevated"
+                    >
+                      <div className="flex items-center gap-2 text-[13px] font-semibold text-lx-ink group-hover:text-lx-accent">
+                        <Plus className="h-4 w-4 text-lx-muted group-hover:text-lx-accent" />
+                        <span>다중 교재 시리즈</span>
+                      </div>
+                      <p className="mt-1.5 text-[11.5px] leading-relaxed text-lx-muted">
+                        여러 권의 도서를 엮어 주차별 커리큘럼과 연속 과정을 설계합니다.
+                      </p>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -966,13 +987,13 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
       {/* Density Safe-Transform Confirm Bar */}
       {densityConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" onClick={() => setDensityConfirm(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[440px] rounded-[12px] border border-[#e6e3dc] bg-white p-5 shadow-xl dark:border-[#3a3934] dark:bg-[#202020]">
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[440px] rounded-[12px] border border-[#dfe2dd] bg-white p-5 shadow-xl dark:border-white/12 dark:bg-[#161b23]">
             <h3 className="text-[15px] font-bold">출력 밀도 안전 전환</h3>
             <p className="mt-2 text-[12.5px] leading-[1.6] text-[#6b6963] dark:text-[#a1a09a]">
               직접 수정하신 블록과 강사 전용 메모는 기본적으로 보호됩니다. 변환 직전 현재 원고는 스냅샷으로 자동 백업됩니다.
             </p>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setDensityConfirm(null)} className="rounded border border-[#d5d1c8] px-3 py-1.5 text-[12px]">취소</button>
+              <button type="button" onClick={() => setDensityConfirm(null)} className="rounded border border-[#cfd4cc] px-3 py-1.5 text-[12px]">취소</button>
               <button
                 type="button"
                 onClick={() => void handleDensityTransform(false)}
@@ -1062,7 +1083,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         <div
           data-export-menu
           style={{ top: exportAnchor.top, right: exportAnchor.right }}
-          className="fixed z-50 w-64 rounded-[10px] border border-[#e6e3dc] bg-white p-1.5 shadow-2xl dark:border-[#3a3934] dark:bg-[#242422]"
+          className="fixed z-50 w-64 rounded-[10px] border border-[#dfe2dd] bg-white p-1.5 shadow-2xl dark:border-white/12 dark:bg-[#1b222c]"
         >
           <div className="px-2 py-1 text-[10px] font-semibold text-[#9b9a97]">16:9 PPTX 슬라이드 (강사메모 분리)</div>
           {(meta?.export_themes?.pptx || []).map((th) => (
@@ -1076,23 +1097,23 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                   .catch(() => toast('PPTX 내보내기에 실패했습니다.'));
                 toast(`PPTX 저장 시작 (${th.label})`);
               }}
-              className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+              className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f2f3f0] dark:hover:bg-white/8"
             >
               <span className="truncate">{th.label}</span>
             </button>
           ))}
-          <div className="my-1 h-px bg-[#e6e3dc] dark:bg-[#3a3934]" />
+          <div className="my-1 h-px bg-[#dfe2dd] dark:bg-[#3a3934]" />
           <button
             type="button"
             onClick={() => {
               setExportOpen(false);
               void flushAutosave().then(() => setExportPreview('worksheet'));
             }}
-            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] font-medium hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] font-medium hover:bg-[#f2f3f0] dark:hover:bg-white/8"
           >
             <span>A4 학습지 · 정답지 미리보기</span>
           </button>
-          <div className="my-1 h-px bg-[#e6e3dc] dark:bg-[#3a3934]" />
+          <div className="my-1 h-px bg-[#dfe2dd] dark:bg-[#3a3934]" />
           <div className="px-2 py-1 text-[10px] font-semibold text-[#9b9a97]">보조 공유 · 요약</div>
           <button
             type="button"
@@ -1100,7 +1121,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               setExportOpen(false);
               void flushAutosave().then(() => setExportPreview('kakao'));
             }}
-            className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+            className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f2f3f0] dark:hover:bg-white/8"
           >
             <Copy className="h-3.5 w-3.5 text-[#787774]" /> 카톡 예습·복습 안내 복사
           </button>
@@ -1110,7 +1131,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               setExportOpen(false);
               setExportPreview('summary');
             }}
-            className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f1efea] dark:hover:bg-[#33332f]"
+            className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f2f3f0] dark:hover:bg-white/8"
           >
             <Sparkles className="h-3.5 w-3.5 text-[#787774]" /> 1장 핵심 요약 시각화
           </button>

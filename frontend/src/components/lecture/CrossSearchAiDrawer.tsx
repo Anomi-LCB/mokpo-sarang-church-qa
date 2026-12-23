@@ -83,10 +83,10 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
   };
 
   return (
-    <aside className="flex h-full w-[304px] shrink-0 flex-col border-l border-[#e6e3dc] bg-[#f1efea] dark:border-[#333330] dark:bg-[#1e1e1c]">
-      <div className="flex shrink-0 items-center justify-between border-b border-[#e6e3dc] px-3 py-2.5 dark:border-[#333330]">
+    <aside className="flex h-full w-[304px] shrink-0 flex-col border-l border-[#dfe2dd] bg-[#f2f3f0] dark:border-white/10 dark:bg-[#10141a]">
+      <div className="flex shrink-0 items-center justify-between border-b border-[#dfe2dd] px-3 py-2.5 dark:border-white/10">
         <span className="flex items-center gap-1.5 text-[12px] font-bold text-[#191919] dark:text-[#ecebe6]">
-          <Sparkles className="h-3.5 w-3.5 text-[#2b5b84] dark:text-[#7cb3e0]" />
+          <Sparkles className="h-3.5 w-3.5 text-[#134b7a] dark:text-[#66b2d8]" />
           교차검색 · AI 공동 집필
         </span>
         <button
@@ -101,7 +101,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
         {/* Focused Block AI Co-Author */}
-        <div className="rounded-[8px] border border-[#e6e3dc] bg-white p-2.5 dark:border-[#333330] dark:bg-[#202020]">
+        <div className="rounded-[8px] border border-[#dfe2dd] bg-white p-2.5 dark:border-white/10 dark:bg-[#161b23]">
           <div className="text-[10.5px] font-semibold text-[#9b9a97]">현재 선택된 블록</div>
           <div className="mt-0.5 truncate text-[12.5px] font-bold text-[#191919] dark:text-[#ecebe6]">
             {focusedBlock ? focusedBlock.title || '(제목 없음)' : '블록을 선택하세요'}
@@ -122,7 +122,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                     type="button"
                     disabled={aiBusy}
                     onClick={() => onTriggerBlockAi(focusedBlock.id, act)}
-                    className="rounded-full border border-[#e6e3dc] bg-[#f7f6f3] px-2.5 py-0.5 text-[11px] font-medium text-[#191919] hover:border-[#2b5b84] hover:text-[#2b5b84] disabled:opacity-50 dark:border-[#3a3934] dark:bg-[#2a2a26] dark:text-[#ecebe6]"
+                    className="rounded-full border border-[#dfe2dd] bg-[#f7f6f3] px-2.5 py-0.5 text-[11px] font-medium text-[#191919] hover:border-[#134b7a] hover:text-[#134b7a] disabled:opacity-50 dark:border-white/12 dark:bg-[#1c232d] dark:text-[#ecebe6]"
                   >
                     {lbl}
                   </button>
@@ -141,7 +141,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                     }
                   }}
                   placeholder="예: p.11~14 근거로 깊이 보강"
-                  className="h-7 flex-1 rounded-[6px] border border-[#e6e3dc] bg-[#f7f6f3] px-2 text-[11.5px] outline-none dark:border-[#3a3934] dark:bg-[#2a2a26]"
+                  className="h-7 flex-1 rounded-[6px] border border-[#dfe2dd] bg-[#f7f6f3] px-2 text-[11.5px] outline-none dark:border-white/12 dark:bg-[#1c232d]"
                 />
                 <button
                   type="button"
@@ -161,7 +161,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
 
         {/* Multi-Book Cross-Search & Scripture Lookup */}
         <div>
-          <div className="mb-2 flex items-center gap-1 rounded-[7px] border border-[#e6e3dc] bg-[#e9e6de] p-0.5 dark:border-[#333330] dark:bg-[#282825]">
+          <div className="mb-2 flex items-center gap-1 rounded-[7px] border border-[#dfe2dd] bg-[#e9e6de] p-0.5 dark:border-white/10 dark:bg-[#282825]">
             <button
               type="button"
               onClick={() => {
@@ -170,7 +170,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               }}
               className={`flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[11px] font-semibold transition ${
                 searchMode === 'cross'
-                  ? 'bg-white text-[#191919] shadow-xs dark:bg-[#1e1e1c] dark:text-[#ecebe6]'
+                  ? 'bg-white text-[#191919] shadow-xs dark:bg-[#10141a] dark:text-[#ecebe6]'
                   : 'text-[#6e6d69] hover:text-[#191919] dark:text-[#9b9a97]'
               }`}
             >
@@ -185,7 +185,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               }}
               className={`flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[11px] font-semibold transition ${
                 searchMode === 'scripture'
-                  ? 'bg-white text-[#191919] shadow-xs dark:bg-[#1e1e1c] dark:text-[#ecebe6]'
+                  ? 'bg-white text-[#191919] shadow-xs dark:bg-[#10141a] dark:text-[#ecebe6]'
                   : 'text-[#6e6d69] hover:text-[#191919] dark:text-[#9b9a97]'
               }`}
             >
@@ -222,7 +222,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                     ? '예: 요 3:16, 시편 23:1-6, 창 1장'
                     : '키워드·성경구절 검색...'
                 }
-                className="h-8 w-full rounded-[6px] border border-[#e6e3dc] bg-white pl-7 pr-2 text-[12px] outline-none dark:border-[#3a3934] dark:bg-[#202020]"
+                className="h-8 w-full rounded-[6px] border border-[#dfe2dd] bg-white pl-7 pr-2 text-[12px] outline-none dark:border-white/12 dark:bg-[#161b23]"
               />
             </div>
             <button
@@ -244,7 +244,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
           {searchMode === 'scripture' ? (
             <div className="mt-2.5 space-y-2">
               {scriptureRes?.parsed && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-[7px] border border-[#d3e0ec] bg-[#ebf1f6] px-2.5 py-1.5 text-[11px] font-semibold text-[#2b5b84] dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-[7px] border border-[#c5d8ea] bg-[#eaf1f6] px-2.5 py-1.5 text-[11px] font-semibold text-[#134b7a] dark:border-[#66b2d8]/40 dark:bg-[#66b2d8]/15 dark:text-[#66b2d8]">
                   <span>{scriptureRes.parsed.canonical}</span>
                   <span className="opacity-60">·</span>
                   <span>{scriptureRes.parsed.testament === 'OT' ? '구약' : '신약'}</span>
@@ -256,13 +256,13 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               {(scriptureRes?.hits || []).map((h, i) => (
                 <div
                   key={`${h.doc_id}-${h.page_start}-${i}`}
-                  className="rounded-[8px] border border-[#e6e3dc] bg-white p-2.5 dark:border-[#333330] dark:bg-[#202020]"
+                  className="rounded-[8px] border border-[#dfe2dd] bg-white p-2.5 dark:border-white/10 dark:bg-[#161b23]"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <button
                       type="button"
                       onClick={() => onJumpToCitation(h.doc_id, h.page_start, h.snippet)}
-                      className="truncate rounded-full border border-[#d3e0ec] bg-[#ebf1f6] px-2 py-0.5 text-[10.5px] font-semibold text-[#2b5b84] hover:underline dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]"
+                      className="truncate rounded-full border border-[#c5d8ea] bg-[#eaf1f6] px-2 py-0.5 text-[10.5px] font-semibold text-[#134b7a] hover:underline dark:border-[#66b2d8]/40 dark:bg-[#66b2d8]/15 dark:text-[#66b2d8]"
                     >
                       {h.doc_title} p.{h.page_start}
                     </button>
@@ -290,7 +290,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                       {h.matched_refs.slice(0, 5).map((r) => (
                         <span
                           key={r}
-                          className="rounded bg-[#f1efea] px-1.5 py-0.5 text-[10px] font-medium text-[#55534e] dark:bg-[#2a2a26] dark:text-[#bdbbb5]"
+                          className="rounded bg-[#f2f3f0] px-1.5 py-0.5 text-[10px] font-medium text-[#55534e] dark:bg-[#1c232d] dark:text-[#bdbbb5]"
                         >
                           {r}
                         </span>
@@ -301,13 +301,13 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               ))}
 
               {scriptureRes && scriptureRes.parsed && scriptureRes.hits.length === 0 && !searching && (
-                <div className="rounded-[8px] border border-dashed border-[#d5d1c8] p-3 text-center text-[11.5px] text-[#9b9a97]">
+                <div className="rounded-[8px] border border-dashed border-[#cfd4cc] p-3 text-center text-[11.5px] text-[#9b9a97]">
                   서고 자료에서 해당 성경 구절 인용을 찾지 못했습니다.
                 </div>
               )}
 
               {!scriptureRes && !searching && !searchErr && (
-                <div className="rounded-[8px] border border-dashed border-[#d5d1c8] p-3 text-center text-[11.5px] text-[#9b9a97]">
+                <div className="rounded-[8px] border border-dashed border-[#cfd4cc] p-3 text-center text-[11.5px] text-[#9b9a97]">
                   약어(`요 3:16`) 또는 정식명(`요한복음 3:16`)으로 검색하면 서고 전체에서 인용 위치를 찾아줍니다.
                 </div>
               )}
@@ -317,13 +317,13 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               {hits.map((h, i) => (
                 <div
                   key={`${h.doc_id}-${h.page}-${i}`}
-                  className="rounded-[8px] border border-[#e6e3dc] bg-white p-2.5 dark:border-[#333330] dark:bg-[#202020]"
+                  className="rounded-[8px] border border-[#dfe2dd] bg-white p-2.5 dark:border-white/10 dark:bg-[#161b23]"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <button
                       type="button"
                       onClick={() => onJumpToCitation(h.doc_id, h.page, h.snippet)}
-                      className="truncate rounded-full border border-[#d3e0ec] bg-[#ebf1f6] px-2 py-0.5 text-[10.5px] font-semibold text-[#2b5b84] hover:underline dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]"
+                      className="truncate rounded-full border border-[#c5d8ea] bg-[#eaf1f6] px-2 py-0.5 text-[10.5px] font-semibold text-[#134b7a] hover:underline dark:border-[#66b2d8]/40 dark:bg-[#66b2d8]/15 dark:text-[#66b2d8]"
                     >
                       {h.book_title} p.{h.page}
                     </button>
@@ -341,7 +341,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                 </div>
               ))}
               {hits.length === 0 && !searching && (
-                <div className="rounded-[8px] border border-dashed border-[#d5d1c8] p-3 text-center text-[11.5px] text-[#9b9a97]">
+                <div className="rounded-[8px] border border-dashed border-[#cfd4cc] p-3 text-center text-[11.5px] text-[#9b9a97]">
                   연결된 여러 권에서 핵심 단어나 성경구절을 한 번에 찾아 블록으로 넣을 수 있습니다.
                 </div>
               )}

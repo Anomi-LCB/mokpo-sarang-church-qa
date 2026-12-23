@@ -58,12 +58,12 @@ export const STATUS_META: Record<
   unwritten: {
     label: '미작성',
     next: 'draft',
-    cls: 'bg-[#f1efea] text-[#787774] border-[#e6e3dc]',
+    cls: 'bg-[#f2f3f0] text-[#787774] border-[#dfe2dd]',
   },
   draft: {
     label: '초안',
     next: 'confirmed',
-    cls: 'bg-[#ebf1f6] text-[#2b5b84] border-[#d3e0ec]',
+    cls: 'bg-[#eaf1f6] text-[#134b7a] border-[#c5d8ea]',
   },
   confirmed: {
     label: '확정',

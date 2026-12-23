@@ -104,16 +104,16 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
   const boundSet = new Set(boundDocs.map((d) => d.doc_id));
 
   return (
-    <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-[#e6e3dc] bg-[#f1efea] dark:border-[#333330] dark:bg-[#1e1e1c]">
+    <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-[#dfe2dd] bg-[#f2f3f0] dark:border-white/10 dark:bg-[#10141a]">
       {/* Segmented Rail Switch */}
-      <div className="shrink-0 border-b border-[#e6e3dc] p-2.5 dark:border-[#333330]">
-        <div className="flex rounded-[7px] border border-[#e6e3dc] bg-[#e9e6df] p-0.5 dark:border-[#333330] dark:bg-[#2a2a27]">
+      <div className="shrink-0 border-b border-[#dfe2dd] p-2.5 dark:border-white/10">
+        <div className="flex rounded-[7px] border border-[#dfe2dd] bg-[#e8eae6] p-0.5 dark:border-white/10 dark:bg-[#1c232d]">
           <button
             type="button"
             onClick={() => onTabChange('lectures')}
             className={`flex-1 rounded-[5px] py-1 text-[12px] font-semibold transition ${
               tab === 'lectures'
-                ? 'bg-white text-[#191919] shadow-sm dark:bg-[#191919] dark:text-[#ecebe6]'
+                ? 'bg-white text-[#191919] shadow-sm dark:bg-[#161b23] dark:text-[#ecebe6]'
                 : 'text-[#6b6963] hover:text-[#191919] dark:text-[#a1a09a]'
             }`}
           >
@@ -124,7 +124,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
             onClick={() => onTabChange('toc')}
             className={`flex-1 rounded-[5px] py-1 text-[12px] font-semibold transition ${
               tab === 'toc'
-                ? 'bg-white text-[#191919] shadow-sm dark:bg-[#191919] dark:text-[#ecebe6]'
+                ? 'bg-white text-[#191919] shadow-sm dark:bg-[#161b23] dark:text-[#ecebe6]'
                 : 'text-[#6b6963] hover:text-[#191919] dark:text-[#a1a09a]'
             }`}
           >
@@ -148,7 +148,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
               <button
                 type="button"
                 onClick={onOpenNewSeries}
-                className="flex flex-1 items-center justify-center gap-1 rounded-[6px] border border-[#d5d1c8] bg-white px-2 py-1.5 text-[11.5px] font-semibold text-[#191919] hover:bg-[#f7f6f3] dark:border-[#3c3c37] dark:bg-[#262623] dark:text-[#ecebe6]"
+                className="flex flex-1 items-center justify-center gap-1 rounded-[6px] border border-[#cfd4cc] bg-white px-2 py-1.5 text-[11.5px] font-semibold text-[#191919] hover:bg-[#f7f6f3] dark:border-[#3c3c37] dark:bg-[#1f2632] dark:text-[#ecebe6]"
               >
                 <Plus className="h-3.5 w-3.5" /> 새 시리즈
               </button>
@@ -177,8 +177,8 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                           onClick={() => onSelectCourse(c.id)}
                           className={`group flex cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 transition ${
                             activeCourseId === c.id
-                              ? 'bg-white shadow-sm ring-1 ring-[#e6e3dc] dark:bg-[#262623] dark:ring-[#3a3934]'
-                              : 'hover:bg-[#e8e5de] dark:hover:bg-[#2a2a26]'
+                              ? 'bg-white shadow-sm ring-1 ring-[#dfe2dd] dark:bg-[#1f2632] dark:ring-[#3a3934]'
+                              : 'hover:bg-[#e8e5de] dark:hover:bg-white/6'
                           }`}
                         >
                           <div className="min-w-0">
@@ -196,7 +196,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                               e.stopPropagation();
                               onDeleteCourse(c.id);
                             }}
-                            className="hidden shrink-0 rounded p-1 text-[#9b9a97] hover:bg-[#fee4e2] hover:text-[#b42318] group-hover:inline-flex"
+                            className="mac-hover-reveal inline-flex shrink-0 rounded p-1 text-lx-faint hover:bg-lx-danger-bg hover:text-lx-danger-ink"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -231,8 +231,8 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                           onClick={() => onSelectPlan(p.id)}
                           className={`group flex cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 transition ${
                             activePlanId === p.id && !activeCourseId
-                              ? 'bg-white shadow-sm ring-1 ring-[#e6e3dc] dark:bg-[#262623] dark:ring-[#3a3934]'
-                              : 'hover:bg-[#e8e5de] dark:hover:bg-[#2a2a26]'
+                              ? 'bg-white shadow-sm ring-1 ring-[#dfe2dd] dark:bg-[#1f2632] dark:ring-[#3a3934]'
+                              : 'hover:bg-[#e8e5de] dark:hover:bg-white/6'
                           }`}
                         >
                           <div className="min-w-0 flex-1 pr-1">
@@ -253,7 +253,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                               e.stopPropagation();
                               onDeletePlan(p.id);
                             }}
-                            className="hidden shrink-0 rounded p-1 text-[#9b9a97] hover:bg-[#fee4e2] hover:text-[#b42318] group-hover:inline-flex"
+                            className="mac-hover-reveal inline-flex shrink-0 rounded p-1 text-lx-faint hover:bg-lx-danger-bg hover:text-lx-danger-ink"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -285,7 +285,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                         <div
                           key={c.id}
                           onClick={() => onSelectCourse(c.id)}
-                          className="group flex cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 hover:bg-[#e8e5de] dark:hover:bg-[#2a2a26]"
+                          className="group flex cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 hover:bg-[#e8e5de] dark:hover:bg-white/6"
                         >
                           <div className="min-w-0">
                             <div className="truncate text-[12px] font-medium text-[#191919] dark:text-[#ecebe6]">
@@ -300,7 +300,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                               e.stopPropagation();
                               onForkCourse(c.id);
                             }}
-                            className="hidden shrink-0 rounded p-1 text-[#2b5b84] hover:bg-[#ebf1f6] group-hover:inline-flex"
+                            className="mac-hover-reveal inline-flex shrink-0 rounded p-1 text-lx-accent hover:bg-lx-accent-soft"
                           >
                             <Copy className="h-3.5 w-3.5" />
                           </button>
@@ -310,7 +310,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                         <div
                           key={p.id}
                           onClick={() => onSelectPlan(p.id)}
-                          className="group flex cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 hover:bg-[#e8e5de] dark:hover:bg-[#2a2a26]"
+                          className="group flex cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 hover:bg-[#e8e5de] dark:hover:bg-white/6"
                         >
                           <div className="min-w-0">
                             <div className="truncate text-[12px] font-medium text-[#191919] dark:text-[#ecebe6]">
@@ -325,7 +325,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                               e.stopPropagation();
                               onForkPlan(p.id);
                             }}
-                            className="hidden shrink-0 rounded p-1 text-[#2b5b84] hover:bg-[#ebf1f6] group-hover:inline-flex"
+                            className="mac-hover-reveal inline-flex shrink-0 rounded p-1 text-lx-accent hover:bg-lx-accent-soft"
                           >
                             <Copy className="h-3.5 w-3.5" />
                           </button>
@@ -368,7 +368,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                       type="button"
                       disabled={uploading}
                       onClick={() => uploadInputRef.current?.click()}
-                      className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2b5b84] hover:underline disabled:opacity-50 dark:text-[#7cb3e0]"
+                      className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#134b7a] hover:underline disabled:opacity-50 dark:text-[#66b2d8]"
                     >
                       <Upload className="h-3 w-3" /> {uploading ? '업로드 중…' : '교재 추가'}
                     </button>
@@ -378,7 +378,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
               <select
                 value={selectedFolderId}
                 onChange={(e) => onSelectFolderId(e.target.value)}
-                className="w-full rounded-[6px] border border-[#e6e3dc] bg-white px-2 py-1 text-[12px] text-[#191919] outline-none dark:border-[#3a3934] dark:bg-[#262623] dark:text-[#ecebe6]"
+                className="w-full rounded-[6px] border border-[#dfe2dd] bg-white px-2 py-1 text-[12px] text-[#191919] outline-none dark:border-white/12 dark:bg-[#1f2632] dark:text-[#ecebe6]"
               >
                 <option value="">전체 서고 ({totalBookCount}권)</option>
                 {folders.map((f) => (
@@ -396,7 +396,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowBindPicker((v) => !v)}
-                  className="text-[11px] font-semibold text-[#2b5b84] hover:underline dark:text-[#7cb3e0]"
+                  className="text-[11px] font-semibold text-[#134b7a] hover:underline dark:text-[#66b2d8]"
                 >
                   {showBindPicker ? '닫기' : '+ 교재 연결'}
                 </button>
@@ -410,7 +410,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                     className={`max-w-full truncate rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${
                       bd.doc_id === activeBookId
                         ? 'border-[#191919] bg-[#191919] text-white dark:border-[#ecebe6] dark:bg-[#ecebe6] dark:text-[#191919]'
-                        : 'border-[#d3e0ec] bg-[#ebf1f6] text-[#2b5b84] dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]'
+                        : 'border-[#c5d8ea] bg-[#eaf1f6] text-[#134b7a] dark:border-[#66b2d8]/40 dark:bg-[#66b2d8]/15 dark:text-[#66b2d8]'
                     }`}
                     title={bd.title}
                   >
@@ -419,11 +419,11 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                 ))}
               </div>
               {showBindPicker && (
-                <div className="mt-2 max-h-44 overflow-y-auto rounded-[6px] border border-[#e6e3dc] bg-white p-1.5 dark:border-[#3a3934] dark:bg-[#202020]">
+                <div className="mt-2 max-h-44 overflow-y-auto rounded-[6px] border border-[#dfe2dd] bg-white p-1.5 dark:border-white/12 dark:bg-[#161b23]">
                   {books.map((b) => (
                     <label
                       key={b.doc_id}
-                      className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[11.5px] hover:bg-[#f7f6f3] dark:hover:bg-[#2a2a26]"
+                      className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[11.5px] hover:bg-[#f7f6f3] dark:hover:bg-white/6"
                     >
                       <input
                         type="checkbox"
@@ -442,14 +442,14 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
               <div className="mb-1 flex items-center justify-between px-0.5">
                 <span className="flex items-center gap-1 text-[11px] font-semibold text-[#787774]">
                   <BookOpen className="h-3 w-3" /> 목차 ({blueprint?.chapters?.length || 0})
-                  {blueprint?.toc_locked && <Lock className="h-2.5 w-2.5 text-[#2b5b84]" />}
+                  {blueprint?.toc_locked && <Lock className="h-2.5 w-2.5 text-[#134b7a]" />}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={onOpenBlueprint}
                     disabled={!activeBookId}
-                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2b5b84] hover:underline disabled:opacity-40 dark:text-[#7cb3e0]"
+                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#134b7a] hover:underline disabled:opacity-40 dark:text-[#66b2d8]"
                     title="저자 의도 해부 지도 보기 · AI 정밀 해부"
                   >
                     <Sparkles className="h-3 w-3" /> 해부
@@ -473,8 +473,8 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                       onClick={() => onJumpToChapter(ch.page_start, activeBookId)}
                       className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left text-[12px] transition ${
                         isActive
-                          ? 'bg-white font-semibold text-[#191919] shadow-sm dark:bg-[#262623] dark:text-[#ecebe6]'
-                          : 'text-[#5b5954] hover:bg-[#e8e5de] hover:text-[#191919] dark:text-[#a1a09a] dark:hover:bg-[#2a2a26]'
+                          ? 'bg-white font-semibold text-[#191919] shadow-sm dark:bg-[#1f2632] dark:text-[#ecebe6]'
+                          : 'text-[#5b5954] hover:bg-[#e8e5de] hover:text-[#191919] dark:text-[#a1a09a] dark:hover:bg-white/6'
                       }`}
                     >
                       <span className="truncate">

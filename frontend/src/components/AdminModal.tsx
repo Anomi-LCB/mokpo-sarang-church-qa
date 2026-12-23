@@ -1135,7 +1135,7 @@ export const AdminModal: React.FC<Props> = ({
                 LEXIA <span className="font-medium text-[#787774]">렉시아</span> · 환경 설정
               </h3>
               <span className="rounded bg-[#efeee9] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#52514e]">
-                v{updateInfo?.current_version || '8.0.0'}
+                v{updateInfo?.current_version || '9.0.0'}
               </span>
             </div>
             <p className="mt-0.5 truncate text-[11.5px] text-[#787774]">
@@ -1162,7 +1162,7 @@ export const AdminModal: React.FC<Props> = ({
             type="button"
             onClick={() => setTab('connect')}
             className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-              tab === 'connect' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+              tab === 'connect' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
             }`}
           >
             <QrCode className="h-3.5 w-3.5 shrink-0" />
@@ -1172,7 +1172,7 @@ export const AdminModal: React.FC<Props> = ({
             type="button"
             onClick={() => setTab('profile')}
             className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-              tab === 'profile' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+              tab === 'profile' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
             }`}
           >
             <UserCheck className="h-3.5 w-3.5 shrink-0" />
@@ -1182,7 +1182,7 @@ export const AdminModal: React.FC<Props> = ({
             type="button"
             onClick={() => setTab('cli')}
             className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-              tab === 'cli' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+              tab === 'cli' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
             }`}
           >
             <Terminal className="h-3.5 w-3.5 shrink-0" />
@@ -1192,7 +1192,7 @@ export const AdminModal: React.FC<Props> = ({
             type="button"
             onClick={() => setTab('updates')}
             className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-              tab === 'updates' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+              tab === 'updates' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
             }`}
           >
             <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
@@ -1207,7 +1207,7 @@ export const AdminModal: React.FC<Props> = ({
                 type="button"
                 onClick={() => setTab('security')}
                 className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-                  tab === 'security' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+                  tab === 'security' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
                 }`}
               >
                 <Shield className="h-3.5 w-3.5 shrink-0" />
@@ -1217,7 +1217,7 @@ export const AdminModal: React.FC<Props> = ({
                 type="button"
                 onClick={() => setTab('notebooks')}
                 className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-                  tab === 'notebooks' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+                  tab === 'notebooks' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
                 }`}
               >
                 <Database className="h-3.5 w-3.5 shrink-0" />
@@ -1227,7 +1227,7 @@ export const AdminModal: React.FC<Props> = ({
                 type="button"
                 onClick={() => setTab('feedback')}
                 className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-                  tab === 'feedback' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+                  tab === 'feedback' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
                 }`}
               >
                 <Inbox className="h-3.5 w-3.5 shrink-0" />

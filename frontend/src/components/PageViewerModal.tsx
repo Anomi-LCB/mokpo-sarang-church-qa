@@ -359,7 +359,7 @@ export const PageViewerModal: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="flex-1 overflow-auto bg-[#f4f4f2] p-3 sm:p-5">
+        <div className="flex-1 overflow-auto bg-lx-rail p-3 sm:p-5">
           {imgNotice && (
             <div className="mx-auto mb-3 max-w-2xl rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-center text-[11px] text-amber-900">
               {imgNotice}
@@ -387,7 +387,7 @@ export const PageViewerModal: React.FC<Props> = ({
                   setViewMode('text');
                 }}
                 style={zoom === 100 ? undefined : { width: `${zoom}%`, maxWidth: 'none' }}
-                className={`${zoom === 100 ? 'max-w-full' : ''} rounded-lg border border-black/[0.1] bg-white shadow-sm transition-opacity ${
+                className={`${zoom === 100 ? 'max-w-full' : ''} rounded-lg border border-lx-border bg-white shadow-[0_6px_28px_rgba(17,24,39,0.12)] transition-opacity ${
                   imgLoading ? 'opacity-50' : 'opacity-100'
                 }`}
               />

@@ -39,11 +39,11 @@ export const PinGate: React.FC<Props> = ({ hasOfflineCache = false, onEnterOffli
   };
 
   return (
-    <div className="flex min-h-dvh w-full items-center justify-center bg-[#f7f7f5] px-4 py-8">
-      <div className="w-full max-w-[356px] rounded-2xl border border-black/[0.08] bg-white p-7 shadow-[0_12px_40px_rgba(0,0,0,0.05)]">
+    <div className="flex min-h-dvh w-full items-center justify-center bg-lx-canvas px-4 py-8">
+      <div className="modal-enter w-full max-w-[368px] rounded-2xl border border-lx-border bg-lx-elevated p-7 shadow-[var(--lx-shadow-popover)]">
         <div className="mb-6 flex flex-col items-center text-center">
           <LexiaLogo variant="hero" showKorean />
-          <p className="mt-2 text-[11.5px] text-[#787774]">
+          <p className="mt-2.5 text-[12px] text-lx-muted">
             문서와 책에서 지혜를 길어 올리는 지능형 작업실
           </p>
         </div>

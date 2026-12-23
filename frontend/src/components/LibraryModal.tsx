@@ -391,16 +391,16 @@ export const LibraryModal: React.FC<Props> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#eceae4] bg-[#fbfbf9] px-5 py-3.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2f3437] text-white">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lx-accent-soft text-lx-accent">
               <Library className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="truncate text-sm font-bold text-[#191919]">
+              <h3 className="truncate text-sm font-bold text-lx-ink">
                 자료 라이브러리 · 폴더 및 재귀 관리
               </h3>
-              <p className="truncate text-[11px] text-[#787774]">
+              <p className="truncate text-[11px] text-lx-muted">
                 내 서고({documents.length}권)를 다단계 폴더·순서 변경·재귀 규칙으로 정리하거나 서버에서 PDF를 내려받습니다.
               </p>
             </div>
@@ -410,23 +410,23 @@ export const LibraryModal: React.FC<Props> = ({
               type="button"
               onClick={onClose}
               aria-label="닫기"
-              className="rounded-md p-1.5 text-[#787774] hover:bg-[#efeee9] hover:text-[#191919]"
+              className="rounded-md p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* 3-Tab Switcher Bar */}
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#eceae4] bg-white px-5 py-2">
+        {/* 3-Tab Underline Bar (unified with AdminModal & StandardizationWorkspace) */}
+        <div className="flex shrink-0 items-center gap-4 overflow-x-auto border-b border-lx-border bg-lx-surface px-5">
           <button
             type="button"
             data-library-tab="library"
             onClick={() => setActiveTab('library')}
-            className={`chip-nowrap inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+            className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold transition ${
               activeTab === 'library'
-                ? 'bg-[#2f3437] text-white'
-                : 'text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]'
+                ? 'border-lx-accent text-lx-ink'
+                : 'border-transparent text-lx-muted hover:text-lx-ink'
             }`}
           >
             <Library className="h-3.5 w-3.5" />
@@ -437,16 +437,16 @@ export const LibraryModal: React.FC<Props> = ({
             type="button"
             data-library-tab="download"
             onClick={() => setActiveTab('download')}
-            className={`chip-nowrap inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+            className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold transition ${
               activeTab === 'download'
-                ? 'bg-[#2f3437] text-white'
-                : 'text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]'
+                ? 'border-lx-accent text-lx-ink'
+                : 'border-transparent text-lx-muted hover:text-lx-ink'
             }`}
           >
             <CloudDownload className="h-3.5 w-3.5" />
             <span>서버 자료 코드 다운로드</span>
             {catalogData?.pending_installer_request?.items?.length ? (
-              <span className="chip-nowrap rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
+              <span className="chip-nowrap rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {catalogData.pending_installer_request.items.length}
               </span>
             ) : null}
@@ -457,10 +457,10 @@ export const LibraryModal: React.FC<Props> = ({
               type="button"
               data-library-tab="publish"
               onClick={() => setActiveTab('publish')}
-              className={`chip-nowrap inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+              className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold transition ${
                 activeTab === 'publish'
-                  ? 'bg-[#2f3437] text-white'
-                  : 'text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]'
+                  ? 'border-lx-accent text-lx-ink'
+                  : 'border-transparent text-lx-muted hover:text-lx-ink'
               }`}
             >
               <CloudUpload className="h-3.5 w-3.5" />

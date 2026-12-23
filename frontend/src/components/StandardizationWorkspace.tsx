@@ -1130,31 +1130,33 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       </span>
                     )}
                   </div>
-                  <h1 className="text-lg font-semibold tracking-tight text-[#18181b]">{detail.board.title}</h1>
+                  <h1 className="font-serif text-[20px] font-bold tracking-[-0.022em] text-lx-ink">{detail.board.title}</h1>
                   {detail.board.description && (
-                    <p className="text-xs text-[#52525b]">{detail.board.description}</p>
+                    <p className="text-xs text-lx-muted">{detail.board.description}</p>
                   )}
-                  {/* Compact Progress Dashboard Strip */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-[#52525b]">
-                    <span className="chip-nowrap rounded-md bg-[#f7f7f5] px-2 py-0.5 font-medium">
-                      수집 자료 <strong className="text-[#18181b]">{detail.submissions.length}건</strong>
+                  {/* Compact Mono KPI Strip */}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px] text-lx-muted tabular-nums-safe">
+                    <span>
+                      수집 <strong className="font-semibold text-lx-ink">{detail.submissions.length}</strong>건
                       {boardMetrics.imageCount > 0 ? ` (이미지 ${boardMetrics.imageCount})` : ''}
                     </span>
-                    <span className="chip-nowrap rounded-md bg-[#f7f7f5] px-2 py-0.5 font-medium">
-                      참여 인원 <strong className="text-[#18181b]">{boardMetrics.participants}명</strong>
+                    <span className="text-lx-border-strong">·</span>
+                    <span>
+                      참여 <strong className="font-semibold text-lx-ink">{boardMetrics.participants}</strong>명
                     </span>
-                    <span className="chip-nowrap rounded-md bg-[#f7f7f5] px-2 py-0.5 font-medium">
-                      투표 안건 <strong className="text-[#18181b]">{detail.proposals.length}건</strong>
+                    <span className="text-lx-border-strong">·</span>
+                    <span>
+                      안건 <strong className="font-semibold text-lx-ink">{detail.proposals.length}</strong>건
                     </span>
                     {(detail.board.quorum_target || 0) > 0 && (
                       <span
                         className={`chip-nowrap rounded-md px-2 py-0.5 font-semibold ${
                           boardMetrics.maxVotes >= (detail.board.quorum_target || 0)
-                            ? 'bg-emerald-50 text-emerald-800'
-                            : 'bg-[#0f4c81]/10 text-[#0f4c81]'
+                            ? 'bg-lx-positive-bg text-lx-positive-ink'
+                            : 'bg-lx-accent-soft text-lx-accent'
                         }`}
                       >
-                        투표 정족수 {boardMetrics.maxVotes}/{detail.board.quorum_target}명
+                        정족수 {boardMetrics.maxVotes}/{detail.board.quorum_target}명
                       </span>
                     )}
                   </div>
@@ -1224,8 +1226,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                     onClick={() => setSubTab(t.id)}
                     className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
                       subTab === t.id
-                        ? 'border-[#18181b] text-[#18181b]'
-                        : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+                        ? 'border-lx-accent text-lx-ink'
+                        : 'border-transparent text-lx-muted hover:text-lx-ink'
                     }`}
                   >
                     {t.icon}
@@ -1906,9 +1908,9 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         </div>
                                       ) : (
                                         <>
-                                          <h4 className="mt-2 text-xs font-semibold text-[#18181b]">{opt.title}</h4>
-                                          <div className="mt-2 max-h-44 overflow-y-auto text-xs text-[#3f3f46]">
-                                            <MarkdownView content={opt.content_md} />
+                                          <h4 className="mt-2 text-[13px] font-semibold text-lx-ink">{opt.title}</h4>
+                                          <div className="mt-2 text-xs text-lx-ink-2">
+                                            <MarkdownView content={opt.content_md} size="compact" />
                                           </div>
                                         </>
                                       )}

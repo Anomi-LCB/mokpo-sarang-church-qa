@@ -1,3 +1,26 @@
+## LEXIA (렉시아) v9.0.0 — Modern Academic Monograph 플래그십 비주얼 대개편
+
+> 4개 전문 에이전트(Design System Architect · Design Benchmark Researcher · Brand/Type/Motion Specialist · Workspace Cohesion Auditor)의 병렬 감사·벤치마킹 결과를 토대로 **시안 B(Modern Academic Monograph — 현대 학술 총서)** 디자인 시스템을 전 워크스페이스에 일괄 적용한 메이저 비주얼 업그레이드입니다.
+
+### 주요 변경 사항
+- **실제 웹폰트 탑재 & 오프라인 캐시 (`index.html`, `public/sw.js`)**:
+  - `Pretendard Variable`(UI·본문), `Gowun Batang`(제목·성경 본문), `IBM Plex Mono`(조항·쪽수·단축키) 동적 서브셋 로드 및 Service Worker `FONT_CACHE` 캐시-퍼스트 영속화.
+- **4계층 단조 증가 표면 사다리 (`index.css`, `themeStore.ts`)**:
+  - Light(`#eceeeb` L0 < `#f2f3f0` L1 < `#fbfbf9` L2 < `#ffffff` L3) 및 Dark Midnight Folio(`#0a0d11` < `#10141a` < `#161b23` < `#1f2632` + 스페큘러 상단 하이라이트) 구축으로 다크모드 고도 역전 버그 완전 해결.
+  - 옥스퍼드 프러시안 블루(`#134b7a` / `#66b2d8`)와 성경·고서용 아카이브 브라스(`#8c6823` / `#d6af5c`) 2트랙 시맨틱 토큰(`--font-*`, `--color-lx-*`) 정식 등록.
+- **`L-Folio` 브랜드 마크 & 4슬롯 정돈 헤더 (`LexiaLogo.tsx`, `App.tsx`)**:
+  - AI 반짝이 클리셰를 걷어낸 건축적 `L-Folio` 서책 모노그램 SVG 도입.
+  - 우측 11개 아이콘 과밀을 **4슬롯**(빠른 검색 `Ctrl K` · 행정 OS · 통합 계정/테마/QR/제보/설정 팝오버 · 우측 패널 토글)으로 압축하고 `overflow-x-auto` 툴팁 잘림 버그 수정.
+- **에디토리얼 Q&A · 통합 플로팅 컴포저 · 대칭 레일 (`ChatPanel.tsx`, `MarkdownView.tsx`, `SourcesPanel.tsx`, `FormsVault.tsx`)**:
+  - `MarkdownView` 제목 위계 교정(`H1 20px > H2 16.5px > H3 15px > 본문 14.5px`), `*기울임*` 지원, 법규 인용 콜아웃.
+  - 4모드 스위처(`자동/실무/원문/제언`)를 플로팅 컴포저 하단 바로 통합, 칠흑 SMS 버블을 에디토리얼 질문 플레이트로 전환, `FormsVault` 중복 제목 제거 및 인라인 확장 드로어화.
+- **워크스페이스 & 모달 생태계 단일화**:
+  - **강의 준비실**: 독자 팔레트(`#2b5b84` → `0건`) 제거, 성경/법규 2트랙 콜아웃, 1px 헤어라인 분할선, `auto-grow` 에디터, 빈 화면 `v2`/백틱 제거 및 2카드 시작 뷰, `.mac-hover-reveal`.
+  - **표준화실**: 모노 KPI 스트립, `font-serif` 타이틀, 투표 카드 이중 스크롤 트랩 제거.
+  - **서고·설정·빠른검색·뷰어·로그인**: `LibraryModal` `#2f3437` 제거 및 밑줄 탭 통일, `AdminModal` 7개 탭 강조색 통일, `CommandPaletteModal` 선택 행 대비 개선, `PageViewerModal` 용지 입체 그림자, `PinGate` Monograph 카드.
+
+---
+
 ## LEXIA (렉시아) v8.0.0 — 144항목 재귀 감사 대규모 업그레이드 (성능 · 안정성 · 다크모드 · UX 완성도)
 
 > 백엔드·시각/다크모드·워크스페이스 UX·프론트엔드 성능 4대 영역을 전수 재귀 감사하여 도출한 핵심 과제들을 일괄 반영하고, 전 26개 백엔드 테스트 스위트 및 프론트엔드 프로덕션 빌드(코드 스플리팅·번들 최적화)를 통과한 대규모 업그레이드입니다.

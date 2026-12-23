@@ -247,7 +247,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
                             onClose();
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                            isActive ? 'bg-[#f1f0ec] ring-1 ring-black/10' : 'hover:bg-[#f7f7f5]'
+                            isActive ? 'bg-lx-accent-soft ring-1 ring-[var(--lx-accent-border)]' : 'hover:bg-lx-hover'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">
@@ -284,7 +284,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
                             onClose();
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                            isActive ? 'bg-[#f1f0ec] ring-1 ring-black/10' : 'hover:bg-[#f7f7f5]'
+                            isActive ? 'bg-lx-accent-soft ring-1 ring-[var(--lx-accent-border)]' : 'hover:bg-lx-hover'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">
@@ -321,7 +321,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
                             onClose();
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                            isActive ? 'bg-[#f1f0ec] ring-1 ring-black/10' : 'hover:bg-[#f7f7f5]'
+                            isActive ? 'bg-lx-accent-soft ring-1 ring-[var(--lx-accent-border)]' : 'hover:bg-lx-hover'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">
@@ -358,7 +358,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
                             onClose();
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                            isActive ? 'bg-[#f1f0ec] ring-1 ring-black/10' : 'hover:bg-[#f7f7f5]'
+                            isActive ? 'bg-lx-accent-soft ring-1 ring-[var(--lx-accent-border)]' : 'hover:bg-lx-hover'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">

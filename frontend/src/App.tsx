@@ -208,6 +208,8 @@ export function App() {
   });
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
   const [isDark, setIsDark] = useState<boolean>(() => resolveIsDark(loadThemeMode()));
+  const [showStudioMenu, setShowStudioMenu] = useState(false);
+  const studioMenuRef = useRef<HTMLDivElement>(null);
   const [profileName, setProfileName] = useState<string>(() => loadUserProfile().name || '');
   const [mobileTab, setMobileTab] = useState<'chat' | 'sources' | 'forms'>('chat');
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'sidebar' | 'inspector'>('none');
@@ -254,16 +256,28 @@ export function App() {
     return () => mq.removeEventListener?.('change', onChange);
   }, [themeMode]);
 
+  useEffect(() => {
+    if (!showStudioMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (studioMenuRef.current && !studioMenuRef.current.contains(e.target as Node)) {
+        setShowStudioMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowStudioMenu(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showStudioMenu]);
+
   const handleThemeModeChange = useCallback((next: ThemeMode) => {
     setThemeMode(next);
     setIsDark(applyThemeMode(next));
   }, []);
-
-  const toggleQuickDarkMode = useCallback(() => {
-    const next: ThemeMode = isDark ? 'light' : 'dark';
-    setThemeMode(next);
-    setIsDark(applyThemeMode(next));
-  }, [isDark]);
 
   const toggleSidebar = () => {
     if (!isDesktopLg) {
@@ -1257,11 +1271,11 @@ export function App() {
   const showIosInstallBanner = isIOS() && !isStandalonePWA() && !dismissIosBanner;
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-white">
-      {/* Notion-style Minimal Top Chrome (46px) */}
-      <header className="safe-top relative z-50 flex min-h-[46px] shrink-0 items-center justify-between gap-1.5 border-b border-[#eceae4] bg-white px-2.5 py-1 sm:gap-2 sm:px-4">
-        {/* Left: Sidebar Toggle + Minimal Brand + Workspace Switcher + Group + Report + Notebook */}
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-lx-canvas">
+      {/* LEXIA v9.0 Calm 4-Slot Monograph Header (48px) */}
+      <header className="safe-top relative z-50 flex min-h-[48px] shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-canvas px-2.5 py-1 sm:px-4">
+        {/* Left: Sidebar Toggle + L-Folio Brand + Sole Workspace Switcher (NO overflow-x-auto so tooltips never clip!) */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           {workspace === 'qa' && (
             <ToolbarTip
               label={sidebarVisible ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
@@ -1272,7 +1286,7 @@ export function App() {
                 onClick={toggleSidebar}
                 aria-label={sidebarVisible ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
-                  sidebarVisible ? 'text-[#191919] hover:bg-black/[0.05]' : 'text-[#787774] hover:bg-black/[0.05] hover:text-[#191919]'
+                  sidebarVisible ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
                 }`}
               >
                 {sidebarVisible ? <PanelLeftClose className="h-[18px] w-[18px]" /> : <PanelLeft className="h-[18px] w-[18px]" />}
@@ -1287,19 +1301,19 @@ export function App() {
           >
             <LexiaLogo variant="header" />
           </ToolbarTip>
-          <span className="hidden h-4 w-px shrink-0 bg-[#eceae4] sm:inline-block" aria-hidden="true" />
+          <span className="hidden h-3.5 w-px shrink-0 bg-lx-border-strong sm:inline-block" aria-hidden="true" />
 
-          {/* 3-Workspace Primary Switcher: 행정 Q&A | 표준화실 | 강의 준비실 */}
+          {/* Sole Primary 3-Workspace Switcher */}
           {!isOfflineMode && (
-            <div className="inline-flex shrink-0 rounded-lg bg-[#f7f6f3] p-0.5 ring-1 ring-[#eceae4]">
+            <div className="inline-flex shrink-0 rounded-lg border border-lx-border bg-lx-rail p-0.5">
               <ToolbarTip label="교회 법규·행정 원문 검색 및 질문" align="left">
                 <button
                   type="button"
                   onClick={() => setWorkspace('qa')}
                   className={`chip-nowrap rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'qa'
-                      ? 'bg-white font-semibold text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                      : 'font-medium text-[#71717a] hover:text-[#18181b]'
+                      ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                      : 'font-medium text-lx-muted hover:text-lx-ink'
                   }`}
                 >
                   행정 Q&amp;A
@@ -1311,8 +1325,8 @@ export function App() {
                   onClick={() => setWorkspace('std')}
                   className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'std'
-                      ? 'bg-white font-semibold text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                      : 'font-medium text-[#71717a] hover:text-[#18181b]'
+                      ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                      : 'font-medium text-lx-muted hover:text-lx-ink'
                   }`}
                 >
                   <FolderKanban className="hidden h-3 w-3 sm:inline" />
@@ -1325,28 +1339,12 @@ export function App() {
                   onClick={() => setWorkspace('lecture')}
                   className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'lecture'
-                      ? 'bg-white font-semibold text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                      : 'font-medium text-[#71717a] hover:text-[#18181b]'
+                      ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                      : 'font-medium text-lx-muted hover:text-lx-ink'
                   }`}
                 >
                   <GraduationCap className="hidden h-3.5 w-3.5 sm:inline" />
                   <span>강의 준비실</span>
-                </button>
-              </ToolbarTip>
-            </div>
-          )}
-
-          {/* Feedback icon moved right next to 표준화실 on the left (Group is in left sidebar beside 대화) */}
-          {!isOfflineMode && (
-            <div className="flex shrink-0 items-center gap-0.5">
-              <ToolbarTip label="제보 · 오류 및 개선사항 전달" align="left" className="inline-flex">
-                <button
-                  type="button"
-                  onClick={() => setShowFeedbackModal(true)}
-                  aria-label="버그 및 개선사항 제보"
-                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
-                >
-                  <Flag className="h-4 w-4" />
                 </button>
               </ToolbarTip>
             </div>
@@ -1358,193 +1356,242 @@ export function App() {
               title="검색할 노트북 선택"
               value={activeNbId}
               onChange={(e) => void handleNotebookSwitch(e.target.value)}
-              className="block min-w-0 max-w-[120px] truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[12px] font-semibold text-[#3f3f46] outline-none transition hover:bg-black/[0.045] focus:border-black/[0.12] focus:bg-[#f7f7f5] sm:max-w-[155px] xl:max-w-[190px]"
+              className="hidden min-w-0 max-w-[160px] truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[12px] font-medium text-lx-muted outline-none transition hover:bg-lx-hover hover:text-lx-ink focus:border-lx-border sm:block xl:max-w-[200px]"
             >
               {notebooks.map((nb) => (
                 <option key={nb.id} value={nb.id}>
-                  {nb.id === 'mokpo-sarang-church' ? 'LEXIA (렉시아)' : nb.name}
+                  {nb.id === 'mokpo-sarang-church' ? '목포사랑의교회' : nb.name}
                 </option>
               ))}
             </select>
           )}
         </div>
 
-        {/* Center (Desktop): Refined 4-Mode Segmented Control with Hover Explanation Cards */}
-        <div className="hidden items-center justify-center lg:flex">
-          {workspace === 'qa' ? (
-            <div className="inline-flex rounded-lg bg-[#f7f6f3] p-0.5 ring-1 ring-[#eceae4]">
-              {ANSWER_MODES.map((opt) => (
-                <div key={opt.id} className="group/mode relative">
-                  <button
-                    type="button"
-                    title={`${opt.label} — ${opt.desc}`}
-                    onClick={() => {
-                      setMode(opt.id);
-                      setInstantMode(false);
-                    }}
-                    className={`chip-nowrap rounded-[6px] px-2.5 py-1 text-[11.5px] transition ${
-                      mode === opt.id && !instantMode
-                        ? 'bg-white font-semibold text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                        : 'font-medium text-[#71717a] hover:text-[#18181b]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                  {/* Hover Popover Card explaining each mode's specialty */}
-                  <div
-                    role="tooltip"
-                    className="pointer-events-none invisible absolute top-full left-1/2 z-50 mt-2 w-64 -translate-x-1/2 rounded-xl border border-black/[0.09] bg-white p-3 text-left opacity-0 shadow-[0_10px_28px_rgba(0,0,0,0.12)] transition duration-150 group-hover/mode:visible group-hover/mode:opacity-100 group-focus-within/mode:visible group-focus-within/mode:opacity-100"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] font-semibold text-[#18181b]">{opt.label}</span>
-                      <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
-                        {opt.badge}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#52525b]">{opt.desc}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : workspace === 'lecture' ? (
-            <span className="hidden truncate text-[12px] font-medium text-[#787774] xl:inline">
-              원문↔편집기 공동 집필 · 시리즈 · 출력물
-            </span>
-          ) : (
-            <span className="text-[12.5px] font-medium text-[#787774]">
-              행정 표준화실 · 파일 수집 · 투표 합의 · 정규 PDF 편찬
-            </span>
-          )}
-        </div>
-
-        {/* Right: Quiet Studio Toolbar Actions (Icon-only, crisp hover name tooltip) */}
-        <div className="flex shrink-0 items-center justify-end gap-0.5 sm:gap-1 lg:flex-1">
-          {showUpdateBadge && updateInfo?.latest && (
-            <ToolbarTip label={`업데이트 v${updateInfo.latest.version} · 새 버전 내용 보기`} align="right">
-              <button
-                type="button"
-                onClick={() => setShowUpdateModal(true)}
-                aria-label={`새 버전 v${updateInfo.latest.version} 업데이트`}
-                className="relative inline-flex items-center justify-center rounded-md bg-[#0f4c81]/10 p-1.5 text-[#0f4c81] transition hover:bg-[#0f4c81]/18"
-              >
-                <ArrowUpCircle className="h-4 w-4 shrink-0" />
-                <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#0f4c81]" aria-hidden="true" />
-              </button>
-            </ToolbarTip>
-          )}
-
+        {/* Right: Calm 4-Slot Monograph Toolbar (consolidates 11 icons cleanly) */}
+        <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-1.5">
           {isOfflineMode && (
             <ToolbarTip label="오프라인 모드 · 눌러서 서버 재연결 시도" align="right">
               <button
                 type="button"
                 onClick={() => void checkAuth()}
                 aria-label="오프라인 모드 재연결"
-                className="inline-flex items-center justify-center rounded-md bg-amber-100 p-1.5 text-amber-800 ring-1 ring-amber-300/80 transition hover:bg-amber-200"
+                className="inline-flex items-center gap-1 rounded-lg bg-lx-warn-bg px-2 py-1 text-[11px] font-semibold text-lx-warn-ink transition hover:opacity-90"
               >
-                <WifiOff className="h-4 w-4 shrink-0" />
+                <WifiOff className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">오프라인</span>
               </button>
             </ToolbarTip>
           )}
 
-          {androidBridge?.openServerSettings && (
-            <ToolbarTip label="서버 주소 변경" align="right">
+          {/* Slot 1: Command Search Pill */}
+          {!isOfflineMode && (
+            <ToolbarTip label="빠른 검색 (Ctrl+K)" align="right">
               <button
                 type="button"
-                onClick={() => androidBridge.openServerSettings?.()}
-                aria-label="서버 주소 변경"
-                className="rounded-md p-1.5 text-[#0f4c81] transition hover:bg-black/[0.05]"
+                onClick={() => setShowCommandPalette(true)}
+                aria-label="전체 빠른 검색"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-lx-border bg-lx-elevated p-1.5 text-lx-muted shadow-[var(--lx-shadow-xs)] transition hover:border-lx-border-strong hover:text-lx-ink md:px-2.5 md:py-1"
               >
-                <Server className="h-4 w-4" />
+                <Search className="h-3.5 w-3.5" />
+                <span className="hidden text-[11.5px] font-medium md:inline">검색</span>
+                <kbd className="hidden rounded bg-lx-pill px-1 py-0.5 font-mono text-[10px] font-medium text-lx-ink-2 md:inline">
+                  Ctrl K
+                </kbd>
               </button>
             </ToolbarTip>
           )}
 
+          {/* Slot 2: Admin OS */}
           {!isOfflineMode && (
-            <>
-              <ToolbarTip label="빠른 검색 (Ctrl+K)" align="right">
-                <button
-                  type="button"
-                  onClick={() => setShowCommandPalette(true)}
-                  aria-label="전체 빠른 검색"
-                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b] xl:gap-1.5 xl:border xl:border-[#e6e3dc] xl:bg-[#f7f6f3] xl:px-2 xl:py-1 xl:text-[11px] xl:text-[#787774] xl:hover:border-[#d5d1c8] dark:xl:border-white/12 dark:xl:bg-[#242429] dark:xl:text-[#9f9e9a] dark:xl:hover:border-white/25"
-                >
-                  <Search className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
-                  <kbd className="hidden font-sans text-[10px] font-semibold tracking-wide text-[#787774] xl:inline">
-                    Ctrl K
-                  </kbd>
-                </button>
-              </ToolbarTip>
-
-              <ToolbarTip label="행정 OS · 회의록 · 규정 비교 · 교회 프로필 · OCR 정제" align="right">
-                <button
-                  type="button"
-                  onClick={() => setShowAdminOsModal(true)}
-                  aria-label="행정 OS 회의록 및 교회 프로필"
-                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
-                >
-                  <Scale className="h-4 w-4" />
-                </button>
-              </ToolbarTip>
-
-              <ToolbarTip
-                label={profileName ? `내 기본 정보 (${profileName})` : '내 기본 정보 · 서식 자동 기입'}
-                align="right"
+            <ToolbarTip label="행정 OS · 회의록 · 규정 비교 · 교회 프로필 · OCR 정제" align="right">
+              <button
+                type="button"
+                onClick={() => setShowAdminOsModal(true)}
+                aria-label="행정 OS 회의록 및 교회 프로필"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg p-1.5 text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink xl:px-2.5 xl:py-1"
               >
-                <button
-                  type="button"
-                  onClick={() => setAdminModalTab('profile')}
-                  aria-label="내 기본 정보"
-                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#0f4c81] transition hover:bg-black/[0.05]"
-                >
-                  <UserCheck className="h-4 w-4" />
-                </button>
-              </ToolbarTip>
-            </>
+                <Scale className="h-4 w-4 shrink-0" />
+                <span className="hidden xl:inline">행정 OS</span>
+              </button>
+            </ToolbarTip>
           )}
 
-          <ToolbarTip label={isDark ? '라이트 모드로 전환' : '다크 모드로 전환'} align="right">
+          {/* Slot 3: Unified Studio & Account Popover */}
+          <div ref={studioMenuRef} className="relative">
             <button
               type="button"
-              onClick={toggleQuickDarkMode}
-              aria-label="다크 모드 전환"
-              className="rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
+              onClick={() => setShowStudioMenu((v) => !v)}
+              aria-expanded={showStudioMenu}
+              aria-haspopup="menu"
+              aria-label="계정 · 테마 · QR · 환경 설정 메뉴"
+              className={`relative inline-flex items-center gap-1.5 rounded-full border py-0.5 pl-0.5 pr-2 text-[11.5px] font-medium shadow-[var(--lx-shadow-xs)] transition ${
+                showStudioMenu
+                  ? 'border-lx-accent-border bg-lx-elevated text-lx-ink'
+                  : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:border-lx-border-strong hover:text-lx-ink'
+              }`}
             >
-              {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-lx-accent text-[10.5px] font-semibold text-lx-accent-ink">
+                {(profileName || auth.label || 'L').trim().slice(0, 1).toUpperCase()}
+              </span>
+              <span className="hidden max-w-[72px] truncate sm:inline">
+                {profileName || '메뉴'}
+              </span>
+              {(showUpdateBadge || (isAdmin && auth.is_default_pin)) && (
+                <span
+                  className={`absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-lx-canvas ${
+                    showUpdateBadge ? 'bg-lx-accent' : 'bg-amber-500'
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
             </button>
-          </ToolbarTip>
 
-          {!isOfflineMode && (
-            <>
-              <ToolbarTip label="모바일 QR 연결 · 앱 설치" align="right">
-                <button
-                  type="button"
-                  onClick={() => setAdminModalTab('connect')}
-                  aria-label="모바일 QR 연결 및 APK"
-                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
-                >
-                  <QrCode className="h-4 w-4" />
-                </button>
-              </ToolbarTip>
-
-              <ToolbarTip
-                label={isAdmin && auth.is_default_pin ? '환경 설정 (기본 PIN 변경 권장)' : '환경 설정'}
-                align="right"
+            {showStudioMenu && (
+              <div
+                role="menu"
+                className="lx-popover-enter fixed right-3 top-[52px] z-[80] w-64 rounded-2xl border border-lx-border-strong bg-lx-elevated p-2 shadow-[var(--lx-shadow-popover)] sm:absolute sm:right-0 sm:top-[calc(100%+8px)]"
               >
+                {/* 3-Way Theme Segmented Control */}
+                <div className="mb-2 px-1.5 pt-1">
+                  <div className="mb-1.5 text-[10.5px] font-semibold text-lx-muted">화면 테마</div>
+                  <div className="grid grid-cols-3 gap-0.5 rounded-lg border border-lx-border bg-lx-rail p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: 'light', label: '라이트', icon: <Sun className="h-3 w-3" /> },
+                        { id: 'dark', label: '다크', icon: <Moon className="h-3 w-3" /> },
+                        { id: 'system', label: '시스템', icon: null },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleThemeModeChange(opt.id)}
+                        className={`inline-flex items-center justify-center gap-1 rounded-[6px] py-1 font-medium transition ${
+                          themeMode === opt.id
+                            ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                            : 'text-lx-muted hover:text-lx-ink'
+                        }`}
+                      >
+                        {opt.icon}
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="my-1 border-t border-lx-border" />
+
+                {showUpdateBadge && updateInfo?.latest && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowStudioMenu(false);
+                      setShowUpdateModal(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg bg-lx-accent-soft px-2.5 py-2 text-left text-[12px] font-semibold text-lx-accent transition hover:opacity-90"
+                  >
+                    <ArrowUpCircle className="h-4 w-4 shrink-0" />
+                    <span className="truncate">새 업데이트 v{updateInfo.latest.version}</span>
+                  </button>
+                )}
+
+                {!isOfflineMode && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowStudioMenu(false);
+                        setAdminModalTab('profile');
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+                    >
+                      <UserCheck className="h-4 w-4 shrink-0 text-lx-accent" />
+                      <span className="truncate">
+                        {profileName ? `내 기본 정보 (${profileName})` : '내 기본 정보 · 자동 기입'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowStudioMenu(false);
+                        setAdminModalTab('connect');
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+                    >
+                      <QrCode className="h-4 w-4 shrink-0 text-lx-muted" />
+                      <span>모바일 QR 연결 · 앱 설치</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowStudioMenu(false);
+                        setShowFeedbackModal(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+                    >
+                      <Flag className="h-4 w-4 shrink-0 text-lx-muted" />
+                      <span>오류 · 개선사항 제보</span>
+                    </button>
+                    {androidBridge?.openServerSettings && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowStudioMenu(false);
+                          androidBridge.openServerSettings?.();
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+                      >
+                        <Server className="h-4 w-4 shrink-0 text-lx-accent" />
+                        <span>서버 주소 변경</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowStudioMenu(false);
+                        setAdminModalTab(isAdmin && auth.is_default_pin ? 'security' : 'cli');
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <SlidersHorizontal className="h-4 w-4 shrink-0 text-lx-muted" />
+                        <span>환경 설정</span>
+                      </span>
+                      {isAdmin && auth.is_default_pin && (
+                        <span className="rounded bg-lx-warn-bg px-1.5 py-0.5 text-[10px] font-semibold text-lx-warn-ink">
+                          PIN 권장
+                        </span>
+                      )}
+                    </button>
+                  </>
+                )}
+
+                <div className="my-1 border-t border-lx-border" />
+
                 <button
                   type="button"
-                  onClick={() => setAdminModalTab(isAdmin && auth.is_default_pin ? 'security' : 'cli')}
-                  aria-label="환경 설정"
-                  className="relative inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
+                  role="menuitem"
+                  onClick={() => {
+                    setShowStudioMenu(false);
+                    setIsOfflineMode(false);
+                    void api.logout().then(() => setAuth({ authenticated: false }));
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-danger-ink transition hover:bg-lx-danger-bg"
                 >
-                  <SlidersHorizontal className="h-4 w-4" />
-                  {isAdmin && auth.is_default_pin && (
-                    <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-                  )}
+                  <LogOut className="h-4 w-4 shrink-0" />
+                  <span>{auth.local_auto_login ? '화면 잠금 (PIN)' : '로그아웃'}</span>
                 </button>
-              </ToolbarTip>
-            </>
-          )}
+              </div>
+            )}
+          </div>
 
+          {/* Slot 4: Right Inspector Toggle (far right edge) */}
           {workspace === 'qa' && !disableFormsPanel && (
             <ToolbarTip
               label={inspectorVisible ? '오른쪽 서식·표 창 접기' : '오른쪽 서식·표 창 열기'}
@@ -1555,27 +1602,13 @@ export function App() {
                 onClick={toggleInspector}
                 aria-label={inspectorVisible ? '오른쪽 서식 창 접기' : '오른쪽 서식 창 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
-                  inspectorVisible ? 'text-[#191919] hover:bg-black/[0.05]' : 'text-[#787774] hover:bg-black/[0.05] hover:text-[#191919]'
+                  inspectorVisible ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
                 }`}
               >
                 {inspectorVisible ? <PanelRightClose className="h-[18px] w-[18px]" /> : <PanelRight className="h-[18px] w-[18px]" />}
               </button>
             </ToolbarTip>
           )}
-
-          <ToolbarTip label={auth.local_auto_login ? '화면 잠금 (PIN)' : '로그아웃'} align="right">
-            <button
-              type="button"
-              onClick={() => {
-                setIsOfflineMode(false);
-                void api.logout().then(() => setAuth({ authenticated: false }));
-              }}
-              aria-label="로그아웃"
-              className="rounded-md p-1.5 text-[#8a8a8e] transition hover:bg-red-50 hover:text-red-600"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          </ToolbarTip>
         </div>
       </header>
 
@@ -1693,11 +1726,11 @@ export function App() {
             mobileTab === 'sources' && !isDesktopLg
               ? 'flex w-full'
               : !isDesktopLg && mobileDrawer === 'sidebar'
-                ? 'absolute inset-y-0 left-0 z-40 flex w-[296px] max-w-[86vw] bg-[#f7f6f3] shadow-2xl'
+                ? 'absolute inset-y-0 left-0 z-40 flex w-[296px] max-w-[86vw] bg-lx-rail shadow-2xl'
                 : showSidebar
                   ? 'hidden lg:flex lg:w-[264px] xl:w-[280px]'
                   : 'hidden'
-          } min-h-0 min-w-0 shrink-0 flex-col border-r border-[#eceae4]`}
+          } min-h-0 min-w-0 shrink-0 flex-col border-r border-lx-border bg-lx-rail`}
         >
           <SourcesPanel
             notebookId={activeNbId}
@@ -1791,11 +1824,11 @@ export function App() {
               mobileTab === 'forms' && !isDesktopLg
                 ? 'flex w-full'
                 : !isDesktopLg && mobileDrawer === 'inspector'
-                  ? 'absolute inset-y-0 right-0 z-40 flex w-[308px] max-w-[86vw] bg-[#fbfbf9] shadow-2xl'
+                  ? 'absolute inset-y-0 right-0 z-40 flex w-[308px] max-w-[86vw] bg-lx-rail shadow-2xl'
                   : showInspector
                     ? 'hidden lg:flex lg:w-[296px] xl:w-[320px]'
                     : 'hidden'
-            } min-h-0 min-w-0 shrink-0 flex-col border-l border-[#eceae4]`}
+            } min-h-0 min-w-0 shrink-0 flex-col border-l border-lx-border bg-lx-rail`}
           >
             <FormsVault
               forms={forms}
