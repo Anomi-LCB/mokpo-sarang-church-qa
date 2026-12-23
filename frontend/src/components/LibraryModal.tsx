@@ -190,7 +190,7 @@ export const LibraryModal: React.FC<Props> = ({
           .filter((n) => n > 0);
         const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 5;
         setPubPackId((prev) => prev || `a${nextNum}`);
-        setPubCode((prev) => prev || `a${nextNum}-목포사랑의교회-`);
+        setPubCode((prev) => prev || `a${nextNum}-church-`);
 
         const pending = res.pending_installer_request;
         if (pending && pending.items && pending.items.length > 0) {
@@ -287,7 +287,7 @@ export const LibraryModal: React.FC<Props> = ({
       return;
     }
     if (code.length < 4) {
-      setPubErr('다운로드 코드를 4자 이상 입력해 주세요. (예: a5-목포사랑의교회-새규정2026)');
+      setPubErr('다운로드 코드를 4자 이상 입력해 주세요. (예: a5-church-새규정2026)');
       return;
     }
     if (pubSourceMode === 'file' && !pubFile) {
@@ -319,7 +319,7 @@ export const LibraryModal: React.FC<Props> = ({
       if (numMatch) {
         const nextN = parseInt(numMatch[1], 10) + 1;
         setPubPackId(`a${nextN}`);
-        setPubCode(`a${nextN}-목포사랑의교회-`);
+        setPubCode(`a${nextN}-church-`);
       }
       await loadRemoteCatalog('', false);
     } catch (ex) {
@@ -851,7 +851,7 @@ export const LibraryModal: React.FC<Props> = ({
                       type="text"
                       value={pubCode}
                       onChange={(e) => setPubCode(e.target.value)}
-                      placeholder="예: a5-목포사랑의교회-새매뉴얼2026"
+                      placeholder="예: a5-church-새매뉴얼2026"
                       className="w-full rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 text-xs text-[#18181b] outline-none focus:border-[#0f4c81] focus:bg-white"
                     />
                   </div>
@@ -861,7 +861,7 @@ export const LibraryModal: React.FC<Props> = ({
                       type="text"
                       value={pubTitle}
                       onChange={(e) => setPubTitle(e.target.value)}
-                      placeholder="예: 2026년 목포사랑의교회 행정 매뉴얼"
+                      placeholder="예: 2026년 교회 행정 매뉴얼"
                       className="w-full rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 text-xs text-[#18181b] outline-none focus:border-[#0f4c81] focus:bg-white"
                     />
                   </div>

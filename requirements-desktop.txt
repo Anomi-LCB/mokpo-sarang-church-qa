@@ -1,0 +1,4 @@
+-r requirements-core.txt
+pystray>=0.19.5
+pywebview>=6.0.0
+pyinstaller>=6.11.0

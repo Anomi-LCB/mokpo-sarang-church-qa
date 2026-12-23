@@ -9,27 +9,12 @@ from typing import Any
 
 import pymupdf
 
+from core.bible import _SCRIPTURE_RE, extract_scriptures
 from core.config import resolve_stored_path
 from core.database import Database
 from core.lecture_store import LectureStore, get_lecture_exports_dir
 from core.llm import extract_json_object as parse_json_from_llm, run_ai_json_task
 from core.ocr_cleaner import clean_chapter_heading, clean_ocr_text
-
-# Comprehensive Korean Bible book names & common abbreviations for exact scripture extraction
-_BIBLE_BOOKS = (
-    "창세기|출애굽기|레위기|민수기|신명기|여호수아|사사기|룻기|사무엘상|사무엘하|열왕기상|열왕기하|"
-    "역대상|역대하|에스라|느헤미야|에스더|욥기|시편|잠언|전도서|아가|이사야|예레미야|예레미야애가|"
-    "에스겔|다니엘|호세아|요엘|아모스|오바댜|요나|미가|나훔|하박국|스바냐|학개|스가랴|말라기|"
-    "마태복음|마가복음|누가복음|요한복음|사도행전|로마서|고린도전서|고린도후서|갈라디아서|에베소서|"
-    "빌립보서|골로새서|데살로니가전서|데살로니가후서|디모데전서|디모데후서|디도서|빌레몬서|히브리서|"
-    "야고보서|베드로전서|베드로후서|요한일서|요한이서|요한삼서|유다서|요한계시록|"
-    "창|출|레|민|신|수|삿|룻|삼상|삼하|왕상|왕하|대상|대하|스|느|에|욥|시|잠|전|아|사|렘|애|겔|단|"
-    "호|욜|암|옵|욘|미|나|합|습|학|슥|말|마|막|눅|요|행|롬|고전|고후|갈|엡|빌|골|살전|살후|딤전|딤후|"
-    "딛|몬|히|약|벧전|벧후|요일|요이|요삼|유|계"
-)
-_SCRIPTURE_RE = re.compile(
-    rf"(?<![가-힣A-Za-z])(?:{_BIBLE_BOOKS})\s*\d{{1,3}}\s*(?:[:장편]\s*\d{{1,3}}(?:\s*[-~–]\s*\d{{1,3}})?(?:\s*절)?|\s*장)"
-)
 
 _CHAPTER_HEADING_RE = re.compile(
     r"^(?:"
@@ -80,17 +65,6 @@ def needs_v2_reparse(bp: dict[str, Any] | None) -> bool:
     src = str(bp.get("toc_source") or "")
     chapters = bp.get("chapters") or []
     return (not src.startswith("v2_")) or len(chapters) == 0
-
-
-def extract_scriptures(text: str, limit: int = 12) -> list[str]:
-    seen: list[str] = []
-    for m in _SCRIPTURE_RE.finditer(text or ""):
-        ref = re.sub(r"\s+", " ", m.group(0)).strip()
-        if ref not in seen:
-            seen.append(ref)
-            if len(seen) >= limit:
-                break
-    return seen
 
 
 def extract_keywords_offline(text: str, top_k: int = 8) -> list[str]:

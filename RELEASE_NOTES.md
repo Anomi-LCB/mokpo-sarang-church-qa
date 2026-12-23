@@ -1,3 +1,23 @@
+## LEXIA (렉시아) v7.1.0 — 의존성 모듈화 · 성경 66권 조회 엔진/UI · 다중 교회 지원 · 프론트엔드 분해
+
+> Phase 3 — Batch B 아키텍처 개선과 강의 준비실 성경 구절 조회 UI 연동을 마친 릴리즈입니다.
+
+### 주요 변경 사항
+- **의존성 모듈화**:
+  - `requirements.txt`를 `requirements-core.txt` · `requirements-desktop.txt` · `requirements-dev.txt`로 분리하고 기존 `requirements.txt`는 하위 호환 통합 엔트리로 유지했습니다.
+- **성경 66권 정경 조회 엔진 & 강의 준비실 UI 연동**:
+  - `core/bible.py`: 66권 전체 장 수 메타데이터, 장 경계 검증(`parse_scripture_ref`), 약어/정식명 중복 제거(`extract_scriptures`), 정경순 정렬(`sort_scriptures_canonically`), DB 교차 검색(`search_scripture_in_db`)을 구축하고 `core/lecture_book.py`와 통합했습니다.
+  - `GET /api/lecture/scripture-lookup` 인증 API를 추가하고, 강의 준비실 우측 `교차검색 · AI 공동 집필` 드로어에 **`성경 구절` 탭**(정경 배지·구약/신약·건수·원문 점프·블록 즉시 추가)을 연동했습니다.
+- **다중 교회 동적 프로필 지원**:
+  - 백엔드(`server/main.py`, `server/cli_providers.py`, `core/std_engine.py`, `core/std_publisher.py`, `core/verifier.py`)와 프론트엔드(`profileStore.ts`, `AutofillModal.tsx`, `StandardizationWorkspace.tsx`, `StdConfigModal.tsx`, `AdminOsModal.tsx`, `LibraryModal.tsx`, `AdminModal.tsx`) 전반의 하드코딩된 교회명을 동적 프로필/중립 문구로 전환했습니다(하위 호환 ID·파일명 유지).
+  - `core/std_publisher.py`에 `_resolve_pdf_template()`을 추가해 HTML/DOCX/HWPX 표지·푸터·수신처가 `church_name`에서 일관되게 파생되도록 통일하고, `server/main.py`의 `q_mgr.release(ticket)` 누락도 함께 수정했습니다.
+- **대형 프론트엔드 컴포넌트 모듈 분해**:
+  - `AdminModal.tsx` → `admin/{AdminProfileTab,AdminFeedbackTab,AdminUpdatesTab,AdminNotebooksTab}.tsx` (-912줄)
+  - `LibraryFolderManager.tsx` → `library/{FolderRulePanel,BatchUpdateModal}.tsx`
+  - `StandardizationWorkspace.tsx` → `std/{stdHelpers,StdCreateBoardModal,StdSubmissionLightbox}.tsx`
+
+---
+
 ## LEXIA (렉시아) v7.0.0 — 보안·DB·동시성 전면 강화, RAG/검증 2.0, 강의 스튜디오·UX 대규모 업그레이드
 
 > 4개 서브시스템 전면 감사(125개 개선 항목)를 바탕으로 **Phase 1(치명적 결함·보안·출력물) → Phase 2(RAG 2.0·검증 2.0·병렬 강의 합성·UX 2.0) → Phase 3A(RBAC·DB 인덱스·회의/표준화 로직·로깅·업데이터·단일 인스턴스)**를 일괄 반영한 메이저 릴리즈입니다.

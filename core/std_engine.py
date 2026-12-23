@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from core.church_profile import load_church_profile
 from core.database import Database
 from core.ingest import (
     SUPPORTED_EXTENSIONS,
@@ -336,7 +337,8 @@ async def analyze_submission_and_cross_routes(
             if b["id"] != board["id"]
         ) or "(현재 다른 모집 게시글 없음)"
         tax_names = ", ".join(name for name, _ in active_tax)
-        prompt = f"""당신은 목포사랑의교회 행정 문서 분류·표준화 전문 분석가입니다.
+        church_name = str(load_church_profile(db).get("church_name") or "교회").strip()
+        prompt = f"""당신은 {church_name} 행정 문서 분류·표준화 전문 분석가입니다.
 아래 새로 제출된 행정 자료를 분석하여 순수 JSON만 출력하세요.
 
 [교회 공식 행정 분류 체계]
@@ -720,6 +722,7 @@ async def generate_voting_proposals_for_board(
             )
 
         # Synthesize an AI Improved consensus option combining all strengths in this cluster
+        church_name = str(load_church_profile(db).get("church_name") or "교회").strip()
         ai_content = ""
         ai_summary = f"제출된 {len(items)}건의 유사 행정 자료를 비교하고 공통 표준 규격을 선택하는 투표 안건입니다."
         if use_ai:
@@ -727,7 +730,7 @@ async def generate_voting_proposals_for_board(
                 f"[자료 {i + 1}: {s['title']}]\n메모: {s['notes'][:600]}\n본문:\n{(s['extracted_text'] or '')[:1400]}"
                 for i, s in enumerate(items[:4])
             )
-            prompt = f"""당신은 목포사랑의교회 행정 규격 표준화 위원회 전문 편집자입니다.
+            prompt = f"""당신은 {church_name} 행정 규격 표준화 위원회 전문 편집자입니다.
 아래 '{cluster_key}' 주제로 여러 목사님들이 제출한 자료들의 장점만 통합하고, 중복·모호한 표현을 개선한 **'AI 통합 개선안'**을 깔끔한 한국어 마크다운으로 작성하세요.
 (핵심 목적, 표준 항목/절차, 개선된 보완 포인트 3가지를 간결하게 정리, 900자 이내)
 
@@ -752,7 +755,7 @@ async def generate_voting_proposals_for_board(
                 f"#### 반영된 원안 핵심\n{bullet_lines}\n\n"
                 f"#### 표준화 개선 포인트\n"
                 f"1. 중복 기입 항목을 통합하고 필수 기재란과 선택 기재란을 명확히 분리\n"
-                f"2. 목포사랑의교회 정관 및 시행세칙 결재 위계(담당자 → 부서장 → 당회장)에 맞춘 서명란 통일\n"
+                f"2. {church_name} 정관 및 시행세칙 결재 위계(담당자 → 부서장 → 당회장)에 맞춘 서명란 통일\n"
                 f"3. 인쇄·보관용 A4 표준 규격과 파일 명명 규칙 일원화"
             )
 

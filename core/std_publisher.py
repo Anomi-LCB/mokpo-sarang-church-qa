@@ -24,6 +24,7 @@ from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Pt, RGBColor
 import pymupdf
 
+from core.church_profile import load_church_profile
 from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
 from core.forms import _hwpx_para, _hwpx_table
@@ -259,6 +260,23 @@ def run_v4_law_conflict_audit(
     return law_audit
 
 
+def _resolve_pdf_template(pdf_template: dict[str, Any] | None) -> dict[str, Any]:
+    raw = pdf_template or {}
+    tpl = {**DEFAULT_PDF_TEMPLATE, **raw}
+    church_name = str(tpl.get("church_name") or "우리 교회").strip()
+    committee_label = str(tpl.get("committee_label") or "행정표준화위원회").strip()
+    if raw.get("church_name"):
+        if not raw.get("denomination_header"):
+            tpl["denomination_header"] = f"대한예수교장로회 · {church_name} 공식 행정 표준 규정집"
+        if not raw.get("footer_left"):
+            tpl["footer_left"] = f"{church_name} {committee_label}"
+        if not raw.get("default_recipient"):
+            tpl["default_recipient"] = f"{church_name} 당회장 귀하"
+    tpl["church_name"] = church_name
+    tpl["committee_label"] = committee_label
+    return tpl
+
+
 def _render_publication_html(
     board: dict[str, Any],
     manuscript: dict[str, Any],
@@ -272,7 +290,7 @@ def _render_publication_html(
     diff_report: dict[str, Any] | None = None,
     comments_summary: list[dict[str, Any]] | None = None,
 ) -> str:
-    tpl = {**DEFAULT_PDF_TEMPLATE, **(pdf_template or {})}
+    tpl = _resolve_pdf_template(pdf_template)
     ap_preset = approval_preset or {
         "name": "부서 기본 결재선 (위임전결규정 별표)",
         "slots": ["총무", "부장", "지도교역자", "당회장"],
@@ -281,8 +299,8 @@ def _render_publication_html(
     approval_slots: list[str] = list(ap_preset.get("slots") or ["총무", "부장", "지도교역자", "당회장"])
     approval_chain_text = " → ".join(approval_slots)
     accent = str(tpl.get("accent_color") or "#0f4c81")
-    church_name = str(tpl.get("church_name") or "목포사랑의교회")
-    denom_header = str(tpl.get("denomination_header") or "대한예수교장로회 · 목포사랑의교회 공식 행정 표준 규정집")
+    church_name = str(tpl.get("church_name") or "우리 교회")
+    denom_header = str(tpl.get("denomination_header") or f"대한예수교장로회 · {church_name} 공식 행정 표준 규정집")
     committee_label = str(tpl.get("committee_label") or "행정표준화위원회")
     footer_left = str(tpl.get("footer_left") or f"{church_name} {committee_label}")
     footer_right = str(tpl.get("footer_right") or "공식 정규 행정 문서 (위임전결규정 준용)")
@@ -953,11 +971,12 @@ def _render_manuscript_docx(
     image_attachments: list[dict[str, Any]] | None = None,
     diff_report: dict[str, Any] | None = None,
 ) -> Path:
-    tpl = {**DEFAULT_PDF_TEMPLATE, **(pdf_template or {})}
+    tpl = _resolve_pdf_template(pdf_template)
     ap_slots = list((approval_preset or {}).get("slots") or ["총무", "부장", "지도교역자", "당회장"])
-    denom_header = str(tpl.get("denomination_header") or "대한예수교장로회 · 목포사랑의교회 공식 행정 표준 규정집")
+    cn_docx = str(tpl.get("church_name") or "우리 교회")
+    denom_header = str(tpl.get("denomination_header") or f"대한예수교장로회 · {cn_docx} 공식 행정 표준 규정집")
     default_stmt = str(tpl.get("default_submit_statement") or "위와 같이 제출(신청)하오니 허락하여 주시기 바랍니다.")
-    default_recipient = str(tpl.get("default_recipient") or "목포사랑의교회 당회장 귀하")
+    default_recipient = str(tpl.get("default_recipient") or f"{cn_docx} 당회장 귀하")
     deleg_note = str(tpl.get("delegation_footnote") or "")
     show_deleg_note = bool(tpl.get("show_delegation_footnote", True))
 
@@ -1130,11 +1149,12 @@ def _render_manuscript_hwpx(
     diff_report: dict[str, Any] | None = None,
 ) -> Path:
     """Create a standards-compliant KS X 6101 Hancom Hangul (.hwpx) full regulation manual."""
-    tpl = {**DEFAULT_PDF_TEMPLATE, **(pdf_template or {})}
+    tpl = _resolve_pdf_template(pdf_template)
     ap_slots = list((approval_preset or {}).get("slots") or ["총무", "부장", "지도교역자", "당회장"])
-    denom_header = str(tpl.get("denomination_header") or "대한예수교장로회 · 목포사랑의교회 공식 행정 표준 규정집")
+    cn_hwpx = str(tpl.get("church_name") or "우리 교회")
+    denom_header = str(tpl.get("denomination_header") or f"대한예수교장로회 · {cn_hwpx} 공식 행정 표준 규정집")
     default_stmt = str(tpl.get("default_submit_statement") or "위와 같이 제출(신청)하오니 허락하여 주시기 바랍니다.")
-    default_recipient = str(tpl.get("default_recipient") or "목포사랑의교회 당회장 귀하")
+    default_recipient = str(tpl.get("default_recipient") or f"{cn_hwpx} 당회장 귀하")
     doc_title = str(manuscript.get("title") or board["title"])
     today_str = datetime.now().strftime("%Y년 %m월 %d일")
 
@@ -1322,24 +1342,26 @@ def _build_offline_manuscript(
     proposals: list[dict[str, Any]],
     comments: list[dict[str, Any]],
     law_audit: list[dict[str, Any]],
+    church_name: str = "",
 ) -> dict[str, Any]:
     """Deterministic expert-grade fallback structure when CLI/internet is unavailable."""
+    cn = (church_name or "").strip() or "우리 교회"
     chapters: list[dict[str, Any]] = [
         {
             "title": f"제1장 총칙 및 {board['category']} 기본 원칙",
-            "summary": board.get("description") or f"목포사랑의교회 {board['category']} 업무의 통일된 기준과 절차를 규정합니다.",
+            "summary": board.get("description") or f"{cn} {board['category']} 업무의 통일된 기준과 절차를 규정합니다.",
             "articles": [
                 {
                     "number": "제1조",
                     "title": "목적",
-                    "body": f"본 규정은 목포사랑의교회 '{board['title']}' 영역의 실무 기준과 표준 행정 서식을 통일하여 사역의 일관성과 투명성을 확보함을 목적으로 한다.",
+                    "body": f"본 규정은 {cn} '{board['title']}' 영역의 실무 기준과 표준 행정 서식을 통일하여 사역의 일관성과 투명성을 확보함을 목적으로 한다.",
                     "points": [],
                     "practical_tip": "모든 부서와 교역자는 본 표준 규정집의 최신 판본을 기준으로 행정을 처리합니다.",
                 },
                 {
                     "number": "제2조",
                     "title": "적용 범위 및 법규 위계",
-                    "body": "본 규정은 대한예수교장로회 총회헌법, 목포사랑의교회 정관 및 2025년 사랑의교회 시행세칙의 범위 안에서 효력을 가진다.",
+                    "body": f"본 규정은 대한예수교장로회 총회헌법, {cn} 정관 및 시행세칙의 범위 안에서 효력을 가진다.",
                     "points": [
                         "상위 법규(총회헌법 > 교회 정관 > 시행세칙)와 충돌 시 상위 법규를 우선 적용한다.",
                         "본 규정에 명시되지 않은 사항은 당회 결의 및 교회 관례에 따른다.",
@@ -1441,9 +1463,9 @@ def _build_offline_manuscript(
 
     return {
         "title": f"{board['title']} 표준 규정집",
-        "subtitle": f"목포사랑의교회 {board['category']} 공식 행정 매뉴얼 및 표준 서식",
+        "subtitle": f"{cn} {board['category']} 공식 행정 매뉴얼 및 표준 서식",
         "executive_summary": (
-            f"본 규정집은 목포사랑의교회 {board['category']}({board['work_type']}) 분야의 기존 행정 문서 {len(submissions)}건과 "
+            f"본 규정집은 {cn} {board['category']}({board['work_type']}) 분야의 기존 행정 문서 {len(submissions)}건과 "
             f"교역자 투표 합의 {len(proposals)}건, 개선 의견 {len(comments)}건을 종합하여 편찬한 공식 정규 행정 표준본입니다."
         ),
         "chapters": chapters,
@@ -1472,6 +1494,8 @@ async def generate_committee_draft_stream(
 ) -> AsyncIterator[dict[str, Any]]:
     """Run Stages 1-3 of the 4-Role Expert Committee and yield an editable manuscript draft before final typesetting."""
     std_cfg = load_std_config(db)
+    pdf_tpl = std_cfg.get("pdf_template") or {}
+    church_name = str(pdf_tpl.get("church_name") or load_church_profile(db).get("church_name") or "우리 교회").strip()
     approval_preset = resolve_approval_preset(
         std_cfg,
         board_category=board.get("category", ""),
@@ -1522,7 +1546,7 @@ async def generate_committee_draft_stream(
         "event": "stage",
         "stage": 2,
         "role": "교회 법규 위계 검수 전문가 (v4.0)",
-        "message": "총회헌법 · 목포사랑의교회 정관 · 2025년 시행세칙 원문과 수치·기한·결재권자를 정밀 교차 감사 중...",
+        "message": f"총회헌법 · {church_name} 정관 · 시행세칙 원문과 수치·기한·결재권자를 정밀 교차 감사 중...",
     }
     law_audit = await asyncio.to_thread(run_v4_law_conflict_audit, db, board, submissions, vote_summary)
 
@@ -1550,7 +1574,7 @@ async def generate_committee_draft_stream(
     comments_text = "\n".join(f"- ({c['kind']}) {c['content'][:240]}" for c in comments[:12])
     law_text = "\n".join(f"- [{a['status']}] {a['source']}: {a['note']}" for a in law_audit)
 
-    prompt = f"""당신은 목포사랑의교회 행정표준화위원회(① 체계·목차 설계 전문가, ② 교회 법규 위계 검수 전문가, ③ 실무 서식·표 편집자, ④ 최종 교정 편집장)입니다.
+    prompt = f"""당신은 {church_name} 행정표준화위원회(① 체계·목차 설계 전문가, ② 교회 법규 위계 검수 전문가, ③ 실무 서식·표 편집자, ④ 최종 교정 편집장)입니다.
 수십 명의 행정·법규 전문가가 모여 완성한 수준의 **공식 정규 행정 표준 규정집 JSON 원고**를 작성하세요.
 
 [편찬 대상 게시글]
@@ -1574,7 +1598,7 @@ async def generate_committee_draft_stream(
 
 [출력 규칙 — 반드시 아래 순수 JSON 객체만 출력]
 {{
-  "title": "공식 규정집 제목 (예: 목포사랑의교회 재정·회계 행정 표준 규정집)",
+  "title": "공식 규정집 제목 (예: {church_name} 재정·회계 행정 표준 규정집)",
   "subtitle": "부제목",
   "executive_summary": "본 규정집의 편찬 목적과 핵심 표준화 요약 (2~3문장)",
   "law_audit_notes": [
@@ -1633,7 +1657,7 @@ async def generate_committee_draft_stream(
         manuscript = None
 
     if not manuscript:
-        manuscript = _build_offline_manuscript(board, submissions, proposals, comments, law_audit)
+        manuscript = _build_offline_manuscript(board, submissions, proposals, comments, law_audit, church_name=church_name)
         used_engine = "offline-committee"
 
     yield {
@@ -1663,6 +1687,8 @@ async def typeset_manuscript_to_publication(
 ) -> dict[str, Any]:
     """Typeset any AI-generated or human-edited manuscript into A4 PDF + DOCX + HWPX + Revision Diff Report."""
     std_cfg = load_std_config(db)
+    pdf_tpl = std_cfg.get("pdf_template") or {}
+    church_name = str(pdf_tpl.get("church_name") or load_church_profile(db).get("church_name") or "우리 교회").strip()
     pdf_template = std_cfg.get("pdf_template") or DEFAULT_PDF_TEMPLATE
     approval_preset = resolve_approval_preset(
         std_cfg,

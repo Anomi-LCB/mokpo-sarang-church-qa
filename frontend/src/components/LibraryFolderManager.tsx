@@ -39,6 +39,8 @@ import {
 import { api } from '../api';
 import type { ShelfState } from '../libraryStore';
 import type { DocumentItem, LibraryFolder } from '../types';
+import { BatchUpdateModal } from './library/BatchUpdateModal';
+import { FolderRulePanel, type FolderRuleDraft } from './library/FolderRulePanel';
 
 interface Props {
   notebookId: string;
@@ -225,15 +227,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
   // Folder recursive settings drawer
   const [showRulePanel, setShowRulePanel] = useState(false);
-  const [ruleDraft, setRuleDraft] = useState<{
-    recursive_include: boolean;
-    inherit_rules: boolean;
-    default_category: string;
-    default_priority: string;
-    auto_pin: 'none' | 'true' | 'false';
-    exclude_patterns: string;
-    max_depth: number;
-  }>({
+  const [ruleDraft, setRuleDraft] = useState<FolderRuleDraft>({
     recursive_include: true,
     inherit_rules: false,
     default_category: '',
@@ -1704,139 +1698,15 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
           {/* Collapsible Folder Recursive Logic Settings Panel */}
           {showRulePanel && selectedFolder && isAdmin && (
-            <div className="rounded-lg border border-[#eceae4] bg-[#f7f6f3] p-3.5 text-[12px]">
-              <div className="flex items-center justify-between">
-                <div className="font-bold text-[#191919]">
-                  &ldquo;{selectedFolder.name}&rdquo; 재귀적 로직 및 규칙 설정
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowRulePanel(false)}
-                  className="rounded p-1 text-[#787774] hover:bg-[#efeee9]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                <label className="flex items-center gap-2 rounded-md border border-[#eceae4] bg-white px-2.5 py-2 font-medium text-[#37352f]">
-                  <input
-                    type="checkbox"
-                    checked={ruleDraft.recursive_include}
-                    onChange={(e) =>
-                      setRuleDraft((p) => ({ ...p, recursive_include: e.target.checked }))
-                    }
-                  />
-                  <span>기본으로 하위 폴더 재귀 포함</span>
-                </label>
-
-                <label className="flex items-center gap-2 rounded-md border border-[#eceae4] bg-white px-2.5 py-2 font-medium text-[#37352f]">
-                  <input
-                    type="checkbox"
-                    checked={ruleDraft.inherit_rules}
-                    onChange={(e) =>
-                      setRuleDraft((p) => ({ ...p, inherit_rules: e.target.checked }))
-                    }
-                  />
-                  <span>상위 폴더 규칙 자동 상속</span>
-                </label>
-
-                <label className="flex items-center justify-between gap-2 rounded-md border border-[#eceae4] bg-white px-2.5 py-1.5 font-medium text-[#37352f]">
-                  <span>최대 재귀 깊이</span>
-                  <select
-                    value={ruleDraft.max_depth}
-                    onChange={(e) =>
-                      setRuleDraft((p) => ({ ...p, max_depth: Number(e.target.value) || 0 }))
-                    }
-                    className="rounded border border-[#dcdad3] bg-[#fbfbf9] px-2 py-0.5 text-[11.5px]"
-                  >
-                    <option value={0}>무제한</option>
-                    <option value={1}>1단계 (직속만)</option>
-                    <option value={2}>2단계</option>
-                    <option value={3}>3단계</option>
-                    <option value={5}>5단계</option>
-                  </select>
-                </label>
-
-                <label className="block space-y-1 text-[11px] font-semibold text-[#52514e]">
-                  <span>기본 분류(카테고리)</span>
-                  <input
-                    type="text"
-                    value={ruleDraft.default_category}
-                    onChange={(e) =>
-                      setRuleDraft((p) => ({ ...p, default_category: e.target.value }))
-                    }
-                    placeholder="예: 행정 규정, 제자훈련"
-                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
-                  />
-                </label>
-
-                <label className="block space-y-1 text-[11px] font-semibold text-[#52514e]">
-                  <span>기본 중요도 (0~100)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={ruleDraft.default_priority}
-                    onChange={(e) =>
-                      setRuleDraft((p) => ({ ...p, default_priority: e.target.value }))
-                    }
-                    placeholder="비우면 유지"
-                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
-                  />
-                </label>
-
-                <label className="block space-y-1 text-[11px] font-semibold text-[#52514e]">
-                  <span>필수 고정 규칙</span>
-                  <select
-                    value={ruleDraft.auto_pin}
-                    onChange={(e) =>
-                      setRuleDraft((p) => ({
-                        ...p,
-                        auto_pin: e.target.value as 'none' | 'true' | 'false',
-                      }))
-                    }
-                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12px] font-normal text-[#191919]"
-                  >
-                    <option value="none">기존 상태 유지</option>
-                    <option value="true">필수 고정 (ON)</option>
-                    <option value="false">필수 고정 해제 (OFF)</option>
-                  </select>
-                </label>
-
-                <label className="block space-y-1 text-[11px] font-semibold text-[#52514e] sm:col-span-2 lg:col-span-3">
-                  <span>제외 폴더·파일 패턴 (쉼표 구분)</span>
-                  <input
-                    type="text"
-                    value={ruleDraft.exclude_patterns}
-                    onChange={(e) =>
-                      setRuleDraft((p) => ({ ...p, exclude_patterns: e.target.value }))
-                    }
-                    placeholder="예: 백업, 임시, 초안, .git"
-                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
-                  />
-                </label>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={savingRules}
-                  onClick={() => void handleSaveRules()}
-                  className="rounded-md bg-[#2f3437] px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-[#191919] disabled:opacity-45"
-                >
-                  {savingRules ? '저장 중...' : '폴더 설정 저장'}
-                </button>
-                <button
-                  type="button"
-                  disabled={savingRules}
-                  onClick={() => void handleApplyRulesRecursive()}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#2f3437] bg-white px-3 py-1.5 text-[11.5px] font-semibold text-[#191919] hover:bg-[#efeee9] disabled:opacity-45"
-                >
-                  <GitBranch className="h-3.5 w-3.5" />
-                  <span>하위 폴더·자료에 일괄 재귀 적용</span>
-                </button>
-              </div>
-            </div>
+            <FolderRulePanel
+              selectedFolder={selectedFolder}
+              ruleDraft={ruleDraft}
+              setRuleDraft={setRuleDraft}
+              savingRules={savingRules}
+              onSaveRules={() => void handleSaveRules()}
+              onApplyRulesRecursive={() => void handleApplyRulesRecursive()}
+              onClose={() => setShowRulePanel(false)}
+            />
           )}
 
           {/* Collapsible PC Folder Recursive Import Drawer */}
@@ -2610,220 +2480,35 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
       {/* ================= BATCH UPDATE / FILE REPLACE MODAL (2+ SELECTED) ================= */}
       {showBatchUpdateModal && isAdmin && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-          onClick={() => !batchBusy && setShowBatchUpdateModal(false)}
-        >
-          <div
-            className="w-full max-w-lg overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-[#eceae4] bg-[#fbfbf9] px-5 py-3.5">
-              <div>
-                <h4 className="text-[14px] font-bold text-[#191919]">
-                  선택 자료 일괄 업데이트 · 파일 교체 ({selectedDocs.length}권)
-                </h4>
-                <p className="mt-0.5 text-[11.5px] text-[#787774]">
-                  파일명 일치 자동 교체 또는 분류·중요도·폴더를 한 번에 수정합니다.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={batchBusy}
-                onClick={() => setShowBatchUpdateModal(false)}
-                className="rounded-md p-1 text-[#787774] hover:bg-[#efeee9]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4 p-5 text-[12.5px]">
-              {/* Batch File Replacement */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[#191919]">새 파일 일괄 교체 (선택)</span>
-                  <button
-                    type="button"
-                    onClick={() => batchReplaceInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 rounded-md border border-[#dcdad3] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#191919] hover:bg-[#f7f6f3]"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>교체할 파일 선택</span>
-                  </button>
-                  <input
-                    ref={batchReplaceInputRef}
-                    type="file"
-                    multiple
-                    accept=".pdf,.zip,.txt,.md,.docx,.hwpx,.xlsx"
-                    className="hidden"
-                    onChange={(e) => {
-                      setBatchFiles(e.target.files ? Array.from(e.target.files) : []);
-                      e.target.value = '';
-                    }}
-                  />
-                </div>
-                <p className="text-[11px] text-[#787774]">
-                  원본 파일명(또는 제목)이 일치하는 항목끼리 자동 매칭하여 교체합니다.
-                </p>
-                {batchFiles.length > 0 && (
-                  <div className="rounded-md border border-[#eceae4] bg-[#f7f6f3] px-3 py-2 text-[11.5px] text-[#37352f]">
-                    선택된 교체 파일 {batchFiles.length}개:{' '}
-                    {batchFiles
-                      .slice(0, 3)
-                      .map((f) => f.name)
-                      .join(', ')}
-                    {batchFiles.length > 3 ? ` 외 ${batchFiles.length - 3}개` : ''}
-                  </div>
-                )}
-              </div>
-
-              {/* Batch Metadata */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="space-y-1 text-[11.5px] font-semibold text-[#52514e]">
-                  <span>분류(카테고리) 일괄 변경</span>
-                  <input
-                    type="text"
-                    value={batchCategory}
-                    onChange={(e) => setBatchCategory(e.target.value)}
-                    placeholder="비우면 기존 유지"
-                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12.5px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
-                  />
-                </label>
-
-                <label className="space-y-1 text-[11.5px] font-semibold text-[#52514e]">
-                  <span>중요도(0~100) 일괄 변경</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={batchPriority}
-                    onChange={(e) => setBatchPriority(e.target.value)}
-                    placeholder="비우면 기존 유지"
-                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12.5px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
-                  />
-                </label>
-              </div>
-
-              {folders.length > 0 && (
-                <label className="block space-y-1 text-[11.5px] font-semibold text-[#52514e]">
-                  <span>폴더 일괄 이동</span>
-                  <select
-                    value={batchFolderMove}
-                    onChange={(e) => setBatchFolderMove(e.target.value)}
-                    className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12.5px] font-normal text-[#191919]"
-                  >
-                    <option value="__keep__">현재 폴더 유지</option>
-                    <option value="">미분류로 이동</option>
-                    {folders.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.path}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {/* Batch Title Cleaner */}
-              <div className="space-y-2 rounded-lg border border-[#eceae4] bg-[#fbfbf9] p-3">
-                <div className="flex items-center gap-1.5 font-semibold text-[#191919]">
-                  <Sparkles className="h-3.5 w-3.5 text-[#52514e]" />
-                  <span>제목 일괄 정리 (선택)</span>
-                </div>
-                <div className="flex flex-wrap gap-3 text-[11.5px] text-[#37352f]">
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={batchCleanUnderscore}
-                      onChange={(e) => setBatchCleanUnderscore(e.target.checked)}
-                    />
-                    <span>밑줄(_) → 공백 변환</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={batchStripSuffixes}
-                      onChange={(e) => setBatchStripSuffixes(e.target.checked)}
-                    />
-                    <span>꼬리표 제거 (_최종·배포용·인쇄·교정·날짜)</span>
-                  </label>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <input
-                    type="text"
-                    value={batchTitlePrefix}
-                    onChange={(e) => setBatchTitlePrefix(e.target.value)}
-                    placeholder="접두사 추가 (예: [제자] )"
-                    className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] outline-none focus:border-[#2f3437]"
-                  />
-                  <input
-                    type="text"
-                    value={batchFindText}
-                    onChange={(e) => setBatchFindText(e.target.value)}
-                    placeholder="찾을 문자"
-                    className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] outline-none focus:border-[#2f3437]"
-                  />
-                  <input
-                    type="text"
-                    value={batchReplaceText}
-                    onChange={(e) => setBatchReplaceText(e.target.value)}
-                    placeholder="바꿀 문자 (비우면 삭제)"
-                    className="rounded-md border border-[#dcdad3] bg-white px-2 py-1 text-[11.5px] outline-none focus:border-[#2f3437]"
-                  />
-                </div>
-                {titleCleanPreviews.length > 0 && (
-                  <div className="max-h-24 space-y-1 overflow-y-auto rounded border border-[#eceae4] bg-white px-2.5 py-1.5 text-[11px]">
-                    {titleCleanPreviews.slice(0, 5).map((p) => (
-                      <div key={p.id} className="flex items-center gap-1.5 truncate">
-                        <span className="truncate text-[#9b9a97] line-through">{p.before}</span>
-                        <span className="text-[#787774]">→</span>
-                        <span className="truncate font-semibold text-[#191919]">{p.after}</span>
-                      </div>
-                    ))}
-                    {titleCleanPreviews.length > 5 && (
-                      <div className="text-[10.5px] text-[#9b9a97]">
-                        외 {titleCleanPreviews.length - 5}건 미리보기 생략
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {batchProgressMsg && (
-                <div className="flex items-center gap-2 rounded-md border border-[#eceae4] bg-[#f7f6f3] px-3 py-2 text-[12px] text-[#191919]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>{batchProgressMsg}</span>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 border-t border-[#eceae4] pt-3">
-                <button
-                  type="button"
-                  disabled={batchBusy}
-                  onClick={() => setShowBatchUpdateModal(false)}
-                  className="rounded-md border border-[#dcdad3] bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#52514e] hover:bg-[#f7f6f3]"
-                >
-                  취소
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    batchBusy ||
-                    (batchFiles.length === 0 &&
-                      !batchCategory.trim() &&
-                      !batchPriority.trim() &&
-                      batchFolderMove === '__keep__' &&
-                      !hasTitleCleanRule)
-                  }
-                  onClick={() => void handleRunBatchUpdate()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[#191919] disabled:opacity-40"
-                >
-                  {batchBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>일괄 적용</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <BatchUpdateModal
+          selectedCount={selectedDocs.length}
+          folders={folders}
+          batchReplaceInputRef={batchReplaceInputRef}
+          batchFiles={batchFiles}
+          setBatchFiles={setBatchFiles}
+          batchCategory={batchCategory}
+          setBatchCategory={setBatchCategory}
+          batchPriority={batchPriority}
+          setBatchPriority={setBatchPriority}
+          batchFolderMove={batchFolderMove}
+          setBatchFolderMove={setBatchFolderMove}
+          batchCleanUnderscore={batchCleanUnderscore}
+          setBatchCleanUnderscore={setBatchCleanUnderscore}
+          batchStripSuffixes={batchStripSuffixes}
+          setBatchStripSuffixes={setBatchStripSuffixes}
+          batchTitlePrefix={batchTitlePrefix}
+          setBatchTitlePrefix={setBatchTitlePrefix}
+          batchFindText={batchFindText}
+          setBatchFindText={setBatchFindText}
+          batchReplaceText={batchReplaceText}
+          setBatchReplaceText={setBatchReplaceText}
+          titleCleanPreviews={titleCleanPreviews}
+          hasTitleCleanRule={hasTitleCleanRule}
+          batchProgressMsg={batchProgressMsg}
+          batchBusy={batchBusy}
+          onRunBatchUpdate={() => void handleRunBatchUpdate()}
+          onClose={() => setShowBatchUpdateModal(false)}
+        />
       )}
     </div>
   );

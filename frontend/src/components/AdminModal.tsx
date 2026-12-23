@@ -2,8 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpCircle,
-  Bug,
-  CalendarDays,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -31,7 +29,6 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
-  SkipForward,
   Smartphone,
   Sparkles,
   Sun,
@@ -44,12 +41,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { api, authHeaders, triggerTicketDownload } from '../api';
+import { api, authHeaders } from '../api';
 import { cacheFormPdfBlob, countCachedFormPdfs, saveOfflineBundle } from '../offlineStore';
 import {
-  createYearlyDepartmentEntry,
   loadUserProfile,
-  saveUserProfile,
   type UserProfile,
 } from '../profileStore';
 import type { ThemeMode } from '../themeStore';
@@ -70,8 +65,11 @@ import type {
   UpdateCheckResponse,
 } from '../types';
 import { AdminPinConfirmModal } from './AdminPinConfirmModal';
+import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
+import { AdminNotebooksTab } from './admin/AdminNotebooksTab';
+import { AdminProfileTab } from './admin/AdminProfileTab';
+import { AdminUpdatesTab } from './admin/AdminUpdatesTab';
 import { LexiaLogo } from './LexiaLogo';
-import { MarkdownView } from './MarkdownView';
 
 export type AdminTab = 'connect' | 'profile' | 'cli' | 'updates' | 'security' | 'notebooks' | 'feedback';
 
@@ -307,7 +305,7 @@ export const AdminModal: React.FC<Props> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `목포사랑의교회_행정QA_제보내역_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `LEXIA_제보내역_${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1681,562 +1679,38 @@ export const AdminModal: React.FC<Props> = ({
               )}
             </div>
           ) : tab === 'profile' ? (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-4 space-y-3">
-                <div>
-                  <h4 className="text-xs font-semibold text-[#18181b]">서식 자동 작성용 내 기본 정보 (이 기기 전용 보관)</h4>
-                  <p className="mt-0.5 text-[11px] text-[#71717a]">
-                    등록한 개인정보는 서버에 저장되지 않고 현재 기기에만 보관되며, 모든 청원서·신청서 작성 시 1클릭으로 자동 입력됩니다.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">성명</label>
-                    <input
-                      type="text"
-                      value={userProfile.name}
-                      onChange={(e) => setUserProfile({ ...userProfile, name: e.target.value })}
-                      placeholder="예: 홍길동"
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">직분 · 직책</label>
-                    <input
-                      type="text"
-                      value={userProfile.position}
-                      onChange={(e) => setUserProfile({ ...userProfile, position: e.target.value })}
-                      placeholder="예: 부목사, 장로, 안수집사, 권사, 행정간사"
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">소속 부서 · 교구 · 셀</label>
-                    <input
-                      type="text"
-                      value={userProfile.department}
-                      onChange={(e) => setUserProfile({ ...userProfile, department: e.target.value })}
-                      placeholder="예: 행정실, 교육선교국, 1교구"
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">생년월일</label>
-                    <input
-                      type="text"
-                      value={userProfile.birthDate}
-                      onChange={(e) => setUserProfile({ ...userProfile, birthDate: e.target.value })}
-                      placeholder="예: 1985-05-12"
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">입사년월일</label>
-                    <input
-                      type="text"
-                      value={userProfile.hireDate}
-                      onChange={(e) => setUserProfile({ ...userProfile, hireDate: e.target.value })}
-                      placeholder="예: 2021-03-01"
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">연락처</label>
-                    <input
-                      type="text"
-                      value={userProfile.phone}
-                      onChange={(e) => setUserProfile({ ...userProfile, phone: e.target.value })}
-                      placeholder="예: 010-1234-5678"
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">이메일 (선택)</label>
-                    <input
-                      type="text"
-                      value={userProfile.email}
-                      onChange={(e) => setUserProfile({ ...userProfile, email: e.target.value })}
-                      placeholder="example@church.org"
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">기본 수신처</label>
-                    <input
-                      type="text"
-                      value={userProfile.recipient}
-                      onChange={(e) => setUserProfile({ ...userProfile, recipient: e.target.value })}
-                      placeholder="목포사랑의교회 당회장 귀하"
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-[11px] font-medium text-[#52525b]">주소 (선택)</label>
-                    <input
-                      type="text"
-                      value={userProfile.address}
-                      onChange={(e) => setUserProfile({ ...userProfile, address: e.target.value })}
-                      placeholder="전남 목포시 ..."
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-                </div>
-
-                {/* Yearly Department History (Checkable per year, editable & addable) */}
-                <div className="space-y-2 border-t border-black/[0.06] pt-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <CalendarDays className="h-3.5 w-3.5 text-[#0f4c81]" />
-                      <span className="text-[11.5px] font-semibold text-[#18181b]">
-                        연도별 담당 부서 (매년 체크 · 변경 · 추가)
-                      </span>
-                      {userProfile.yearlyDepartments.length > 0 && (
-                        <span className="chip-nowrap rounded-full bg-[#0f4c81]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
-                          체크 {userProfile.yearlyDepartments.filter((y) => y.checked).length}건
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const curYear = new Date().getFullYear();
-                        const numericYears = userProfile.yearlyDepartments
-                          .map((y) => parseInt(y.year, 10))
-                          .filter((n) => !Number.isNaN(n));
-                        const nextYear =
-                          numericYears.length === 0 ? String(curYear) : String(Math.min(...numericYears) - 1);
-                        setUserProfile({
-                          ...userProfile,
-                          yearlyDepartments: [
-                            ...userProfile.yearlyDepartments,
-                            createYearlyDepartmentEntry(nextYear),
-                          ],
-                        });
-                      }}
-                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-[#0f4c81]/25 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0f4c81] hover:bg-[#0f4c81]/[0.06]"
-                    >
-                      <Plus className="h-3 w-3" />
-                      <span>연도 추가</span>
-                    </button>
-                  </div>
-
-                  {userProfile.yearlyDepartments.length === 0 ? (
-                    <p className="rounded-lg border border-dashed border-black/[0.1] bg-white px-3 py-2.5 text-[11px] text-[#71717a]">
-                      매년 맡은 부서를 연도별로 추가하고 체크해 두면 사역 이력과 서식 작성에 자동 반영됩니다. (예: 2026년 청년부, 2025년 행정실)
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {userProfile.yearlyDepartments.map((entry) => (
-                        <div
-                          key={entry.id}
-                          className={`flex flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 transition sm:flex-nowrap ${
-                            entry.checked
-                              ? 'border-[#0f4c81]/25 bg-white'
-                              : 'border-black/[0.06] bg-[#f4f4f2] opacity-70'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={entry.checked}
-                            aria-label={`${entry.year || '연도'} 담당 부서 포함 체크`}
-                            title="체크 시 서식 자동 기입과 이력 요약에 포함됩니다"
-                            onChange={(e) =>
-                              setUserProfile({
-                                ...userProfile,
-                                yearlyDepartments: userProfile.yearlyDepartments.map((item) =>
-                                  item.id === entry.id ? { ...item, checked: e.target.checked } : item
-                                ),
-                              })
-                            }
-                            className="h-3.5 w-3.5 shrink-0 accent-[#0f4c81]"
-                          />
-                          <input
-                            type="text"
-                            value={entry.year}
-                            onChange={(e) =>
-                              setUserProfile({
-                                ...userProfile,
-                                yearlyDepartments: userProfile.yearlyDepartments.map((item) =>
-                                  item.id === entry.id ? { ...item, year: e.target.value } : item
-                                ),
-                              })
-                            }
-                            placeholder="연도 (2026)"
-                            aria-label="담당 연도"
-                            className="w-20 shrink-0 rounded-md border border-black/[0.1] bg-white px-2 py-1.5 text-xs font-semibold"
-                          />
-                          <input
-                            type="text"
-                            value={entry.department}
-                            onChange={(e) =>
-                              setUserProfile({
-                                ...userProfile,
-                                yearlyDepartments: userProfile.yearlyDepartments.map((item) =>
-                                  item.id === entry.id ? { ...item, department: e.target.value } : item
-                                ),
-                              })
-                            }
-                            placeholder="맡은 부서 (예: 청년부, 행정실, 1교구)"
-                            aria-label="연도별 담당 부서"
-                            className="min-w-0 flex-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
-                          />
-                          <input
-                            type="text"
-                            value={entry.role || ''}
-                            onChange={(e) =>
-                              setUserProfile({
-                                ...userProfile,
-                                yearlyDepartments: userProfile.yearlyDepartments.map((item) =>
-                                  item.id === entry.id ? { ...item, role: e.target.value } : item
-                                ),
-                              })
-                            }
-                            placeholder="역할 (선택)"
-                            aria-label="연도별 역할"
-                            className="w-24 shrink-0 rounded-md border border-black/[0.1] bg-white px-2 py-1.5 text-xs sm:w-28"
-                          />
-                          <button
-                            type="button"
-                            aria-label="연도별 부서 삭제"
-                            onClick={() =>
-                              setUserProfile({
-                                ...userProfile,
-                                yearlyDepartments: userProfile.yearlyDepartments.filter(
-                                  (item) => item.id !== entry.id
-                                ),
-                              })
-                            }
-                            className="rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Custom extra profile fields */}
-                <div className="space-y-1.5 border-t border-black/[0.06] pt-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-[#52525b]">추가 항목 (세례일 · 임직일 · 계좌 등)</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setUserProfile({
-                          ...userProfile,
-                          extras: [...userProfile.extras, { label: '', value: '' }],
-                        })
-                      }
-                      className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#0f4c81] hover:bg-black/[0.04]"
-                    >
-                      <Plus className="h-3 w-3" />
-                      <span>항목 추가</span>
-                    </button>
-                  </div>
-                  {userProfile.extras.map((ex, i) => (
-                    <div key={i} className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={ex.label}
-                        onChange={(e) =>
-                          setUserProfile({
-                            ...userProfile,
-                            extras: userProfile.extras.map((item, idx) => (idx === i ? { ...item, label: e.target.value } : item)),
-                          })
-                        }
-                        placeholder="항목명 (예: 임직일)"
-                        className="w-32 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={ex.value}
-                        onChange={(e) =>
-                          setUserProfile({
-                            ...userProfile,
-                            extras: userProfile.extras.map((item, idx) => (idx === i ? { ...item, value: e.target.value } : item)),
-                          })
-                        }
-                        placeholder="값"
-                        className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUserProfile({
-                            ...userProfile,
-                            extras: userProfile.extras.filter((_, idx) => idx !== i),
-                          })
-                        }
-                        className="rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-[#3f3f46]">
-                  <input
-                    type="checkbox"
-                    checked={userProfile.autoApply}
-                    onChange={(e) => setUserProfile({ ...userProfile, autoApply: e.target.checked })}
-                    className="accent-[#18181b]"
-                  />
-                  <span>서식 작성 창을 열 때 내 기본 정보 자동으로 채워 넣기</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    saveUserProfile(userProfile);
-                    setMsg('내 기본 정보가 기기에 안전하게 저장되었습니다. 이제 서식 작성에서 바로 적용됩니다.');
-                  }}
-                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a]"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>내 기본 정보 저장</span>
-                </button>
-              </div>
-            </div>
+            <AdminProfileTab
+              userProfile={userProfile}
+              setUserProfile={setUserProfile}
+              onSavedMessage={setMsg}
+            />
           ) : tab === 'feedback' ? (
-            <div className="space-y-4">
-              {!feedbackInbox ? (
-                <div className="mx-auto max-w-sm space-y-3 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-5 text-center">
-                  <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[#18181b] text-white">
-                    <Lock className="h-5 w-5" />
-                  </div>
-                  <div className="space-y-1">
-                    <h4 className="text-sm font-semibold text-[#18181b]">제작자 전용 비공개 제보함</h4>
-                    <p className="text-[11.5px] text-[#71717a]">
-                      사용자가 보낸 버그·불편·개선사항은 제작자 본인만 열람할 수 있습니다. (초기 암호: 관리자 PIN)
-                    </p>
-                  </div>
-                  <input
-                    type="password"
-                    value={creatorPinInput}
-                    onChange={(e) => {
-                      setCreatorPinInput(e.target.value);
-                      setCreatorErr('');
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                        void handleUnlockCreatorInbox();
-                      }
-                    }}
-                    placeholder="제작자 전용 암호 입력"
-                    className="w-full rounded-lg border border-black/[0.12] bg-white px-3 py-2 text-center text-sm tracking-widest outline-none focus:border-[#18181b]"
-                  />
-                  {creatorErr && (
-                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">
-                      {creatorErr}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    disabled={!creatorPinInput.trim() || busyAction}
-                    onClick={() => void handleUnlockCreatorInbox()}
-                    className="chip-nowrap w-full rounded-lg bg-[#18181b] py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-45"
-                  >
-                    제보함 열기
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      {(
-                        [
-                          { id: '', label: '전체' },
-                          { id: 'open', label: '접수됨' },
-                          { id: 'reviewing', label: '검토 중' },
-                          { id: 'resolved', label: '해결 완료' },
-                        ] as const
-                      ).map((st) => (
-                        <button
-                          key={st.id || 'all'}
-                          type="button"
-                          onClick={() => {
-                            setFeedbackFilter(st.id);
-                            void handleUnlockCreatorInbox(unlockedCreatorPin, st.id);
-                          }}
-                          className={`chip-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                            feedbackFilter === st.id
-                              ? 'bg-[#18181b] text-white'
-                              : 'bg-[#f7f7f5] text-[#52525b] hover:bg-[#ededeb]'
-                          }`}
-                        >
-                          {st.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={handleExportFeedbackJson}
-                        className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
-                      >
-                        <Download className="h-3 w-3" />
-                        <span>JSON 내보내기</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleUnlockCreatorInbox(unlockedCreatorPin, feedbackFilter)}
-                        className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>새로고침</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {feedbackInbox.items.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-black/[0.12] p-8 text-center text-xs text-[#8a8a8e]">
-                      접수된 제보가 없습니다.
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {feedbackInbox.items.map((item) => (
-                        <div key={item.id} className="space-y-2 rounded-xl border border-black/[0.08] bg-white p-3.5">
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-[#f7f7f5] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#18181b]">
-                                  <Bug className="h-3 w-3 text-[#0f4c81]" />
-                                  {item.category === 'bug'
-                                    ? '버그'
-                                    : item.category === 'ux'
-                                      ? '불편'
-                                      : item.category === 'feature'
-                                        ? '개선'
-                                        : '자료'}
-                                </span>
-                                <span className="text-xs font-semibold text-[#18181b]">#{item.id} {item.title}</span>
-                                {Boolean(item.relayed_remote) && (
-                                  <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
-                                    원격 PC
-                                  </span>
-                                )}
-                              </div>
-                              <p className="mt-1 text-[11px] text-[#8a8a8e]">
-                                {item.reporter_label} · {item.client_ip} · {item.created_at.slice(0, 16).replace('T', ' ')}
-                                {item.app_version ? ` · v${item.app_version}` : ''}
-                              </p>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <select
-                                value={item.status}
-                                onChange={(e) => void handleUpdateFeedbackItem(item.id, e.target.value as FeedbackStatus)}
-                                className="rounded-md border border-black/[0.1] bg-[#fafaf9] px-2 py-1 text-[11px] font-medium text-[#18181b]"
-                              >
-                                <option value="open">접수됨</option>
-                                <option value="reviewing">검토 중</option>
-                                <option value="resolved">해결 완료</option>
-                              </select>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteFeedbackItem(item.id)}
-                                aria-label="제보 삭제"
-                                className="rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          <p className="whitespace-pre-wrap rounded-lg bg-[#fafaf9] p-2.5 text-xs leading-relaxed text-[#27272a]">
-                            {item.description}
-                          </p>
-
-                          {(item.context_info || item.device_info) && (
-                            <p className="truncate text-[10.5px] text-[#8a8a8e]">
-                              진단: {[item.context_info, item.device_info].filter(Boolean).join(' | ')}
-                            </p>
-                          )}
-
-                          <div className="flex items-center gap-1.5 pt-1">
-                            <input
-                              type="text"
-                              value={feedbackNotes[item.id] ?? ''}
-                              onChange={(e) => setFeedbackNotes({ ...feedbackNotes, [item.id]: e.target.value })}
-                              placeholder="제작자 비공개 메모 입력..."
-                              className="min-w-0 flex-1 rounded-md border border-black/[0.09] px-2.5 py-1 text-xs outline-none focus:border-[#18181b]"
-                            />
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() => void handleUpdateFeedbackItem(item.id, undefined, feedbackNotes[item.id] ?? '')}
-                              className="chip-nowrap rounded-md bg-[#18181b] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#27272a]"
-                            >
-                              메모 저장
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Creator Separate Password & Multi-PC Relay Config */}
-                  <div className="space-y-3 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-4">
-                    <h4 className="text-xs font-semibold text-[#18181b]">제작자 전용 암호 · 다른 PC 원격 제보 수신 설정</h4>
-                    <div className="rounded-lg border border-black/[0.07] bg-white p-2.5 text-[11px] text-[#52525b]">
-                      <p className="font-semibold text-[#18181b]">내 PC 제보 수신 토큰 (다른 PC에 입력하면 제보가 내 PC로 전달됨)</p>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        <code className="min-w-0 flex-1 truncate rounded bg-[#f7f7f5] px-2 py-1 text-[11px]">
-                          {feedbackInbox.creator_relay_token}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => copyText('ctok', feedbackInbox.creator_relay_token)}
-                          className="shrink-0 rounded p-1 text-[#52525b] hover:bg-black/[0.06]"
-                        >
-                          {copiedKey === 'ctok' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <input
-                        type="password"
-                        value={newCreatorPin}
-                        onChange={(e) => setNewCreatorPin(e.target.value)}
-                        placeholder={
-                          feedbackInbox.has_custom_creator_pin
-                            ? '제작자 전용 암호 변경 (설정됨)'
-                            : '별도 제작자 전용 암호 설정 (선택)'
-                        }
-                        className="rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs"
-                      />
-                      <input
-                        type="url"
-                        value={relayUrl}
-                        onChange={(e) => setRelayUrl(e.target.value)}
-                        placeholder="원격 제작자 PC 수신 주소 (선택 · 예: https://...ts.net)"
-                        className="rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={relayTokenOut}
-                        onChange={(e) => setRelayTokenOut(e.target.value)}
-                        placeholder="원격 제작자 PC 수신 토큰 (다른 PC 설치본에서 전송용)"
-                        className="rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs sm:col-span-2"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void handleSaveCreatorSettings()}
-                      className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68]"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      <span>제작자 설정 저장</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <AdminFeedbackTab
+              feedbackInbox={feedbackInbox}
+              creatorPinInput={creatorPinInput}
+              setCreatorPinInput={setCreatorPinInput}
+              creatorErr={creatorErr}
+              setCreatorErr={setCreatorErr}
+              busyAction={busyAction}
+              unlockedCreatorPin={unlockedCreatorPin}
+              feedbackFilter={feedbackFilter}
+              setFeedbackFilter={setFeedbackFilter}
+              feedbackNotes={feedbackNotes}
+              setFeedbackNotes={setFeedbackNotes}
+              newCreatorPin={newCreatorPin}
+              setNewCreatorPin={setNewCreatorPin}
+              relayUrl={relayUrl}
+              setRelayUrl={setRelayUrl}
+              relayTokenOut={relayTokenOut}
+              setRelayTokenOut={setRelayTokenOut}
+              copiedKey={copiedKey}
+              copyText={copyText}
+              handleUnlockCreatorInbox={handleUnlockCreatorInbox}
+              handleExportFeedbackJson={handleExportFeedbackJson}
+              handleUpdateFeedbackItem={handleUpdateFeedbackItem}
+              handleDeleteFeedbackItem={handleDeleteFeedbackItem}
+              handleSaveCreatorSettings={handleSaveCreatorSettings}
+            />
           ) : tab === 'cli' && cli ? (
             <div className="space-y-4">
               {/* Display Layout & Theme Options (Available for all users) */}
@@ -3142,290 +2616,26 @@ export const AdminModal: React.FC<Props> = ({
               )}
             </div>
           ) : tab === 'updates' ? (
-            <div className="space-y-4">
-              {/* LEXIA Brand & Philosophy Card */}
-              <div className="rounded-xl border border-[#eceae4] bg-[#f7f6f3] p-4 sm:p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2.5">
-                      <LexiaLogo variant="card" showKorean />
-                      <span className="rounded bg-[#2f3437] px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
-                        v{updateInfo?.current_version || '5.2.0'}
-                      </span>
-                    </div>
-                    <p className="text-[13px] font-semibold text-[#37352f]">
-                      말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실
-                    </p>
-                    <p className="text-[12px] leading-relaxed text-[#6b6a66]">
-                      방대한 교회 규정집·회의록·양육 교재를 다단계 폴더와 재귀 규칙으로 정리하고, 원문 근거 100% 기반의 행정 Q&amp;A·공문 서식·부서 표준화·도서 해부 강의안까지 한 공간에서 완성합니다.
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-3 grid gap-2 border-t border-[#e6e4de] pt-3 text-[11.5px] text-[#52514e] sm:grid-cols-3">
-                  <div className="rounded-lg bg-white/80 px-3 py-2">
-                    <div className="font-semibold text-[#191919]">행정 Q&amp;A · 서식함</div>
-                    <div className="mt-0.5 text-[#787774]">헌법·정관·시행세칙 원문 근거 답변과 공문 자동 작성</div>
-                  </div>
-                  <div className="rounded-lg bg-white/80 px-3 py-2">
-                    <div className="font-semibold text-[#191919]">행정 표준화실</div>
-                    <div className="mt-0.5 text-[#787774]">부서 자료 수집 · 투표 합의 · 정규 PDF 편찬</div>
-                  </div>
-                  <div className="rounded-lg bg-white/80 px-3 py-2">
-                    <div className="font-semibold text-[#191919]">강의 준비실</div>
-                    <div className="mt-0.5 text-[#787774]">저자 의도 해부 · 블록 강의안 · 학습지 · 인포그래픽</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Current Version & Manual Check Card */}
-              <div className="rounded-xl border border-[#eceae4] bg-[#fbfbf9] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[#191919]">
-                      LEXIA (렉시아){' '}
-                      <span className="rounded-md bg-[#2f3437] px-1.5 py-0.5 text-[11px] font-semibold text-white">
-                        v{updateInfo?.current_version || '5.2.0'}
-                      </span>
-                    </p>
-                    <p className="mt-1 text-[11px] text-[#71717a]">
-                      실행 환경:{' '}
-                      {updateInfo?.install_mode === 'frozen_installed'
-                        ? 'Windows 공식 설치본'
-                        : updateInfo?.install_mode === 'frozen_portable'
-                          ? 'Windows 포터블 EXE'
-                          : '개발 소스 실행'}
-                      {updateInfo?.last_checked_at
-                        ? ` · 최근 확인: ${updateInfo.last_checked_at.slice(0, 16).replace('T', ' ')}`
-                        : ''}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={checkingUpdate}
-                    onClick={() => void handleCheckUpdatesNow()}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-50"
-                  >
-                    {checkingUpdate ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    )}
-                    <span>지금 업데이트 확인</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Release Notes & Optional Update Action */}
-              {updateInfo?.latest ? (
-                <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`chip-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                          updateInfo.update_available
-                            ? 'bg-[#0f4c81] text-white'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
-                        {updateInfo.update_available
-                          ? `새 버전 v${updateInfo.latest.version} 출시됨`
-                          : `최신 버전 (v${updateInfo.latest.version})`}
-                      </span>
-                      {updateInfo.latest.published_at && (
-                        <span className="text-[11px] text-[#71717a]">
-                          {updateInfo.latest.published_at.slice(0, 10)}
-                        </span>
-                      )}
-                    </div>
-                    {updateInfo.latest.release_url && (
-                      <a
-                        href={updateInfo.latest.release_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="chip-nowrap inline-flex items-center gap-1 text-[11px] font-medium text-[#0f4c81] hover:underline"
-                      >
-                        <span>GitHub 릴리즈 보기</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                  </div>
-
-                  <div className="max-h-52 overflow-y-auto rounded-lg border border-black/[0.07] bg-[#fafaf9] p-3.5 text-xs leading-relaxed text-[#27272a]">
-                    <MarkdownView content={updateInfo.latest.notes_md} />
-                  </div>
-
-                  {/* Progress Indicator */}
-                  {(updateInfo.progress.status === 'downloading' ||
-                    updateInfo.progress.status === 'verifying' ||
-                    updateInfo.progress.status === 'ready' ||
-                    updateInfo.progress.status === 'applying' ||
-                    updateRestarting) && (
-                    <div className="space-y-1.5 rounded-lg border border-[#0f4c81]/20 bg-[#0f4c81]/[0.04] p-3">
-                      <div className="flex items-center justify-between text-xs font-semibold text-[#18181b]">
-                        <span>
-                          {updateRestarting
-                            ? '새 버전 적용 후 자동 재시작 대기 중...'
-                            : updateInfo.progress.message}
-                        </span>
-                        <span className="tabular-nums text-[#0f4c81]">{updateInfo.progress.progress_pct}%</span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e4e4e7]">
-                        <div
-                          className="h-full rounded-full bg-[#0f4c81] transition-all"
-                          style={{ width: `${Math.max(4, updateInfo.progress.progress_pct)}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {isAdmin && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {updateInfo.progress.staged_ready ? (
-                        <button
-                          type="button"
-                          disabled={busyAction || updateRestarting}
-                          onClick={() => void handleApplyStagedUpdate()}
-                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-50"
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          <span>DB 백업 후 적용 · 재시작</span>
-                        </button>
-                      ) : updateInfo.update_available && updateInfo.latest.assets?.win_patch_zip?.url ? (
-                        <button
-                          type="button"
-                          disabled={
-                            busyAction ||
-                            updateInfo.progress.status === 'downloading' ||
-                            updateInfo.progress.status === 'verifying'
-                          }
-                          onClick={() => void handleStartUpdateDownload()}
-                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-50"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          <span>이 버전 선택 업데이트 다운로드</span>
-                        </button>
-                      ) : null}
-
-                      {updateInfo.update_available && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void api
-                              .skipUpdateVersion(updateInfo.latest!.version)
-                              .then(() => handleCheckUpdatesNow())
-                          }
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs font-medium text-[#52525b] hover:bg-[#f7f7f5]"
-                        >
-                          <SkipForward className="h-3.5 w-3.5" />
-                          <span>이 버전 건너뛰기</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed border-black/[0.12] p-5 text-center text-xs text-[#71717a]">
-                  {updateInfo?.error || '상단의 [지금 업데이트 확인] 버튼을 눌러 최신 릴리즈를 확인할 수 있습니다.'}
-                </div>
-              )}
-
-              {/* Safety Guarantee & Offline Patch Upload */}
-              {isAdmin && (
-                <div className="space-y-3 rounded-xl border border-black/[0.08] p-4">
-                  <div className="flex items-start gap-2 text-[11.5px] text-[#3f3f46]">
-                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0f4c81]" />
-                    <span>
-                      모든 업데이트는 <strong>사용자 선택형</strong>이며, 적용 직전 <code>church_search.db</code>를 자동 백업하고 <code>data/</code> 폴더는 절대 건드리지 않습니다. 적용 실패 시 이전 버전으로 자동 롤백됩니다.
-                    </span>
-                  </div>
-
-                  {/* Offline Patch ZIP Upload */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-3">
-                    <div>
-                      <p className="text-xs font-semibold text-[#18181b]">오프라인 업데이트 파일(.zip) 직접 적용</p>
-                      <p className="text-[11px] text-[#71717a]">인터넷이 없는 PC에서는 전달받은 패치 ZIP을 직접 올려 업데이트할 수 있습니다</p>
-                    </div>
-                    <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181b] hover:bg-[#f7f7f5]">
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>패치 ZIP 선택</span>
-                      <input
-                        type="file"
-                        accept=".zip"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void handleUploadOfflinePatch(f);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  </div>
-
-                  {/* Update Channel Configuration */}
-                  <div className="space-y-2.5 border-t border-black/[0.06] pt-3">
-                    <label className="flex cursor-pointer items-center justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-semibold text-[#18181b]">앱 시작 시 새 버전 알림 자동 확인</p>
-                        <p className="text-[11px] text-[#71717a]">끄면 수동으로 [지금 업데이트 확인]을 누를 때만 확인합니다</p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={updateAutoCheck}
-                        onChange={(e) => setUpdateAutoCheck(e.target.checked)}
-                        className="h-4 w-4 accent-[#18181b]"
-                      />
-                    </label>
-
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">업데이트 수신 채널</label>
-                        <select
-                          value={updateChannel}
-                          onChange={(e) => setUpdateChannel(e.target.value as 'github' | 'custom')}
-                          className="w-full rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs"
-                        >
-                          <option value="github">GitHub 공식 릴리즈 (어디서든 배포 · 권장)</option>
-                          <option value="custom">사용자 지정 피드 URL (Tailscale/교회 서버)</option>
-                        </select>
-                      </div>
-                      {updateChannel === 'github' ? (
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">GitHub 저장소</label>
-                          <input
-                            type="text"
-                            value={updateRepo}
-                            onChange={(e) => setUpdateRepo(e.target.value)}
-                            placeholder="Anomi-LCB/mokpo-sarang-church-qa"
-                            className="w-full rounded-lg border border-black/[0.12] px-3 py-1.5 text-xs"
-                          />
-                        </div>
-                      ) : (
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">커스텀 매니페스트 URL</label>
-                          <input
-                            type="url"
-                            value={updateCustomUrl}
-                            onChange={(e) => setUpdateCustomUrl(e.target.value)}
-                            placeholder="https://.../api/updates/local-manifest.json"
-                            className="w-full rounded-lg border border-black/[0.12] px-3 py-1.5 text-xs"
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void handleSaveUpdateSettings()}
-                      className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#27272a]"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      <span>업데이트 채널 설정 저장</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <AdminUpdatesTab
+              isAdmin={isAdmin}
+              updateInfo={updateInfo}
+              checkingUpdate={checkingUpdate}
+              updateRestarting={updateRestarting}
+              busyAction={busyAction}
+              updateAutoCheck={updateAutoCheck}
+              setUpdateAutoCheck={setUpdateAutoCheck}
+              updateChannel={updateChannel}
+              setUpdateChannel={setUpdateChannel}
+              updateRepo={updateRepo}
+              setUpdateRepo={setUpdateRepo}
+              updateCustomUrl={updateCustomUrl}
+              setUpdateCustomUrl={setUpdateCustomUrl}
+              handleCheckUpdatesNow={handleCheckUpdatesNow}
+              handleApplyStagedUpdate={handleApplyStagedUpdate}
+              handleStartUpdateDownload={handleStartUpdateDownload}
+              handleUploadOfflinePatch={handleUploadOfflinePatch}
+              handleSaveUpdateSettings={handleSaveUpdateSettings}
+            />
           ) : tab === 'security' ? (
             <div className="space-y-4">
               {cli?.is_default_pin && (
@@ -3590,147 +2800,25 @@ export const AdminModal: React.FC<Props> = ({
               </div>
             </div>
           ) : (
-            <div className="space-y-5">
-              {/* Active Notebook Rules */}
-              {activeNotebook && (
-                <div className="space-y-2 rounded-xl border border-black/[0.08] p-4">
-                  <h4 className="text-xs font-semibold text-[#1d1d1f]">
-                    현재 노트북({activeNotebook.name}) 전용 답변 규칙
-                  </h4>
-                  <textarea
-                    rows={4}
-                    value={nbRules}
-                    onChange={(e) => setNbRules(e.target.value)}
-                    className="w-full rounded-lg border border-black/[0.12] p-2.5 text-xs leading-relaxed"
-                  />
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleSaveNotebookRules()}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#1d1d1f] px-3.5 py-1.5 text-xs font-semibold text-white"
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    <span>규칙 저장</span>
-                  </button>
-                </div>
-              )}
-
-              {/* Create New Notebook */}
-              <div className="space-y-2.5 rounded-xl border border-black/[0.08] p-4">
-                <h4 className="text-xs font-semibold text-[#1d1d1f]">새 전용 검색기(노트북) 만들기</h4>
-                <input
-                  type="text"
-                  value={newNbName}
-                  onChange={(e) => setNewNbName(e.target.value)}
-                  placeholder="노트북 이름 (예: 당회 회의록 검색기, 설교·교육 자료실)"
-                  className="w-full rounded-lg border border-black/[0.12] px-3 py-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={newNbDesc}
-                  onChange={(e) => setNewNbDesc(e.target.value)}
-                  placeholder="간단한 설명 (선택)"
-                  className="w-full rounded-lg border border-black/[0.12] px-3 py-2 text-xs"
-                />
-                <textarea
-                  rows={2}
-                  value={newNbRules}
-                  onChange={(e) => setNewNbRules(e.target.value)}
-                  placeholder="전용 답변 지침 (비우면 기본 근거 전용 규칙 적용)"
-                  className="w-full rounded-lg border border-black/[0.12] p-2.5 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={busyAction || !newNbName.trim()}
-                  onClick={() => void handleCreateNotebook()}
-                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#007AFF] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-45"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>새 노트북 생성</span>
-                </button>
-
-                {notebooks.length > 1 && (
-                  <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2.5">
-                    {notebooks.map((nb) => (
-                      <div key={nb.id} className="flex items-center justify-between rounded-lg bg-[#f5f5f7] px-3 py-2 text-xs">
-                        <span className="min-w-0 truncate font-medium text-[#1d1d1f]">
-                          {nb.name} ({nb.doc_count}개 문서)
-                        </span>
-                        {nb.id !== 'mokpo-sarang-church' && (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteNbTarget(nb)}
-                            title="노트북 삭제 (관리자 PIN 필요)"
-                            className="shrink-0 rounded p-1 text-[#86868b] hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Automated DB Backups & Restore */}
-              <div className="space-y-2.5 rounded-xl border border-black/[0.08] p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1d1d1f]">
-                    <HardDrive className="h-4 w-4 text-[#007AFF]" />
-                    <span>DB 자동 백업 · 복구 (최신 12건 자동 보관)</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleCreateBackup()}
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#007AFF] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0066D6]"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>지금 백업</span>
-                  </button>
-                </div>
-
-                <div className="max-h-40 space-y-1 overflow-y-auto">
-                  {backups.length === 0 ? (
-                    <p className="py-2 text-center text-[11px] text-[#86868b]">저장된 백업이 없습니다.</p>
-                  ) : (
-                    backups.map((bk) => (
-                      <div
-                        key={bk.name}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-[#f5f5f7] px-3 py-2 text-[11px]"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium text-[#1d1d1f]">{bk.name}</p>
-                          <p className="text-[10px] text-[#86868b]">
-                            {(bk.size_bytes / 1024 / 1024).toFixed(2)} MB · {bk.created_at.replace('T', ' ')}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => void triggerTicketDownload(`/api/admin/backups/${encodeURIComponent(bk.name)}/download`)}
-                            title="백업 파일 다운로드"
-                            className="rounded-md bg-white p-1.5 text-[#424245] ring-1 ring-black/[0.08] hover:text-[#007AFF]"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() => void handleRestoreBackup(bk.name)}
-                            title="이 백업으로 복원"
-                            className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[10.5px] font-semibold text-[#1d1d1f] ring-1 ring-black/[0.08] hover:bg-amber-50 hover:text-amber-800"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            <span>복원</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
+            <AdminNotebooksTab
+              activeNotebook={activeNotebook}
+              notebooks={notebooks}
+              backups={backups}
+              busyAction={busyAction}
+              nbRules={nbRules}
+              setNbRules={setNbRules}
+              newNbName={newNbName}
+              setNewNbName={setNewNbName}
+              newNbDesc={newNbDesc}
+              setNewNbDesc={setNewNbDesc}
+              newNbRules={newNbRules}
+              setNewNbRules={setNewNbRules}
+              handleSaveNotebookRules={handleSaveNotebookRules}
+              handleCreateNotebook={handleCreateNotebook}
+              setDeleteNbTarget={setDeleteNbTarget}
+              handleCreateBackup={handleCreateBackup}
+              handleRestoreBackup={handleRestoreBackup}
+            />
           )}
         </div>
       </div>

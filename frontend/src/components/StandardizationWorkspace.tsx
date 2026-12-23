@@ -47,7 +47,6 @@ import type {
   DocumentItem,
   StdBoard,
   StdBoardDetail,
-  StdBoardStatus,
   StdConfig,
   StdCrossMemory,
   StdDiffReport,
@@ -60,35 +59,16 @@ import { MarkdownView } from './MarkdownView';
 import { StdConfigModal } from './StdConfigModal';
 import { StdDiffModal, StdManuscriptEditorModal } from './StdManuscriptEditorModal';
 import { StdProposalCompareModal } from './StdProposalCompareModal';
-
-const STD_ACCEPT_ATTR =
-  '.pdf,.docx,.hwpx,.xlsx,.pptx,.txt,.md,.png,.jpg,.jpeg,.webp,.bmp,.gif,.tif,.tiff';
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff']);
-
-function isImageSubmission(s: StdSubmission): boolean {
-  return Boolean(s.meta?.is_image) || IMAGE_EXTS.has((s.file_type || '').toLowerCase());
-}
-
-function formatFileSize(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function computeDeadlineInfo(deadline?: string): { label: string; expired: boolean; urgent: boolean } | null {
-  const raw = (deadline || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const [y, m, d] = raw.split('-').map(Number);
-  const target = new Date(y, m - 1, d).getTime();
-  const diffDays = Math.round((target - today) / 86_400_000);
-  if (diffDays < 0) return { label: `마감됨 (${raw})`, expired: true, urgent: false };
-  if (diffDays === 0) return { label: '오늘 마감 (D-Day)', expired: false, urgent: true };
-  if (diffDays <= 3) return { label: `마감 D-${diffDays}`, expired: false, urgent: true };
-  return { label: `마감 D-${diffDays} (${raw})`, expired: false, urgent: false };
-}
+import { StdCreateBoardModal } from './std/StdCreateBoardModal';
+import {
+  IMAGE_EXTS,
+  STD_ACCEPT_ATTR,
+  STATUS_META,
+  computeDeadlineInfo,
+  formatFileSize,
+  isImageSubmission,
+} from './std/stdHelpers';
+import { StdSubmissionLightbox } from './std/StdSubmissionLightbox';
 
 interface Props {
   isAdmin: boolean;
@@ -101,35 +81,6 @@ interface Props {
   onOpenGroups?: () => void;
   onQaDocumentsUpdated: () => void;
 }
-
-const DEFAULT_CATEGORY_NAMES = [
-  '예배선교부',
-  '교육선교부',
-  '목양사역선교부',
-  '장학선교부',
-  '세계선교부',
-  '사회봉사부',
-  '재단관리부',
-  '차량관리부',
-  '주방관리부',
-  '재정부',
-  '당회·제직회·공동의회',
-  '교역자·유급직원·인사',
-];
-
-const DEFAULT_WORK_TYPE_NAMES = [
-  '규정·서식 표준화',
-  '시행세칙 개정안',
-  '부서 업무 매뉴얼',
-  '결재·공문 양식 통일',
-  '위임전결·절차 점검표',
-];
-
-const STATUS_META: Record<StdBoardStatus, { label: string; dot: string; pill: string }> = {
-  collecting: { label: '수집 중', dot: 'bg-[#0f4c81]', pill: 'bg-[#0f4c81]/10 text-[#0f4c81]' },
-  voting: { label: '투표·개선', dot: 'bg-amber-500', pill: 'bg-amber-50 text-amber-800' },
-  published: { label: '편찬 완료', dot: 'bg-emerald-600', pill: 'bg-emerald-50 text-emerald-800' },
-};
 
 type SubTab = 'submissions' | 'voting' | 'memory' | 'publish';
 
@@ -1118,7 +1069,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                 ADMIN STANDARDIZATION STUDIO
               </p>
               <h2 className="text-xl font-semibold tracking-tight text-[#18181b]">
-                목포사랑의교회 행정 표준화실
+                {stdConfig?.pdf_template?.church_name || 'LEXIA'} 행정 표준화실
               </h2>
               <p className="text-xs leading-relaxed text-[#71717a]">
                 분류별 모집 게시글을 개설해 목사님들의 기존 행정 파일을 수합하고, AI 교차 분류 기억·투표 합의·4역할 전문가 위원회 검수를 거쳐 공식 정규 PDF를 편찬합니다.
@@ -2482,188 +2433,40 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
       {/* Create New Board Modal */}
       {showCreateModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
-          onClick={() => setShowCreateModal(false)}
-        >
-          <div
-            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-black/[0.08] bg-white p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-black/[0.07] pb-3">
-              <h3 className="text-sm font-semibold text-[#18181b]">새 행정 표준화 모집 게시글 개설</h3>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                aria-label="닫기"
-                className="rounded-lg p-1 text-[#71717a] hover:bg-black/[0.05]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateBoard} className="mt-4 space-y-3.5">
-              <div>
-                <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">모집 게시글 제목</label>
-                <input
-                  type="text"
-                  required
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="예: 2026 재정·지출결의서 행정 표준화"
-                  className="w-full rounded-lg border border-black/[0.1] px-3 py-2 text-xs outline-none focus:border-[#18181b]"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <label className="text-[11.5px] font-semibold text-[#52525b]">교회 부서 · 행정 분류</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCreateModal(false);
-                      setShowConfigModal(true);
-                    }}
-                    className="text-[10.5px] font-medium text-[#0f4c81] hover:underline"
-                  >
-                    분류·결재선 편집
-                  </button>
-                </div>
-                <div className="mb-1.5 flex flex-wrap gap-1">
-                  {(stdConfig?.categories.map((c) => c.name) || DEFAULT_CATEGORY_NAMES).map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setNewCat(c)}
-                      className={`chip-nowrap rounded-md px-2 py-1 text-[11px] font-medium ${
-                        newCat === c ? 'bg-[#18181b] text-white' : 'bg-[#f7f7f5] text-[#52525b]'
-                      }`}
-                    >
-                      {c}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="text"
-                  value={newCat}
-                  onChange={(e) => setNewCat(e.target.value)}
-                  className="w-full rounded-lg border border-black/[0.1] px-3 py-1.5 text-xs"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">작업 형태</label>
-                  <select
-                    value={newWorkType}
-                    onChange={(e) => setNewWorkType(e.target.value)}
-                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-xs"
-                  >
-                    {(stdConfig?.work_types || DEFAULT_WORK_TYPE_NAMES).map((w) => (
-                      <option key={w} value={w}>{w}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">수집·투표 마감일 (선택)</label>
-                  <input
-                    type="date"
-                    value={newDeadline}
-                    onChange={(e) => setNewDeadline(e.target.value)}
-                    className="w-full rounded-lg border border-black/[0.1] px-2.5 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">목표 투표 정족수 인원 (선택 · 0이면 표시 안 함)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={500}
-                  value={newQuorumTarget}
-                  onChange={(e) => setNewQuorumTarget(Math.max(0, Number(e.target.value) || 0))}
-                  placeholder="예: 10 (교역자 10명 이상 참여 목표)"
-                  className="w-full rounded-lg border border-black/[0.1] px-3 py-1.5 text-xs"
-                />
-              </div>
-
-              {/* Group Visibility Scope */}
-              {(isAdmin || leaderGroups.length > 0) && (
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">참여 범위 (공개 / 전용 그룹)</label>
-                  <select
-                    value={newGroupId}
-                    onChange={(e) => setNewGroupId(e.target.value)}
-                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-xs"
-                  >
-                    {isAdmin && <option value="">전체 교역자 공용 (모두 참여)</option>}
-                    {leaderGroups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        그룹 전용: {g.name} ({g.member_count}명)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">수집 안내 및 목표</label>
-                <textarea
-                  rows={2}
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  placeholder="각 부서에서 사용 중인 신청서·보고서 파일과 개선 의견을 올려 주세요."
-                  className="w-full rounded-lg border border-black/[0.1] p-2.5 text-xs"
-                />
-              </div>
-
-              {/* Voting & Routing Policies (Supports all 1/2/3 combinations cleanly!) */}
-              <div className="space-y-2 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3">
-                <p className="text-[11px] font-semibold text-[#18181b]">투표 · 참여 · AI 자동배치 정책</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={newVoteVis}
-                    onChange={(e) => setNewVoteVis(e.target.value as 'named' | 'anonymous')}
-                    className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="named">투표 실명 공개</option>
-                    <option value="anonymous">투표 완전 익명</option>
-                  </select>
-                  <select
-                    value={newAllowChange ? '1' : '0'}
-                    onChange={(e) => setNewAllowChange(e.target.value === '1')}
-                    className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="1">마감 전 재투표 허용</option>
-                    <option value="0">1회 확정 변경 불가</option>
-                  </select>
-                </div>
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-[#3f3f46]">
-                  <input type="checkbox" checked={newSubAnon} onChange={(e) => setNewSubAnon(e.target.checked)} className="accent-[#18181b]" />
-                  <span>제출자 익명 표시 (관리자 외 팀원에게 '익명 교역자'로 표시)</span>
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-[#3f3f46]">
-                  <input type="checkbox" checked={newAutoRoute} onChange={(e) => setNewAutoRoute(e.target.checked)} className="accent-[#0f4c81]" />
-                  <span>AI 고신뢰도(85%↑) 타 분류 자동 이동·복사 허용 (언제든 되돌리기 가능)</span>
-                </label>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <button type="button" onClick={() => setShowCreateModal(false)} className="rounded-lg px-3.5 py-2 text-xs font-medium text-[#71717a]">
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  disabled={!newTitle.trim() || busy}
-                  className="chip-nowrap rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-45"
-                >
-                  모집 게시글 개설
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <StdCreateBoardModal
+          stdConfig={stdConfig}
+          isAdmin={isAdmin}
+          leaderGroups={leaderGroups}
+          busy={busy}
+          newTitle={newTitle}
+          setNewTitle={setNewTitle}
+          newCat={newCat}
+          setNewCat={setNewCat}
+          newWorkType={newWorkType}
+          setNewWorkType={setNewWorkType}
+          newDeadline={newDeadline}
+          setNewDeadline={setNewDeadline}
+          newQuorumTarget={newQuorumTarget}
+          setNewQuorumTarget={setNewQuorumTarget}
+          newGroupId={newGroupId}
+          setNewGroupId={setNewGroupId}
+          newDesc={newDesc}
+          setNewDesc={setNewDesc}
+          newVoteVis={newVoteVis}
+          setNewVoteVis={setNewVoteVis}
+          newAllowChange={newAllowChange}
+          setNewAllowChange={setNewAllowChange}
+          newSubAnon={newSubAnon}
+          setNewSubAnon={setNewSubAnon}
+          newAutoRoute={newAutoRoute}
+          setNewAutoRoute={setNewAutoRoute}
+          onSubmit={handleCreateBoard}
+          onOpenConfig={() => {
+            setShowCreateModal(false);
+            setShowConfigModal(true);
+          }}
+          onClose={() => setShowCreateModal(false)}
+        />
       )}
 
       {/* Church Taxonomy / Approval Line / PDF Cover Config Modal */}
@@ -2672,7 +2475,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           config={stdConfig}
           onSaved={(next) => {
             setStdConfig(next);
-            flashNotice('목포사랑의교회 표준화실 분류·결재선·PDF 표지 규격이 저장되었습니다.');
+            flashNotice(`${next.pdf_template?.church_name || 'LEXIA'} 표준화실 분류·결재선·PDF 표지 규격이 저장되었습니다.`);
           }}
           onClose={() => setShowConfigModal(false)}
         />
@@ -2709,66 +2512,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
       {/* Submitted Image Lightbox Preview Modal */}
       {lightboxSub && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-          onClick={() => setLightboxSub(null)}
-        >
-          <div
-            className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-black/[0.12] bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-4 py-3">
-              <div className="min-w-0">
-                <h3 className="truncate text-sm font-semibold text-[#18181b]">{lightboxSub.title}</h3>
-                <p className="text-[11px] text-[#71717a]">
-                  {lightboxSub.file_name}
-                  {lightboxSub.meta?.width && lightboxSub.meta?.height
-                    ? ` · ${lightboxSub.meta.width}×${lightboxSub.meta.height}px`
-                    : ''}
-                  {lightboxSub.file_size ? ` · ${formatFileSize(lightboxSub.file_size)}` : ''}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void triggerTicketDownload(
-                      `/api/std/submissions/${encodeURIComponent(lightboxSub.id)}/file?download=1`,
-                      lightboxSub.file_name || `${lightboxSub.title}.png`
-                    )
-                  }
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>원본 저장</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLightboxSub(null)}
-                  aria-label="닫기"
-                  className="rounded-lg p-1.5 text-[#71717a] hover:bg-black/[0.06]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-            <div className="grid flex-1 grid-cols-1 overflow-y-auto md:grid-cols-12">
-              <div className="flex items-center justify-center bg-[#f4f4f2] p-4 md:col-span-8">
-                <img
-                  src={safeAssetUrl(`/api/std/submissions/${encodeURIComponent(lightboxSub.id)}/file`)}
-                  alt={lightboxSub.title}
-                  className="max-h-[68dvh] max-w-full rounded-lg border border-black/[0.08] bg-white object-contain shadow-sm"
-                />
-              </div>
-              <div className="border-t border-black/[0.08] p-4 md:col-span-4 md:border-t-0 md:border-l">
-                <p className="mb-2 text-xs font-semibold text-[#0f4c81]">사진 글자인식(OCR) 추출 내용</p>
-                <div className="max-h-[60dvh] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[#27272a]">
-                  {lightboxSub.extracted_text || '추출된 텍스트가 없습니다.'}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <StdSubmissionLightbox
+          submission={lightboxSub}
+          onClose={() => setLightboxSub(null)}
+        />
       )}
     </div>
   );

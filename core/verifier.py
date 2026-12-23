@@ -43,8 +43,9 @@ def detect_hierarchy_notes(retrieval: RetrievalResult) -> list[str]:
 
     notes: list[str] = []
     if has_bylaw and has_rule:
+        bylaw_title = next((t for t in titles if "정관" in t), "개교회 정관")
         notes.append(
-            "개교회 최고 자치법규인 [목포사랑의교회 정관]과 세부 규정인 [시행세칙]이 함께 검색되었습니다. "
+            f"개교회 최고 자치법규인 [{bylaw_title}]과 세부 규정인 [시행세칙]이 함께 검색되었습니다. "
             "두 규정의 기준(임기·정족수·절차)이 다를 경우 정관 규정이 최우선 적용됩니다."
         )
     if has_const and (has_bylaw or has_rule):

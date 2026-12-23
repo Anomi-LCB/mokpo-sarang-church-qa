@@ -104,7 +104,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
   };
 
   const handleReset = async () => {
-    if (!window.confirm('목포사랑의교회 2025년 시행세칙 기본 분류(12개)와 위임전결 결재선 기본값으로 복원할까요?')) {
+    if (!window.confirm('교회 표준화실 기본 분류(12개)와 위임전결 결재선 기본값으로 복원할까요?')) {
       return;
     }
     setSaving(true);
@@ -142,7 +142,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
           <div>
             <h3 className="text-sm font-semibold text-[#18181b]">
-              목포사랑의교회 표준화실 규격 · 결재선 · PDF 표지 맞춤 설정
+              {tpl.church_name || '교회'} 표준화실 규격 · 결재선 · PDF 표지 맞춤 설정
             </h3>
             <p className="text-[11px] text-[#71717a]">
               2025년 사랑의교회 시행세칙(제53조 10개 부서 · 제11장 위임전결규정)을 기본값으로 하며, 교회 실정에 맞게 자유롭게 편집할 수 있습니다.

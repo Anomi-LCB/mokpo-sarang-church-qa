@@ -1951,6 +1951,7 @@ export function App() {
         {autofillTarget && (
           <AutofillModal
             form={autofillTarget}
+            churchName={churchProfile?.church_name}
             onClose={() => {
               setAutofillTarget(null);
               setProfileName(loadUserProfile().name || '');

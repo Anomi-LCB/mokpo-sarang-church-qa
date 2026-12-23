@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
-import { Loader2, Plus, Search, Sparkles, X } from 'lucide-react';
+import { BookOpen, Loader2, Plus, Search, Sparkles, X } from 'lucide-react';
 import { api } from '../../api';
-import type { LectureBlock, LectureBoundDoc, LectureCrossHit } from '../../types';
+import type {
+  LectureBlock,
+  LectureBoundDoc,
+  LectureCrossHit,
+  ScriptureLookupResponse,
+} from '../../types';
 
 interface CrossSearchAiDrawerProps {
   open: boolean;
@@ -28,8 +33,11 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
   onInsertCrossHit,
   onJumpToCitation,
 }) => {
+  const [searchMode, setSearchMode] = useState<'cross' | 'scripture'>('cross');
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<LectureCrossHit[]>([]);
+  const [scriptureRes, setScriptureRes] = useState<ScriptureLookupResponse | null>(null);
+  const [searchErr, setSearchErr] = useState('');
   const [searching, setSearching] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
 
@@ -37,7 +45,28 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
 
   const runSearch = async () => {
     const q = query.trim();
-    if (!q || boundDocs.length === 0) return;
+    if (!q) return;
+    setSearchErr('');
+    if (searchMode === 'scripture') {
+      setSearching(true);
+      try {
+        const res = await api.lectureScriptureLookup(q, { limit: 20 });
+        setScriptureRes(res);
+        if (!res.parsed) {
+          setSearchErr('유효한 성경 구절을 입력하세요 (예: 요 3:16, 시편 23:1-6, 창 1장)');
+        }
+      } catch (e) {
+        setSearchErr(e instanceof Error ? e.message : '성경 구절 조회에 실패했습니다.');
+      } finally {
+        setSearching(false);
+      }
+      return;
+    }
+
+    if (boundDocs.length === 0) {
+      setSearchErr('먼저 왼쪽에서 교재를 연결하세요.');
+      return;
+    }
     setSearching(true);
     try {
       const res = await api.lectureCrossSearch(
@@ -46,6 +75,8 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
         10
       );
       setHits(res.hits);
+    } catch (e) {
+      setSearchErr(e instanceof Error ? e.message : '교차 검색에 실패했습니다.');
     } finally {
       setSearching(false);
     }
@@ -104,6 +135,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                   onChange={(e) => setCustomPrompt(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && customPrompt.trim()) {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       onTriggerBlockAi(focusedBlock.id, 'custom', customPrompt.trim());
                       setCustomPrompt('');
                     }
@@ -127,22 +159,69 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
           )}
         </div>
 
-        {/* Multi-Book Cross-Search */}
+        {/* Multi-Book Cross-Search & Scripture Lookup */}
         <div>
-          <div className="mb-1.5 text-[11px] font-semibold text-[#787774]">
-            다중 교재 교차 검색 ({boundDocs.length}권 대상)
+          <div className="mb-2 flex items-center gap-1 rounded-[7px] border border-[#e6e3dc] bg-[#e9e6de] p-0.5 dark:border-[#333330] dark:bg-[#282825]">
+            <button
+              type="button"
+              onClick={() => {
+                setSearchMode('cross');
+                setSearchErr('');
+              }}
+              className={`flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[11px] font-semibold transition ${
+                searchMode === 'cross'
+                  ? 'bg-white text-[#191919] shadow-xs dark:bg-[#1e1e1c] dark:text-[#ecebe6]'
+                  : 'text-[#6e6d69] hover:text-[#191919] dark:text-[#9b9a97]'
+              }`}
+            >
+              <Search className="h-3 w-3" />
+              <span>교차 검색</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchMode('scripture');
+                setSearchErr('');
+              }}
+              className={`flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[11px] font-semibold transition ${
+                searchMode === 'scripture'
+                  ? 'bg-white text-[#191919] shadow-xs dark:bg-[#1e1e1c] dark:text-[#ecebe6]'
+                  : 'text-[#6e6d69] hover:text-[#191919] dark:text-[#9b9a97]'
+              }`}
+            >
+              <BookOpen className="h-3 w-3" />
+              <span>성경 구절</span>
+            </button>
           </div>
+
+          <div className="mb-1.5 text-[11px] font-semibold text-[#787774]">
+            {searchMode === 'scripture'
+              ? '전체 서고 66권 정경·약어 교차 조회'
+              : `다중 교재 교차 검색 (${boundDocs.length}권 대상)`}
+          </div>
+
           <div className="flex gap-1">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-[#9b9a97]" />
+              {searchMode === 'scripture' ? (
+                <BookOpen className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-[#9b9a97]" />
+              ) : (
+                <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-[#9b9a97]" />
+              )}
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void runSearch();
+                  if (e.key === 'Enter') {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    void runSearch();
+                  }
                 }}
-                placeholder="키워드·성경구절 검색..."
+                placeholder={
+                  searchMode === 'scripture'
+                    ? '예: 요 3:16, 시편 23:1-6, 창 1장'
+                    : '키워드·성경구절 검색...'
+                }
                 className="h-8 w-full rounded-[6px] border border-[#e6e3dc] bg-white pl-7 pr-2 text-[12px] outline-none dark:border-[#3a3934] dark:bg-[#202020]"
               />
             </div>
@@ -156,39 +235,118 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
             </button>
           </div>
 
-          <div className="mt-2.5 space-y-2">
-            {hits.map((h, i) => (
-              <div
-                key={`${h.doc_id}-${h.page}-${i}`}
-                className="rounded-[8px] border border-[#e6e3dc] bg-white p-2.5 dark:border-[#333330] dark:bg-[#202020]"
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onJumpToCitation(h.doc_id, h.page, h.snippet)}
-                    className="truncate rounded-full border border-[#d3e0ec] bg-[#ebf1f6] px-2 py-0.5 text-[10.5px] font-semibold text-[#2b5b84] hover:underline dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]"
-                  >
-                    {h.book_title} p.{h.page}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onInsertCrossHit(h)}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[#191919] px-1.5 py-0.5 text-[10.5px] font-semibold text-white hover:opacity-90 dark:bg-[#ecebe6] dark:text-[#191919]"
-                  >
-                    <Plus className="h-3 w-3" /> 추가
-                  </button>
+          {searchErr && (
+            <div className="mt-2 rounded-[6px] border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+              {searchErr}
+            </div>
+          )}
+
+          {searchMode === 'scripture' ? (
+            <div className="mt-2.5 space-y-2">
+              {scriptureRes?.parsed && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-[7px] border border-[#d3e0ec] bg-[#ebf1f6] px-2.5 py-1.5 text-[11px] font-semibold text-[#2b5b84] dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]">
+                  <span>{scriptureRes.parsed.canonical}</span>
+                  <span className="opacity-60">·</span>
+                  <span>{scriptureRes.parsed.testament === 'OT' ? '구약' : '신약'}</span>
+                  <span className="opacity-60">·</span>
+                  <span>{scriptureRes.total}곳</span>
                 </div>
-                <p className="mt-1.5 line-clamp-4 text-[11.5px] leading-[1.55] text-[#55534e] dark:text-[#bdbbb5]">
-                  {h.snippet}
-                </p>
-              </div>
-            ))}
-            {hits.length === 0 && !searching && (
-              <div className="rounded-[8px] border border-dashed border-[#d5d1c8] p-3 text-center text-[11.5px] text-[#9b9a97]">
-                연결된 여러 권에서 핵심 단어나 성경구절을 한 번에 찾아 블록으로 넣을 수 있습니다.
-              </div>
-            )}
-          </div>
+              )}
+
+              {(scriptureRes?.hits || []).map((h, i) => (
+                <div
+                  key={`${h.doc_id}-${h.page_start}-${i}`}
+                  className="rounded-[8px] border border-[#e6e3dc] bg-white p-2.5 dark:border-[#333330] dark:bg-[#202020]"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onJumpToCitation(h.doc_id, h.page_start, h.snippet)}
+                      className="truncate rounded-full border border-[#d3e0ec] bg-[#ebf1f6] px-2 py-0.5 text-[10.5px] font-semibold text-[#2b5b84] hover:underline dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]"
+                    >
+                      {h.doc_title} p.{h.page_start}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInsertCrossHit({
+                          doc_id: h.doc_id,
+                          book_title: h.doc_title,
+                          page: h.page_start,
+                          snippet: h.snippet,
+                          score: 1,
+                        })
+                      }
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[#191919] px-1.5 py-0.5 text-[10.5px] font-semibold text-white hover:opacity-90 dark:bg-[#ecebe6] dark:text-[#191919]"
+                    >
+                      <Plus className="h-3 w-3" /> 추가
+                    </button>
+                  </div>
+                  <p className="mt-1.5 line-clamp-4 text-[11.5px] leading-[1.55] text-[#55534e] dark:text-[#bdbbb5]">
+                    {h.snippet}
+                  </p>
+                  {h.matched_refs.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {h.matched_refs.slice(0, 5).map((r) => (
+                        <span
+                          key={r}
+                          className="rounded bg-[#f1efea] px-1.5 py-0.5 text-[10px] font-medium text-[#55534e] dark:bg-[#2a2a26] dark:text-[#bdbbb5]"
+                        >
+                          {r}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {scriptureRes && scriptureRes.parsed && scriptureRes.hits.length === 0 && !searching && (
+                <div className="rounded-[8px] border border-dashed border-[#d5d1c8] p-3 text-center text-[11.5px] text-[#9b9a97]">
+                  서고 자료에서 해당 성경 구절 인용을 찾지 못했습니다.
+                </div>
+              )}
+
+              {!scriptureRes && !searching && !searchErr && (
+                <div className="rounded-[8px] border border-dashed border-[#d5d1c8] p-3 text-center text-[11.5px] text-[#9b9a97]">
+                  약어(`요 3:16`) 또는 정식명(`요한복음 3:16`)으로 검색하면 서고 전체에서 인용 위치를 찾아줍니다.
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mt-2.5 space-y-2">
+              {hits.map((h, i) => (
+                <div
+                  key={`${h.doc_id}-${h.page}-${i}`}
+                  className="rounded-[8px] border border-[#e6e3dc] bg-white p-2.5 dark:border-[#333330] dark:bg-[#202020]"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onJumpToCitation(h.doc_id, h.page, h.snippet)}
+                      className="truncate rounded-full border border-[#d3e0ec] bg-[#ebf1f6] px-2 py-0.5 text-[10.5px] font-semibold text-[#2b5b84] hover:underline dark:border-[#2c4154] dark:bg-[#1e2c38] dark:text-[#7cb3e0]"
+                    >
+                      {h.book_title} p.{h.page}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onInsertCrossHit(h)}
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[#191919] px-1.5 py-0.5 text-[10.5px] font-semibold text-white hover:opacity-90 dark:bg-[#ecebe6] dark:text-[#191919]"
+                    >
+                      <Plus className="h-3 w-3" /> 추가
+                    </button>
+                  </div>
+                  <p className="mt-1.5 line-clamp-4 text-[11.5px] leading-[1.55] text-[#55534e] dark:text-[#bdbbb5]">
+                    {h.snippet}
+                  </p>
+                </div>
+              ))}
+              {hits.length === 0 && !searching && (
+                <div className="rounded-[8px] border border-dashed border-[#d5d1c8] p-3 text-center text-[11.5px] text-[#9b9a97]">
+                  연결된 여러 권에서 핵심 단어나 성경구절을 한 번에 찾아 블록으로 넣을 수 있습니다.
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </aside>

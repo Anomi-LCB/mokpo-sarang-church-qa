@@ -33,6 +33,7 @@ from core.config import (
     get_resource_dir,
 )
 from core.answer_cache import TwoLayerAnswerCache
+from core.church_profile import load_church_profile
 from core.database import Database
 from core.forms import (
     export_editable_docx,
@@ -620,7 +621,7 @@ def create_app(
         user: AuthUser = Depends(require_admin),
     ) -> dict[str, bool]:
         if notebook_id == DEFAULT_NOTEBOOK_ID:
-            raise HTTPException(status_code=400, detail="기본 목포사랑의교회 노트북은 삭제할 수 없습니다.")
+            raise HTTPException(status_code=400, detail="기본 노트북은 삭제할 수 없습니다.")
         auth: PinAuthManager = request.app.state.auth
         auth.verify_admin_pin(request.headers.get("X-Admin-Pin"), get_client_ip(request), user.label)
         db: Database = request.app.state.db
@@ -1057,6 +1058,7 @@ def create_app(
                 failover_enabled=failover_enabled,
                 profile=body.profile,
                 ai_config=ai_cfg,
+                church_name=str(load_church_profile(db).get("church_name") or "우리 교회"),
             )
             out_docx = export_editable_docx(form, filled_data=structured)
             return {
@@ -1067,7 +1069,7 @@ def create_app(
             }
         finally:
             if acquired:
-                await q_mgr.release()
+                await q_mgr.release(ticket)
 
     @app.post("/api/forms/{form_id}/render-docx")
     def render_edited_form_docx(

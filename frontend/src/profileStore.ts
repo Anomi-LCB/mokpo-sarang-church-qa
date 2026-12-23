@@ -37,7 +37,7 @@ export const DEFAULT_PROFILE: UserProfile = {
   phone: '',
   address: '',
   email: '',
-  recipient: '목포사랑의교회 당회장 귀하',
+  recipient: '',
   autoApply: true,
   yearlyDepartments: [],
   extras: [],

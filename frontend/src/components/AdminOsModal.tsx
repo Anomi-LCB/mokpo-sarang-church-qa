@@ -71,7 +71,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
 
   const [prof, setProf] = useState<ChurchProfile>(
     churchProfile || {
-      church_name: '목포사랑의교회',
+      church_name: '우리 교회',
       app_title: 'LEXIA (렉시아)',
       denomination: '대한예수교장로회',
       short_mark: 'LEXIA',
@@ -629,7 +629,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       onClick={async () => {
                         const res = await api.resetChurchProfile();
                         onProfileUpdated(res.profile);
-                        flash('목포사랑의교회 기본 프로필로 복원했습니다.');
+                        flash('기본 교회 프로필로 복원했습니다.');
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-black/[0.14] px-3 py-1.5 text-[12.5px] font-medium text-[#52525b]"
                     >

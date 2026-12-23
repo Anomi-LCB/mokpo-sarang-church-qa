@@ -1016,7 +1016,9 @@ def _fallback_parse_autofill(
     form: dict[str, Any],
     instruction: str,
     profile: dict[str, str] | None = None,
+    church_name: str = "",
 ) -> dict[str, Any]:
+    cn = (church_name or "").strip() or "우리 교회"
     fields_out: list[dict[str, str]] = []
     known = list(form.get("fields", []))
     extracted: dict[str, str] = {}
@@ -1067,7 +1069,7 @@ def _fallback_parse_autofill(
         "body_paragraphs": [instruction.strip()] if (instruction.strip() and not re.search(r"[:=]", instruction)) else [],
         "date_line": extracted.get("날짜") or extracted.get("신청일") or "20    년      월      일",
         "signer_line": f"신청인(제출자): {signer_name} (인)",
-        "recipient_line": extracted.get("수신") or extracted.get("수신처") or "목포사랑의교회 당회장 귀하",
+        "recipient_line": extracted.get("수신") or extracted.get("수신처") or f"{cn} 당회장 귀하",
     }
 
 
@@ -1079,9 +1081,11 @@ async def generate_autofill_structure(
     failover_enabled: bool = True,
     profile: dict[str, str] | None = None,
     ai_config: AIRuntimeConfig | None = None,
+    church_name: str = "",
 ) -> dict[str, Any]:
+    cn = (church_name or "").strip() or "우리 교회"
     if not use_cli:
-        return _fallback_parse_autofill(form, user_instruction, profile=profile)
+        return _fallback_parse_autofill(form, user_instruction, profile=profile, church_name=cn)
 
     profile_lines = ""
     if profile:
@@ -1089,7 +1093,7 @@ async def generate_autofill_structure(
         if non_empty:
             profile_lines = "\n[사용자 등록 기본 정보 (해당 항목에 자동 반영)]\n" + "\n".join(non_empty) + "\n"
 
-    prompt = f"""당신은 목포사랑의교회 행정 서식 자동 작성 도우미입니다.
+    prompt = f"""당신은 {cn} 행정 서식 자동 작성 도우미입니다.
 아래 [원본 서식 정보]의 항목 구조에 맞추어 [사용자 등록 기본 정보]와 [사용자 입력 내용]을 JSON으로 정확히 배치하세요.
 
 [절대 규칙]
@@ -1102,7 +1106,7 @@ async def generate_autofill_structure(
   "body_paragraphs": ["본문 문단 (필요 시)"],
   "date_line": "2026년 11월 26일 또는 20    년    월    일",
   "signer_line": "신청인: 홍길동 (인)",
-  "recipient_line": "수신처 (예: 목포사랑의교회 당회장 귀하)"
+  "recipient_line": "수신처 (예: {cn} 당회장 귀하)"
 }}
 
 [원본 서식 정보]
@@ -1133,4 +1137,4 @@ async def generate_autofill_structure(
                 return parsed
     except Exception:
         pass
-    return _fallback_parse_autofill(form, user_instruction, profile=profile)
+    return _fallback_parse_autofill(form, user_instruction, profile=profile, church_name=cn)

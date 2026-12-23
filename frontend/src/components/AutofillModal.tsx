@@ -30,10 +30,11 @@ import type { FormItem, StructuredFormDraft } from '../types';
 
 interface Props {
   form: FormItem;
+  churchName?: string;
   onClose: () => void;
 }
 
-function buildInitialDraft(form: FormItem, profile: UserProfile): StructuredFormDraft {
+function buildInitialDraft(form: FormItem, profile: UserProfile, churchName?: string): StructuredFormDraft {
   const baseLabels =
     form.fields && form.fields.length > 0
       ? form.fields
@@ -44,22 +45,23 @@ function buildInitialDraft(form: FormItem, profile: UserProfile): StructuredForm
     value: shouldApply ? matchProfileToFieldLabel(label, profile) : '',
   }));
   const signerName = shouldApply && profile.name.trim() ? profile.name.trim() : '            ';
+  const defaultRecipient = churchName?.trim() ? `${churchName.trim()} 당회장 귀하` : '당회장 귀하';
   return {
     document_title: form.title,
     fields,
     body_paragraphs: [],
     date_line: todayKoreanDate(),
     signer_line: `신청인(제출자): ${signerName} (인)`,
-    recipient_line: (shouldApply && profile.recipient.trim()) || '목포사랑의교회 당회장 귀하',
+    recipient_line: (shouldApply && profile.recipient.trim()) || defaultRecipient,
   };
 }
 
-export const AutofillModal: React.FC<Props> = ({ form, onClose }) => {
+export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) => {
   const [profile, setProfile] = useState<UserProfile>(() => loadUserProfile());
   const [showProfileEditor, setShowProfileEditor] = useState(false);
   const [profileSavedToast, setProfileSavedToast] = useState(false);
 
-  const [draft, setDraft] = useState<StructuredFormDraft>(() => buildInitialDraft(form, loadUserProfile()));
+  const [draft, setDraft] = useState<StructuredFormDraft>(() => buildInitialDraft(form, loadUserProfile(), churchName));
   const [bodyText, setBodyText] = useState('');
   const [aiPrompt, setAiPrompt] = useState('');
   const [previewTab, setPreviewTab] = useState<'draft' | 'original'>('draft');
@@ -473,7 +475,7 @@ export const AutofillModal: React.FC<Props> = ({ form, onClose }) => {
                     type="text"
                     value={profile.recipient}
                     onChange={(e) => setProfile({ ...profile, recipient: e.target.value })}
-                    placeholder="기본 수신처 (예: 목포사랑의교회 당회장 귀하)"
+                    placeholder="기본 수신처 (예: ○○교회 당회장 귀하)"
                     className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
                   />
                   <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[#52525b]">

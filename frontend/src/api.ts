@@ -41,6 +41,7 @@ import type {
   PdfPackItem,
   QuickSearchResult,
   RegulationDiffResponse,
+  ScriptureLookupResponse,
   StdBoard,
   StdBoardDetail,
   StdComment,
@@ -1114,6 +1115,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ doc_ids: docIds, query, top_k: topK }),
     }),
+  lectureScriptureLookup: (ref: string, opts?: { docId?: string; notebookId?: string; limit?: number }) => {
+    const qs = new URLSearchParams({ ref });
+    if (opts?.docId) qs.set('doc_id', opts.docId);
+    if (opts?.notebookId) qs.set('notebook_id', opts.notebookId);
+    if (opts?.limit) qs.set('limit', String(opts.limit));
+    return reqJson<ScriptureLookupResponse>(`/api/lecture/scripture-lookup?${qs.toString()}`);
+  },
   lectureListCourses: (groupId = '') =>
     reqJson<{ courses: LectureCourse[] }>(
       `/api/lecture/courses${groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''}`

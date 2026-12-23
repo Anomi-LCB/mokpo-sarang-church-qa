@@ -1129,3 +1129,34 @@ export interface RegulationDiffResponse {
   };
   rows: Array<{ article: string; status: '신설' | '개정' | '삭제' | string; before: string; after: string }>;
 }
+
+export interface ScriptureParsed {
+  order: number;
+  book: string;
+  abbr: string;
+  code: string;
+  testament: 'OT' | 'NT';
+  chapter: number;
+  verse_start: number | null;
+  verse_end: number | null;
+  canonical: string;
+  short: string;
+  raw: string;
+}
+
+export interface ScriptureLookupHit {
+  doc_id: string;
+  doc_title: string;
+  page_start: number;
+  page_end: number;
+  snippet: string;
+  matched_refs: string[];
+}
+
+export interface ScriptureLookupResponse {
+  ok: boolean;
+  parsed: ScriptureParsed | null;
+  query: string;
+  hits: ScriptureLookupHit[];
+  total: number;
+}

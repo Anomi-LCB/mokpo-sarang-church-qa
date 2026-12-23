@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from core.bible import search_scripture_in_db
 from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
 from core.infographic import (
@@ -884,6 +885,20 @@ def _run_export(plan: dict[str, Any], fmt: str, variant: str, theme: str, palett
         media_type=media,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
     )
+
+
+@router.get("/scripture-lookup")
+def lookup_scripture_endpoint(
+    request: Request,
+    ref: str = Query(..., min_length=2),
+    doc_id: str | None = Query(default=None),
+    notebook_id: str | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=50),
+    user: AuthUser = Depends(require_user),
+):
+    db, _ = _get_stores(request)
+    res = search_scripture_in_db(db, ref, notebook_id=notebook_id, doc_id=doc_id, limit=limit)
+    return {"ok": True, **res}
 
 
 @router.get("/plans/{plan_id}/export")
