@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -285,11 +286,21 @@ def _find_gemini_bin() -> str:
     return found or ""
 
 
-def detect_cli_providers() -> list[CLIProviderInfo]:
+_CLI_DETECT_LOCK = threading.Lock()
+_CLI_DETECT_CACHE: tuple[float, list[CLIProviderInfo]] | None = None
+_CLI_DETECT_TTL_SEC = 45.0
+
+
+def detect_cli_providers(force: bool = False) -> list[CLIProviderInfo]:
+    global _CLI_DETECT_CACHE
+    now = time.monotonic()
+    with _CLI_DETECT_LOCK:
+        if not force and _CLI_DETECT_CACHE is not None and (now - _CLI_DETECT_CACHE[0]) < _CLI_DETECT_TTL_SEC:
+            return list(_CLI_DETECT_CACHE[1])
     claude_path = _find_claude_bin()
     codex_path = _find_codex_bin()
     gemini_path = _find_gemini_bin()
-    return [
+    result = [
         CLIProviderInfo(
             id="claude",
             name="Claude Code CLI",
@@ -312,6 +323,9 @@ def detect_cli_providers() -> list[CLIProviderInfo]:
             description="구글 계정 로그인만으로 일일 약 1,000회 무료 사용 가능 (설치 시 자동 감지)",
         ),
     ]
+    with _CLI_DETECT_LOCK:
+        _CLI_DETECT_CACHE = (now, list(result))
+    return result
 
 
 def build_grounded_prompt(
@@ -737,6 +751,8 @@ async def stream_cli_response(
         creationflags=creationflags,
     )
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    # Drain stderr concurrently so >64KB diagnostics never deadlock the subprocess
+    stderr_task: asyncio.Task[bytes] = asyncio.create_task(proc.stderr.read(65536))
 
     try:
         proc.stdin.write(prompt.encode("utf-8"))
@@ -806,7 +822,8 @@ async def stream_cli_response(
             emitted_any = True
 
         if rc != 0 and not emitted_any:
-            err_msg = (await proc.stderr.read()).decode("utf-8", errors="replace").strip()
+            err_bytes = await stderr_task
+            err_msg = err_bytes.decode("utf-8", errors="replace").strip()
             raise RuntimeError(f"{info.name} 실행 오류 (코드 {rc}): {err_msg[:350]}")
     except asyncio.CancelledError:
         if proc.returncode is None:
@@ -817,6 +834,12 @@ async def stream_cli_response(
             proc.kill()
         raise RuntimeError(f"{info.name} 응답 시간이 초과되었습니다({timeout_sec}초).")
     finally:
+        if not stderr_task.done():
+            stderr_task.cancel()
+        try:
+            await stderr_task
+        except (asyncio.CancelledError, Exception):
+            pass
         if proc.returncode is None:
             try:
                 proc.kill()

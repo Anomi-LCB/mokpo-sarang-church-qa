@@ -188,7 +188,7 @@ def get_group_invite_qr(
     custom_url = db.get_setting("custom_public_url", "") or ""
     base = ""
     if tunnel:
-        summary = tunnel.get_network_summary(custom_public_url=custom_url, apk_available=False)
+        summary = tunnel.get_network_summary(custom_public_url=custom_url, apk_available=False, include_qr=False)
         base = str(summary.get("primary_external_url") or summary.get("lan_url") or "").rstrip("/")
     if not base:
         base = str(request.base_url).rstrip("/")
@@ -395,6 +395,9 @@ async def realtime_events_stream(
     queue = bus.subscribe()
 
     async def gen():
+        allowed_gids: set[str] = set()
+        if user.role != "admin":
+            allowed_gids = await asyncio.to_thread(db.get_user_group_ids, user.owner_id)
         try:
             yield "event: connected\ndata: {\"ok\": true}\n\n"
             while True:
@@ -402,8 +405,10 @@ async def realtime_events_stream(
                     break
                 try:
                     evt = await asyncio.wait_for(queue.get(), timeout=25.0)
+                    if evt.get("type") == "group_updated" and user.role != "admin":
+                        allowed_gids = await asyncio.to_thread(db.get_user_group_ids, user.owner_id)
                     gid = str(evt.get("group_id") or "").strip()
-                    if gid and user.role != "admin" and not db.is_group_member(gid, user.owner_id):
+                    if gid and user.role != "admin" and gid not in allowed_gids:
                         continue
                     yield f"event: {evt['type']}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"
                 except TimeoutError:

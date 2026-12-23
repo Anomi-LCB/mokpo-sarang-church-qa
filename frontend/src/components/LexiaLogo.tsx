@@ -40,7 +40,7 @@ export const LexiaMarkSvg: React.FC<{ className?: string }> = ({ className = 'h-
     {/* Wisdom prism spark accent */}
     <path
       d="M19.2 9.2L19.85 11.15L21.8 11.8L19.85 12.45L19.2 14.4L18.55 12.45L16.6 11.8L18.55 11.15L19.2 9.2Z"
-      fill="#0f4c81"
+      fill="var(--lx-accent)"
     />
   </svg>
 );

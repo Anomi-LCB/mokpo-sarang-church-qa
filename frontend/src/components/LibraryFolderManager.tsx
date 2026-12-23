@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
   ArrowDown,
@@ -39,8 +39,15 @@ import {
 import { api } from '../api';
 import type { ShelfState } from '../libraryStore';
 import type { DocumentItem, LibraryFolder } from '../types';
-import { BatchUpdateModal } from './library/BatchUpdateModal';
-import { FolderRulePanel, type FolderRuleDraft } from './library/FolderRulePanel';
+import { ConfirmModal } from './ConfirmModal';
+import type { FolderRuleDraft } from './library/FolderRulePanel';
+
+const BatchUpdateModal = lazy(() =>
+  import('./library/BatchUpdateModal').then((m) => ({ default: m.BatchUpdateModal }))
+);
+const FolderRulePanel = lazy(() =>
+  import('./library/FolderRulePanel').then((m) => ({ default: m.FolderRulePanel }))
+);
 
 interface Props {
   notebookId: string;
@@ -755,13 +762,17 @@ export const LibraryFolderManager: React.FC<Props> = ({
     }
   };
 
-  const handleDeleteFolder = async (f: LibraryFolder) => {
+  const [deleteFolderTarget, setDeleteFolderTarget] = useState<LibraryFolder | null>(null);
+
+  const handleDeleteFolder = (f: LibraryFolder) => {
     if (!isAdmin) return;
-    const msg =
-      f.recursive_doc_count > 0
-        ? `"${f.name}" 폴더를 삭제할까요?\n(안의 문서 ${f.recursive_doc_count}건은 상위/미분류로 안전하게 이동되고 폴더만 삭제됩니다.)`
-        : `"${f.name}" 폴더를 삭제할까요?`;
-    if (!window.confirm(msg)) return;
+    setDeleteFolderTarget(f);
+  };
+
+  const confirmDeleteFolder = async () => {
+    if (!deleteFolderTarget) return;
+    const f = deleteFolderTarget;
+    setDeleteFolderTarget(null);
     setErr('');
     try {
       await api.deleteFolder(f.id, 'move_to_parent');
@@ -1698,15 +1709,17 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
           {/* Collapsible Folder Recursive Logic Settings Panel */}
           {showRulePanel && selectedFolder && isAdmin && (
-            <FolderRulePanel
-              selectedFolder={selectedFolder}
-              ruleDraft={ruleDraft}
-              setRuleDraft={setRuleDraft}
-              savingRules={savingRules}
-              onSaveRules={() => void handleSaveRules()}
-              onApplyRulesRecursive={() => void handleApplyRulesRecursive()}
-              onClose={() => setShowRulePanel(false)}
-            />
+            <Suspense fallback={null}>
+              <FolderRulePanel
+                selectedFolder={selectedFolder}
+                ruleDraft={ruleDraft}
+                setRuleDraft={setRuleDraft}
+                savingRules={savingRules}
+                onSaveRules={() => void handleSaveRules()}
+                onApplyRulesRecursive={() => void handleApplyRulesRecursive()}
+                onClose={() => setShowRulePanel(false)}
+              />
+            </Suspense>
           )}
 
           {/* Collapsible PC Folder Recursive Import Drawer */}
@@ -2480,36 +2493,53 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
       {/* ================= BATCH UPDATE / FILE REPLACE MODAL (2+ SELECTED) ================= */}
       {showBatchUpdateModal && isAdmin && (
-        <BatchUpdateModal
-          selectedCount={selectedDocs.length}
-          folders={folders}
-          batchReplaceInputRef={batchReplaceInputRef}
-          batchFiles={batchFiles}
-          setBatchFiles={setBatchFiles}
-          batchCategory={batchCategory}
-          setBatchCategory={setBatchCategory}
-          batchPriority={batchPriority}
-          setBatchPriority={setBatchPriority}
-          batchFolderMove={batchFolderMove}
-          setBatchFolderMove={setBatchFolderMove}
-          batchCleanUnderscore={batchCleanUnderscore}
-          setBatchCleanUnderscore={setBatchCleanUnderscore}
-          batchStripSuffixes={batchStripSuffixes}
-          setBatchStripSuffixes={setBatchStripSuffixes}
-          batchTitlePrefix={batchTitlePrefix}
-          setBatchTitlePrefix={setBatchTitlePrefix}
-          batchFindText={batchFindText}
-          setBatchFindText={setBatchFindText}
-          batchReplaceText={batchReplaceText}
-          setBatchReplaceText={setBatchReplaceText}
-          titleCleanPreviews={titleCleanPreviews}
-          hasTitleCleanRule={hasTitleCleanRule}
-          batchProgressMsg={batchProgressMsg}
-          batchBusy={batchBusy}
-          onRunBatchUpdate={() => void handleRunBatchUpdate()}
-          onClose={() => setShowBatchUpdateModal(false)}
-        />
+        <Suspense fallback={null}>
+          <BatchUpdateModal
+            selectedCount={selectedDocs.length}
+            folders={folders}
+            batchReplaceInputRef={batchReplaceInputRef}
+            batchFiles={batchFiles}
+            setBatchFiles={setBatchFiles}
+            batchCategory={batchCategory}
+            setBatchCategory={setBatchCategory}
+            batchPriority={batchPriority}
+            setBatchPriority={setBatchPriority}
+            batchFolderMove={batchFolderMove}
+            setBatchFolderMove={setBatchFolderMove}
+            batchCleanUnderscore={batchCleanUnderscore}
+            setBatchCleanUnderscore={setBatchCleanUnderscore}
+            batchStripSuffixes={batchStripSuffixes}
+            setBatchStripSuffixes={setBatchStripSuffixes}
+            batchTitlePrefix={batchTitlePrefix}
+            setBatchTitlePrefix={setBatchTitlePrefix}
+            batchFindText={batchFindText}
+            setBatchFindText={setBatchFindText}
+            batchReplaceText={batchReplaceText}
+            setBatchReplaceText={setBatchReplaceText}
+            titleCleanPreviews={titleCleanPreviews}
+            hasTitleCleanRule={hasTitleCleanRule}
+            batchProgressMsg={batchProgressMsg}
+            batchBusy={batchBusy}
+            onRunBatchUpdate={() => void handleRunBatchUpdate()}
+            onClose={() => setShowBatchUpdateModal(false)}
+          />
+        </Suspense>
       )}
+
+      <ConfirmModal
+        open={Boolean(deleteFolderTarget)}
+        title="폴더 삭제"
+        description={`"${deleteFolderTarget?.name || ''}" 폴더를 삭제하시겠습니까?`}
+        impactNotes={
+          deleteFolderTarget && deleteFolderTarget.recursive_doc_count > 0
+            ? [`안의 문서 ${deleteFolderTarget.recursive_doc_count}건은 상위/미분류 폴더로 안전하게 이동됩니다.`]
+            : undefined
+        }
+        confirmLabel="폴더 삭제"
+        tone="danger"
+        onCancel={() => setDeleteFolderTarget(null)}
+        onConfirm={confirmDeleteFolder}
+      />
     </div>
   );
 };

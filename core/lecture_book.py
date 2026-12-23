@@ -647,11 +647,13 @@ def extract_book_structure_offline(db: Database, doc_id: str) -> dict[str, Any]:
 # ── Source Reader Helpers (Text Paragraphs & Real PDF Page PNG) ──────────────
 
 def get_book_page_content(db: Database, doc_id: str, page_no: int) -> dict[str, Any]:
-    """Return cleaned structured paragraphs & scripture refs for a single source page."""
-    doc, pages = _get_doc_pages(db, doc_id)
-    total_pages = max(int(doc.get("page_count") or 0), len(pages), 1)
+    """Return cleaned structured paragraphs & scripture refs for a single source page (O(1) query)."""
+    doc = db.get_document(doc_id)
+    if not doc:
+        raise ValueError("문서를 찾을 수 없습니다.")
+    total_pages = max(int(doc.get("page_count") or 0), 1)
     pno = max(1, min(int(page_no or 1), total_pages))
-    page = next((p for p in pages if int(p["page_no"]) == pno), None)
+    page = db.get_page_text(doc_id, pno)
     raw_text = strip_indesign_slugs(str((page or {}).get("text") or ""))
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw_text.splitlines()]
     lines = [ln for ln in lines if ln]
@@ -727,9 +729,10 @@ def render_book_page_image(db: Database, doc_id: str, page_no: int, zoom: float 
         raise FileNotFoundError("이미지 보기는 PDF 원본 파일이 있는 문서만 지원합니다.")
 
     zoom_clamped = max(0.8, min(2.2, float(zoom or 1.45)))
+    mtime_tag = int(pdf_path.stat().st_mtime_ns) % 10_000_000_000
     cache_dir = get_lecture_exports_dir() / "page_cache" / doc_id
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = cache_dir / f"p{int(page_no)}_z{int(zoom_clamped * 100)}.png"
+    cache_file = cache_dir / f"p{int(page_no)}_z{int(zoom_clamped * 100)}_{mtime_tag}.png"
     if cache_file.exists():
         return cache_file.read_bytes()
 

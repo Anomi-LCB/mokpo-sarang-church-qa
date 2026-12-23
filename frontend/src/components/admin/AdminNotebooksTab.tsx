@@ -20,7 +20,7 @@ interface AdminNotebooksTabProps {
   handleCreateNotebook: () => Promise<void>;
   setDeleteNbTarget: (nb: Notebook) => void;
   handleCreateBackup: () => Promise<void>;
-  handleRestoreBackup: (name: string) => Promise<void>;
+  handleRestoreBackup: (name: string) => void | Promise<void>;
 }
 
 export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({

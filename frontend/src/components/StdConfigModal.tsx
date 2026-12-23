@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { StdApprovalPreset, StdCategoryItem, StdConfig, StdPdfTemplate } from '../types';
+import { ConfirmModal } from './ConfirmModal';
 
 const CommaKeywordInput: React.FC<{
   values: string[];
@@ -103,10 +104,22 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
     }
   };
 
-  const handleReset = async () => {
-    if (!window.confirm('교회 표준화실 기본 분류(12개)와 위임전결 결재선 기본값으로 복원할까요?')) {
-      return;
-    }
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [saving, onClose]);
+
+  const handleReset = () => {
+    setConfirmResetOpen(true);
+  };
+
+  const confirmReset = async () => {
+    setConfirmResetOpen(false);
     setSaving(true);
     setErr('');
     try {
@@ -131,11 +144,14 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
-      onClick={onClose}
+      onClick={() => !saving && onClose()}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="표준화실 규격 설정"
         data-modal="std-config"
-        className="flex h-[min(88dvh,740px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(88dvh,740px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -670,7 +686,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
             className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-medium text-[#52525b] hover:bg-[#f4f4f5]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>2025 시행세칙 기본값 복원</span>
+            <span>{tpl.church_name || '표준'} 기본값 복원</span>
           </button>
 
           <div className="flex items-center gap-2">
@@ -693,6 +709,17 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirmResetOpen}
+        title="표준화실 규격 기본값 복원"
+        description="기본 분류(12개)와 위임전결 결재선 설정을 기본값으로 복원하시겠습니까?"
+        confirmLabel="기본값 복원"
+        tone="warning"
+        busy={saving}
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={confirmReset}
+      />
     </div>
   );
 };

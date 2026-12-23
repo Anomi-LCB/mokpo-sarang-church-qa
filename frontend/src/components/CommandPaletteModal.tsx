@@ -66,29 +66,29 @@ export const CommandPaletteModal: React.FC<Props> = ({
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError('');
     const timer = window.setTimeout(() => {
       void api
-        .quickSearch(query, notebookId)
+        .quickSearch(query, notebookId, controller.signal)
         .then((data) => {
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setRes(data);
             setActiveIndex(0);
           }
         })
         .catch((err) => {
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setError(err instanceof Error ? err.message : '검색을 불러오지 못했습니다.');
           }
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (!controller.signal.aborted) setLoading(false);
         });
     }, 120);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [query, notebookId]);
@@ -155,18 +155,20 @@ export const CommandPaletteModal: React.FC<Props> = ({
     >
       <div
         data-modal="command-palette"
-        className="flex h-[min(74dvh,560px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-black/[0.1] bg-white shadow-2xl"
+        className="modal-enter flex max-h-[min(74dvh,560px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-black/[0.1] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center gap-2.5 border-b border-black/[0.08] px-4 py-3">
-          <Search className="h-4 w-4 shrink-0 text-[#0f4c81]" />
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
+            <Search className="h-3.5 w-3.5" />
+          </div>
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="서고 문서, 서식, 저장된 대화, 표준화 과제를 빠르게 검색... (↑↓ 이동 · Enter 실행)"
-            className="min-w-0 flex-1 bg-transparent text-sm text-[#18181b] placeholder-[#a1a1aa] outline-none"
+            placeholder="문서 · 서식 · 대화 · 과제 검색..."
+            className="min-w-0 flex-1 bg-transparent text-[16px] text-[#18181b] placeholder-[#a1a1aa] outline-none sm:text-sm"
           />
           {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#8a8a8e]" />}
           <kbd className="hidden rounded border border-black/[0.1] bg-[#f7f7f5] px-1.5 py-0.5 text-[10px] font-semibold text-[#71717a] sm:inline">
@@ -182,8 +184,8 @@ export const CommandPaletteModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Quick Actions Bar */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-black/[0.06] bg-[#fafaf9] px-4 py-2">
+        {/* Quick Actions Bar — single horizontal strip */}
+        <div className="scroll-fade-r flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-black/[0.06] bg-[#fafaf9] px-4 py-2">
           {(
             [
               { id: 'new_chat', label: '새 대화', icon: SquarePen },
@@ -375,6 +377,11 @@ export const CommandPaletteModal: React.FC<Props> = ({
               )}
             </>
           )}
+        </div>
+
+        <div className="hidden shrink-0 items-center justify-between border-t border-black/[0.06] bg-[#fafaf9] px-4 py-1.5 text-[10.5px] text-[#6b6a66] sm:flex">
+          <span>↑↓ 항목 이동 · Enter 열기</span>
+          <span>ESC 닫기</span>
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -21,9 +21,17 @@ import {
 import { api } from '../api';
 import type { ShelfState } from '../libraryStore';
 import type { DocumentItem, PdfPackCatalogResponse, PdfPackItem } from '../types';
-import { AdminPinConfirmModal } from './AdminPinConfirmModal';
-import { LibraryFolderManager } from './LibraryFolderManager';
-import { UpdateDocumentModal } from './UpdateDocumentModal';
+import { ConfirmModal } from './ConfirmModal';
+
+const AdminPinConfirmModal = lazy(() =>
+  import('./AdminPinConfirmModal').then((m) => ({ default: m.AdminPinConfirmModal }))
+);
+const LibraryFolderManager = lazy(() =>
+  import('./LibraryFolderManager').then((m) => ({ default: m.LibraryFolderManager }))
+);
+const UpdateDocumentModal = lazy(() =>
+  import('./UpdateDocumentModal').then((m) => ({ default: m.UpdateDocumentModal }))
+);
 
 export type LibraryModalTab = 'library' | 'download' | 'publish';
 
@@ -329,9 +337,25 @@ export const LibraryModal: React.FC<Props> = ({
     }
   };
 
+  const [deleteHostedTarget, setDeleteHostedTarget] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !packJob.running && !pubBusy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [packJob.running, pubBusy, onClose]);
+
   const handleDeleteHosted = async (packId: string) => {
     if (!isAdmin || deletingHostedId) return;
-    if (!window.confirm(`로컬 서버 목록에서 "${packId}" 자료를 삭제할까요?`)) return;
+    setDeleteHostedTarget(packId);
+  };
+
+  const confirmDeleteHosted = async () => {
+    if (!deleteHostedTarget) return;
+    const packId = deleteHostedTarget;
+    setDeleteHostedTarget(null);
     setDeletingHostedId(packId);
     try {
       await api.deleteHostedPdfPack(packId);
@@ -354,11 +378,16 @@ export const LibraryModal: React.FC<Props> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
-      onClick={onClose}
+      onClick={() => {
+        if (!packJob.running && !pubBusy) onClose();
+      }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="전체 자료 라이브러리"
         data-modal="library"
-        className="flex h-[min(90dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(90dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
@@ -966,32 +995,45 @@ export const LibraryModal: React.FC<Props> = ({
         )}
       </div>
 
-      {updateTarget && (
-        <UpdateDocumentModal doc={updateTarget} onUpdated={onRefresh} onClose={() => setUpdateTarget(null)} />
-      )}
+      <Suspense fallback={null}>
+        {updateTarget && (
+          <UpdateDocumentModal doc={updateTarget} onUpdated={onRefresh} onClose={() => setUpdateTarget(null)} />
+        )}
 
-      {deleteBatch && deleteBatch.docs.length > 0 && (
-        <AdminPinConfirmModal
-          title={
-            deleteBatch.docs.length === 1
-              ? '서고 자료 완전 삭제 확인'
-              : `서고 자료 ${deleteBatch.docs.length}권 일괄 삭제 확인`
-          }
-          targetName={
-            deleteBatch.docs.length === 1
-              ? deleteBatch.docs[0].title
-              : `${deleteBatch.docs[0].title} 외 ${deleteBatch.docs.length - 1}권 (총 ${deleteBatch.docs.length}권)`
-          }
-          onConfirm={async (pin) => {
-            for (const d of deleteBatch.docs) {
-              await api.deleteDocument(d.id, pin);
+        {deleteBatch && deleteBatch.docs.length > 0 && (
+          <AdminPinConfirmModal
+            title={
+              deleteBatch.docs.length === 1
+                ? '서고 자료 완전 삭제 확인'
+                : `서고 자료 ${deleteBatch.docs.length}권 일괄 삭제 확인`
             }
-            deleteBatch.onDeleted?.();
-            onRefresh();
-          }}
-          onClose={() => setDeleteBatch(null)}
-        />
-      )}
+            targetName={
+              deleteBatch.docs.length === 1
+                ? deleteBatch.docs[0].title
+                : `${deleteBatch.docs[0].title} 외 ${deleteBatch.docs.length - 1}권 (총 ${deleteBatch.docs.length}권)`
+            }
+            onConfirm={async (pin) => {
+              const batch = deleteBatch.docs;
+              for (let i = 0; i < batch.length; i += 5) {
+                await Promise.all(batch.slice(i, i + 5).map((d) => api.deleteDocument(d.id, pin)));
+              }
+              deleteBatch.onDeleted?.();
+              onRefresh();
+            }}
+            onClose={() => setDeleteBatch(null)}
+          />
+        )}
+      </Suspense>
+
+      <ConfirmModal
+        open={Boolean(deleteHostedTarget)}
+        title="배포 자료 삭제"
+        description={`로컬 서버 목록에서 "${deleteHostedTarget || ''}" 자료를 삭제하시겠습니까?`}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setDeleteHostedTarget(null)}
+        onConfirm={confirmDeleteHosted}
+      />
     </div>
   );
 };

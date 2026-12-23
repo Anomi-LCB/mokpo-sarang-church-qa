@@ -893,8 +893,7 @@ async def refine_lecture_block(
     target_doc_pages: list[dict[str, Any]] = []
     if doc_id:
         try:
-            _, all_pages = _get_doc_pages(db, doc_id)
-            target_doc_pages = [p for p in all_pages if p_s <= p["page_no"] <= p_e]
+            target_doc_pages = await asyncio.to_thread(db.get_page_range, doc_id, p_s, p_e)
             excerpt = _pack_pages_text(target_doc_pages[:8], max_chars=7000)
         except Exception:
             pass

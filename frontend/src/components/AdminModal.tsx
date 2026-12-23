@@ -65,6 +65,7 @@ import type {
   UpdateCheckResponse,
 } from '../types';
 import { AdminPinConfirmModal } from './AdminPinConfirmModal';
+import { ConfirmModal } from './ConfirmModal';
 import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
 import { AdminNotebooksTab } from './admin/AdminNotebooksTab';
 import { AdminProfileTab } from './admin/AdminProfileTab';
@@ -263,18 +264,44 @@ export const AdminModal: React.FC<Props> = ({
     }
   };
 
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone: 'danger' | 'warning' | 'info';
+    action: () => Promise<void>;
+  } | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleteNbTarget && !confirmState && !updateRestarting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [deleteNbTarget, confirmState, updateRestarting, onClose]);
+
   const handleDeleteFeedbackItem = async (id: number) => {
-    if (!unlockedCreatorPin || !window.confirm(`제보 #${id} 항목을 삭제할까요?`)) return;
-    setBusyAction(true);
-    try {
-      await api.deleteCreatorFeedback(id, unlockedCreatorPin);
-      await handleUnlockCreatorInbox(unlockedCreatorPin, feedbackFilter);
-      setMsg(`제보 #${id} 삭제됨`);
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : '삭제 실패');
-    } finally {
-      setBusyAction(false);
-    }
+    if (!unlockedCreatorPin) return;
+    setConfirmState({
+      title: '제보 항목 삭제',
+      description: `제보 #${id} 항목을 영구 삭제하시겠습니까?`,
+      confirmLabel: '삭제',
+      tone: 'danger',
+      action: async () => {
+        setBusyAction(true);
+        try {
+          await api.deleteCreatorFeedback(id, unlockedCreatorPin);
+          await handleUnlockCreatorInbox(unlockedCreatorPin, feedbackFilter);
+          setMsg(`제보 #${id} 삭제됨`);
+        } catch (err) {
+          setMsg(err instanceof Error ? err.message : '삭제 실패');
+        } finally {
+          setBusyAction(false);
+        }
+      },
+    });
   };
 
   const handleSaveCreatorSettings = async () => {
@@ -599,7 +626,7 @@ export const AdminModal: React.FC<Props> = ({
         .catch(() => {});
     }, 800);
     return () => window.clearInterval(timer);
-  }, [reindexJob, activeNotebook?.id]);
+  }, [reindexJob?.id, reindexJob?.status, activeNotebook?.id]);
 
   useEffect(() => {
     void loadAll();
@@ -691,51 +718,72 @@ export const AdminModal: React.FC<Props> = ({
     }
   };
 
-  const handleReindexV4 = async () => {
+  const handleReindexV4 = () => {
     if (!activeNotebook) return;
-    if (!window.confirm('현재 노트북의 전체 문서를 최신 검색 방식으로 다시 정리할까요? (기존 대화·서식·설정은 그대로 유지됩니다)')) return;
-    setBusyAction(true);
-    setMsg('');
-    try {
-      const res = await api.reindexEngineV4(activeNotebook.id);
-      setReindexJob({ id: res.job_id, progress: 5, message: '문서 검색 색인을 다시 정리하는 중...', status: 'running' });
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : '문서 재정리 시작 실패');
-    } finally {
-      setBusyAction(false);
-    }
+    setConfirmState({
+      title: '전체 문서 검색 색인 재정리',
+      description: '현재 노트북의 전체 문서를 최신 검색 방식으로 다시 정리하시겠습니까?',
+      confirmLabel: '재정리 시작',
+      tone: 'info',
+      action: async () => {
+        setBusyAction(true);
+        setMsg('');
+        try {
+          const res = await api.reindexEngineV4(activeNotebook.id);
+          setReindexJob({ id: res.job_id, progress: 5, message: '문서 검색 색인을 다시 정리하는 중...', status: 'running' });
+        } catch (err) {
+          setMsg(err instanceof Error ? err.message : '문서 재정리 시작 실패');
+        } finally {
+          setBusyAction(false);
+        }
+      },
+    });
   };
 
-  const handleInstallNeuralPack = async () => {
+  const handleInstallNeuralPack = () => {
     const nbId = activeNotebook?.id || 'mokpo-sarang-church';
-    if (!window.confirm('고급 의미 검색 기능(약 380MB, 무료)을 이 PC에 설치할까요? 한 번 설치해 두면 인터넷이 없어도 동작합니다.')) return;
-    setBusyAction(true);
-    setMsg('');
-    try {
-      const res = await api.installNeuralPack(nbId, true);
-      setEngineStatus((prev) => (prev ? { ...prev, neural: res.neural } : prev));
-      setMsg('고급 의미 검색 기능을 내려받고 있습니다. 완료될 때까지 잠시만 기다려 주세요.');
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : '고급 검색 설치 시작 실패');
-    } finally {
-      setBusyAction(false);
-    }
+    setConfirmState({
+      title: '고급 의미 검색 설치',
+      description: '고급 의미 검색 기능(약 380MB, 무료)을 이 PC에 설치하시겠습니까? 설치 후에는 오프라인에서도 동작합니다.',
+      confirmLabel: '설치 시작',
+      tone: 'info',
+      action: async () => {
+        setBusyAction(true);
+        setMsg('');
+        try {
+          const res = await api.installNeuralPack(nbId, true);
+          setEngineStatus((prev) => (prev ? { ...prev, neural: res.neural } : prev));
+          setMsg('고급 의미 검색 기능을 내려받고 있습니다. 완료될 때까지 잠시만 기다려 주세요.');
+        } catch (err) {
+          setMsg(err instanceof Error ? err.message : '고급 검색 설치 시작 실패');
+        } finally {
+          setBusyAction(false);
+        }
+      },
+    });
   };
 
-  const handleRemoveNeuralPack = async () => {
+  const handleRemoveNeuralPack = () => {
     const nbId = activeNotebook?.id || 'mokpo-sarang-church';
-    if (!window.confirm('설치된 고급 의미 검색 기능을 삭제할까요? 기본 한글 정밀 검색은 그대로 유지됩니다.')) return;
-    setBusyAction(true);
-    setMsg('');
-    try {
-      const res = await api.removeNeuralPack(nbId);
-      setEngineStatus((prev) => (prev ? { ...prev, neural: res.neural } : prev));
-      setMsg('고급 의미 검색 기능이 삭제되었습니다.');
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : '고급 검색 삭제 실패');
-    } finally {
-      setBusyAction(false);
-    }
+    setConfirmState({
+      title: '고급 의미 검색 삭제',
+      description: '설치된 고급 의미 검색 기능을 삭제하시겠습니까? 기본 한글 정밀 검색은 그대로 유지됩니다.',
+      confirmLabel: '삭제',
+      tone: 'warning',
+      action: async () => {
+        setBusyAction(true);
+        setMsg('');
+        try {
+          const res = await api.removeNeuralPack(nbId);
+          setEngineStatus((prev) => (prev ? { ...prev, neural: res.neural } : prev));
+          setMsg('고급 의미 검색 기능이 삭제되었습니다.');
+        } catch (err) {
+          setMsg(err instanceof Error ? err.message : '고급 검색 삭제 실패');
+        } finally {
+          setBusyAction(false);
+        }
+      },
+    });
   };
 
   const handleClearEngineCache = async () => {
@@ -821,21 +869,28 @@ export const AdminModal: React.FC<Props> = ({
     }
   };
 
-  const handleApplyStagedUpdate = async () => {
-    if (!window.confirm('현재 DB를 자동 백업한 뒤 새 버전을 적용하고 프로그램을 재시작할까요?')) return;
-    setBusyAction(true);
-    setMsg('');
-    try {
-      const res = await api.applyUpdate();
-      setMsg(res.message);
-      if (res.restarting) {
-        setUpdateRestarting(true);
-      }
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : '업데이트 적용 실패');
-    } finally {
-      setBusyAction(false);
-    }
+  const handleApplyStagedUpdate = () => {
+    setConfirmState({
+      title: '업데이트 적용 · 재시작',
+      description: '현재 DB를 자동 백업한 뒤 새 버전을 적용하고 프로그램을 재시작하시겠습니까?',
+      confirmLabel: '적용 및 재시작',
+      tone: 'info',
+      action: async () => {
+        setBusyAction(true);
+        setMsg('');
+        try {
+          const res = await api.applyUpdate();
+          setMsg(res.message);
+          if (res.restarting) {
+            setUpdateRestarting(true);
+          }
+        } catch (err) {
+          setMsg(err instanceof Error ? err.message : '업데이트 적용 실패');
+        } finally {
+          setBusyAction(false);
+        }
+      },
+    });
   };
 
   const [tsApprovalUrl, setTsApprovalUrl] = useState('');
@@ -958,19 +1013,26 @@ export const AdminModal: React.FC<Props> = ({
     }
   };
 
-  const handleRevokeAll = async () => {
-    if (!window.confirm('현재 기기를 제외한 모든 스마트폰/PC의 로그인 세션을 즉시 종료할까요?')) return;
-    setBusyAction(true);
-    setMsg('');
-    try {
-      await api.revokeAllSessions();
-      await loadAll();
-      setMsg('모든 외부 기기 세션이 강제 로그아웃되었습니다.');
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : '세션 정리 실패');
-    } finally {
-      setBusyAction(false);
-    }
+  const handleRevokeAll = () => {
+    setConfirmState({
+      title: '외부 기기 세션 강제 종료',
+      description: '현재 기기를 제외한 모든 스마트폰/PC의 로그인 세션을 즉시 종료하시겠습니까?',
+      confirmLabel: '모두 종료',
+      tone: 'warning',
+      action: async () => {
+        setBusyAction(true);
+        setMsg('');
+        try {
+          await api.revokeAllSessions();
+          await loadAll();
+          setMsg('모든 외부 기기 세션이 강제 로그아웃되었습니다.');
+        } catch (err) {
+          setMsg(err instanceof Error ? err.message : '세션 정리 실패');
+        } finally {
+          setBusyAction(false);
+        }
+      },
+    });
   };
 
   const handleCreateBackup = async () => {
@@ -987,20 +1049,27 @@ export const AdminModal: React.FC<Props> = ({
     }
   };
 
-  const handleRestoreBackup = async (name: string) => {
-    if (!window.confirm(`"${name}" 백업으로 DB를 복원할까요? (복원 직전 현재 상태도 자동 백업됩니다)`)) return;
-    setBusyAction(true);
-    setMsg('');
-    try {
-      const res = await api.restoreBackup(name);
-      onNotebooksChanged();
-      await loadAll();
-      setMsg(`복원 완료 (${res.restored}). 안전 백업: ${res.safety_backup}`);
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : '복원 실패');
-    } finally {
-      setBusyAction(false);
-    }
+  const handleRestoreBackup = (name: string) => {
+    setConfirmState({
+      title: '데이터베이스 백업 복원',
+      description: `"${name}" 백업으로 DB를 복원하시겠습니까? 복원 직전 현재 상태도 자동으로 안전 백업됩니다.`,
+      confirmLabel: '복원 실행',
+      tone: 'warning',
+      action: async () => {
+        setBusyAction(true);
+        setMsg('');
+        try {
+          const res = await api.restoreBackup(name);
+          onNotebooksChanged();
+          await loadAll();
+          setMsg(`복원 완료 (${res.restored}). 안전 백업: ${res.safety_backup}`);
+        } catch (err) {
+          setMsg(err instanceof Error ? err.message : '복원 실패');
+        } finally {
+          setBusyAction(false);
+        }
+      },
+    });
   };
 
   const handleSaveNotebookRules = async () => {
@@ -1045,12 +1114,18 @@ export const AdminModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
+      onClick={() => {
+        if (!deleteNbTarget && !confirmState && !updateRestarting) onClose();
+      }}
+    >
       <div
         role="dialog"
         aria-modal="true"
         data-modal="settings"
         className="modal-enter flex h-[min(86dvh,760px)] w-full max-w-[900px] flex-col overflow-hidden rounded-xl border border-black/[0.09] bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
       >
         {/* Fixed Non-Shrinking Modal Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#eceae4] bg-[#fbfbf9] px-5 py-3.5">
@@ -1060,7 +1135,7 @@ export const AdminModal: React.FC<Props> = ({
                 LEXIA <span className="font-medium text-[#787774]">렉시아</span> · 환경 설정
               </h3>
               <span className="rounded bg-[#efeee9] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#52514e]">
-                v{updateInfo?.current_version || '5.2.0'}
+                v{updateInfo?.current_version || '8.0.0'}
               </span>
             </div>
             <p className="mt-0.5 truncate text-[11.5px] text-[#787774]">
@@ -2833,6 +2908,20 @@ export const AdminModal: React.FC<Props> = ({
           onClose={() => setDeleteNbTarget(null)}
         />
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ''}
+        description={confirmState?.description || ''}
+        confirmLabel={confirmState?.confirmLabel || '확인'}
+        tone={confirmState?.tone || 'warning'}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={async () => {
+          const act = confirmState?.action;
+          setConfirmState(null);
+          if (act) await act();
+        }}
+      />
     </div>
   );
 };

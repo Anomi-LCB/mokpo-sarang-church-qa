@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, CheckCircle2, AlertTriangle, Copy, X } from 'lucide-react';
 import type { QualityAuditReport } from '../types';
 
 const DOMAIN_LABELS: Record<string, string> = {
@@ -38,6 +38,16 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyIssues = () => {
+    const lines = report.below_95.map((it) => `- ${it.label} (${it.score.toFixed(0)}점): ${it.advice}`);
+    const text = `[${title} 품질 보완 체크리스트 (${report.overall_score.toFixed(1)}점)]\n${lines.join('\n')}`;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
 
   const passed = report.passed_95;
 
@@ -172,6 +182,28 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
               </div>
             )}
           </div>
+        </div>
+        {/* Sticky Footer */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#e6e3dc] bg-[#fafaf9] px-5 py-3 dark:border-[#333330] dark:bg-[#23232a]">
+          {report.below_95.length > 0 ? (
+            <button
+              type="button"
+              onClick={handleCopyIssues}
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-[12px] font-medium text-[#18181b] hover:bg-[#f7f7f5]"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copied ? '복사됨' : `보완 항목 복사 (${report.below_95.length})`}</span>
+            </button>
+          ) : (
+            <span className="text-[11.5px] text-[#6b6a66]">모든 품질 기준 통과</span>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="chip-nowrap rounded-lg bg-[#18181b] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-black"
+          >
+            닫기
+          </button>
         </div>
       </div>
     </div>

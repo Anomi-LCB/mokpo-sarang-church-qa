@@ -9,6 +9,10 @@ import {
   LogOut,
   MessageSquareText,
   Moon,
+  PanelLeft,
+  PanelLeftClose,
+  PanelRight,
+  PanelRightClose,
   PlusSquare,
   QrCode,
   Scale,
@@ -127,7 +131,7 @@ const ToolbarTip: React.FC<{
       {children}
       <div
         role="tooltip"
-        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 whitespace-nowrap rounded-lg border border-black/[0.08] bg-[#18181b] px-2.5 py-1 text-[11px] font-medium text-white opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 ${
+        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 hidden max-w-[260px] whitespace-normal rounded-lg border border-black/[0.08] bg-[#18181b] px-2.5 py-1 text-[11px] leading-snug font-medium text-white opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:visible group-has-[:focus-visible]/tip:opacity-100 lg:block dark:border-white/12 dark:bg-[#27272e] dark:text-[#f4f4f6] ${
           align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
         }`}
       >
@@ -742,8 +746,12 @@ export function App() {
     let controller = new AbortController();
     let reconnectTimer: number | null = null;
 
+    let backoffMs = 2000;
+    let authStopped = false;
     const connect = async () => {
-      if (disposed) return;
+      if (disposed || authStopped) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       controller = new AbortController();
       try {
         const res = await fetch('/api/events/stream', {
@@ -752,7 +760,13 @@ export function App() {
           headers: authHeaders({ Accept: 'text/event-stream' }),
           signal: controller.signal,
         });
+        if (res.status === 401 || res.status === 403) {
+          authStopped = true;
+          void checkAuth();
+          return;
+        }
         if (!res.ok || !res.body) throw new Error(`SSE ${res.status}`);
+        backoffMs = 2000;
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = '';
@@ -800,22 +814,37 @@ export function App() {
           }
         }
       } catch {
-        // automatic quiet reconnect below
+        // automatic exponential backoff reconnect below
       }
-      if (!disposed) {
+      if (!disposed && !authStopped) {
+        const jitter = Math.floor(Math.random() * 800);
+        const wait = Math.min(60000, backoffMs) + jitter;
+        backoffMs = Math.min(60000, backoffMs * 2);
         reconnectTimer = window.setTimeout(() => {
           void connect();
-        }, 4500);
+        }, wait);
       }
     };
+
+    const onResume = () => {
+      if (disposed || authStopped || document.hidden || !navigator.onLine) return;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      backoffMs = 2000;
+      controller.abort();
+      void connect();
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('online', onResume);
 
     void connect();
     return () => {
       disposed = true;
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('online', onResume);
       controller.abort();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
     };
-  }, [auth?.authenticated, isOfflineMode, loadGroups, loadSessionMessages, refreshSessions]);
+  }, [auth?.authenticated, isOfflineMode, checkAuth, loadChurchProfile, loadGroups, loadSessionMessages, refreshSessions]);
 
   const handleNotebookSwitch = async (nbId: string) => {
     chatAbortRef.current?.abort();
@@ -1232,7 +1261,7 @@ export function App() {
       {/* Notion-style Minimal Top Chrome (46px) */}
       <header className="safe-top relative z-50 flex min-h-[46px] shrink-0 items-center justify-between gap-1.5 border-b border-[#eceae4] bg-white px-2.5 py-1 sm:gap-2 sm:px-4">
         {/* Left: Sidebar Toggle + Minimal Brand + Workspace Switcher + Group + Report + Notebook */}
-        <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 lg:flex-1">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {workspace === 'qa' && (
             <ToolbarTip
               label={sidebarVisible ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
@@ -1246,14 +1275,7 @@ export function App() {
                   sidebarVisible ? 'text-[#191919] hover:bg-black/[0.05]' : 'text-[#787774] hover:bg-black/[0.05] hover:text-[#191919]'
                 }`}
               >
-                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-[18px] w-[18px]">
-                  <path
-                    d={sidebarVisible ? 'M3.5 5.5h13M3.5 10h8.5M3.5 14.5h11' : 'M3.5 5.5h8.5M3.5 10h13M3.5 14.5h8.5'}
-                    stroke="currentColor"
-                    strokeWidth="1.7"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                {sidebarVisible ? <PanelLeftClose className="h-[18px] w-[18px]" /> : <PanelLeft className="h-[18px] w-[18px]" />}
               </button>
             </ToolbarTip>
           )}
@@ -1444,7 +1466,7 @@ export function App() {
                   type="button"
                   onClick={() => setShowCommandPalette(true)}
                   aria-label="전체 빠른 검색"
-                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b] xl:gap-1.5 xl:border xl:border-[#e6e3dc] xl:bg-[#f7f6f3] xl:px-2 xl:py-1 xl:text-[11px] xl:text-[#787774] xl:hover:border-[#d5d1c8]"
+                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b] xl:gap-1.5 xl:border xl:border-[#e6e3dc] xl:bg-[#f7f6f3] xl:px-2 xl:py-1 xl:text-[11px] xl:text-[#787774] xl:hover:border-[#d5d1c8] dark:xl:border-white/12 dark:xl:bg-[#242429] dark:xl:text-[#9f9e9a] dark:xl:hover:border-white/25"
                 >
                   <Search className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
                   <kbd className="hidden font-sans text-[10px] font-semibold tracking-wide text-[#787774] xl:inline">
@@ -1536,14 +1558,7 @@ export function App() {
                   inspectorVisible ? 'text-[#191919] hover:bg-black/[0.05]' : 'text-[#787774] hover:bg-black/[0.05] hover:text-[#191919]'
                 }`}
               >
-                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-[18px] w-[18px]">
-                  <path
-                    d={inspectorVisible ? 'M3.5 5.5h13M8 10h8.5M5.5 14.5h11' : 'M8 5.5h8.5M3.5 10h13M8 14.5h8.5'}
-                    stroke="currentColor"
-                    strokeWidth="1.7"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                {inspectorVisible ? <PanelRightClose className="h-[18px] w-[18px]" /> : <PanelRight className="h-[18px] w-[18px]" />}
               </button>
             </ToolbarTip>
           )}
@@ -1668,7 +1683,7 @@ export function App() {
           <div
             aria-hidden="true"
             onClick={() => setMobileDrawer('none')}
-            className="fixed inset-x-0 top-[46px] bottom-14 z-30 bg-black/25 backdrop-blur-[1px] lg:hidden"
+            className="absolute inset-0 z-30 bg-black/25 backdrop-blur-[1px] lg:hidden"
           />
         )}
 
@@ -1678,7 +1693,7 @@ export function App() {
             mobileTab === 'sources' && !isDesktopLg
               ? 'flex w-full'
               : !isDesktopLg && mobileDrawer === 'sidebar'
-                ? 'fixed top-[46px] bottom-14 left-0 z-40 flex w-[296px] max-w-[86vw] bg-[#f7f6f3] shadow-2xl'
+                ? 'absolute inset-y-0 left-0 z-40 flex w-[296px] max-w-[86vw] bg-[#f7f6f3] shadow-2xl'
                 : showSidebar
                   ? 'hidden lg:flex lg:w-[264px] xl:w-[280px]'
                   : 'hidden'
@@ -1776,7 +1791,7 @@ export function App() {
               mobileTab === 'forms' && !isDesktopLg
                 ? 'flex w-full'
                 : !isDesktopLg && mobileDrawer === 'inspector'
-                  ? 'fixed top-[46px] bottom-14 right-0 z-40 flex w-[308px] max-w-[86vw] bg-[#fbfbf9] shadow-2xl'
+                  ? 'absolute inset-y-0 right-0 z-40 flex w-[308px] max-w-[86vw] bg-[#fbfbf9] shadow-2xl'
                   : showInspector
                     ? 'hidden lg:flex lg:w-[296px] xl:w-[320px]'
                     : 'hidden'

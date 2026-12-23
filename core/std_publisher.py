@@ -571,10 +571,14 @@ def _render_publication_html(
     word-break: keep-all;
     overflow-wrap: break-word;
     background: #ffffff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }}
   .cover {{
     height: 296mm;
-    padding: 26mm 24mm 22mm 24mm;
+    max-height: 296mm;
+    overflow: hidden;
+    padding: 18mm 22mm 16mm 22mm;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -710,7 +714,7 @@ def _render_publication_html(
     padding: 8px 10px;
     border-bottom: 1px solid #e4e4e7;
   }}
-  .toc-num {{ width: 16%; font-weight: 700; color: #0f4c81; }}
+  .toc-num {{ width: 16%; font-weight: 700; color: {accent}; }}
   .toc-title {{ font-weight: 600; color: #18181b; }}
   .toc-note {{ width: 18%; text-align: right; color: #71717a; font-size: 8.8pt; }}
   .data-table th {{
@@ -748,7 +752,7 @@ def _render_publication_html(
   .ref-img-note {{ margin: 8px 0 0 0; font-size: 8.5pt; color: #52525b; }}
   .chapter {{ margin-bottom: 24px; }}
   .chapter-header {{
-    border-bottom: 1.5px solid #0f4c81;
+    border-bottom: 1.5px solid {accent};
     padding-bottom: 6px;
     margin: 22px 0 12px 0;
     page-break-after: avoid;
@@ -758,7 +762,7 @@ def _render_publication_html(
     font-size: 8pt;
     font-weight: 700;
     letter-spacing: 0.08em;
-    color: #0f4c81;
+    color: {accent};
   }}
   .chapter-header h2 {{
     margin: 2px 0 0 0;
@@ -785,14 +789,14 @@ def _render_publication_html(
     color: #18181b;
     margin-bottom: 4px;
   }}
-  .art-no {{ color: #0f4c81; margin-right: 4px; }}
+  .art-no {{ color: {accent}; margin-right: 4px; }}
   .art-body {{ margin: 0 0 5px 0; padding-left: 8px; color: #27272a; }}
   .art-list {{ margin: 4px 0 6px 0; padding-left: 22px; color: #27272a; }}
   .art-list li {{ margin-bottom: 3px; }}
   .tip-box {{
     margin-top: 6px;
     background: #f8fafc;
-    border-left: 2.5px solid #0f4c81;
+    border-left: 2.5px solid {accent};
     padding: 6px 10px;
     font-size: 9.2pt;
     color: #334155;
@@ -835,7 +839,7 @@ def _render_publication_html(
   .chk-card {{
     border: 1px solid #e4e4e7; border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; page-break-inside: avoid;
   }}
-  .chk-card h4 {{ margin: 0 0 8px 0; font-size: 10.5pt; color: #0f4c81; }}
+  .chk-card h4 {{ margin: 0 0 8px 0; font-size: 10.5pt; color: {accent}; }}
   .chk-list {{ list-style: none; padding: 0; margin: 0; }}
   .chk-list li {{ display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 9.5pt; }}
   .chk-box {{ display: inline-block; width: 11px; height: 11px; border: 1.2px solid #3f3f46; border-radius: 2px; flex-shrink: 0; }}
@@ -1314,7 +1318,7 @@ def _render_manuscript_hwpx(
     version_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
         '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" '
-        'tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.4" application="Hancom Office Hangul"/>'
+        'targetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.4" application="Hancom Office Hangul"/>'
     )
     container_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -1804,31 +1808,33 @@ async def typeset_manuscript_to_publication(
     docx_path = pub_dir / f"{safe_title}_{version_label}_{stamp}.docx"
     hwpx_path = pub_dir / f"{safe_title}_{version_label}_{stamp}.hwpx"
 
-    pdf_engine = await asyncio.to_thread(_render_html_to_pdf, pub_html, pdf_path)
-    await asyncio.to_thread(
-        _render_manuscript_docx,
-        board,
-        manuscript,
-        law_audit,
-        vote_summary,
-        version_label,
-        docx_path,
-        pdf_template,
-        approval_preset,
-        image_attachments,
-        diff_report,
-    )
-    await asyncio.to_thread(
-        _render_manuscript_hwpx,
-        board,
-        manuscript,
-        law_audit,
-        vote_summary,
-        version_label,
-        hwpx_path,
-        pdf_template,
-        approval_preset,
-        diff_report,
+    pdf_engine, _, _ = await asyncio.gather(
+        asyncio.to_thread(_render_html_to_pdf, pub_html, pdf_path),
+        asyncio.to_thread(
+            _render_manuscript_docx,
+            board,
+            manuscript,
+            law_audit,
+            vote_summary,
+            version_label,
+            docx_path,
+            pdf_template,
+            approval_preset,
+            image_attachments,
+            diff_report,
+        ),
+        asyncio.to_thread(
+            _render_manuscript_hwpx,
+            board,
+            manuscript,
+            law_audit,
+            vote_summary,
+            version_label,
+            hwpx_path,
+            pdf_template,
+            approval_preset,
+            diff_report,
+        ),
     )
 
     committee_report = {

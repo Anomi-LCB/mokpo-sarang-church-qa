@@ -80,14 +80,14 @@ class QuorumAuditReq(BaseModel):
 # ── 1. Church Profile (Whitelabel / Multi-Church Distribution) ───────────────
 
 @router.get("/api/profile")
-async def get_church_profile(request: Request):
+def get_church_profile(request: Request):
     """Publicly readable church branding & metadata for login screen, toolbar, and exports."""
     db: Database = request.app.state.db
     return {"profile": load_church_profile(db)}
 
 
 @router.put("/api/profile")
-async def update_church_profile(
+def update_church_profile(
     req: ChurchProfileUpdateReq,
     request: Request,
     admin: AuthUser = Depends(require_admin),
@@ -103,14 +103,14 @@ async def update_church_profile(
 
 
 @router.post("/api/profile/reset")
-async def reset_profile_to_default(request: Request, admin: AuthUser = Depends(require_admin)):
+def reset_profile_to_default(request: Request, admin: AuthUser = Depends(require_admin)):
     db: Database = request.app.state.db
     saved = reset_church_profile(db)
     return {"ok": True, "profile": saved}
 
 
 @router.get("/api/profile/export")
-async def export_profile_json(request: Request, admin: AuthUser = Depends(require_admin)):
+def export_profile_json(request: Request, admin: AuthUser = Depends(require_admin)):
     db: Database = request.app.state.db
     prof = load_church_profile(db)
     encoded = quote(f"{prof['church_name']}_프로필.json")
@@ -123,7 +123,7 @@ async def export_profile_json(request: Request, admin: AuthUser = Depends(requir
 # ── 2. Scanned PDF OCR Auto-Cleaner Pipeline ─────────────────────────────────
 
 @router.post("/api/admin/ocr-clean/{doc_id}")
-async def run_ocr_clean_for_doc(doc_id: str, request: Request, admin: AuthUser = Depends(require_admin)):
+def run_ocr_clean_for_doc(doc_id: str, request: Request, admin: AuthUser = Depends(require_admin)):
     db: Database = request.app.state.db
     try:
         report = clean_document_ocr_in_db(db, doc_id)
@@ -133,7 +133,7 @@ async def run_ocr_clean_for_doc(doc_id: str, request: Request, admin: AuthUser =
 
 
 @router.post("/api/admin/ocr-clean-all")
-async def run_ocr_clean_all(
+def run_ocr_clean_all(
     request: Request,
     notebook_id: str = Query(default=DEFAULT_NOTEBOOK_ID),
     admin: AuthUser = Depends(require_admin),
@@ -152,13 +152,13 @@ async def run_ocr_clean_all(
 # ── 3. Admin OS: Meetings, Quorum Audit, Q&A Resolution Publishing, Law Diff ─
 
 @router.get("/api/admin-os/meetings")
-async def list_meetings(request: Request, user: AuthUser = Depends(require_user)):
+def list_meetings(request: Request, user: AuthUser = Depends(require_user)):
     store: MeetingStore = request.app.state.meeting_store
     return {"meeting_types": MEETING_TYPES, "meetings": store.list_meetings()}
 
 
 @router.post("/api/admin-os/quorum-audit")
-async def audit_quorum(req: QuorumAuditReq, request: Request, user: AuthUser = Depends(require_user)):
+def audit_quorum(req: QuorumAuditReq, request: Request, user: AuthUser = Depends(require_user)):
     db: Database = request.app.state.db
     return {
         "audit": check_meeting_quorum_and_rules(
@@ -174,7 +174,7 @@ async def audit_quorum(req: QuorumAuditReq, request: Request, user: AuthUser = D
 
 
 @router.post("/api/admin-os/meetings")
-async def create_meeting(req: MeetingCreateReq, request: Request, user: AuthUser = Depends(require_user)):
+def create_meeting(req: MeetingCreateReq, request: Request, user: AuthUser = Depends(require_user)):
     db: Database = request.app.state.db
     store: MeetingStore = request.app.state.meeting_store
     m = store.create_meeting(
@@ -185,7 +185,7 @@ async def create_meeting(req: MeetingCreateReq, request: Request, user: AuthUser
 
 
 @router.patch("/api/admin-os/meetings/{meeting_id}")
-async def update_meeting(
+def update_meeting(
     meeting_id: str,
     req: MeetingUpdateReq,
     request: Request,
@@ -206,7 +206,7 @@ async def update_meeting(
 
 
 @router.delete("/api/admin-os/meetings/{meeting_id}")
-async def delete_meeting(meeting_id: str, request: Request, user: AuthUser = Depends(require_user)):
+def delete_meeting(meeting_id: str, request: Request, user: AuthUser = Depends(require_user)):
     store: MeetingStore = request.app.state.meeting_store
     existing = store.get_meeting(meeting_id)
     if not existing:
@@ -218,7 +218,7 @@ async def delete_meeting(meeting_id: str, request: Request, user: AuthUser = Dep
 
 
 @router.get("/api/admin-os/meetings/{meeting_id}/export-docx")
-async def export_meeting_word(meeting_id: str, request: Request, user: AuthUser = Depends(require_user)):
+def export_meeting_word(meeting_id: str, request: Request, user: AuthUser = Depends(require_user)):
     db: Database = request.app.state.db
     store: MeetingStore = request.app.state.meeting_store
     m = store.get_meeting(meeting_id)
@@ -234,7 +234,7 @@ async def export_meeting_word(meeting_id: str, request: Request, user: AuthUser 
 
 
 @router.post("/api/admin-os/meetings/{meeting_id}/publish-qa")
-async def publish_meeting_resolutions(
+def publish_meeting_resolutions(
     meeting_id: str,
     request: Request,
     notebook_id: str = Query(default=DEFAULT_NOTEBOOK_ID),
@@ -250,7 +250,7 @@ async def publish_meeting_resolutions(
 
 
 @router.get("/api/admin-os/diff")
-async def compare_regulation_documents(
+def compare_regulation_documents(
     request: Request,
     old_doc_id: str = Query(..., min_length=1),
     new_doc_id: str = Query(..., min_length=1),

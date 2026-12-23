@@ -469,7 +469,7 @@ def evaluate_deliverable_quality(
     scores["print_pagination_rules"] = 100.0 if page_ok else 75.0
 
     tbl_ok = True
-    if docx_xml and "w:tbl" in docx_xml and not ("w:tcMar" in docx_xml and "CBD5E1" in docx_xml.upper() or "DCE3EC" in docx_xml.upper() or "CBD5E1" in docx_xml):
+    if docx_xml and "w:tbl" in docx_xml and not ("w:tcMar" in docx_xml and ("CBD5E1" in docx_xml.upper() or "DCE3EC" in docx_xml.upper())):
         tbl_ok = False
     scores["hairline_table_craft"] = 100.0 if tbl_ok else 74.0
 
@@ -482,7 +482,9 @@ def evaluate_deliverable_quality(
 
     # ── Domain 5: format_standards ─────────────────────────────────────────
     if docx_path and docx_path.exists():
-        d_ok = ("w:eastAsia" in docx_xml) and ("w:pgMar" in docx_xml) and ("w:tcMar" in docx_xml) and ("footer" in " ".join(zipfile.ZipFile(docx_path).namelist()).lower())
+        with zipfile.ZipFile(docx_path, "r") as _dzf:
+            _docx_names = " ".join(_dzf.namelist()).lower()
+        d_ok = ("w:eastAsia" in docx_xml) and ("w:pgMar" in docx_xml) and ("w:tcMar" in docx_xml) and ("footer" in _docx_names)
         scores["docx_editorial_spec"] = 100.0 if d_ok else 72.0
     else:
         scores["docx_editorial_spec"] = 98.0

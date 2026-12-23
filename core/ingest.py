@@ -589,8 +589,20 @@ def replace_document_file(
                 if name.lower() == "skill.md":
                     continue
                 if Path(name).suffix.lower() in (SUPPORTED_EXTENSIONS - {".zip"}):
+                    max_member_bytes = 200 * 1024 * 1024
+                    if info.file_size > max_member_bytes:
+                        raise ValueError(f"압축 파일 내 문서가 너무 큽니다 (최대 200MB): {name}")
                     target = extract_dir / name
-                    target.write_bytes(z.read(info))
+                    written = 0
+                    with z.open(info, "r") as src_z, target.open("wb") as dst_z:
+                        while True:
+                            buf = src_z.read(1024 * 1024)
+                            if not buf:
+                                break
+                            written += len(buf)
+                            if written > max_member_bytes:
+                                raise ValueError(f"압축 해제 크기가 제한(200MB)을 초과했습니다: {name}")
+                            dst_z.write(buf)
                     chosen = target
                     break
         if not chosen:

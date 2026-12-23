@@ -40,7 +40,7 @@ export const AdminPinConfirmModal: React.FC<Props> = ({ title, targetName, onCon
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      onClick={onClose}
+      onClick={() => !busy && onClose()}
     >
       <div
         role="dialog"
@@ -60,9 +60,10 @@ export const AdminPinConfirmModal: React.FC<Props> = ({ title, targetName, onCon
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1 text-[#787774] hover:bg-black/[0.06]"
+            className="rounded-lg p-1 text-[#787774] hover:bg-black/[0.06] disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -96,8 +97,9 @@ export const AdminPinConfirmModal: React.FC<Props> = ({ title, targetName, onCon
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
+              disabled={busy}
               onClick={onClose}
-              className="chip-nowrap rounded-xl border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-semibold text-[#52514e] hover:bg-[#f7f6f3]"
+              className="chip-nowrap rounded-xl border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-semibold text-[#52514e] hover:bg-[#f7f6f3] disabled:opacity-40"
             >
               취소
             </button>

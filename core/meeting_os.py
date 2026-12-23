@@ -194,23 +194,58 @@ class MeetingStore:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._local = threading.local()
+        self._all_conns: set[sqlite3.Connection] = set()
         self._init_schema()
 
-    @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def _open_conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        conn.execute("PRAGMA cache_size = -16000")
         conn.execute("PRAGMA busy_timeout = 15000")
+        return conn
+
+    def close_pooled_connections(self) -> None:
+        with self._lock:
+            conns = list(self._all_conns)
+            self._all_conns.clear()
+        for c in conns:
+            try:
+                c.close()
+            except Exception:
+                pass
+        if hasattr(self._local, "conn"):
+            self._local.conn = None
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is not None:
+            try:
+                conn.execute("SELECT 1")
+            except sqlite3.Error:
+                conn = None
+                self._local.conn = None
+        if conn is None:
+            conn = self._open_conn()
+            self._local.conn = conn
+            with self._lock:
+                self._all_conns.add(conn)
         try:
             yield conn
-            conn.commit()
+            if conn.in_transaction:
+                conn.commit()
         except Exception:
-            conn.rollback()
+            try:
+                if conn.in_transaction:
+                    conn.rollback()
+            except Exception:
+                pass
             raise
-        finally:
-            conn.close()
 
     def _init_schema(self) -> None:
         with self._lock, self.connect() as conn:
@@ -352,6 +387,8 @@ def export_meeting_docx(db: Database, meeting: dict[str, Any]) -> Path:
     safe = re.sub(r'[\\/:*?"<>|\s]+', "_", meeting["title"])[:36]
     uid = hashlib.sha1(f"{meeting['id']}:{meeting['updated_at']}".encode()).hexdigest()[:6]
     out_path = out_dir / f"{meeting['meeting_date']}_{safe}_{uid}.docx"
+    if out_path.exists() and out_path.stat().st_size > 1000:
+        return out_path
 
     doc = docx.Document()
     for sec in doc.sections:

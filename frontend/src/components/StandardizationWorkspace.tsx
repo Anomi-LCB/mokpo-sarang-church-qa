@@ -57,6 +57,7 @@ import type {
   StdSubmission,
 } from '../types';
 import { MarkdownView } from './MarkdownView';
+import { ConfirmModal } from './ConfirmModal';
 import { QualityAuditModal } from './QualityAuditModal';
 import { StdConfigModal } from './StdConfigModal';
 import { StdDiffModal, StdManuscriptEditorModal } from './StdManuscriptEditorModal';
@@ -112,6 +113,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   // Church Taxonomy / Approval Line / PDF Cover Configuration
   const [stdConfig, setStdConfig] = useState<StdConfig | null>(null);
   const [showConfigModal, setShowConfigModal] = useState(false);
+  const [confirmDeleteBoard, setConfirmDeleteBoard] = useState<{ id: string; title: string } | null>(null);
   const [compileApprovalPresetId, setCompileApprovalPresetId] = useState('');
   const [compileCustomSlots, setCompileCustomSlots] = useState('');
 
@@ -1196,11 +1198,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (window.confirm(`"${detail.board.title}" 게시글을 삭제할까요?`)) {
-                          void api.stdDeleteBoard(detail.board.id).then(() => loadBoards());
-                        }
-                      }}
+                      onClick={() => setConfirmDeleteBoard({ id: detail.board.id, title: detail.board.title })}
                       title="게시글 삭제"
                       className="rounded-lg p-1.5 text-[#8a8a8e] hover:bg-red-50 hover:text-red-600"
                     >
@@ -2552,6 +2550,27 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           onClose={() => setLightboxSub(null)}
         />
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteBoard)}
+        title="표준화 과제 삭제"
+        description={`"${confirmDeleteBoard?.title || ''}" 게시글을 삭제하시겠습니까?`}
+        impactNotes={['제출된 자료, 투표 안건 및 편찬 기록이 함께 삭제됩니다.']}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setConfirmDeleteBoard(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteBoard) return;
+          const id = confirmDeleteBoard.id;
+          setConfirmDeleteBoard(null);
+          try {
+            await api.stdDeleteBoard(id);
+            await loadBoards();
+          } catch (e) {
+            flashNotice(e instanceof Error ? e.message : '삭제에 실패했습니다.');
+          }
+        }}
+      />
     </div>
   );
 };

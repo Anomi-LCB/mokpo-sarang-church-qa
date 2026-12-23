@@ -52,16 +52,48 @@ def export_qa_report_docx(
     uid = hashlib.sha1(f"{question}:{answer[:120]}:{datetime.now().isoformat()}".encode("utf-8")).hexdigest()[:6]
     out_path = out_dir / f"법규검토보고서_{safe_q}_{uid}.docx"
 
+    def _hairline_cell(cell: Any, fill_hex: str = "") -> None:
+        from docx.oxml import parse_xml
+        tcPr = cell._tc.get_or_add_tcPr()
+        if fill_hex:
+            tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
+        tcPr.append(
+            parse_xml(
+                f'<w:tcBorders {nsdecls("w")}>'
+                '<w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+                '<w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+                '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+                '<w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+                '</w:tcBorders>'
+            )
+        )
+        tcPr.append(
+            parse_xml(
+                f'<w:tcMar {nsdecls("w")}>'
+                '<w:top w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/>'
+                '<w:left w:w="130" w:type="dxa"/><w:right w:w="130" w:type="dxa"/>'
+                '</w:tcMar>'
+            )
+        )
+
     doc = docx.Document()
     for sec in doc.sections:
         sec.top_margin = Cm(2.0)
         sec.bottom_margin = Cm(2.0)
         sec.left_margin = Cm(2.2)
         sec.right_margin = Cm(2.2)
+        ftr_p = sec.footer.paragraphs[0]
+        ftr_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _set_kr_font(
+            ftr_p.add_run(f"{notebook_name} · LEXIA 근거 기반 검토 보고서 · {datetime.now().strftime('%Y-%m-%d')}"),
+            size_pt=8.0,
+            rgb=(100, 116, 139),
+        )
 
     # Title Header
     p_title = doc.add_paragraph()
     p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_title.paragraph_format.keep_with_next = True
     _set_kr_font(p_title.add_run(f"{notebook_name} 검토 보고서"), size_pt=17, bold=True, rgb=(15, 23, 42))
 
     mode_label = {
@@ -81,13 +113,13 @@ def export_qa_report_docx(
         ("검토 질의", question.strip()),
     ]
     tbl = doc.add_table(rows=len(meta_rows), cols=2)
-    tbl.style = "Table Grid"
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     for idx, (k, v) in enumerate(meta_rows):
         c0, c1 = tbl.rows[idx].cells[0], tbl.rows[idx].cells[1]
         c0.width = Cm(3.6)
         c1.width = Cm(12.9)
-        _shade(c0, "F1F5F9")
+        _hairline_cell(c0, "F1F5F9")
+        _hairline_cell(c1)
         _set_kr_font(c0.paragraphs[0].add_run(k), size_pt=9.5, bold=True, rgb=(30, 41, 59))
         _set_kr_font(c1.paragraphs[0].add_run(v), size_pt=9.5, bold=(idx == 3), rgb=(15, 23, 42))
 
@@ -95,7 +127,8 @@ def export_qa_report_docx(
 
     # Main Answer Body
     p_sec1 = doc.add_paragraph()
-    _set_kr_font(p_sec1.add_run("1. 검토 내용 및 안내"), size_pt=12.5, bold=True, rgb=(0, 102, 214))
+    p_sec1.paragraph_format.keep_with_next = True
+    _set_kr_font(p_sec1.add_run("1. 검토 내용 및 안내"), size_pt=12.5, bold=True, rgb=(15, 76, 129))
 
     for raw_ln in answer.replace("\r\n", "\n").splitlines():
         ln = raw_ln.strip()
@@ -105,14 +138,17 @@ def export_qa_report_docx(
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(8)
             p.paragraph_format.space_after = Pt(3)
+            p.paragraph_format.keep_with_next = True
             _set_kr_font(p.add_run(ln[4:].replace("**", "")), size_pt=11, bold=True, rgb=(15, 23, 42))
         elif ln.startswith("## "):
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(10)
             p.paragraph_format.space_after = Pt(4)
+            p.paragraph_format.keep_with_next = True
             _set_kr_font(p.add_run(ln[3:].replace("**", "")), size_pt=12, bold=True, rgb=(15, 23, 42))
         elif ln.startswith("# "):
             p = doc.add_paragraph()
+            p.paragraph_format.keep_with_next = True
             _set_kr_font(p.add_run(ln[2:].replace("**", "")), size_pt=13, bold=True, rgb=(15, 23, 42))
         else:
             p = doc.add_paragraph()
@@ -125,17 +161,17 @@ def export_qa_report_docx(
     if citations:
         doc.add_paragraph()
         p_sec2 = doc.add_paragraph()
-        _set_kr_font(p_sec2.add_run("2. 근거 원문 조항 발췌"), size_pt=12.5, bold=True, rgb=(0, 102, 214))
+        p_sec2.paragraph_format.keep_with_next = True
+        _set_kr_font(p_sec2.add_run("2. 근거 원문 조항 발췌"), size_pt=12.5, bold=True, rgb=(15, 76, 129))
 
         ctbl = doc.add_table(rows=len(citations) + 1, cols=3)
-        ctbl.style = "Table Grid"
         ctbl.alignment = WD_TABLE_ALIGNMENT.CENTER
         headers = ["문서 / 위치", "쪽수", "원문 발췌"]
         widths = [Cm(4.2), Cm(1.8), Cm(10.5)]
         for c_idx, h in enumerate(headers):
             cell = ctbl.rows[0].cells[c_idx]
             cell.width = widths[c_idx]
-            _shade(cell, "1E3A5F")
+            _hairline_cell(cell, "1E3A5F")
             _set_kr_font(cell.paragraphs[0].add_run(h), size_pt=9.5, bold=True, rgb=(255, 255, 255))
 
         for r_idx, c in enumerate(citations, start=1):
@@ -146,6 +182,7 @@ def export_qa_report_docx(
             for c_idx, val in enumerate(vals):
                 cell = row.cells[c_idx]
                 cell.width = widths[c_idx]
+                _hairline_cell(cell)
                 _set_kr_font(cell.paragraphs[0].add_run(val), size_pt=8.8, rgb=(30, 41, 59))
 
     doc.save(str(out_path))

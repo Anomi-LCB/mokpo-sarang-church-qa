@@ -32,6 +32,22 @@
   --lx-danger-ink: #b91c1c;
 }
 
+@theme inline {
+  --color-lx-canvas: var(--lx-canvas);
+  --color-lx-surface: var(--lx-surface);
+  --color-lx-subtle: var(--lx-surface-subtle);
+  --color-lx-elevated: var(--lx-surface-elevated);
+  --color-lx-hover: var(--lx-surface-hover);
+  --color-lx-pill: var(--lx-surface-pill);
+  --color-lx-ink: var(--lx-ink-primary);
+  --color-lx-ink-2: var(--lx-ink-secondary);
+  --color-lx-muted: var(--lx-ink-muted);
+  --color-lx-faint: var(--lx-ink-faint);
+  --color-lx-border: var(--lx-border);
+  --color-lx-accent: var(--lx-accent);
+  --color-lx-accent-soft: var(--lx-accent-soft);
+}
+
 html.dark {
   --lx-canvas: #191919;
   --lx-surface: #191919;
@@ -116,6 +132,11 @@ html.dark {
 .modal-enter {
   animation: modalIn 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+@media (prefers-reduced-motion: reduce) {
+  .modal-enter {
+    animation: none;
+  }
+}
 
 /* Off-screen paint/layout virtualization for long form & document lists */
 .cv-auto {
@@ -136,6 +157,18 @@ html.dark {
   .group:focus-within .mac-hover-reveal {
     opacity: 1;
   }
+}
+@media (hover: none) {
+  .touch-reveal {
+    opacity: 1;
+    display: flex;
+  }
+}
+
+/* Subtle horizontal scroll fade hint */
+.scroll-fade-r {
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), transparent 100%);
 }
 
 /* Quiet minimal scrollbars */
@@ -176,22 +209,22 @@ html.dark {
 
 /* Frosted translucent action overlay for FormsVault clicked cards */
 .form-glass-overlay {
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.90);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(15, 76, 129, 0.22);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
 }
 html.dark .form-glass-overlay {
-  background: rgba(24, 24, 30, 0.88);
+  background: rgba(28, 28, 34, 0.92);
   border-color: rgba(96, 165, 250, 0.35);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 /* ==========================================================================
    Token-Mapped Dark Mode Layer (preserves printable white [data-paper="a4"])
    ========================================================================== */
-html.dark :is(.bg-white, .bg-white\/95, .bg-white\/98, .bg-white\/90):not([data-paper="a4"], [data-paper="a4"] *) {
+html.dark :is(.bg-white, .bg-white\/95, .bg-white\/98, .bg-white\/90, .bg-white\/80, .bg-white\/60):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-surface);
 }
 
@@ -205,7 +238,7 @@ html.dark :is(
 }
 
 html.dark :is(
-  .bg-\[\#efeee9\], .bg-\[\#f0f0ee\], .bg-\[\#ededeb\],
+  .bg-\[\#efeee9\], .bg-\[\#f0f0ee\], .bg-\[\#f1f0ec\], .bg-\[\#ededeb\], .bg-\[\#e4e4e7\],
   .bg-black\/\[0\.04\], .bg-black\/\[0\.05\], .bg-black\/\[0\.06\],
   .bg-zinc-50, .bg-zinc-100, .bg-\[\#37352f\]\/\[0\.06\], .bg-\[\#37352f\]\/\[0\.08\]
 ):not([data-paper="a4"], [data-paper="a4"] *) {
@@ -215,7 +248,8 @@ html.dark :is(
 html.dark :is(
   .bg-\[\#eef5fc\], .bg-\[\#eef5fc\]\/70, .bg-\[\#f0f6fc\],
   .bg-blue-50, .bg-blue-50\/60, .bg-blue-50\/70, .bg-blue-100, .bg-sky-50,
-  .bg-\[\#0f4c81\]\/10, .bg-\[\#0f4c81\]\/12, .bg-\[\#0f4c81\]\/\[0\.04\], .bg-\[\#0f4c81\]\/\[0\.06\]
+  .bg-\[\#0f4c81\]\/10, .bg-\[\#0f4c81\]\/12, .bg-\[\#0f4c81\]\/\[0\.04\],
+  .bg-\[\#0f4c81\]\/\[0\.06\], .bg-\[\#0f4c81\]\/\[0\.07\]
 ):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-accent-soft);
 }
@@ -231,7 +265,7 @@ html.dark .bg-red-50 {
 }
 
 /* Elevated modal cards & tooltips */
-html.dark .fixed .bg-white,
+html.dark .fixed .bg-white:not([data-paper="a4"], [data-paper="a4"] *),
 html.dark [role="tooltip"].bg-white {
   background-color: var(--lx-surface-elevated);
 }
@@ -239,35 +273,47 @@ html.dark .fixed :is(.bg-\[\#fafaf9\], .bg-\[\#f7f7f5\], .bg-\[\#fbfbfd\]) {
   background-color: #23232a;
 }
 
-/* Composer gradient fade */
+/* Seamless composer gradient fade */
 html.dark .from-white {
-  --tw-gradient-from: #18181c;
-  --tw-gradient-via: #18181c;
-  --tw-gradient-to: rgba(24, 24, 28, 0.85);
+  --tw-gradient-from: var(--lx-surface);
+  --tw-gradient-via: var(--lx-surface);
+  --tw-gradient-to: transparent;
 }
 
-/* Primary dark buttons invert cleanly */
-html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\], .bg-\[\#2f3437\]):not([data-paper="a4"], [data-paper="a4"] *) {
+/* Primary dark buttons invert cleanly (excludes user bubbles, tooltips & disabled controls) */
+html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\], .bg-\[\#2f3437\]):not([data-paper="a4"], [data-paper="a4"] *, [data-bubble="user"], [role="tooltip"], :disabled) {
   background-color: #e8e8e6;
   color: #191919;
 }
-html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\]):hover:not([data-paper="a4"], [data-paper="a4"] *) {
+html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\]):hover:not([data-paper="a4"], [data-paper="a4"] *, [data-bubble="user"], [role="tooltip"], :disabled) {
   background-color: #ffffff;
 }
-html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\]).text-white {
+html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\]).text-white:not([data-bubble="user"], [role="tooltip"], :disabled) {
   color: #191919;
 }
 html.dark .bg-\[\#0f4c81\] {
   background-color: var(--lx-accent-hover);
   color: #ffffff;
 }
+html.dark .bg-\[\#0f4c81\]:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
 html.dark [data-bubble="user"] {
   background-color: #1d4e7a;
   color: #f8fafc;
 }
+html.dark [role="tooltip"] {
+  background-color: #27272e;
+  color: #f4f4f6;
+}
+html.dark button:disabled.bg-\[\#18181b\],
+html.dark button:disabled.bg-\[\#191919\] {
+  background-color: rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.35);
+}
 
-/* Text ink hierarchy */
-html.dark :is(.text-\[\#18181b\], .text-\[\#191919\], .text-\[\#1d1d1f\], .text-\[\#0f172a\], .text-slate-900):not([data-paper="a4"], [data-paper="a4"] *) {
+/* Text ink hierarchy (excludes printable papers and citation <mark>) */
+html.dark :is(.text-\[\#18181b\], .text-\[\#191919\], .text-\[\#1d1d1f\], .text-\[\#0f172a\], .text-slate-900):not([data-paper="a4"], [data-paper="a4"] *, mark) {
   color: var(--lx-ink-primary);
 }
 html.dark :is(
@@ -290,16 +336,24 @@ html.dark :is(.text-\[\#8a8a8e\], .text-\[\#86868b\], .text-\[\#9b9a97\], .text-
 html.dark .text-\[\#0f4c81\]:not([data-paper="a4"], [data-paper="a4"] *) {
   color: var(--lx-accent);
 }
+html.dark :is(.hover\:text-\[\#18181b\], .hover\:text-\[\#191919\]):hover,
+html.dark .group:hover :is(.group-hover\:text-\[\#18181b\], .group-hover\:text-\[\#191919\]) {
+  color: var(--lx-ink-primary);
+}
+html.dark .hover\:text-\[\#0f4c81\]:hover,
+html.dark .group:hover .group-hover\:text-\[\#0f4c81\] {
+  color: var(--lx-accent);
+}
 html.dark :is(.text-emerald-800, .text-emerald-900, .text-emerald-700) {
   color: var(--lx-positive-ink);
 }
-html.dark :is(.text-amber-800, .text-amber-900, .text-amber-950, .text-amber-950\/80, .text-amber-950\/90) {
+html.dark :is(.text-amber-800, .text-amber-900, .text-amber-950, .text-amber-950\/80, .text-amber-950\/90, .text-amber-700) {
   color: var(--lx-warn-ink);
 }
 html.dark :is(.text-blue-800, .text-blue-900, .text-blue-900\/75, .text-sky-900) {
   color: #93c5fd;
 }
-html.dark :is(.text-red-800, .text-red-700, .text-red-600) {
+html.dark :is(.text-red-800, .text-red-700, .text-red-600, .text-\[\#b42318\]) {
   color: var(--lx-danger-ink);
 }
 
@@ -312,35 +366,47 @@ html.dark :is(
 ):not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: var(--lx-border);
 }
-html.dark :is(.border-\[\#0f4c81\], .border-\[\#0f4c81\]\/35, .border-\[\#0f4c81\]\/40) {
+html.dark :is(.border-\[\#0f4c81\], .border-\[\#0f4c81\]\/35, .border-\[\#0f4c81\]\/40),
+html.dark .focus\:border-\[\#0f4c81\]:focus {
   border-color: var(--lx-accent-border);
 }
-html.dark :is(.border-\[\#18181b\], .border-\[\#2f3437\]):not([data-paper="a4"], [data-paper="a4"] *) {
+html.dark :is(.border-\[\#18181b\], .border-\[\#191919\], .border-\[\#2f3437\]):not([data-paper="a4"], [data-paper="a4"] *),
+html.dark .focus\:border-\[\#18181b\]:focus {
   border-color: #d4d4d0;
 }
 html.dark :is(.border-blue-200, .border-blue-200\/80, .border-sky-200, .border-amber-200, .border-amber-200\/80, .border-amber-300, .border-amber-300\/60, .border-red-200) {
   border-color: var(--lx-border-strong);
 }
-html.dark :is(.border-emerald-200, .ring-emerald-200, .ring-emerald-200\/70) {
-  border-color: rgba(52, 211, 153, 0.3);
-  --tw-ring-color: rgba(52, 211, 153, 0.3);
+html.dark :is(.border-emerald-200, .border-emerald-300, .ring-emerald-200, .ring-emerald-200\/70, .ring-emerald-300\/80) {
+  border-color: rgba(52, 211, 153, 0.35);
+  --tw-ring-color: rgba(52, 211, 153, 0.35);
 }
 html.dark :is(.divide-black\/\[0\.06\], .divide-black\/\[0\.05\]) > :not(:last-child) {
   border-color: rgba(255, 255, 255, 0.08);
 }
-html.dark :is(.ring-black\/\[0\.06\], .ring-black\/\[0\.07\], .ring-black\/\[0\.08\], .ring-\[\#eceae4\]) {
-  --tw-ring-color: rgba(255, 255, 255, 0.11);
+html.dark :is(.ring-black\/\[0\.06\], .ring-black\/\[0\.07\], .ring-black\/\[0\.08\], .ring-black\/10, .ring-\[\#eceae4\]) {
+  --tw-ring-color: rgba(255, 255, 255, 0.13);
 }
 
 /* Hover & form controls */
 html.dark :is(
   .hover\:bg-black\/\[0\.04\], .hover\:bg-black\/\[0\.045\], .hover\:bg-black\/\[0\.05\],
   .hover\:bg-black\/\[0\.06\], .hover\:bg-black\/\[0\.07\], .hover\:bg-\[\#fafaf9\],
-  .hover\:bg-\[\#f7f7f5\], .hover\:bg-\[\#ededeb\], .hover\:bg-\[\#f4f4f2\], .hover\:bg-white
+  .hover\:bg-\[\#f7f7f5\], .hover\:bg-\[\#ededeb\], .hover\:bg-\[\#f4f4f2\],
+  .hover\:bg-\[\#f1efea\], .hover\:bg-\[\#f4f4f5\], .hover\:bg-white
 ):hover {
   background-color: var(--lx-surface-hover);
 }
-html.dark :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):not([data-paper="a4"] *) {
+html.dark :is(.hover\:bg-red-50, .hover\:bg-\[\#fee4e2\]):hover {
+  background-color: var(--lx-danger-bg);
+}
+html.dark .hover\:bg-amber-50:hover {
+  background-color: var(--lx-warn-bg);
+}
+html.dark .hover\:bg-amber-200:hover {
+  background-color: rgba(245, 158, 11, 0.26);
+}
+html.dark :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):not([data-paper="a4"] *, .bg-transparent) {
   background-color: #1e1e24;
   color: #f4f4f6;
 }

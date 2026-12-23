@@ -462,8 +462,8 @@ def retrieve(
     8. Parent-Child (Small-to-Big) Full Clause Expansion + Grounding Gate
     """
     t0 = time.perf_counter()
-    docs = db.list_documents(notebook_id)
-    ready_docs = [d for d in docs if d["status"] == "ready"]
+    docs = db.list_ready_documents_meta(notebook_id)
+    ready_docs = docs
     if doc_ids:
         selected_set = set(doc_ids)
         ready_docs = [d for d in ready_docs if d["id"] in selected_set]
@@ -532,7 +532,7 @@ def retrieve(
                 used_dense = True
                 missing_ids = [cid for cid, _ in dense_hits if cid not in fused_candidates]
                 if missing_ids:
-                    q_syns = expand_synonyms(all_kw_list)
+                    q_syns = all_synonyms
                     for row in db.get_chunks_by_ids(missing_ids):
                         did = row["doc_id"]
                         if did not in doc_map:

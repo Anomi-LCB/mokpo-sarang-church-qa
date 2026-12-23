@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FileUp, Loader2, RefreshCw, Save, X } from 'lucide-react';
 import { api } from '../api';
 import type { DocumentItem } from '../types';
+import { pollJobUntilDone } from '../utils/pollJob';
 
 interface Props {
   doc: DocumentItem;
@@ -19,6 +20,9 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
   const [progress, setProgress] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -35,6 +39,9 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
     setError('');
     try {
       if (file) {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
         setProgress(6);
         setStatusMsg('새 파일 업로드 및 백업 중...');
         const { job_id } = await api.replaceDocument(doc.id, file, {
@@ -42,20 +49,21 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
           category: category.trim(),
           priority,
         });
-        while (true) {
-          await new Promise((r) => setTimeout(r, 850));
-          const st = await api.getJob(job_id);
-          setProgress(st.progress);
-          setStatusMsg(st.message);
-          if (st.status === 'done') {
-            onUpdated();
-            onClose();
-            return;
-          }
-          if (st.status === 'error') {
-            throw new Error(st.error || '업데이트 중 오류가 발생했습니다.');
-          }
+        const st = await pollJobUntilDone(job_id, {
+          signal: controller.signal,
+          intervalMs: 850,
+          onProgress: (j) => {
+            setProgress(j.progress);
+            setStatusMsg(j.message);
+          },
+        });
+        if (!st) return;
+        if (st.status === 'done') {
+          onUpdated();
+          onClose();
+          return;
         }
+        throw new Error(st.error || '업데이트 중 오류가 발생했습니다.');
       } else {
         await api.updateDocumentMeta(doc.id, {
           title: title.trim(),
@@ -131,7 +139,11 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
                 min={0}
                 max={100}
                 value={priority}
-                onChange={(e) => setPriority(Number(e.target.value))}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') setPriority(0);
+                  else setPriority(Math.max(0, Math.min(100, Number(raw) || 0)));
+                }}
                 disabled={busy}
                 className="w-full rounded-xl border border-black/[0.12] px-3 py-2 text-xs text-[#191919] outline-none focus:border-[#0f4c81]"
               />
@@ -147,17 +159,32 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
               className="hidden"
               onChange={(e) => setFile(e.target.files?.[0] || null)}
             />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => fileRef.current?.click()}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-black/[0.16] bg-[#f7f6f3]/70 px-3 py-3 text-xs font-medium text-[#52514e] transition hover:border-[#0f4c81] hover:bg-[#0f4c81]/[0.04]"
-            >
-              <FileUp className="h-4 w-4 shrink-0 text-[#0f4c81]" />
-              <span className="truncate">
-                {file ? file.name : '새 PDF · ZIP · DOCX · HWPX · TXT 선택 (비우면 정보만 수정)'}
-              </span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => fileRef.current?.click()}
+                className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-dashed border-black/[0.16] bg-[#f7f6f3]/70 px-3 py-3 text-xs font-medium text-[#52514e] transition hover:border-[#0f4c81] hover:bg-[#0f4c81]/[0.04]"
+              >
+                <FileUp className="h-4 w-4 shrink-0 text-[#0f4c81]" />
+                <span className="truncate">
+                  {file ? file.name : '새 PDF · ZIP · DOCX · HWPX · TXT 선택 (비우면 정보만 수정)'}
+                </span>
+              </button>
+              {file && !busy && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFile(null);
+                    if (fileRef.current) fileRef.current.value = '';
+                  }}
+                  title="선택한 파일 해제"
+                  className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-[11px] font-medium text-[#52514e] hover:bg-[#f7f6f3]"
+                >
+                  선택 해제
+                </button>
+              )}
+            </div>
           </div>
 
           {statusMsg && (

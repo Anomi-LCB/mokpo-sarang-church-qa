@@ -95,12 +95,14 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[480px] overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        className="modal-enter w-full max-w-[480px] overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 border-b border-black/[0.07] bg-[#fafaf9] px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Flag className="h-4 w-4 text-[#0f4c81]" />
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
+              <Flag className="h-3.5 w-3.5" />
+            </div>
             <h3 className="text-sm font-semibold text-[#18181b]">버그 · 불편사항 · 개선 제보</h3>
           </div>
           <button
@@ -142,7 +144,7 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
 
             <div>
               <label className="mb-1.5 block text-[11.5px] font-medium text-[#52525b]">유형 선택</label>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-1.5">
                 {CATEGORIES.map((c) => (
                   <button
                     key={c.id}

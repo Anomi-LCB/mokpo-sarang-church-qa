@@ -272,10 +272,12 @@ CREATE INDEX IF NOT EXISTS idx_docs_notebook ON documents(notebook_id);
 CREATE INDEX IF NOT EXISTS idx_docs_nb_folder_status ON documents(notebook_id, folder_id, status);
 CREATE INDEX IF NOT EXISTS idx_pages_doc ON pages(doc_id, page_no);
 CREATE INDEX IF NOT EXISTS idx_chunks_notebook_doc ON chunks(notebook_id, doc_id);
+CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON chunks(doc_id);
 CREATE INDEX IF NOT EXISTS idx_chunks_nb_doc_parent ON chunks(notebook_id, doc_id, parent_key);
 CREATE INDEX IF NOT EXISTS idx_forms_notebook ON forms_catalog(notebook_id);
 CREATE INDEX IF NOT EXISTS idx_forms_doc ON forms_catalog(doc_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_nb_updated ON chat_sessions(notebook_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_owner ON chat_sessions(owner_id, notebook_id);
 CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback_reports(created_at DESC);
@@ -1333,10 +1335,13 @@ class Database:
                 """,
                 (event_type, actor_role, actor_label, client_ip, detail[:300], now_iso()),
             )
-            # Keep audit table bounded to latest 1000 entries
-            conn.execute(
-                "DELETE FROM audit_logs WHERE id NOT IN (SELECT id FROM audit_logs ORDER BY id DESC LIMIT 1000)"
-            )
+            # Prune only every ~50 writes via indexed range delete (avoids anti-join full scan per action)
+            cnt = getattr(self, "_audit_write_count", 0) + 1
+            self._audit_write_count = cnt
+            if cnt % 50 == 0:
+                conn.execute(
+                    "DELETE FROM audit_logs WHERE id < (SELECT id FROM audit_logs ORDER BY id DESC LIMIT 1 OFFSET 999)"
+                )
 
     def list_audit_logs(self, limit: int = 80) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -1622,28 +1627,78 @@ class Database:
             ).fetchone()
             return str(row["role"]) if row else ""
 
+    def get_user_group_ids(self, owner_id: str) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT group_id FROM collab_group_members WHERE owner_id = ?",
+                (owner_id,),
+            ).fetchall()
+            return {str(r["group_id"]) for r in rows}
+
+    def list_ready_documents_meta(self, notebook_id: str) -> list[dict[str, Any]]:
+        """Lightweight metadata query for retrieval without COUNT(*) subqueries."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, notebook_id, title, original_filename, stored_path, file_type,
+                       category, priority, page_count, status, is_pinned_default, tags_json, folder_id
+                FROM documents
+                WHERE notebook_id = ? AND status = 'ready'
+                ORDER BY priority DESC, created_at ASC
+                """,
+                (notebook_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_page_range(self, doc_id: str, page_start: int, page_end: int) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT doc_id, page_no, text, is_ocr, has_table, has_form
+                FROM pages
+                WHERE doc_id = ? AND page_no >= ? AND page_no <= ?
+                ORDER BY page_no ASC
+                """,
+                (doc_id, int(page_start), int(page_end)),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def list_groups(self, owner_id: str, is_admin: bool = False) -> list[dict[str, Any]]:
         with self.connect() as conn:
             if is_admin:
-                rows = conn.execute("SELECT id FROM collab_groups ORDER BY updated_at DESC").fetchall()
+                g_rows = conn.execute("SELECT * FROM collab_groups ORDER BY updated_at DESC").fetchall()
             else:
-                rows = conn.execute(
+                g_rows = conn.execute(
                     """
-                    SELECT g.id FROM collab_groups g
+                    SELECT g.* FROM collab_groups g
                     JOIN collab_group_members gm ON gm.group_id = g.id
                     WHERE gm.owner_id = ?
                     ORDER BY g.updated_at DESC
                     """,
                     (owner_id,),
                 ).fetchall()
+            if not g_rows:
+                return []
+            gids = [str(r["id"]) for r in g_rows]
+            ph = ",".join("?" for _ in gids)
+            m_rows = conn.execute(
+                f"SELECT * FROM collab_group_members WHERE group_id IN ({ph}) ORDER BY joined_at ASC",
+                gids,
+            ).fetchall()
+        members_by_gid: dict[str, list[dict[str, Any]]] = {}
+        for mr in m_rows:
+            d = dict(mr)
+            members_by_gid.setdefault(str(d["group_id"]), []).append(d)
         out: list[dict[str, Any]] = []
-        for r in rows:
-            g = self.get_group(r["id"])
-            if g:
-                my_m = next((m for m in g["members"] if m["owner_id"] == owner_id), None)
-                g["is_member"] = bool(my_m)
-                g["my_role"] = my_m["role"] if my_m else ("admin" if is_admin else "")
-                out.append(g)
+        for gr in g_rows:
+            g = dict(gr)
+            members = members_by_gid.get(str(g["id"]), [])
+            g["members"] = members
+            g["member_count"] = len(members)
+            my_m = next((m for m in members if m["owner_id"] == owner_id), None)
+            g["is_member"] = bool(my_m)
+            g["my_role"] = my_m["role"] if my_m else ("admin" if is_admin else "")
+            out.append(g)
         return out
 
     def add_group_member(

@@ -169,8 +169,11 @@ CREATE TABLE IF NOT EXISTS std_publications (
 
 CREATE INDEX IF NOT EXISTS idx_std_sub_board ON std_submissions(board_id, status);
 CREATE INDEX IF NOT EXISTS idx_std_sub_board_owner ON std_submissions(board_id, owner_id);
+CREATE INDEX IF NOT EXISTS idx_std_sub_path ON std_submissions(stored_path);
 CREATE INDEX IF NOT EXISTS idx_std_mem_status ON std_cross_memory(status, target_board_id);
+CREATE INDEX IF NOT EXISTS idx_std_mem_source ON std_cross_memory(source_board_id, status);
 CREATE INDEX IF NOT EXISTS idx_std_prop_board ON std_proposals(board_id);
+CREATE INDEX IF NOT EXISTS idx_std_opt_proposal ON std_proposal_options(proposal_id);
 CREATE INDEX IF NOT EXISTS idx_std_votes_proposal ON std_votes(proposal_id);
 CREATE INDEX IF NOT EXISTS idx_std_comments_board ON std_comments(board_id);
 CREATE INDEX IF NOT EXISTS idx_std_pub_board ON std_publications(board_id);
@@ -194,6 +197,7 @@ class StandardizationStore:
             scols = {r["name"] for r in conn.execute("PRAGMA table_info(std_submissions)").fetchall()}
             if "file_hash" not in scols:
                 conn.execute("ALTER TABLE std_submissions ADD COLUMN file_hash TEXT NOT NULL DEFAULT ''")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_std_sub_hash ON std_submissions(board_id, file_hash)")
             if "file_size" not in scols:
                 conn.execute("ALTER TABLE std_submissions ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")
             if "meta_json" not in scols:
@@ -207,6 +211,9 @@ class StandardizationStore:
                 conn.execute("ALTER TABLE std_publications ADD COLUMN diff_report_json TEXT NOT NULL DEFAULT '{}'")
             if "forms_registered" not in pcols:
                 conn.execute("ALTER TABLE std_publications ADD COLUMN forms_registered INTEGER NOT NULL DEFAULT 0")
+            self._has_grp = bool(
+                conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collab_groups'").fetchone()
+            )
 
     def _open_conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
@@ -313,12 +320,9 @@ class StandardizationStore:
         is_admin: bool = True,
     ) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            has_grp = bool(
-                conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collab_groups'").fetchone()
-            )
             grp_col = (
                 "COALESCE((SELECT g.name FROM collab_groups g WHERE g.id = b.group_id), '') AS group_name,"
-                if has_grp
+                if self._has_grp
                 else "'' AS group_name,"
             )
             rows = conn.execute(
@@ -342,12 +346,9 @@ class StandardizationStore:
 
     def get_board(self, board_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:
-            has_grp = bool(
-                conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collab_groups'").fetchone()
-            )
             grp_col = (
                 "COALESCE((SELECT g.name FROM collab_groups g WHERE g.id = b.group_id), '') AS group_name,"
-                if has_grp
+                if self._has_grp
                 else "'' AS group_name,"
             )
             row = conn.execute(
@@ -837,19 +838,63 @@ class StandardizationStore:
             return p
 
     def list_proposals(self, board_id: str, viewer_voter_id: str = "", anonymous_votes: bool = False) -> list[dict[str, Any]]:
+        """Batch-fetch proposals, options, and votes in 3 constant queries (eliminates 1+3N N+1)."""
         with self.connect() as conn:
-            ids = [
-                r["id"]
-                for r in conn.execute(
-                    "SELECT id FROM std_proposals WHERE board_id = ? ORDER BY created_at ASC",
-                    (board_id,),
-                ).fetchall()
-            ]
-        return [
-            p
-            for pid in ids
-            if (p := self.get_proposal(pid, viewer_voter_id=viewer_voter_id, anonymous_votes=anonymous_votes)) is not None
-        ]
+            p_rows = conn.execute(
+                "SELECT * FROM std_proposals WHERE board_id = ? ORDER BY created_at ASC",
+                (board_id,),
+            ).fetchall()
+            if not p_rows:
+                return []
+            pids = [str(r["id"]) for r in p_rows]
+            ph = ",".join("?" for _ in pids)
+            o_rows = conn.execute(
+                f"SELECT * FROM std_proposal_options WHERE proposal_id IN ({ph}) ORDER BY created_at ASC",
+                pids,
+            ).fetchall()
+            v_rows = conn.execute(
+                f"SELECT * FROM std_votes WHERE proposal_id IN ({ph}) ORDER BY updated_at DESC",
+                pids,
+            ).fetchall()
+
+        opts_by_pid: dict[str, list[dict[str, Any]]] = {}
+        for r in o_rows:
+            d = dict(r)
+            d["source_submission_ids"] = json.loads(d.pop("source_submission_ids_json", "[]") or "[]")
+            d["vote_count"] = 0
+            d["voters"] = []
+            opts_by_pid.setdefault(str(d["proposal_id"]), []).append(d)
+
+        votes_by_pid: dict[str, list[dict[str, Any]]] = {}
+        for r in v_rows:
+            vd = dict(r)
+            votes_by_pid.setdefault(str(vd["proposal_id"]), []).append(vd)
+
+        out: list[dict[str, Any]] = []
+        for pr in p_rows:
+            p = dict(pr)
+            pid = str(p["id"])
+            opts = opts_by_pid.get(pid, [])
+            opt_map = {str(o["id"]): o for o in opts}
+            total_votes = 0
+            my_vote_option_id = ""
+            for v in votes_by_pid.get(pid, []):
+                oid = str(v["option_id"])
+                if oid not in opt_map:
+                    continue
+                total_votes += 1
+                opt_map[oid]["vote_count"] += 1
+                if viewer_voter_id and v["voter_id"] == viewer_voter_id:
+                    my_vote_option_id = oid
+                if not anonymous_votes:
+                    opt_map[oid]["voters"].append(
+                        {"label": v["voter_label"], "comment": v["comment"], "updated_at": v["updated_at"]}
+                    )
+            p["options"] = opts
+            p["total_votes"] = total_votes
+            p["my_vote_option_id"] = my_vote_option_id
+            out.append(p)
+        return out
 
     def cast_vote(
         self,

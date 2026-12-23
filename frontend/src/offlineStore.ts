@@ -90,9 +90,13 @@ const STOPWORDS = new Set([
 const PARTICLE_RE =
   /(으로서|으로써|에서부터|으로부터|에게는|에서는|으로는|이라도|까지도|에서|에게|으로|부터|까지|처럼|만큼|보다|라도|마저|조차|이나|든지|은|는|이|가|을|를|의|에|로|과|와|도|만|께|며|고|서)$/;
 
+let _idbPromise: Promise<IDBDatabase> | null = null;
+
 function openOfflineDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (_idbPromise) return _idbPromise;
+  _idbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      _idbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -103,9 +107,19 @@ function openOfflineDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_BUNDLES, { keyPath: 'notebook_id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('IndexedDB open error'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        _idbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      _idbPromise = null;
+      reject(req.error || new Error('IndexedDB open error'));
+    };
   });
+  return _idbPromise;
 }
 
 export async function saveOfflineBundle(bundle: OfflineBundle): Promise<void> {
@@ -116,14 +130,8 @@ export async function saveOfflineBundle(bundle: OfflineBundle): Promise<void> {
       notebook_id: bundle.notebook.id,
       ...bundle,
     });
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error || new Error('IndexedDB write error'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB write error'));
   });
 }
 
@@ -133,14 +141,8 @@ export async function loadOfflineBundle(notebookId: string): Promise<OfflineBund
     return await new Promise((resolve) => {
       const tx = db.transaction(STORE_BUNDLES, 'readonly');
       const req = tx.objectStore(STORE_BUNDLES).get(notebookId);
-      req.onsuccess = () => {
-        db.close();
-        resolve((req.result as OfflineBundle) || null);
-      };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
+      req.onsuccess = () => resolve((req.result as OfflineBundle) || null);
+      req.onerror = () => resolve(null);
     });
   } catch {
     return null;
@@ -153,14 +155,8 @@ export async function listOfflineBundles(): Promise<OfflineBundle[]> {
     return await new Promise((resolve) => {
       const tx = db.transaction(STORE_BUNDLES, 'readonly');
       const req = tx.objectStore(STORE_BUNDLES).getAll();
-      req.onsuccess = () => {
-        db.close();
-        resolve((req.result as OfflineBundle[]) || []);
-      };
-      req.onerror = () => {
-        db.close();
-        resolve([]);
-      };
+      req.onsuccess = () => resolve((req.result as OfflineBundle[]) || []);
+      req.onerror = () => resolve([]);
     });
   } catch {
     return [];
@@ -181,6 +177,14 @@ export function bundleToNotebook(bundle: OfflineBundle): Notebook {
 }
 
 export function bundleToDocuments(bundle: OfflineBundle): DocumentItem[] {
+  const chunkCounts = new Map<string, number>();
+  for (const c of bundle.chunks) {
+    chunkCounts.set(c.doc_id, (chunkCounts.get(c.doc_id) || 0) + 1);
+  }
+  const formCounts = new Map<string, number>();
+  for (const f of bundle.forms) {
+    formCounts.set(f.doc_id, (formCounts.get(f.doc_id) || 0) + 1);
+  }
   return bundle.documents.map((d) => ({
     id: d.id,
     notebook_id: bundle.notebook.id,
@@ -192,12 +196,31 @@ export function bundleToDocuments(bundle: OfflineBundle): DocumentItem[] {
     page_count: d.page_count,
     ocr_pages: 0,
     total_chars: 0,
-    chunk_count: bundle.chunks.filter((c) => c.doc_id === d.id).length,
-    form_count: bundle.forms.filter((f) => f.doc_id === d.id).length,
+    chunk_count: chunkCounts.get(d.id) || 0,
+    form_count: formCounts.get(d.id) || 0,
     status: d.status,
     error_msg: '',
     created_at: bundle.generated_at,
   }));
+}
+
+interface PreparedChunk {
+  chunk: OfflineChunk;
+  headCompact: string;
+  bodyCompact: string;
+}
+const _preparedCache = new WeakMap<OfflineBundle, PreparedChunk[]>();
+
+function getPreparedChunks(bundle: OfflineBundle): PreparedChunk[] {
+  const hit = _preparedCache.get(bundle);
+  if (hit) return hit;
+  const built = bundle.chunks.map((ch) => ({
+    chunk: ch,
+    headCompact: `${ch.section_path || ''} ${ch.heading || ''}`.toLowerCase().replace(/\s+/g, ''),
+    bodyCompact: ch.content.toLowerCase().replace(/\s+/g, ''),
+  }));
+  _preparedCache.set(bundle, built);
+  return built;
 }
 
 function extractQueryTerms(query: string): { primary: string[]; expanded: string[]; articleNums: string[] } {
@@ -260,15 +283,13 @@ export function searchOfflineBundle(
     };
   }
 
+  const primarySet = new Set(primary);
   const scored: Array<{ chunk: OfflineChunk; score: number; primaryHits: number }> = [];
 
-  for (const ch of bundle.chunks) {
+  for (const item of getPreparedChunks(bundle)) {
+    const { chunk: ch, headCompact, bodyCompact } = item;
     if (allowed && !allowed.has(ch.doc_id)) continue;
     const doc = docMap.get(ch.doc_id);
-    const headRaw = `${ch.section_path || ''} ${ch.heading || ''}`.toLowerCase();
-    const headCompact = headRaw.replace(/\s+/g, '');
-    const bodyRaw = ch.content.toLowerCase();
-    const bodyCompact = bodyRaw.replace(/\s+/g, '');
 
     let score = 0;
     let primaryHits = 0;
@@ -304,7 +325,7 @@ export function searchOfflineBundle(
     }
 
     for (const syn of expanded) {
-      if (primary.includes(syn)) continue;
+      if (primarySet.has(syn)) continue;
       if (headCompact.includes(syn) || bodyCompact.includes(syn)) {
         score += 3.5;
       }

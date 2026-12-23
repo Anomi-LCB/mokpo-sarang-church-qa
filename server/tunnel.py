@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -146,7 +147,8 @@ def download_and_launch_tailscale_installer(downloads_dir: Path | None = None, l
                 with tmp.open("wb") as fh:
                     for chunk in resp.iter_bytes(chunk_size=128 * 1024):
                         fh.write(chunk)
-        header = tmp.read_bytes()[:2]
+        with tmp.open("rb") as _hf:
+            header = _hf.read(2)
         if header != b"MZ" or tmp.stat().st_size < 1_000_000:
             tmp.unlink(missing_ok=True)
             raise RuntimeError("다운로드된 설치 파일 형식이 올바르지 않습니다.")
@@ -207,11 +209,21 @@ def _detect_default_outbound_ip() -> str:
         return ""
 
 
-def list_physical_lan_ips() -> list[dict[str, Any]]:
+_LAN_IPS_LOCK = threading.Lock()
+_LAN_IPS_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_LAN_IPS_TTL_SEC = 15.0
+
+
+def list_physical_lan_ips(force: bool = False) -> list[dict[str, Any]]:
     """
     Enumerate real physical Wi-Fi / Ethernet IPv4 addresses on this PC,
     excluding virtual adapters (WSL, Hyper-V, Docker, Bluetooth, Tailscale VPN 100.64.0.0/10).
     """
+    global _LAN_IPS_CACHE
+    now = time.monotonic()
+    with _LAN_IPS_LOCK:
+        if not force and _LAN_IPS_CACHE is not None and (now - _LAN_IPS_CACHE[0]) < _LAN_IPS_TTL_SEC:
+            return [dict(x) for x in _LAN_IPS_CACHE[1]]
     default_ip = _detect_default_outbound_ip()
     found: list[dict[str, Any]] = []
     seen_ips: set[str] = set()
@@ -328,6 +340,8 @@ def list_physical_lan_ips() -> list[dict[str, Any]]:
     found.sort(key=_rank)
     if found and not any(x["recommended"] for x in found):
         found[0]["recommended"] = True
+    with _LAN_IPS_LOCK:
+        _LAN_IPS_CACHE = (now, [dict(x) for x in found])
     return found
 
 
@@ -566,24 +580,36 @@ class NetworkTunnelManager:
             errors="replace",
             creationflags=creationflags,
         )
-        # Wait up to 14 seconds for quick tunnel HTTPS URL
-        if not named_token.strip() and self._cf_proc.stdout:
-            deadline = time.time() + 14.0
-            while time.time() < deadline:
-                if self._cf_proc.poll() is not None:
-                    break
-                line = self._cf_proc.stdout.readline()
-                if not line:
-                    continue
-                m = _TRYCF_RE.search(line)
-                if m:
-                    self._cf_url = m.group(0)
+        # Wait up to 14 seconds for quick tunnel HTTPS URL while continuously draining stdout
+        # (prevents OS pipe buffer deadlock once cloudflared writes >4-64KB of logs)
+        if self._cf_proc.stdout:
+            proc = self._cf_proc
+            found_evt = threading.Event()
+
+            def _drain_stdout() -> None:
+                try:
+                    if not proc.stdout:
+                        return
+                    for line in proc.stdout:
+                        if not self._cf_url:
+                            m = _TRYCF_RE.search(line)
+                            if m:
+                                self._cf_url = m.group(0)
+                                found_evt.set()
+                except Exception:
+                    pass
+                finally:
+                    found_evt.set()
+
+            threading.Thread(target=_drain_stdout, name="cloudflared-drain", daemon=True).start()
+            if not named_token.strip():
+                found_evt.wait(timeout=14.0)
+                if self._cf_url:
                     return {
                         "ok": True,
                         "url": self._cf_url,
                         "message": "무료 외부 HTTPS 주소(Cloudflare)가 즉시 열렸습니다! 이제 QR 하나로 어디서나 접속할 수 있습니다.",
                     }
-            if not self._cf_url:
                 self.stop_cloudflare_tunnel()
                 return {
                     "ok": False,
@@ -607,6 +633,7 @@ class NetworkTunnelManager:
         custom_public_url: str = "",
         apk_available: bool = False,
         preferred_lan_ip: str = "",
+        include_qr: bool = True,
     ) -> dict[str, Any]:
         lan_candidates = list_physical_lan_ips()
         lan_ip = get_lan_ip(preferred_ip=preferred_lan_ip)
@@ -650,14 +677,14 @@ class NetworkTunnelManager:
             "local_url": local_url,
             "lan_ip": lan_ip,
             "lan_url": lan_url,
-            "lan_qr": make_qr_data_uri(lan_url),
+            "lan_qr": make_qr_data_uri(lan_url) if include_qr else "",
             "lan_options": lan_options,
             "access_scope": access_scope,
             "has_public_https": has_public_https,
             "public_https_url": public_https_url,
             "tailscale": ts,
             "tailscale_url": ts_url,
-            "tailscale_qr": make_qr_data_uri(ts_url) if ts_url else "",
+            "tailscale_qr": make_qr_data_uri(ts_url) if (include_qr and ts_url) else "",
             "cloudflare": {
                 "installed": bool(self._find_cloudflared()),
                 "active": cf_active,
@@ -665,14 +692,14 @@ class NetworkTunnelManager:
             },
             "custom_public_url": custom_public_url,
             "primary_external_url": primary_external,
-            "primary_external_qr": make_qr_data_uri(primary_external),
+            "primary_external_qr": make_qr_data_uri(primary_external) if include_qr else "",
             "apk_available": apk_available,
             "apk_url": apk_url,
-            "apk_qr": make_qr_data_uri(apk_url) if apk_url else "",
+            "apk_qr": make_qr_data_uri(apk_url) if (include_qr and apk_url) else "",
             "apk_connect_url": apk_connect_url,
-            "apk_connect_qr": make_qr_data_uri(apk_connect_url),
+            "apk_connect_qr": make_qr_data_uri(apk_connect_url) if include_qr else "",
             "smart_connect_url": smart_connect_url,
-            "smart_connect_qr": make_qr_data_uri(smart_connect_url),
+            "smart_connect_qr": make_qr_data_uri(smart_connect_url) if include_qr else "",
             "windows_startup": get_windows_startup_status(),
             "tailscale_download_page": TAILSCALE_DOWNLOAD_PAGE,
         }

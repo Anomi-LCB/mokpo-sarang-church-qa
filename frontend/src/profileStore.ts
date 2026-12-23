@@ -153,44 +153,47 @@ export function profileToFlatMap(profile: UserProfile): Record<string, string> {
   return out;
 }
 
-export function matchProfileToFieldLabel(label: string, profile: UserProfile): string {
-  const compact = label.replace(/\s+/g, '').toLowerCase();
-  // Check custom extras first for exact/substring match
-  for (const ex of profile.extras) {
-    const exKey = ex.label.replace(/\s+/g, '').toLowerCase();
-    if (exKey && ex.value.trim() && (compact === exKey || compact.includes(exKey) || exKey.includes(compact))) {
-      return ex.value.trim();
+const RE_HIRE = /입사|임용|부임|근무시작|재직시작|사역시작/;
+const RE_YEARLY = /연도별|사역이력|부서이력|담당이력|경력/;
+const RE_NAME = /성명|이름|신청인|청원인|제출자|지원자|대상자|작성자|보고자/;
+const RE_POS = /직분|직책|직위|직함/;
+const RE_DEPT = /소속|부서|교구|셀|기관|위원회/;
+const RE_BIRTH = /생년월일|출생|생일/;
+const RE_PHONE = /연락처|전화|휴대|핸드폰|폰/;
+const RE_ADDR = /주소|거주지/;
+const RE_EMAIL = /이메일|메일|email/;
+
+export function createProfileMatcher(profile: UserProfile): (label: string) => string {
+  const normExtras = (profile.extras || [])
+    .filter((ex) => ex.value.trim())
+    .map((ex) => ({ key: ex.label.replace(/\s+/g, '').toLowerCase(), val: ex.value.trim() }))
+    .filter((x) => x.key);
+  const checkedYears = getCheckedYearlyDepartments(profile);
+  const effectiveDept = profile.department.trim() || checkedYears[0]?.department.trim() || '';
+  const yearlySummary = checkedYears.length > 0 ? formatYearlyDepartmentsSummary(profile) : '';
+
+  return (label: string): string => {
+    const compact = label.replace(/\s+/g, '').toLowerCase();
+    for (const ex of normExtras) {
+      if (compact === ex.key || compact.includes(ex.key) || ex.key.includes(compact)) {
+        return ex.val;
+      }
     }
-  }
-  if (/입사|임용|부임|근무시작|재직시작|사역시작/.test(compact)) {
-    return profile.hireDate.trim();
-  }
-  if (/연도별|사역이력|부서이력|담당이력|경력/.test(compact)) {
-    return formatYearlyDepartmentsSummary(profile);
-  }
-  if (/성명|이름|신청인|청원인|제출자|지원자|대상자|작성자|보고자/.test(compact)) {
-    return profile.name.trim();
-  }
-  if (/직분|직책|직위|직함/.test(compact)) {
-    return profile.position.trim();
-  }
-  if (/소속|부서|교구|셀|기관|위원회/.test(compact)) {
-    const checkedYears = getCheckedYearlyDepartments(profile);
-    return profile.department.trim() || checkedYears[0]?.department.trim() || '';
-  }
-  if (/생년월일|출생|생일/.test(compact)) {
-    return profile.birthDate.trim();
-  }
-  if (/연락처|전화|휴대|핸드폰|폰/.test(compact)) {
-    return profile.phone.trim();
-  }
-  if (/주소|거주지/.test(compact)) {
-    return profile.address.trim();
-  }
-  if (/이메일|메일|email/.test(compact)) {
-    return profile.email.trim();
-  }
-  return '';
+    if (RE_HIRE.test(compact)) return profile.hireDate.trim();
+    if (RE_YEARLY.test(compact)) return yearlySummary;
+    if (RE_NAME.test(compact)) return profile.name.trim();
+    if (RE_POS.test(compact)) return profile.position.trim();
+    if (RE_DEPT.test(compact)) return effectiveDept;
+    if (RE_BIRTH.test(compact)) return profile.birthDate.trim();
+    if (RE_PHONE.test(compact)) return profile.phone.trim();
+    if (RE_ADDR.test(compact)) return profile.address.trim();
+    if (RE_EMAIL.test(compact)) return profile.email.trim();
+    return '';
+  };
+}
+
+export function matchProfileToFieldLabel(label: string, profile: UserProfile): string {
+  return createProfileMatcher(profile)(label);
 }
 
 export function todayKoreanDate(): string {

@@ -151,13 +151,13 @@ const ChatComposer = memo<{
             </button>
           )}
           </div>
-          <span className="hidden text-[10.5px] text-[#9b9a97] sm:inline">
-            Enter 전송 · Shift+Enter 줄바꿈
-          </span>
+            <span className="hidden text-[10.5px] text-[#6b6a66] sm:inline">
+              Enter 전송 · Shift+Enter 줄바꿈
+            </span>
         </div>
 
         <form onSubmit={submit}>
-          <div className="flex items-end gap-2 rounded-xl border border-[#e6e3dc] bg-[#f7f6f3] p-1.5 pl-3.5 transition focus-within:border-[#191919]/40 focus-within:bg-white focus-within:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
+          <div className="flex items-end gap-2 rounded-xl border border-[#e6e3dc] bg-[#f7f6f3] p-1.5 pl-3.5 transition focus-within:border-[#191919]/40 focus-within:bg-white focus-within:shadow-[0_4px_16px_rgba(0,0,0,0.05)] dark:focus-within:border-white/30 dark:focus-within:bg-[#23232a]">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -178,7 +178,7 @@ const ChatComposer = memo<{
                     : '법규·행정 규정에 대해 질문하세요...'
               }
               disabled={selectedDocCount === 0}
-              className="min-h-[38px] max-h-28 min-w-0 flex-1 resize-none bg-transparent py-2 text-[16px] leading-5 text-[#18181b] placeholder-[#a1a1aa] outline-none disabled:opacity-45 lg:text-[14px]"
+              className="min-h-[38px] max-h-42 min-w-0 flex-1 resize-none bg-transparent py-2 text-[16px] leading-5 text-[#18181b] placeholder-[#a1a1aa] outline-none disabled:opacity-45 lg:text-[14px]"
             />
             {busy && onStopStream ? (
               <button
@@ -195,7 +195,7 @@ const ChatComposer = memo<{
                 type="submit"
                 disabled={!input.trim() || busy || selectedDocCount === 0}
                 aria-label="질문 전송"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#18181b] text-white transition hover:bg-[#27272a] disabled:bg-black/[0.08] disabled:text-[#a1a1aa]"
+                className="mb-[3px] flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#18181b] text-white transition hover:bg-[#27272a] disabled:bg-black/[0.08] disabled:text-[#a1a1aa] dark:disabled:bg-white/10 dark:disabled:text-white/30"
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.2} />}
               </button>
@@ -237,7 +237,14 @@ export const ChatPanel: React.FC<Props> = memo(({
   const [popupCitesMsg, setPopupCitesMsg] = useState<ChatMessage | null>(null);
   const [copiedId, setCopiedId] = useState<string>('');
   const [exportingId, setExportingId] = useState<string>('');
+  const copyTimerRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!popupCitesMsg) return;
@@ -268,7 +275,8 @@ export const ChatPanel: React.FC<Props> = memo(({
   const copyMessage = (msgId: string, content: string) => {
     navigator.clipboard?.writeText(content).catch(() => {});
     setCopiedId(msgId);
-    setTimeout(() => setCopiedId(''), 1800);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedId(''), 1800);
   };
 
   const handleExportReport = async (msg: ChatMessage, msgIdx: number) => {
@@ -343,16 +351,17 @@ export const ChatPanel: React.FC<Props> = memo(({
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         <div className="mx-auto w-full max-w-[700px] space-y-6">
           {messages.length === 0 ? (
-            <div className="pt-8 pb-6 sm:pt-16">
+            <div className="my-auto py-10">
               <div className="mb-8 space-y-1.5">
-                <p className="text-[11px] font-semibold tracking-[0.08em] text-[#787774] uppercase">
-                  LEXIA · INTELLIGENT WORKSPACE
-                </p>
                 <h2 className="text-[24px] font-bold tracking-[-0.025em] text-[#191919] sm:text-[28px]">
-                  LEXIA <span className="text-[18px] font-medium text-[#787774] sm:text-[20px]">렉시아</span>
+                  {notebook?.name || (
+                    <>
+                      LEXIA <span className="text-[18px] font-medium text-[#6b6a66] sm:text-[20px]">렉시아</span>
+                    </>
+                  )}
                 </h2>
-                <p className="text-[13.5px] text-[#787774]">
-                  문서와 책에서 지혜를 길어 올리는 지능형 작업실 · 원문 근거 답변과 공문 서식 작성
+                <p className="text-[13.5px] leading-relaxed text-[#6b6a66]">
+                  {notebook?.description || '문서와 책에서 지혜를 길어 올리는 지능형 작업실 · 원문 근거 답변과 공문 서식 작성'}
                 </p>
               </div>
 
@@ -386,13 +395,13 @@ export const ChatPanel: React.FC<Props> = memo(({
                     type="button"
                     disabled={busy || selectedDocCount === 0}
                     onClick={() => onSend(item.query)}
-                    className="group flex w-full items-center justify-between gap-3 py-3 text-left transition hover:bg-[#fafaf9] disabled:opacity-40 sm:px-2"
+                    className="group flex w-full items-start justify-between gap-3 py-3 text-left transition hover:bg-[#fafaf9] disabled:opacity-40 sm:px-2"
                   >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="chip-nowrap w-9 shrink-0 text-[11px] font-semibold text-[#8a8a8e] group-hover:text-[#0f4c81]">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className="chip-nowrap mt-0.5 w-9 shrink-0 text-[11px] font-semibold text-[#6b6a66] group-hover:text-[#0f4c81]">
                         {item.tag}
                       </span>
-                      <span className="truncate text-[13.5px] font-medium text-[#27272a] group-hover:text-[#18181b]">
+                      <span className="line-clamp-2 text-[13.5px] leading-snug font-medium text-[#27272a] group-hover:text-[#18181b]">
                         {item.query}
                       </span>
                     </div>
@@ -628,7 +637,11 @@ export const ChatPanel: React.FC<Props> = memo(({
                             </span>
                           </div>
 
-                          <div className="mac-hover-reveal flex items-center gap-1">
+                          <div
+                            className={`flex items-center gap-1 transition-opacity ${
+                              msgIdx === messages.length - 1 ? 'opacity-65 hover:opacity-100' : 'mac-hover-reveal'
+                            }`}
+                          >
                             {msg.hasEvidence !== false && (
                               <button
                                 type="button"
@@ -797,13 +810,16 @@ export const ChatPanel: React.FC<Props> = memo(({
           onClick={() => setPopupCitesMsg(null)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="근거 원문 보기"
             data-modal="citations-popup"
-            className="flex h-[min(84dvh,680px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl"
+            className="modal-enter flex h-[min(84dvh,680px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
               <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81] text-white">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
                   <BookOpen className="h-3.5 w-3.5" />
                 </div>
                 <div className="min-w-0">

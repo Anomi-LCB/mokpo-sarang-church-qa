@@ -198,6 +198,8 @@ def export_lecture_docx(
     out_dir.mkdir(parents=True, exist_ok=True)
     uid = hashlib.sha1(f"{plan.get('id')}:{variant}:{theme}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{VARIANT_LABELS[variant].replace(' ', '_')}_{uid}.docx"
+    if out_path.exists() and out_path.stat().st_size > 1000:
+        return out_path
 
     doc = docx.Document()
     for sec in doc.sections:
@@ -428,6 +430,8 @@ def export_lecture_pdf(
     out_dir.mkdir(parents=True, exist_ok=True)
     uid = hashlib.sha1(f"{plan.get('id')}:{variant}:{theme}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{VARIANT_LABELS[variant].replace(' ', '_')}_{uid}.pdf"
+    if out_path.exists() and out_path.stat().st_size > 1000:
+        return out_path
 
     browser = _find_headless_browser()
     if browser:
@@ -567,6 +571,8 @@ def export_lecture_hwpx(
     out_dir.mkdir(parents=True, exist_ok=True)
     uid = hashlib.sha1(f"{plan.get('id')}:{variant}:{theme}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{VARIANT_LABELS[variant].replace(' ', '_')}_{uid}.hwpx"
+    if out_path.exists() and out_path.stat().st_size > 1000:
+        return out_path
 
     parts: list[str] = [
         _hwpx_para(f"LEXIA · {VARIANT_LABELS[variant]}", para_pr_id=0, char_pr_id=4),
@@ -640,9 +646,12 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
         if len(first_parts) == 1:
             slide_specs.append({"b_idx": b_idx, "block": b, "quote": quote_text, "body": first_parts[0], "part": 1, "total": 1, "notes": entry["notes"]})
         else:
-            # First slide holds quote + first chunk; remaining chunks get spacious 420-char continuation slides
-            remainder = body_text[len(first_parts[0]):].lstrip()
-            cont_parts = _split_slide_text(remainder, 420) if quote_text and remainder else first_parts[1:]
+            # Cleanly re-pack overflow chunks without fragile raw string index slicing
+            if quote_text:
+                joined_rest = "\n\n".join(p.strip() for p in first_parts[1:] if p.strip())
+                cont_parts = _split_slide_text(joined_rest, 420) if joined_rest else []
+            else:
+                cont_parts = first_parts[1:]
             all_parts = [first_parts[0]] + cont_parts
             for p_i, chunk_txt in enumerate(all_parts, start=1):
                 slide_specs.append({
@@ -660,6 +669,8 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
     out_dir.mkdir(parents=True, exist_ok=True)
     uid = hashlib.sha1(f"{plan.get('id')}:{t_key}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{t_key}_{uid}.pptx"
+    if out_path.exists() and out_path.stat().st_size > 1000:
+        return out_path
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -755,15 +766,19 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
             # Layout D: Balanced Thesis + Optional Hairline Quote Callout
             y_body = 2.42
             if spec["quote"]:
-                q_len = len(spec["quote"])
-                q_size = 17 if q_len <= 170 else 14.5
-                _add_accent_bar(sl, 0.95, y_body, 0.07, 1.42)
-                q_bg = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.02), Inches(y_body), Inches(11.33), Inches(1.42))
+                q_display = str(spec["quote"]).strip()
+                if len(q_display) > 320:
+                    q_display = q_display[:317].rstrip() + "…"
+                q_len = len(q_display)
+                q_size = 17 if q_len <= 160 else (14.5 if q_len <= 240 else 13)
+                q_box_h = 1.42 if q_len <= 160 else (1.82 if q_len <= 240 else 2.15)
+                _add_accent_bar(sl, 0.95, y_body, 0.07, q_box_h)
+                q_bg = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.02), Inches(y_body), Inches(11.33), Inches(q_box_h))
                 q_bg.fill.solid()
                 q_bg.fill.fore_color.rgb = PptRGB(*th["surface"])
                 q_bg.line.fill.background()
-                _add_text(sl, 1.32, y_body + 0.16, 10.75, 1.14, f"“{spec['quote']}”", q_size, False, th["text"])
-                y_body += 1.72
+                _add_text(sl, 1.32, y_body + 0.14, 10.75, q_box_h - 0.24, f"“{q_display}”", q_size, False, th["text"])
+                y_body += q_box_h + 0.28
 
             if spec["body"]:
                 b_size = 18 if len(spec["body"]) <= 220 else 15.5

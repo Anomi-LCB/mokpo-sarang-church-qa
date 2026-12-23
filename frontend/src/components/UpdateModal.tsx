@@ -138,14 +138,20 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
       role="dialog"
       aria-modal="true"
       aria-label="새 버전 업데이트 안내"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
+      onClick={() => {
+        if (!restarting || restartStalled) onClose();
+      }}
     >
-      <div className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl">
+      <div
+        className="modal-enter flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81] text-white">
-              <ArrowUpCircle className="h-4.5 w-4.5" />
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
+              <ArrowUpCircle className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <h3 className="truncate text-sm font-semibold text-[#18181b]">새 버전 업데이트 안내</h3>
@@ -196,8 +202,8 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
                 </a>
               )}
             </div>
-            <div className="max-h-60 overflow-y-auto rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3.5 text-xs leading-relaxed text-[#27272a]">
-              <MarkdownView content={latest.notes_md} />
+            <div className="max-h-60 overflow-y-auto rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3.5 leading-relaxed text-[#27272a]">
+              <MarkdownView content={latest.notes_md} size="compact" />
             </div>
           </div>
 

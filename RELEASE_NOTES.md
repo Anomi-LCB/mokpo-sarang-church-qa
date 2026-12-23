@@ -1,3 +1,29 @@
+## LEXIA (렉시아) v8.0.0 — 144항목 재귀 감사 대규모 업그레이드 (성능 · 안정성 · 다크모드 · UX 완성도)
+
+> 백엔드·시각/다크모드·워크스페이스 UX·프론트엔드 성능 4대 영역을 전수 재귀 감사하여 도출한 핵심 과제들을 일괄 반영하고, 전 26개 백엔드 테스트 스위트 및 프론트엔드 프로덕션 빌드(코드 스플리팅·번들 최적화)를 통과한 대규모 업그레이드입니다.
+
+### 주요 변경 사항
+- **Wave 1 — 백엔드 치명적 버그 수정 · 이벤트 루프/DB 성능 · 산출물 정교화**:
+  - `core/retriever.py`: `expand_synonyms` `NameError` 수정 및 `list_ready_documents_meta` 경량 조회 전환.
+  - `server/main.py`: 죽어 있던 GZip 미들웨어를 순수 ASGI `_SafeGZipMiddleware`로 교체(JSON 압축, SSE 우회), 업로드 제목 클린 정규화(`000_` 접두사 제거), `replace_document` 100MB 스트리밍 제한, `OrderedDict` 캐시 상한, 종료·복원 시 스토어 연결 정리, PDF 페이지·정적 자산 `ETag`/`304`/`Cache-Control`.
+  - `server/event_bus.py`, `server/tunnel.py`, `server/cli_providers.py`: 스레드 안전 이벤트 버스(`call_soon_threadsafe`), `cloudflared`/CLI `stderr` 파이프 데드락 방지, 15s/45s TTL 캐시, QR 지연 생성.
+  - `server/auth.py`, `core/database.py`, `core/std_store.py`, `core/lecture_store.py`, `core/meeting_os.py`: `token_version`·`secret`·기본 PIN 캐싱(요청당 2×120k PBKDF2 제거), 핵심 인덱스 추가, N+1 배치 조회(`list_groups`, `list_proposals`), 스레드 로컬 SQLite 연결 풀링(WAL, 16MB 캐시).
+  - `server/phase2_routes.py`, `server/lecture_routes.py`: 동기 전용 `async def` 엔드포인트를 워커 스레드풀 `def`로 전환하여 이벤트 루프 블로킹 해소, 강의 페이지 이미지 `ETag`/`304`.
+  - `core/std_publisher.py`, `core/quality_rubric.py`, `core/report.py`, `core/lecture_export.py`: HWPX `targetApplication` 오타 수정, PDF/DOCX/HWPX 병렬 생성(`asyncio.gather`), HTML 인쇄 컬러 보존·표지 넘침 방지·동적 강조색, `ZipFile` 컨텍스트 매니저, Q&A 보고서 DOCX 헤어라인·셀 여백·바닥글, 내보내기 해시 캐싱.
+- **Wave 2 — 시각·다크모드·반응형·타이포그래피·마이크로 인터랙션**:
+  - `frontend/src/index.css`: Tailwind v4 `@theme inline` `--lx-*` 토큰 등록, 누락 다크 호버/틴트/포커스/링 변형 전수 보강, 사용자 버블·툴팁·`mark`·A4 용지(`data-paper="a4"`) 대비 보호, `prefers-reduced-motion`, `.touch-reveal`, `.scroll-fade-r`.
+  - 공용 `ConfirmModal.tsx` · `utils/pollJob.ts` 신설 및 `MarkdownView` 정규식 호이스팅·`compact` 모드·내어쓰기 리스트·메모이제이션.
+  - `FormsVault`, `CommandPaletteModal`, `FeedbackModal`, `UpdateModal`, `PageViewerModal`, `GroupsModal`, `SourcesPanel`, `ChatPanel`, `App.tsx`: 모바일 드로어/터치 타깃(32px), `AbortController` 취소, `401/403` 중단·지수 백오프 SSE, Lucide 패널 아이콘 및 포인터 전용 툴팁 통일.
+- **Wave 3 & 4 — 워크스페이스 UX 인체공학 · 번들/렌더 성능 최적화**:
+  - `frontend/src/` 전역 **`window.confirm()` 13건 → 0건** 완전 제거(`ConfirmModal` 단일화).
+  - `LibraryModal`, `LibraryFolderManager`, `SourcesPanel` 지연 로딩(`React.lazy` + `Suspense`) 및 `vite.config.ts` `manualChunks`(`vendor-react`, `vendor-icons`) 적용.
+  - `offlineStore.ts`: 싱글턴 `IDBDatabase`, `O(C+F+D)` 번들 인덱싱, `WeakMap` 정규화 검색 인덱스. `profileStore.ts`: 정규식 호이스팅 및 매처 캐싱.
+  - `BlockEditorPane.tsx`: 드래그 속성을 6점 핸들로 격리하여 본문 입력칸 텍스트 선택 정상화.
+  - `AutofillModal.tsx`: 양식 전환 시 `churchName` 누락 버그 수정. `AdminModal.tsx` · `LibraryModal.tsx` · `StdConfigModal.tsx`: `Escape`/배경 클릭 가드 및 `role="dialog"` 통일. `QualityAuditModal.tsx`: 고정 하단 액션 바.
+  - 신규 회귀 테스트 `tests/test_v80_mega_upgrade.py` 추가.
+
+---
+
 ## LEXIA (렉시아) v7.3.0 — 디자인 시스템 단일화 · 실측 품질 엔진 · 티켓 버그 수정 · 전 25개 테스트 스위트 통과
 
 > 객관적 완성도 감사에서 도출한 상위 5개 우선 개선 과제를 모두 완료하고, 백엔드 전 25개 테스트 파일 및 프론트엔드 프로덕션 빌드를 통과한 릴리즈입니다.

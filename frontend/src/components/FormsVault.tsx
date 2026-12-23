@@ -1,4 +1,4 @@
-import React, { memo, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   ChevronRight,
   Download,
@@ -48,9 +48,9 @@ const FormRow = memo<{
         }
       }}
       title="클릭하여 작성·미리보기 및 파일 다운로드 메뉴 열기"
-      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-2.5 transition outline-none focus-visible:ring-1 focus-visible:ring-[#0f4c81] ${
+      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-2.5 transition outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--lx-focus-ring)] ${
         isActive
-          ? 'bg-white/60 opacity-30'
+          ? 'bg-white shadow-[0_1px_3px_rgba(0,0,0,0.06)]'
           : 'hover:bg-white hover:shadow-[0_1px_3px_rgba(0,0,0,0.05)]'
       }`}
     >
@@ -73,12 +73,12 @@ const FormRow = memo<{
       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa] transition group-hover:translate-x-0.5 group-hover:text-[#0f4c81]" />
     </div>
 
-    {/* Frosted Translucent 5-Action Overlay on Click */}
+    {/* Clean expandable frosted 5-action tray (no -mt-12 ghost sliver) */}
     {isActive && (
       <div
         data-form-overlay={f.id}
         onClick={(e) => e.stopPropagation()}
-        className="form-glass-overlay -mt-12 relative z-20 space-y-2 rounded-xl p-2.5"
+        className="form-glass-overlay mt-1.5 relative z-20 space-y-2 rounded-xl p-2.5"
       >
         <div className="flex items-center justify-between gap-1.5">
           <p className="min-w-0 flex-1 truncate text-[11.5px] font-semibold text-[#18181b]">
@@ -217,6 +217,11 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
     });
   }, [forms, deferredQuery, category]);
 
+  const handleToggleActive = useCallback((id: string) => {
+    setActiveFormId((prev) => (prev === id ? null : id));
+  }, []);
+  const handleCloseActive = useCallback(() => setActiveFormId(null), []);
+
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-[#fbfbf9]"
@@ -228,9 +233,9 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <h2 className="text-[12px] font-semibold tracking-tight text-[#18181b]">서식 · 표</h2>
-            <span className="chip-nowrap text-[11px] font-medium text-[#8a8a8e]">{filtered.length}</span>
+            <span className="chip-nowrap tabular-nums-safe text-[11px] font-medium text-[#6b6a66]">{filtered.length}</span>
           </div>
-          <span className="chip-nowrap text-[10.5px] text-[#8a8a8e]">클릭해서 선택</span>
+          <span className="chip-nowrap text-[10.5px] text-[#6b6a66]">클릭해서 선택</span>
         </div>
 
         {/* Quiet minimal search */}
@@ -245,7 +250,7 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
           />
         </div>
 
-        <div className="flex gap-1 overflow-x-auto pb-0.5">
+        <div className="scroll-fade-r flex gap-1 overflow-x-auto pb-1.5">
           {categories.map((cat) => (
             <button
               key={cat}
@@ -276,10 +281,8 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
               key={f.id}
               form={f}
               isActive={activeFormId === f.id}
-              onToggleActive={(id) => {
-                setActiveFormId((prev) => (prev === id ? null : id));
-              }}
-              onCloseActive={() => setActiveFormId(null)}
+              onToggleActive={handleToggleActive}
+              onCloseActive={handleCloseActive}
               onOpenViewer={onOpenViewer}
               onOpenAutofill={onOpenAutofill}
             />

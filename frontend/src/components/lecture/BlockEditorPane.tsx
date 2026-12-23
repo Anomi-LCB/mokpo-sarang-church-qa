@@ -143,12 +143,15 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
             return (
               <div
                 key={blk.id}
-                draggable
-                onDragStart={() => setDragIdx(i)}
-                onDragEnter={() => setOverIdx(i)}
-                onDragEnd={() => {
-                  if (dragIdx !== null && overIdx !== null && dragIdx !== overIdx) {
-                    onReorderBlocks(dragIdx, overIdx);
+                onDragEnter={() => {
+                  if (dragIdx !== null) setOverIdx(i);
+                }}
+                onDragOver={(e) => {
+                  if (dragIdx !== null) e.preventDefault();
+                }}
+                onDrop={() => {
+                  if (dragIdx !== null && dragIdx !== i) {
+                    onReorderBlocks(dragIdx, i);
                   }
                   setDragIdx(null);
                   setOverIdx(null);
@@ -162,12 +165,32 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       : 'border-transparent bg-white hover:border-[#e6e3dc] hover:bg-[#faf9f6] dark:bg-[#202020] dark:hover:border-[#333330]'
                 } ${overIdx === i && dragIdx !== null && dragIdx !== i ? 'ring-2 ring-[#2b5b84]/40' : ''}`}
               >
-                {/* 6-dot Drag Handle (hover-only) */}
+                {/* 6-dot Drag Handle (hover-only; draggable isolated here so text selection inside inputs works) */}
                 <span
+                  draggable
+                  onDragStart={(e) => {
+                    setDragIdx(i);
+                    setOverIdx(i);
+                    e.dataTransfer.effectAllowed = 'move';
+                    try {
+                      e.dataTransfer.setData('text/plain', blk.id);
+                    } catch {
+                      // ignore browsers restricting setData in synthetic drags
+                    }
+                  }}
+                  onDragEnd={() => {
+                    if (dragIdx !== null && overIdx !== null && dragIdx !== overIdx) {
+                      onReorderBlocks(dragIdx, overIdx);
+                    }
+                    setDragIdx(null);
+                    setOverIdx(null);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
                   className={`absolute left-1.5 top-3.5 cursor-grab text-[#9b9a97] transition active:cursor-grabbing ${
                     isFocused ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                   }`}
                   title="드래그하여 순서 이동"
+                  aria-label="드래그하여 순서 이동"
                 >
                   <GripVertical className="h-4 w-4" />
                 </span>

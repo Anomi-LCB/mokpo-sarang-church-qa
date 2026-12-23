@@ -75,10 +75,10 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
   useEffect(() => {
     const p = loadUserProfile();
     setProfile(p);
-    setDraft(buildInitialDraft(form, p));
+    setDraft(buildInitialDraft(form, p, churchName));
     setBodyText('');
     setImgError(false);
-  }, [form]);
+  }, [form, churchName]);
 
   const profileConfigured = useMemo(() => hasSavedProfile(profile), [profile]);
 

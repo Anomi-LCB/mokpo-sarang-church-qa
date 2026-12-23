@@ -359,7 +359,7 @@ async def analyze_book(
 
 
 @router.get("/books/{doc_id}/pages/{page_no}")
-async def get_book_page(
+def get_book_page(
     doc_id: str,
     page_no: int,
     request: Request,
@@ -373,7 +373,7 @@ async def get_book_page(
 
 
 @router.get("/books/{doc_id}/pages/{page_no}/image")
-async def get_book_page_image(
+def get_book_page_image(
     doc_id: str,
     page_no: int,
     request: Request,
@@ -387,11 +387,19 @@ async def get_book_page_image(
         raise HTTPException(status_code=404, detail=str(e))
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    return Response(content=png, media_type="image/png")
+    import hashlib as _hl
+    etag = f'W/"{_hl.sha1(png).hexdigest()[:16]}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, max-age=3600"})
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"ETag": etag, "Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.post("/search/cross")
-async def search_across_books(
+def search_across_books(
     req: CrossSearchReq,
     request: Request,
     user: AuthUser = Depends(require_user),
@@ -902,7 +910,7 @@ def lookup_scripture_endpoint(
 
 
 @router.get("/plans/{plan_id}/export")
-async def export_lecture_file(
+def export_lecture_file(
     plan_id: str,
     request: Request,
     format: str = Query(default="docx"),
@@ -921,7 +929,7 @@ async def export_lecture_file(
 
 
 @router.get("/plans/{plan_id}/export/{fmt}")
-async def export_lecture_file_path(
+def export_lecture_file_path(
     plan_id: str,
     fmt: str,
     request: Request,

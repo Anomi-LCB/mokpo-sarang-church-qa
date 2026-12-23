@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { ConfirmModal } from './ConfirmModal';
 import type { CollabGroup, MemberDirectoryItem } from '../types';
 
 interface Props {
@@ -52,6 +53,7 @@ export const GroupsModal: React.FC<Props> = ({
   const [newDesc, setNewDesc] = useState('');
   const [inviteSelectMap, setInviteSelectMap] = useState<Record<string, string>>({});
   const [qrMap, setQrMap] = useState<Record<string, { join_url: string; qr_data_url: string }>>({});
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
 
   // Personal Recovery Code
   const [newRecovery, setNewRecovery] = useState('');
@@ -229,13 +231,13 @@ export const GroupsModal: React.FC<Props> = ({
     >
       <div
         data-modal="groups"
-        className="flex h-[min(86dvh,720px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(86dvh,720px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#18181b] text-white">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
               <Users className="h-4 w-4" />
             </div>
             <div>
@@ -261,8 +263,8 @@ export const GroupsModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setTab('groups')}
-            className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold ${
-              tab === 'groups' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a]'
+            className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
+              tab === 'groups' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
             }`}
           >
             <Users className="h-3.5 w-3.5" />
@@ -272,8 +274,8 @@ export const GroupsModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setTab('permissions')}
-              className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold ${
-                tab === 'permissions' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a]'
+              className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
+                tab === 'permissions' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -283,8 +285,8 @@ export const GroupsModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setTab('recovery')}
-            className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold ${
-              tab === 'recovery' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a]'
+            className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
+              tab === 'recovery' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
@@ -326,7 +328,7 @@ export const GroupsModal: React.FC<Props> = ({
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   placeholder="초대 코드 (예: AB3K9P)"
                   maxLength={12}
-                  className="w-40 rounded-lg border border-black/[0.12] bg-white px-3 py-2 font-mono text-xs font-semibold tracking-widest uppercase outline-none focus:border-[#0f4c81]"
+                  className="min-w-0 flex-1 rounded-lg border border-black/[0.12] bg-white px-3 py-2 font-mono text-[16px] font-semibold tracking-widest uppercase outline-none focus:border-[#0f4c81] sm:w-44 sm:flex-none sm:text-xs"
                 />
                 <button
                   type="submit"
@@ -354,14 +356,14 @@ export const GroupsModal: React.FC<Props> = ({
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
                       placeholder="그룹 이름 (예: 재정부 실무팀, 교역자 전체, 교육선교부)"
-                      className="rounded-lg border border-black/[0.1] px-3 py-2 text-xs outline-none focus:border-[#18181b]"
+                      className="rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] outline-none focus:border-[#18181b] sm:text-xs"
                     />
                     <input
                       type="text"
                       value={newDesc}
                       onChange={(e) => setNewDesc(e.target.value)}
                       placeholder="간단한 설명 (선택)"
-                      className="rounded-lg border border-black/[0.1] px-3 py-2 text-xs outline-none focus:border-[#18181b]"
+                      className="rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] outline-none focus:border-[#18181b] sm:text-xs"
                     />
                   </div>
                   <button
@@ -412,7 +414,7 @@ export const GroupsModal: React.FC<Props> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <div className="inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1">
+                            <div className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5">
                               <span className="text-[10.5px] text-[#71717a]">초대코드</span>
                               <code className="font-mono text-xs font-bold tracking-wider text-[#0f4c81]">
                                 {g.invite_code}
@@ -434,7 +436,7 @@ export const GroupsModal: React.FC<Props> = ({
                               type="button"
                               onClick={() => void handleShowQr(g.id)}
                               title="초대 QR / 링크 보기"
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
+                              className="chip-nowrap inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
                             >
                               <QrCode className="h-3.5 w-3.5" />
                               <span>QR</span>
@@ -448,23 +450,16 @@ export const GroupsModal: React.FC<Props> = ({
                                     void api.regenerateGroupCode(g.id).then(() => loadAll())
                                   }
                                   title="초대 코드 재발급"
-                                  className="rounded-lg border border-black/[0.1] bg-white p-1.5 text-[#71717a] hover:bg-[#f7f7f5] hover:text-[#18181b]"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.1] bg-white text-[#71717a] hover:bg-[#f7f7f5] hover:text-[#18181b]"
                                 >
                                   <RefreshCw className="h-3.5 w-3.5" />
                                 </button>
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => {
-                                    if (window.confirm(`"${g.name}" 그룹을 삭제할까요? (기존 대화/문서 내용은 보존됩니다)`)) {
-                                      void api.deleteGroup(g.id).then(() => {
-                                        void loadAll();
-                                        onGroupsChanged();
-                                      });
-                                    }
-                                  }}
+                                  onClick={() => setDeleteTarget({ id: g.id, name: g.name })}
                                   title="그룹 삭제"
-                                  className="rounded-lg border border-black/[0.1] bg-white p-1.5 text-[#8a8a8e] hover:bg-red-50 hover:text-red-600"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.1] bg-white text-[#8a8a8e] hover:bg-red-50 hover:text-red-600"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -477,6 +472,7 @@ export const GroupsModal: React.FC<Props> = ({
                         {qrMap[g.id] && (
                           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3">
                             <img
+                              data-paper="a4"
                               src={qrMap[g.id].qr_data_url}
                               alt="그룹 초대 QR"
                               className="h-24 w-24 rounded-lg border border-black/[0.08] bg-white p-1"
@@ -629,7 +625,7 @@ export const GroupsModal: React.FC<Props> = ({
                     value={newRecovery}
                     onChange={(e) => setNewRecovery(e.target.value)}
                     placeholder="나만의 복구 코드 입력 (4~32자)"
-                    className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-3 py-2 text-xs"
+                    className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] sm:text-xs"
                   />
                   <button
                     type="button"
@@ -650,7 +646,7 @@ export const GroupsModal: React.FC<Props> = ({
                     value={claimRecovery}
                     onChange={(e) => setClaimRecovery(e.target.value)}
                     placeholder="기존 기기에서 정해둔 복구 코드 입력"
-                    className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-3 py-2 text-xs"
+                    className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] sm:text-xs"
                   />
                   <button
                     type="button"
@@ -666,6 +662,28 @@ export const GroupsModal: React.FC<Props> = ({
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="협업 그룹 삭제"
+        description={`"${deleteTarget?.name || ''}" 그룹을 삭제하시겠습니까?`}
+        impactNotes={['기존 대화 내용 및 문서 자료는 보존됩니다.', '그룹 초대 코드와 멤버 목록은 해제됩니다.']}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          const id = deleteTarget.id;
+          setDeleteTarget(null);
+          try {
+            await api.deleteGroup(id);
+            await loadAll();
+            onGroupsChanged();
+          } catch (e) {
+            setErr(e instanceof Error ? e.message : '그룹 삭제에 실패했습니다.');
+          }
+        }}
+      />
     </div>
   );
 };

@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.gzip import GZipMiddleware
 
 from server.logging_config import configure_logging
 
@@ -293,7 +294,7 @@ def create_app(
 
         def _discovery_info() -> dict[str, str]:
             custom_url = db.get_setting("custom_public_url", "") or ""
-            summary = tunnel_mgr.get_network_summary(custom_public_url=custom_url, apk_available=False)
+            summary = tunnel_mgr.get_network_summary(custom_public_url=custom_url, apk_available=False, include_qr=False)
             return {
                 "lan_url": str(summary.get("lan_url", "")),
                 "primary_external_url": str(summary.get("primary_external_url", "")),
@@ -313,8 +314,9 @@ def create_app(
         app.state.events = RealtimeEventBus()
         app.state.discovery = discovery
         app.state.ollama = OllamaManager()
-        app.state.jobs = {}
-        app.state.offline_bundle_cache = {}
+        from collections import OrderedDict
+        app.state.jobs = OrderedDict()
+        app.state.offline_bundle_cache = OrderedDict()
         app.state.answer_cache = TwoLayerAnswerCache()
         try:
             yield
@@ -322,9 +324,10 @@ def create_app(
             discovery.stop()
             tunnel_mgr.stop_cloudflare_tunnel()
             await close_shared_http_client()
-            std_s = getattr(app.state, "std_store", None)
-            if std_s is not None and hasattr(std_s, "close_pooled_connections"):
-                std_s.close_pooled_connections()
+            for _attr in ("std_store", "lecture_store", "meeting_store"):
+                _st = getattr(app.state, _attr, None)
+                if _st is not None and hasattr(_st, "close_pooled_connections"):
+                    _st.close_pooled_connections()
             db.close_pooled_connections()
 
     logger = configure_logging()
@@ -353,6 +356,27 @@ def create_app(
         allow_headers=["Authorization", "Content-Type", "X-Admin-Pin", "X-Creator-Pin", "X-Creator-Token"],
     )
 
+    class _SafeGZipMiddleware:
+        """Pure ASGI GZip wrapper that compresses JSON/text responses while never buffering SSE streams."""
+
+        _SSE_PATHS = ("/api/chat/stream", "/api/events/stream")
+
+        def __init__(self, asgi_app: Any, minimum_size: int = 1536) -> None:
+            self.app = asgi_app
+            self.gzip = GZipMiddleware(asgi_app, minimum_size=minimum_size, compresslevel=4)
+
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            if scope.get("type") == "http":
+                path = scope.get("path") or ""
+                if path in self._SSE_PATHS or path.endswith(("/compile/stream", "/compile/draft-stream")):
+                    await self.app(scope, receive, send)
+                    return
+                await self.gzip(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
+
+    app.add_middleware(_SafeGZipMiddleware, minimum_size=1536)
+
     @app.middleware("http")
     async def security_and_perf_middleware(request: Request, call_next):
         response = await call_next(request)
@@ -363,21 +387,6 @@ def create_app(
         path = request.url.path
         if path.startswith("/assets/"):
             response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
-        # Fast transparent GZip for large JSON payloads (never buffers SSE streams)
-        ct = (response.headers.get("content-type") or "").lower()
-        if (
-            "application/json" in ct
-            and "content-encoding" not in response.headers
-            and "gzip" in (request.headers.get("accept-encoding") or "").lower()
-            and hasattr(response, "body")
-            and isinstance(response.body, (bytes, bytearray))
-            and len(response.body) >= 1536
-        ):
-            gz = gzip.compress(bytes(response.body), compresslevel=4)
-            response.body = gz
-            response.headers["Content-Encoding"] = "gzip"
-            response.headers["Content-Length"] = str(len(gz))
-            response.headers["Vary"] = "Accept-Encoding"
         return response
 
     # ---- Health ----
@@ -723,7 +732,9 @@ def create_app(
                         status_code=400,
                         detail=f"지원하지 않는 파일 형식입니다({orig_name}). 지원: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
                     )
-                dest = tmp_dir / f"{idx:03d}_{orig_name}"
+                item_dir = tmp_dir / f"{idx:03d}"
+                item_dir.mkdir(parents=True, exist_ok=True)
+                dest = item_dir / orig_name
                 total_written = 0
                 with dest.open("wb") as out_f:
                     while True:
@@ -778,6 +789,7 @@ def create_app(
                         db=db,
                         notebook_id=notebook_id,
                         source_path=path,
+                        title=Path(name).stem,
                         category=category,
                         priority=priority,
                         progress_cb=_cb,
@@ -869,12 +881,28 @@ def create_app(
                 detail=f"지원하지 않는 파일 형식입니다({orig_name}). 지원: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
             )
 
-        create_backup(db.db_path, reason="pre_update_doc")
+        max_upload_bytes = 100 * 1024 * 1024
         job_id = "job_" + uuid.uuid4().hex[:10]
         tmp_dir = Path(tempfile.mkdtemp(prefix="church_rep_"))
         dest = tmp_dir / orig_name
-        with dest.open("wb") as out_f:
-            shutil.copyfileobj(file.file, out_f)
+        total_written = 0
+        try:
+            with dest.open("wb") as out_f:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_written += len(chunk)
+                    if total_written > max_upload_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"파일 크기가 제한(100MB)을 초과했습니다: {orig_name}",
+                        )
+                    out_f.write(chunk)
+        except Exception:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+        await asyncio.to_thread(create_backup, db.db_path, reason="pre_update_doc")
 
         db.log_audit(
             "doc_replaced",
@@ -944,6 +972,12 @@ def create_app(
         db.delete_document(doc_id)
         neural_engine.invalidate_cache(doc.get("notebook_id"))
         request.app.state.answer_cache.clear()
+        request.app.state.offline_bundle_cache.pop(doc.get("notebook_id"), None)
+        try:
+            from core.lecture_store import get_lecture_exports_dir
+            shutil.rmtree(get_lecture_exports_dir() / "page_cache" / doc_id, ignore_errors=True)
+        except Exception as exc:
+            logger.debug("Failed to clear lecture page cache for %s: %s", doc_id, exc)
         db.log_audit("doc_deleted", user.role, user.label, get_client_ip(request), f"문서 삭제: {doc['title']}")
         try:
             Path(doc["stored_path"]).unlink(missing_ok=True)
@@ -967,7 +1001,15 @@ def create_app(
         if pdf_path.suffix.lower() != ".pdf" or not pdf_path.exists():
             raise HTTPException(status_code=400, detail="PDF 문서만 페이지 이미지 미리보기를 지원합니다.")
         png = render_pdf_page_png(pdf_path, page_no=page_no, dpi=min(240, max(90, dpi)))
-        return Response(content=png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+        import hashlib as _hl
+        etag = f'W/"{_hl.sha1(png).hexdigest()[:16]}"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, max-age=3600"})
+        return Response(
+            content=png,
+            media_type="image/png",
+            headers={"ETag": etag, "Cache-Control": "private, max-age=3600"},
+        )
 
     @app.get("/api/documents/{doc_id}/page/{page_no}/text")
     def get_document_page_text(
@@ -2128,9 +2170,10 @@ def create_app(
         user: AuthUser = Depends(require_admin),
     ) -> dict[str, Any]:
         db: Database = request.app.state.db
-        std_s = getattr(request.app.state, "std_store", None)
-        if std_s is not None and hasattr(std_s, "close_pooled_connections"):
-            std_s.close_pooled_connections()
+        for _attr in ("std_store", "lecture_store", "meeting_store"):
+            _st = getattr(request.app.state, _attr, None)
+            if _st is not None and hasattr(_st, "close_pooled_connections"):
+                _st.close_pooled_connections()
         db.close_pooled_connections()
         try:
             res = restore_backup(db.db_path, name)
@@ -2695,7 +2738,10 @@ def create_app(
                             str(candidate),
                             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
                         )
-                    return FileResponse(str(candidate))
+                    return FileResponse(
+                        str(candidate),
+                        headers={"Cache-Control": "public, max-age=86400"},
+                    )
             return FileResponse(
                 str(dist_root / "index.html"),
                 headers={"Cache-Control": "no-store, no-cache, must-revalidate"},

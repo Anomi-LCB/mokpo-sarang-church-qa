@@ -164,7 +164,7 @@ export const PageViewerModal: React.FC<Props> = ({
         <mark
           key={`hl_${m.index}_${matchCount}`}
           data-cite-hit={matchCount === 1 ? '1' : undefined}
-          className="rounded bg-amber-200/90 px-0.5 font-medium text-[#18181b] ring-1 ring-amber-300/80"
+          className="rounded bg-amber-200/90 px-0.5 font-medium text-[#18181b] ring-1 ring-amber-300/80 dark:bg-amber-400/25 dark:text-amber-100 dark:ring-amber-400/40"
         >
           {m[0]}
         </mark>
@@ -201,15 +201,24 @@ export const PageViewerModal: React.FC<Props> = ({
     }
   }, [pageNo, viewMode, meta?.file_type]);
 
-  // Prefetch adjacent PDF page images in online mode
+  // Debounced adjacent PDF page prefetch in online mode (avoids flood during rapid flips)
   useEffect(() => {
     if (isOfflineMode || viewMode !== 'image' || meta?.file_type !== 'pdf') return;
-    for (const target of [pageNo + 1, pageNo - 1]) {
-      if (target >= 1 && target <= pageCount) {
-        const img = new window.Image();
-        img.src = safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${target}.png?dpi=180`);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      for (const target of [pageNo + 1, pageNo - 1]) {
+        if (target >= 1 && target <= pageCount) {
+          void fetch(safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${target}.png?dpi=180`), {
+            credentials: 'include',
+            signal: controller.signal,
+          }).catch(() => {});
+        }
       }
-    }
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [docId, pageNo, pageCount, viewMode, meta?.file_type, isOfflineMode]);
 
   useEffect(() => {
@@ -243,25 +252,25 @@ export const PageViewerModal: React.FC<Props> = ({
       role="dialog"
       aria-modal="true"
       aria-label={meta?.doc_title || '원본 페이지 보기'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
       onClick={onClose}
     >
       <div
         data-modal="page-viewer"
-        className="flex h-[min(90dvh,800px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(90dvh,800px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.07] px-4 py-3">
-          <div className="min-w-0 flex-1">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/[0.07] bg-[#fafaf9] px-4 py-3">
+          <div className="min-w-[140px] flex-1">
             <h3 className="truncate text-sm font-semibold text-[#18181b]">{meta?.doc_title || '원본 페이지 보기'}</h3>
-            <p className="text-[11px] text-[#71717a]">
+            <p className="text-[11px] text-[#71717a] tabular-nums-safe">
               {pageNo} / {pageCount}쪽 {meta?.is_ocr ? '· OCR 추출 페이지' : ''}
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {meta?.file_type === 'pdf' && viewMode === 'image' && (
-              <div className="hidden items-center gap-0.5 rounded-lg border border-black/[0.08] bg-[#fafaf9] px-1 py-0.5 sm:inline-flex">
+              <div className="inline-flex items-center gap-0.5 rounded-lg border border-black/[0.08] bg-white px-1 py-0.5">
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(75, z - 25))}
@@ -368,6 +377,7 @@ export const PageViewerModal: React.FC<Props> = ({
                 </div>
               )}
               <img
+                data-paper="a4"
                 src={safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}.png?dpi=180`)}
                 alt={`${meta.doc_title} ${pageNo}쪽`}
                 onLoad={() => setImgLoading(false)}

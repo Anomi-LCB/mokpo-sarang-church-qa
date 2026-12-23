@@ -698,6 +698,8 @@ def export_infographic_png(
     html_str = render_infographic_html(plan, template_id, palette_id, illustration_data_uri)
     sig = hashlib.sha1(html_str.encode("utf-8")).hexdigest()[:8]
     out_path = out_dir / f"인포그래픽_{plan.get('id', 'plan')}_{template_id or 'auto'}_{sig}.png"
+    if out_path.exists() and out_path.stat().st_size > 2000:
+        return out_path
 
     browser = _find_headless_browser()
     if browser:
@@ -736,6 +738,8 @@ def export_infographic_pdf(
     html_str = render_infographic_html(plan, template_id, palette_id, illustration_data_uri)
     sig = hashlib.sha1(html_str.encode("utf-8")).hexdigest()[:8]
     out_path = out_dir / f"인포그래픽_{plan.get('id', 'plan')}_{template_id or 'auto'}_{sig}.pdf"
+    if out_path.exists() and out_path.stat().st_size > 2000:
+        return out_path
 
     browser = _find_headless_browser()
     if browser:

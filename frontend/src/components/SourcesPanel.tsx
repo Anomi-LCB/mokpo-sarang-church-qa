@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -28,8 +28,15 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { ChatSession, CollabGroup, DocumentItem } from '../types';
-import { AdminPinConfirmModal } from './AdminPinConfirmModal';
-import { UpdateDocumentModal } from './UpdateDocumentModal';
+import { pollJobUntilDone } from '../utils/pollJob';
+import { ConfirmModal } from './ConfirmModal';
+
+const AdminPinConfirmModal = lazy(() =>
+  import('./AdminPinConfirmModal').then((m) => ({ default: m.AdminPinConfirmModal }))
+);
+const UpdateDocumentModal = lazy(() =>
+  import('./UpdateDocumentModal').then((m) => ({ default: m.UpdateDocumentModal }))
+);
 
 interface Props {
   notebookId: string;
@@ -157,34 +164,54 @@ export const SourcesPanel: React.FC<Props> = memo(({
     return map;
   }, [groups]);
 
-  const privateSessions = sessions.filter((s) => !s.is_shared && !s.group_id);
-  const groupSessions = sessions.filter((s) => Boolean(s.group_id));
-  const teamSessions = sessions.filter((s) => Boolean(s.is_shared) && !s.group_id);
+  const selectedDocIdSet = useMemo(() => new Set(selectedDocIds), [selectedDocIds]);
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<{ id: string; title: string } | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => uploadAbortRef.current?.abort(), []);
+
+  const { privateSessions, groupSessions, teamSessions } = useMemo(() => {
+    const priv: ChatSession[] = [];
+    const grp: ChatSession[] = [];
+    const team: ChatSession[] = [];
+    for (const s of sessions) {
+      if (s.group_id) grp.push(s);
+      else if (s.is_shared) team.push(s);
+      else priv.push(s);
+    }
+    return { privateSessions: priv, groupSessions: grp, teamSessions: team };
+  }, [sessions]);
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0 || !isAdmin) return;
+    uploadAbortRef.current?.abort();
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     setError('');
     setUploadState({ running: true, progress: 6, message: '자료 업로드 중...' });
     try {
       const { job_id } = await api.uploadDocuments(notebookId, Array.from(fileList));
-      while (true) {
-        await new Promise((r) => setTimeout(r, 900));
-        const st = await api.getJob(job_id);
-        setUploadState({ running: st.status === 'running', progress: st.progress, message: st.message });
-        if (st.status === 'done') {
-          onRefresh();
-          setTimeout(() => setUploadState({ running: false, progress: 0, message: '' }), 2000);
-          break;
-        }
-        if (st.status === 'error') {
-          setError(st.error || '색인 중 오류가 발생했습니다.');
-          setUploadState({ running: false, progress: 0, message: '' });
-          break;
-        }
+      const finalJob = await pollJobUntilDone(job_id, {
+        signal: controller.signal,
+        intervalMs: 900,
+        onProgress: (st) => {
+          setUploadState({ running: st.status === 'running', progress: st.progress, message: st.message });
+        },
+      });
+      if (!finalJob) return;
+      if (finalJob.status === 'done') {
+        onRefresh();
+        window.setTimeout(() => {
+          if (!controller.signal.aborted) setUploadState({ running: false, progress: 0, message: '' });
+        }, 2000);
+      } else {
+        setError(finalJob.error || '색인 중 오류가 발생했습니다.');
+        setUploadState({ running: false, progress: 0, message: '' });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '업로드 실패');
-      setUploadState({ running: false, progress: 0, message: '' });
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : '업로드 실패');
+        setUploadState({ running: false, progress: 0, message: '' });
+      }
     }
   };
 
@@ -209,7 +236,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
   };
 
   const renderDocRow = (doc: DocumentItem, isPinnedSection: boolean) => {
-    const selected = selectedDocIds.includes(doc.id);
+    const selected = selectedDocIdSet.has(doc.id);
     const isAdminPin = Boolean(doc.is_pinned_default);
     const isUserPin = userPinnedIds.has(doc.id);
     const menuOpen = docMenuId === doc.id;
@@ -295,7 +322,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
             }}
             title="원본 문서 보기"
             aria-label={`${doc.title} 원본 보기`}
-            className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] text-[#787774] transition hover:bg-black/[0.07] hover:text-[#191919]"
+            className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[#787774] transition hover:bg-black/[0.07] hover:text-[#191919] lg:h-6 lg:w-6"
           >
             <Eye className="h-3.5 w-3.5" />
           </button>
@@ -304,7 +331,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
             onClick={() => setDocMenuId(menuOpen ? null : doc.id)}
             title="더보기"
             aria-label={`${doc.title} 더보기 메뉴`}
-            className={`flex h-[22px] w-[22px] items-center justify-center rounded-[5px] transition hover:bg-black/[0.07] hover:text-[#191919] ${
+            className={`flex h-8 w-8 items-center justify-center rounded-[5px] transition hover:bg-black/[0.07] hover:text-[#191919] lg:h-6 lg:w-6 ${
               menuOpen ? 'bg-black/[0.07] text-[#191919]' : 'text-[#787774]'
             }`}
           >
@@ -448,7 +475,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               </div>
 
               {canModify && (
-                <div className="flex shrink-0 items-center gap-0.5 lg:hidden lg:group-hover:flex">
+                <div className="flex shrink-0 items-center gap-1 lg:hidden lg:group-hover:flex">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -476,9 +503,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (window.confirm(`"${s.title}" 대화 기록을 삭제할까요?`)) {
-                        void onDeleteSession(s.id);
-                      }
+                      setDeleteSessionTarget({ id: s.id, title: s.title });
                     }}
                     title="대화 삭제"
                     aria-label="대화 삭제"
@@ -646,7 +671,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               >
                 검색 자료
               </button>
-              <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.2 text-[10.5px] font-semibold text-[#0f4c81]">
+              <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.5 tabular-nums-safe text-[10.5px] font-semibold text-[#0f4c81]">
                 {selectedOnShelfCount}/{shelfDocs.length}
               </span>
             </div>
@@ -813,13 +838,13 @@ export const SourcesPanel: React.FC<Props> = memo(({
               )}
               {privateSessions.length > 0 && (
                 <div className="space-y-0.5">
-                  <p className="px-2 text-[10px] font-semibold text-[#a1a1aa]">내 비공개 대화</p>
+                  <p className="px-2 text-[10.5px] font-semibold text-[#6b6a66]">내 비공개 대화</p>
                   {privateSessions.map(renderSessionRow)}
                 </div>
               )}
               {teamSessions.length > 0 && (
                 <div className="space-y-0.5">
-                  <p className="px-2 text-[10px] font-semibold text-[#a1a1aa]">전체 팀 공유</p>
+                  <p className="px-2 text-[10.5px] font-semibold text-[#6b6a66]">전체 팀 공유</p>
                   {teamSessions.map(renderSessionRow)}
                 </div>
               )}
@@ -828,18 +853,35 @@ export const SourcesPanel: React.FC<Props> = memo(({
         </div>
       </div>
 
-      {updateTarget && (
-        <UpdateDocumentModal doc={updateTarget} onUpdated={onRefresh} onClose={() => setUpdateTarget(null)} />
-      )}
+      <Suspense fallback={null}>
+        {updateTarget && (
+          <UpdateDocumentModal doc={updateTarget} onUpdated={onRefresh} onClose={() => setUpdateTarget(null)} />
+        )}
 
-      {deleteTarget && (
-        <AdminPinConfirmModal
-          title="자료 삭제 확인"
-          targetName={deleteTarget.title}
-          onConfirm={handleConfirmDeleteDoc}
-          onClose={() => setDeleteTarget(null)}
-        />
-      )}
+        {deleteTarget && (
+          <AdminPinConfirmModal
+            title="자료 삭제 확인"
+            targetName={deleteTarget.title}
+            onConfirm={handleConfirmDeleteDoc}
+            onClose={() => setDeleteTarget(null)}
+          />
+        )}
+      </Suspense>
+
+      <ConfirmModal
+        open={Boolean(deleteSessionTarget)}
+        title="대화 기록 삭제"
+        description={`"${deleteSessionTarget?.title || ''}" 대화 기록을 삭제하시겠습니까?`}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setDeleteSessionTarget(null)}
+        onConfirm={async () => {
+          if (!deleteSessionTarget) return;
+          const sid = deleteSessionTarget.id;
+          setDeleteSessionTarget(null);
+          await onDeleteSession(sid);
+        }}
+      />
     </div>
   );
 });

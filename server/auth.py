@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -43,8 +44,18 @@ def _verify_secret(pin: str, stored: str) -> bool:
 class PinAuthManager:
     def __init__(self, db: Database):
         self.db = db
+        self._lock = threading.Lock()
         self._failed_attempts: dict[str, list[float]] = defaultdict(list)
+        self._secret_cache: bytes | None = None
+        self._token_version_cache: int | None = None
+        self._is_default_cache: bool | None = None
         self._ensure_defaults()
+
+    def _invalidate_cache(self) -> None:
+        with self._lock:
+            self._secret_cache = None
+            self._token_version_cache = None
+            self._is_default_cache = None
 
     def _ensure_defaults(self) -> None:
         if not self.db.get_setting("auth_secret"):
@@ -60,27 +71,54 @@ class PinAuthManager:
 
     @property
     def _secret(self) -> bytes:
+        with self._lock:
+            if self._secret_cache is not None:
+                return self._secret_cache
         s = self.db.get_setting("auth_secret") or "fallback"
-        return s.encode("utf-8")
+        val = s.encode("utf-8")
+        with self._lock:
+            self._secret_cache = val
+        return val
 
     @property
     def token_version(self) -> int:
-        return int(self.db.get_setting("token_version", "1") or "1")
+        with self._lock:
+            if self._token_version_cache is not None:
+                return self._token_version_cache
+        val = int(self.db.get_setting("token_version", "1") or "1")
+        with self._lock:
+            self._token_version_cache = val
+        return val
 
     def is_using_default_pins(self) -> bool:
-        m_hash = self.db.get_setting("pin_member_hash", "") or ""
-        a_hash = self.db.get_setting("pin_admin_hash", "") or ""
-        return _verify_secret(DEFAULT_MEMBER_PIN, m_hash) or _verify_secret(DEFAULT_ADMIN_PIN, a_hash)
+        with self._lock:
+            if self._is_default_cache is not None:
+                return self._is_default_cache
+        m_flag = self.db.get_setting("pin_member_is_default")
+        a_flag = self.db.get_setting("pin_admin_is_default")
+        if m_flag is not None and a_flag is not None:
+            val = (m_flag == "1") or (a_flag == "1")
+        else:
+            m_hash = self.db.get_setting("pin_member_hash", "") or ""
+            a_hash = self.db.get_setting("pin_admin_hash", "") or ""
+            val = _verify_secret(DEFAULT_MEMBER_PIN, m_hash) or _verify_secret(DEFAULT_ADMIN_PIN, a_hash)
+            self.db.set_setting("pin_member_is_default", "1" if _verify_secret(DEFAULT_MEMBER_PIN, m_hash) else "0")
+            self.db.set_setting("pin_admin_is_default", "1" if _verify_secret(DEFAULT_ADMIN_PIN, a_hash) else "0")
+        with self._lock:
+            self._is_default_cache = val
+        return val
 
     def _check_rate_limit(self, client_ip: str) -> None:
         now = time.time()
-        if len(self._failed_attempts) > 500:
-            stale_keys = [k for k, ts_list in self._failed_attempts.items() if not any(now - t < 60.0 for t in ts_list)]
-            for k in stale_keys:
-                self._failed_attempts.pop(k, None)
-        recent = [t for t in self._failed_attempts[client_ip] if now - t < 60.0]
-        self._failed_attempts[client_ip] = recent
-        if len(recent) >= 5:
+        with self._lock:
+            if len(self._failed_attempts) > 500:
+                stale_keys = [k for k, ts_list in self._failed_attempts.items() if not any(now - t < 60.0 for t in ts_list)]
+                for k in stale_keys:
+                    self._failed_attempts.pop(k, None)
+            recent = [t for t in self._failed_attempts[client_ip] if now - t < 60.0]
+            self._failed_attempts[client_ip] = recent
+            locked = len(recent) >= 5
+        if locked:
             raise HTTPException(
                 status_code=429,
                 detail="비밀번호/PIN 입력 오류가 반복되어 1분간 잠겼습니다. 잠시 후 다시 시도하세요.",
@@ -174,6 +212,7 @@ class PinAuthManager:
     def revoke_all_sessions(self) -> int:
         new_ver = self.token_version + 1
         self.db.set_setting("token_version", str(new_ver))
+        self._invalidate_cache()
         return new_ver
 
     def update_pins(self, member_pin: str | None = None, admin_pin: str | None = None, revoke_existing: bool = True) -> None:
@@ -192,6 +231,8 @@ class PinAuthManager:
             self.db.set_setting("pin_admin_hash", _hash_secret(p, secrets.token_hex(8)))
             self.db.set_setting("pin_admin_is_default", "1" if p == DEFAULT_ADMIN_PIN else "0")
             changed = True
+        if changed:
+            self._invalidate_cache()
         if changed and revoke_existing:
             self.revoke_all_sessions()
 

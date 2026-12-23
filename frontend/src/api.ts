@@ -235,6 +235,11 @@ export async function triggerTicketDownload(path: string, fallbackName = 'docume
 async function reqJson<T>(url: string, init: RequestInit = {}, timeoutMs = 0): Promise<T> {
   const controller = timeoutMs > 0 ? new AbortController() : null;
   const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+  const onExternalAbort = () => controller?.abort();
+  if (controller && init.signal) {
+    if (init.signal.aborted) controller.abort();
+    else init.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   let res: Response;
   try {
     res = await fetch(url, {
@@ -249,6 +254,7 @@ async function reqJson<T>(url: string, init: RequestInit = {}, timeoutMs = 0): P
     });
   } finally {
     if (timer !== null) window.clearTimeout(timer);
+    if (controller && init.signal) init.signal.removeEventListener('abort', onExternalAbort);
   }
   if (!res.ok) {
     let msg = `요청 오류 (${res.status})`;
@@ -503,7 +509,7 @@ export const api = {
       { method: 'POST', body: fd }
     );
   },
-  getJob: (jobId: string) =>
+  getJob: (jobId: string, signal?: AbortSignal) =>
     reqJson<{
       id: string;
       status: string;
@@ -886,9 +892,10 @@ export const api = {
     if (res.token) setStoredToken(res.token);
     return res;
   },
-  quickSearch: (q: string, notebookId = 'mokpo-sarang-church') =>
+  quickSearch: (q: string, notebookId = 'mokpo-sarang-church', signal?: AbortSignal) =>
     reqJson<QuickSearchResult>(
-      `/api/search/quick?notebook_id=${encodeURIComponent(notebookId)}&q=${encodeURIComponent(q)}`
+      `/api/search/quick?notebook_id=${encodeURIComponent(notebookId)}&q=${encodeURIComponent(q)}`,
+      { signal }
     ),
 
   // ---- Administrative Standardization Workspace ----
@@ -915,7 +922,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  stdGetBoard: (boardId: string) => reqJson<StdBoardDetail>(`/api/std/boards/${encodeURIComponent(boardId)}`),
+  stdGetBoard: (boardId: string, signal?: AbortSignal) =>
+    reqJson<StdBoardDetail>(`/api/std/boards/${encodeURIComponent(boardId)}`, { signal }),
   stdUpdateBoard: (boardId: string, payload: Record<string, unknown>) =>
     reqJson<StdBoard>(`/api/std/boards/${encodeURIComponent(boardId)}`, {
       method: 'PATCH',
@@ -1077,8 +1085,8 @@ export const api = {
     if (folderId) qs.set('folder_id', folderId);
     return reqJson<{ books: LectureBookSummary[] }>(`/api/lecture/books?${qs.toString()}`);
   },
-  lectureGetBlueprint: (docId: string) =>
-    reqJson<{ blueprint: BookBlueprint }>(`/api/lecture/books/${encodeURIComponent(docId)}/blueprint`),
+  lectureGetBlueprint: (docId: string, signal?: AbortSignal) =>
+    reqJson<{ blueprint: BookBlueprint }>(`/api/lecture/books/${encodeURIComponent(docId)}/blueprint`, { signal }),
   lectureUpdateToc: (
     docId: string,
     payload: {
@@ -1106,27 +1114,28 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  lectureGetPage: (docId: string, pageNo: number) =>
-    reqJson<LecturePageContent>(`/api/lecture/books/${encodeURIComponent(docId)}/pages/${pageNo}`),
-  lectureFetchPageImageBlob: async (docId: string, pageNo: number, zoom = 1.4): Promise<Blob> => {
+  lectureGetPage: (docId: string, pageNo: number, signal?: AbortSignal) =>
+    reqJson<LecturePageContent>(`/api/lecture/books/${encodeURIComponent(docId)}/pages/${pageNo}`, { signal }),
+  lectureFetchPageImageBlob: async (docId: string, pageNo: number, zoom = 1.4, signal?: AbortSignal): Promise<Blob> => {
     const resp = await fetch(
       `/api/lecture/books/${encodeURIComponent(docId)}/pages/${pageNo}/image?zoom=${zoom}`,
-      { headers: authHeaders() }
+      { headers: authHeaders(), signal }
     );
     if (!resp.ok) throw new Error(`PDF 페이지 이미지 로드 실패 (${resp.status})`);
     return resp.blob();
   },
-  lectureCrossSearch: (docIds: string[], query: string, topK = 8) =>
+  lectureCrossSearch: (docIds: string[], query: string, topK = 8, signal?: AbortSignal) =>
     reqJson<{ hits: LectureCrossHit[] }>('/api/lecture/search/cross', {
       method: 'POST',
+      signal,
       body: JSON.stringify({ doc_ids: docIds, query, top_k: topK }),
     }),
-  lectureScriptureLookup: (ref: string, opts?: { docId?: string; notebookId?: string; limit?: number }) => {
+  lectureScriptureLookup: (ref: string, opts?: { docId?: string; notebookId?: string; limit?: number; signal?: AbortSignal }) => {
     const qs = new URLSearchParams({ ref });
     if (opts?.docId) qs.set('doc_id', opts.docId);
     if (opts?.notebookId) qs.set('notebook_id', opts.notebookId);
     if (opts?.limit) qs.set('limit', String(opts.limit));
-    return reqJson<ScriptureLookupResponse>(`/api/lecture/scripture-lookup?${qs.toString()}`);
+    return reqJson<ScriptureLookupResponse>(`/api/lecture/scripture-lookup?${qs.toString()}`, { signal: opts?.signal });
   },
   evaluateQuality: (
     deliverableType: string,
@@ -1179,8 +1188,8 @@ export const api = {
     const s = qs.toString();
     return reqJson<{ plans: LecturePlan[] }>(`/api/lecture/plans${s ? `?${s}` : ''}`);
   },
-  lectureGetPlan: (planId: string) =>
-    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}`),
+  lectureGetPlan: (planId: string, signal?: AbortSignal) =>
+    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}`, { signal }),
   lectureGeneratePlan: (payload: {
     doc_id: string;
     bound_doc_ids?: string[];
@@ -1265,22 +1274,25 @@ export const api = {
     }),
   lectureDeletePlan: (planId: string) =>
     reqJson<{ ok: boolean }>(`/api/lecture/plans/${encodeURIComponent(planId)}`, { method: 'DELETE' }),
-  lectureGetKakao: (planId: string) =>
+  lectureGetKakao: (planId: string, signal?: AbortSignal) =>
     reqJson<{ kakao_cards: { pre_notice: string; post_review: string } }>(
-      `/api/lecture/plans/${encodeURIComponent(planId)}/kakao`
+      `/api/lecture/plans/${encodeURIComponent(planId)}/kakao`,
+      { signal }
     ),
-  lectureGetInfographicHtml: (planId: string, theme = 'academy_quadrant') =>
+  lectureGetInfographicHtml: (planId: string, theme = 'academy_quadrant', signal?: AbortSignal) =>
     reqJson<{ html: string }>(
-      `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/html?theme=${encodeURIComponent(theme)}`
+      `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/html?theme=${encodeURIComponent(theme)}`,
+      { signal }
     ),
   lectureGenerateIllustration: (planId: string) =>
     reqJson<{ ok: boolean; has_illustration: boolean; message: string }>(
       `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/illustrate`,
       { method: 'POST' }
     ),
-  lectureGetHandoutHtml: (planId: string, variant = 'student_worksheet', theme = 'academy_workbook') =>
+  lectureGetHandoutHtml: (planId: string, variant = 'student_worksheet', theme = 'academy_workbook', signal?: AbortSignal) =>
     reqJson<{ html: string }>(
-      `/api/lecture/plans/${encodeURIComponent(planId)}/handout/html?variant=${encodeURIComponent(variant)}&theme=${encodeURIComponent(theme)}`
+      `/api/lecture/plans/${encodeURIComponent(planId)}/handout/html?variant=${encodeURIComponent(variant)}&theme=${encodeURIComponent(theme)}`,
+      { signal }
     ),
   lectureDownloadExport: async (
     planId: string,
