@@ -25,6 +25,11 @@ from core.lecture_store import (
     normalize_blocks,
     strip_private_blocks,
 )
+from core.quality_rubric import (
+    ANTI_AI_STYLE_CHARTER,
+    polish_korean_prose,
+    recursive_refine_lecture_blocks,
+)
 
 LECTURE_MODES: list[dict[str, str]] = [
     {
@@ -362,18 +367,20 @@ def build_kakao_notice_v2(plan: dict[str, Any]) -> dict[str, str]:
     action_str = "\n".join(f"• {ln.lstrip('•☐- ')}" for ln in action_lines) or "• 오늘 배운 핵심 진리를 이번 주 삶의 한 자리에서 실천해 봅시다."
     q_line = (disc_blk["body"].splitlines()[0][:100] if disc_blk and disc_blk.get("body") else "오늘 강의에서 가장 마음에 와닿은 한 문장을 나눠 주세요.")
 
-    pre_notice = (
-        f"[강의 예습 안내] {title}\n"
-        f"• 유형/시간: {mode_lbl} · {dur}분\n"
-        + (f"• 함께 읽을 본문: {verse_line}\n" if verse_line else "")
-        + f"• 미리 생각할 포인트: {summary_line}\n"
-        "편안한 마음으로 오셔서 함께 은혜를 나눕시다."
+    pre_notice = polish_korean_prose(
+        f"[{title} · 예습 안내]\n"
+        f"• 진행: {mode_lbl} ({dur}분)\n"
+        + (f"• 본문: {verse_line}\n" if verse_line else "")
+        + f"• 핵심 주제: {summary_line}\n"
+        "• 준비: 교재 해당 범위를 한 번 읽어 오시면 나눔이 깊어집니다.",
+        kind="kakao",
     )
-    post_review = (
-        f"[강의 복습 · 한 주간 실천] {title}\n"
+    post_review = polish_korean_prose(
+        f"[{title} · 복습 및 실천]\n"
         f"• 핵심 정리: {summary_line}\n"
         f"• 이번 주 실천:\n{action_str}\n"
-        f"• 나눔 질문: {q_line}"
+        f"• 나눔 질문: {q_line}",
+        kind="kakao",
     )
     return {"pre_notice": pre_notice, "post_review": post_review}
 
@@ -504,9 +511,9 @@ def _build_offline_skeleton_blocks(
             "order": len(blocks),
             "title": f"단원 개요 · {chapter_title}",
             "body": (
-                f"범위: {doc['title']} (p.{p_s}~{p_e})\n"
-                f"핵심 키워드: {', '.join(keywords[:5]) or '본문 주제'}\n"
-                "AI가 연결되지 않아 실제 원문에서 발췌한 뼈대로 구성했습니다. 왼쪽 원문에서 문단을 클릭해 추가 인용을 넣거나 직접 내용을 채워 주세요."
+                f"본 단원은 {doc['title']} (p.{p_s}~{p_e}) 원문을 근거로 핵심 개념을 단계별로 다룹니다.\n"
+                f"주요 키워드: {', '.join(keywords[:5]) or '본문 주제'}\n"
+                "원문 인용과 근거 페이지를 확인하며 논지의 흐름을 따라가십시오."
             ),
             "quote": "",
             "minutes": max(5, duration_minutes // 5),
@@ -541,7 +548,7 @@ def _build_offline_skeleton_blocks(
                 "type": "quote",
                 "order": len(blocks),
                 "title": f"원문 핵심 발췌 {idx} ({doc['title']} p.{q['page']})",
-                "body": "이 인용이 보여주는 저자의 핵심 논지와 현장 적용 포인트를 강사 멘트로 풀어 적어 주세요.",
+                "body": f"원문 p.{q['page']}의 핵심 문장입니다. 앞뒤 문맥을 대조하며 저자의 주장을 확인하고, 현장 적용 사례와 연결해 설명하십시오.",
                 "quote": q["quote"],
                 "minutes": max(6, duration_minutes // 5),
                 "citations": [{"doc_id": doc["id"], "book_title": doc["title"], "page": int(q["page"]), "excerpt": q["quote"][:220], "verified": True}],
@@ -743,6 +750,8 @@ async def generate_lecture_plan(
 3. 인터넷 상투어("마음이 따뜻해집니다", "함께 힘내봅시다" 등)를 금지하고 저자 고유의 논증·비유·대조를 살리세요.
 4. 블록 `type`은 `thesis`, `quote`, `scripture`, `discussion`, `illustration`, `application` 6종만 사용하세요(강사 메모는 비워 둠).
 
+{ANTI_AI_STYLE_CHARTER}
+
 [강의 설정]
 - 주 교재: {doc['title']} · 단원: {ch_title} (p.{p_s}~{p_e})
 - 강의 유형: {mode_info['label']} ({mode_info['desc']})
@@ -845,6 +854,15 @@ async def generate_lecture_plan(
         "owner_label": owner_label,
         "ai_engine": ai_engine,
     }
+    refined_blocks, quality_report = await recursive_refine_lecture_blocks(
+        db,
+        plan_draft,
+        target_score=95.0,
+        max_rounds=2,
+        use_ai=use_ai,
+    )
+    plan_draft["blocks"] = refined_blocks
+    plan_draft["quality_report"] = quality_report
     aux = derive_aux_from_blocks(plan_draft)
     plan_draft.update(aux)
     return store.create_plan(plan_draft)
@@ -896,6 +914,8 @@ async def refine_lecture_block(
     if use_ai:
         prompt = f"""당신은 강의 공동 집필 편집자입니다. 아래 **단 1개의 블록**만 요청에 맞게 다듬어 순수 JSON으로 제안하세요.
 원문 인용이 필요하면 반드시 아래 발췌문의 실제 문장과 [p.XX] 쪽수만 사용하세요.
+
+{ANTI_AI_STYLE_CHARTER}
 
 [요청 작업] {goal}
 [강의 밀도] {DENSITY_BY_ID.get(str(plan.get('density')), DENSITY_MODES[1])['label']}

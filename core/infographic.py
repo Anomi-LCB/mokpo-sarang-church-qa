@@ -122,7 +122,7 @@ def render_infographic_html(
 
     if tmpl == "sanctuary_card":
         tiles = "".join(
-            f'<div style="background:#1B1F27;border:1px solid #2E3440;border-top:2px solid #C8A464;padding:18px;border-radius:8px;">'
+            f'<div class="tile" style="background:#1B1F27;border:1px solid #2E3440;border-top:2px solid #C8A464;padding:18px;border-radius:6px;">'
             f'<div style="font-size:11px;color:#C8A464;font-weight:700;letter-spacing:0.06em;">{_esc(n.get("step",""))} · {_esc(n.get("badge",""))}</div>'
             f'<div style="font-weight:700;font-size:16px;color:#F4F3EE;margin:6px 0;">{_esc(n.get("title",""))}</div>'
             f'<div style="font-size:13px;color:#CFCBC0;line-height:1.6;">{_esc(n.get("body",""))}</div></div>'
@@ -133,21 +133,27 @@ def render_infographic_html(
             if safe_illust
             else "margin-bottom:18px;"
         )
-        return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8" /></head>
-<body style="margin:0;padding:36px;background:#121419;color:#F4F3EE;font-family:'Pretendard','Malgun Gothic',sans-serif;">
+        return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8" /><style>
+  @page {{ size: A4; margin: 12mm; }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin:0; padding:32px; background:#121419; color:#F4F3EE; font-family:'Pretendard','Malgun Gothic',sans-serif; line-height:1.65; word-break:keep-all; }}
+  .tile {{ break-inside: avoid; page-break-inside: avoid; }}
+  h1 {{ break-after: avoid; }} p, div {{ orphans: 3; widows: 3; }}
+</style></head>
+<body>
   <div style="max-width:860px;margin:0 auto;">
     <div style="{sanc_head_style}">
       <div style="color:#C8A464;font-size:12px;font-weight:700;letter-spacing:0.12em;">LEXIA SUMMARY CARD · {_esc(plan.get('doc_title',''))}</div>
-      <h1 style="font-size:28px;margin:8px 0 6px;">{_esc(ig['headline'])}</h1>
+      <h1 style="font-size:26px;margin:8px 0 6px;">{_esc(ig['headline'])}</h1>
       <div style="width:54px;height:2px;background:#C8A464;margin:12px 0 0;"></div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:20px;">{tiles}</div>
-    {f'<div style="padding:14px 18px;background:#1B1F27;border-radius:8px;font-size:13.5px;color:#EAE8E0;">{_esc(ig["key_verse"])}</div>' if ig.get('key_verse') else ''}
+    {f'<div class="tile" style="padding:14px 18px;background:#1B1F27;border:1px solid #2E3440;border-radius:6px;font-size:13.5px;color:#EAE8E0;">{_esc(ig["key_verse"])}</div>' if ig.get('key_verse') else ''}
   </div></body></html>"""
 
     if tmpl == "academy_quadrant":
         tiles = "".join(
-            f'<div style="background:#F8FAFC;border:1px solid #DCE3EC;border-radius:8px;padding:18px;">'
+            f'<div class="tile" style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:6px;padding:18px;">'
             f'<span style="display:inline-block;background:#1E3A5F;color:#fff;font-size:11px;padding:2px 8px;border-radius:4px;font-weight:700;">{_esc(n.get("step",""))}</span>'
             f' <span style="font-size:11px;color:#64748B;">{_esc(n.get("badge",""))}</span>'
             f'<div style="font-weight:700;font-size:15.5px;color:#1E3A5F;margin:8px 0 5px;">{_esc(n.get("title",""))}</div>'
@@ -159,15 +165,21 @@ def render_infographic_html(
             if safe_illust
             else "background:#1E3A5F;color:#fff;padding:18px 22px;border-radius:8px;margin-bottom:20px;"
         )
-        return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8" /></head>
-<body style="margin:0;padding:36px;background:#FFFFFF;color:#111827;font-family:'Pretendard','Malgun Gothic',sans-serif;">
+        return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8" /><style>
+  @page {{ size: A4; margin: 12mm; }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin:0; padding:32px; background:#FFFFFF; color:#111827; font-family:'Pretendard','Malgun Gothic',sans-serif; line-height:1.65; word-break:keep-all; }}
+  .tile {{ break-inside: avoid; page-break-inside: avoid; }}
+  h1 {{ break-after: avoid; }} p, div {{ orphans: 3; widows: 3; }}
+</style></head>
+<body>
   <div style="max-width:860px;margin:0 auto;">
     <div style="{acad_banner_style}">
-      <div style="font-size:11.5px;opacity:0.85;">LEXIA · 1장 핵심 요약 · {_esc(plan.get('doc_title',''))}</div>
+      <div style="font-size:11.5px;opacity:0.88;">LEXIA · 1장 핵심 요약 · {_esc(plan.get('doc_title',''))}</div>
       <h1 style="margin:4px 0 0;font-size:24px;">{_esc(ig['headline'])}</h1>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px;">{tiles}</div>
-    {f'<div style="background:#F1F5F9;border:1px solid #CBD5E1;border-radius:8px;padding:14px 18px;font-size:13px;color:#1E293B;"><strong>핵심 구절</strong> — {_esc(ig["key_verse"])}</div>' if ig.get('key_verse') else ''}
+    {f'<div class="tile" style="background:#F8FAFC;border:1px solid #CBD5E1;border-left:3px solid #1E3A5F;border-radius:4px;padding:14px 18px;font-size:13px;color:#1E293B;"><strong>핵심 구절</strong> — {_esc(ig["key_verse"])}</div>' if ig.get('key_verse') else ''}
   </div></body></html>"""
 
     # Body layout varies genuinely by selected template
@@ -319,21 +331,27 @@ def render_infographic_html(
   @page {{ size: A4 portrait; margin: 10mm; }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
-    font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-    background: #F8FAFC;
+    font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    background: #FFFFFF;
     color: #0F172A;
-    padding: 24px;
+    padding: 20px;
+    line-height: 1.65;
+    word-break: keep-all;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }}
+  p, li {{ orphans: 3; widows: 3; }}
+  .flow-card, .grid-card, .mm-node, .tracker-box, .poster-summary {{
+    break-inside: avoid;
+    page-break-inside: avoid;
   }}
   .canvas {{
     max-width: 960px;
     margin: 0 auto;
     background: #FFFFFF;
-    border-radius: 20px;
+    border-radius: 6px;
     overflow: hidden;
-    border: 1px solid #E2E8F0;
-    box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
+    border: 1px solid #CBD5E1;
   }}
   .hero {{
     background: {hero_bg};
@@ -475,9 +493,9 @@ def render_infographic_html(
   }}
   .grid-card {{
     background: #FFFFFF;
-    border: 1.5px solid #E2E8F0;
-    border-top: 4px solid {pal['primary']};
-    border-radius: 14px;
+    border: 1px solid #CBD5E1;
+    border-top: 3px solid {pal['primary']};
+    border-radius: 6px;
     padding: 16px 18px;
   }}
   .grid-card h3 {{ margin: 8px 0 6px; }}

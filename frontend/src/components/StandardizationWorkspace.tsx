@@ -45,6 +45,7 @@ import { api, authHeaders, safeAssetUrl, triggerTicketDownload } from '../api';
 import type {
   CollabGroup,
   DocumentItem,
+  QualityAuditReport,
   StdBoard,
   StdBoardDetail,
   StdConfig,
@@ -56,6 +57,7 @@ import type {
   StdSubmission,
 } from '../types';
 import { MarkdownView } from './MarkdownView';
+import { QualityAuditModal } from './QualityAuditModal';
 import { StdConfigModal } from './StdConfigModal';
 import { StdDiffModal, StdManuscriptEditorModal } from './StdManuscriptEditorModal';
 import { StdProposalCompareModal } from './StdProposalCompareModal';
@@ -185,6 +187,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const [diffModalState, setDiffModalState] = useState<{ title: string; diff: StdDiffReport } | null>(null);
   const [previewPub, setPreviewPub] = useState<StdPublication | null>(null);
   const [publishReplaceMap, setPublishReplaceMap] = useState<Record<string, string>>({});
+  const [stdQualityModal, setStdQualityModal] = useState<QualityAuditReport | null>(null);
+  const [checkingStdQuality, setCheckingStdQuality] = useState(false);
 
   // Group leader can fully manage their own group's boards (Pass-1 fix!)
   const canManageBoard = useMemo(() => {
@@ -2134,16 +2138,54 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               4역할 전문가 위원회 정규 PDF · Word · 한글(HWPX) 편찬 스튜디오
                             </h3>
                           </div>
-                          {isAdmin && (
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setShowConfigModal(true)}
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181b] hover:bg-[#f7f7f5]"
+                              disabled={checkingStdQuality || !detail}
+                              onClick={async () => {
+                                if (!detail) return;
+                                setCheckingStdQuality(true);
+                                try {
+                                  const churchNm = stdConfig?.pdf_template?.church_name || '';
+                                  const summaryText = [
+                                    `${churchNm} ${detail.board.title} 표준 규정집`,
+                                    `제1조 (목적) ${detail.board.description || detail.board.category + ' 업무 기준과 절차를 규정한다.'}`,
+                                    ...detail.proposals.map(
+                                      (p, i) => `제${i + 2}조 (${p.cluster_title}) ${p.summary || '합의된 표준 규격을 적용한다.'}`
+                                    ),
+                                    '### 점검표 및 근거',
+                                    '☐ 상위 법규(총회헌법 > 정관 > 시행세칙) 정합 확인',
+                                    '☐ 결재 위계 및 서명란 확인',
+                                  ].join('\n');
+                                  const rep = await api.evaluateQuality(
+                                    'manual',
+                                    { text: summaryText },
+                                    churchNm ? { church_name: churchNm } : {}
+                                  );
+                                  setStdQualityModal(rep);
+                                } catch (e) {
+                                  flashNotice(e instanceof Error ? e.message : '품질 점검에 실패했습니다.');
+                                } finally {
+                                  setCheckingStdQuality(false);
+                                }
+                              }}
+                              title="54항목 전문가 품질 점검 실행"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181b] hover:bg-[#f7f7f5] disabled:opacity-50"
                             >
-                              <Stamp className="h-3 w-3 text-[#0f4c81]" />
-                              <span>표지 · 결재선 맞춤 설정</span>
+                              <ShieldCheck className="h-3 w-3 text-[#0f4c81]" />
+                              <span>품질 점검</span>
                             </button>
-                          )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => setShowConfigModal(true)}
+                                className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181b] hover:bg-[#f7f7f5]"
+                              >
+                                <Stamp className="h-3 w-3 text-[#0f4c81]" />
+                                <span>표지 · 결재선 맞춤 설정</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <p className="text-[11.5px] leading-relaxed text-[#52525b]">
                           ① 체계·목차 설계 → ② 총회헌법·정관·시행세칙 수치·결재권자 정밀 충돌 감사 → ③ 표준 서식·체크리스트·신·구조문 대조표 편집 → ④ A4 PDF · Word(.docx) · 한글(.hwpx) 3종 동시 조판
@@ -2507,6 +2549,14 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           title={diffModalState.title}
           diffReport={diffModalState.diff}
           onClose={() => setDiffModalState(null)}
+        />
+      )}
+
+      {stdQualityModal && detail && (
+        <QualityAuditModal
+          title={`${detail.board.title} 규정집`}
+          report={stdQualityModal}
+          onClose={() => setStdQualityModal(null)}
         />
       )}
 

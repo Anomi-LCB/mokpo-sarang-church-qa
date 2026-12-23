@@ -52,6 +52,25 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
         continue;
       }
 
+      if (line.startsWith('```')) {
+        const codeLines: string[] = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith('```')) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        i++;
+        out.push(
+          <pre
+            key={k++}
+            className="my-3 overflow-x-auto rounded-lg border border-black/[0.08] bg-[#f7f6f3] px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-[#1d1d1f]"
+          >
+            <code>{codeLines.join('\n')}</code>
+          </pre>
+        );
+        continue;
+      }
+
       if (line.includes('|') && i + 1 < lines.length && /^\|?[\s:-]+\|[\s|:-]+$/.test(lines[i + 1].trim())) {
         const headerCells = line.replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
         i += 2;
@@ -73,9 +92,9 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/[0.05] bg-white">
+              <tbody className="divide-y divide-black/[0.05] bg-white tabular-nums-safe">
                 {bodyRows.map((row, rIdx) => (
-                  <tr key={rIdx}>
+                  <tr key={rIdx} className="transition hover:bg-[#fafaf9]">
                     {row.map((cell, cIdx) => (
                       <td key={cIdx} className="px-3 py-2 text-[#3a3a3c]">
                         {renderInline(cell)}
@@ -152,7 +171,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
           i++;
         }
         out.push(
-          <ul key={k++} className="my-2 list-disc space-y-1.5 pl-4 text-[14px] leading-[1.7] text-[#2c2c2e]">
+          <ul key={k++} className="my-2 list-disc space-y-1.5 pl-4 text-[14.5px] leading-[1.76] text-[#27272a]">
             {items.map((it, idx) => (
               <li key={idx}>{renderInline(it)}</li>
             ))}
@@ -168,9 +187,9 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
           i++;
         }
         out.push(
-          <div key={k++} className="my-2 space-y-1.5 text-[14px] leading-[1.7] text-[#2c2c2e]">
+          <div key={k++} className="my-2 space-y-1.5 text-[14.5px] leading-[1.76] text-[#27272a]">
             {items.map((it, idx) => (
-              <p key={idx} className="pl-1.5">
+              <p key={idx} className="pl-2">
                 {renderInline(it)}
               </p>
             ))}
@@ -180,7 +199,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content }) => {
       }
 
       out.push(
-        <p key={k++} className="my-1.5 text-[14px] leading-[1.72] text-[#2c2c2e]">
+        <p key={k++} className="my-1.5 text-[14.5px] leading-[1.78] text-[#27272a]">
           {renderInline(line)}
         </p>
       );

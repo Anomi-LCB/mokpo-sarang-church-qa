@@ -113,7 +113,8 @@ const ChatComposer = memo<{
   return (
     <div className="bg-gradient-to-t from-white via-white to-white/85 px-3.5 pt-1.5 pb-3 sm:px-6 sm:pb-4">
       <div className="mx-auto max-w-[700px] space-y-1.5">
-        <div className="flex flex-wrap items-center gap-1.5 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 px-1">
+          <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -149,10 +150,14 @@ const ChatComposer = memo<{
               <span>이중 원문 재대조</span>
             </button>
           )}
+          </div>
+          <span className="hidden text-[10.5px] text-[#9b9a97] sm:inline">
+            Enter 전송 · Shift+Enter 줄바꿈
+          </span>
         </div>
 
         <form onSubmit={submit}>
-          <div className="flex items-end gap-2 rounded-2xl border border-black/[0.12] bg-[#fafaf9] p-1.5 pl-3.5 transition focus-within:border-[#18181b]/50 focus-within:bg-white focus-within:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
+          <div className="flex items-end gap-2 rounded-xl border border-[#e6e3dc] bg-[#f7f6f3] p-1.5 pl-3.5 transition focus-within:border-[#191919]/40 focus-within:bg-white focus-within:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -600,6 +605,19 @@ export const ChatPanel: React.FC<Props> = memo(({
                                         : '근거 검증됨'
                                       : '원문 확인 권장'}
                                 </span>
+                              </span>
+                            )}
+
+                            {typeof msg.verification?.quality_score === 'number' && (
+                              <span
+                                title="54항목 전문가 문체·근거·구조 자동 채점 결과"
+                                className={`tabular-nums-safe chip-nowrap rounded-md px-1.5 py-0.5 text-[10.5px] font-medium ${
+                                  msg.verification.quality_score >= 95
+                                    ? 'bg-[#0f4c81]/[0.07] text-[#0f4c81]'
+                                    : 'bg-zinc-100 text-zinc-600'
+                                }`}
+                              >
+                                품질 {msg.verification.quality_score.toFixed(1)}
                               </span>
                             )}
 

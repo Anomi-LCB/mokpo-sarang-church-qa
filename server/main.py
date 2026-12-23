@@ -35,6 +35,7 @@ from core.config import (
 from core.answer_cache import TwoLayerAnswerCache
 from core.church_profile import load_church_profile
 from core.database import Database
+from core.quality_rubric import evaluate_deliverable_quality, polish_korean_prose
 from core.forms import (
     export_editable_docx,
     export_editable_hwpx,
@@ -128,6 +129,12 @@ class AutofillReq(BaseModel):
     instruction: str = Field(default="", max_length=3000)
     use_cli: bool = True
     profile: dict[str, str] | None = None
+
+
+class QualityEvaluateReq(BaseModel):
+    deliverable_type: str = Field(default="qa", max_length=40)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class FormRenderDocxReq(BaseModel):
@@ -1640,6 +1647,10 @@ def create_app(
                     verification["summary"] = f"이중 원문 대조 완료 · {verification['summary']}"
                 verification["double_verified"] = double_verified
 
+                if not is_negative and full_text.strip():
+                    full_text = polish_korean_prose(full_text, kind="qa")
+                    verification["quality_score"] = evaluate_deliverable_quality("qa", {"text": full_text})["overall_score"]
+
                 if (
                     not is_negative
                     and not offline_fallback_used
@@ -2618,6 +2629,19 @@ def create_app(
             media_type="application/vnd.android.package-archive",
             headers={"Content-Disposition": f"attachment; filename=\"mokpo-sarang-qa.apk\"; filename*=UTF-8''{encoded}"},
         )
+
+    # ---- 54-Criterion Expert Quality Rubric Audit API ----
+    @app.post("/api/quality/evaluate")
+    def evaluate_quality_endpoint(
+        body: QualityEvaluateReq,
+        user: AuthUser = Depends(require_user),
+    ) -> dict[str, Any]:
+        report = evaluate_deliverable_quality(
+            body.deliverable_type,
+            body.payload,
+            context=body.context,
+        )
+        return {"ok": True, **report}
 
     # ---- Frontend SPA Static Serving ----
     dist_dir = _find_frontend_dist()

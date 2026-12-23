@@ -1,3 +1,24 @@
+## LEXIA (렉시아) v7.2.0 — 54항목 재귀 전문가 품질 엔진 · 전 산출물 출판급 업그레이드 · 에디토리얼 UI 정교화
+
+> 모든 결과물이 AI 상투어 없이 전문가 기준(54항목 평균 95점 이상)을 통과하도록 품질 엔진을 내장하고, 품질 점검 모달과 앱 전반의 에디토리얼 UI/UX 완성도를 끌어올린 릴리즈입니다.
+
+### 주요 변경 사항
+- **54항목 재귀 전문가 품질 루브릭 엔진 (`core/quality_rubric.py`)**:
+  - 6개 영역 × 9개 기준(총 54개 실측 지표): `탈-AI 문체`, `원문 근거·정확성`, `구조·완결성`, `편집·시각 품격`, `형식별 전문 규격`, `재귀 검증 루프`.
+  - `ANTI_AI_STYLE_CHARTER` 주입, 결정론적 윤문 후처리(`polish_korean_prose`), 실제 XML/PPTX/HWPX/HTML 파싱 채점(`evaluate_deliverable_quality`), 단조 개선 보장 재귀 보완(`recursive_refine_lecture_blocks` / `recursive_refine_text`), `POST /api/quality/evaluate` API.
+- **전 6종 산출물 파이프라인 출판급 업그레이드 (`41/41 pytest` · 전종 95점↑ 검증)**:
+  - **Q&A 답변**: `server/main.py` 스트림 완료 시 자동 윤문 및 `verification.quality_score` 산출·표시.
+  - **공식 서식 DOCX**: 우측 3칸 결재란(기안·검토·결재), 제목 하단 구분선, 헤어라인 테두리(`CBD5E1`) + 셀 패딩(`w:tcMar`), `keep_with_next`, 바닥글.
+  - **회의록·결의록 DOCX**: 헤어라인 메타 표, 좌측 강조선 결의 주문 콜아웃, 의장·서기 확인 서명란, 바닥글.
+  - **표준화 규정집 (HTML/DOCX/HWPX)**: 법제처 표준 문체, `w:eastAsia`/`w:tcMar`/`w:keepNext`/바닥글, HTML `break-inside: avoid`·`orphans`/`widows`.
+  - **강의안·카톡·출력물 (DOCX/HTML/HWPX/PPTX) · 인포그래픽**: PPTX 4종 차별화 레이아웃(표지·인용/성경 스포트라이트·토론/적용 2열 분할·본문+하단 진행 바), 에디토리얼 마스트헤드, 스위스 그리드 인포그래픽(`6px` 라운드, `1px` 실선, `@page`, `keep-all`), 오프라인 메타 안내 문구 제거.
+- **품질 점검 UI & 전문 에디토리얼 UI/UX 정교화**:
+  - 신규 `QualityAuditModal.tsx` 및 **강의 준비실 / 표준화실** `[품질 점검]` 라이브 버튼 연동 (6영역 점수 막대, 95점 미만 진단 항목 및 개선 가이드, 다크모드·`Escape` 지원).
+  - 전역 `:focus-visible` 키보드 링, `.modal-enter` 120ms 진입 애니메이션, `.tabular-nums-safe`, 다크모드 웜 보더 정합.
+  - 상단 3대 워크스페이스 탭 크기·굵기 통일, 중앙 4모드 세그먼트 표면 통일, 데스크톱 `Ctrl K` 빠른 검색 배지, `MarkdownView` 펜스 코드 블록·행간(`1.78`)·표 호버 개선, `ChatPanel` 웜 에디토리얼 입력창·단축키 힌트·`품질 98.x` 배지, 강의 준비실 저장 상태 도트 및 공유 범위 메뉴 탈-이모지화.
+
+---
+
 ## LEXIA (렉시아) v7.1.0 — 의존성 모듈화 · 성경 66권 조회 엔진/UI · 다중 교회 지원 · 프론트엔드 분해
 
 > Phase 3 — Batch B 아키텍처 개선과 강의 준비실 성경 구절 조회 UI 연동을 마친 릴리즈입니다.

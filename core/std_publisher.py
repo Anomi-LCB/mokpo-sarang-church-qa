@@ -29,6 +29,7 @@ from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
 from core.forms import _hwpx_para, _hwpx_table
 from core.ingest import ingest_file
+from core.quality_rubric import ANTI_AI_STYLE_CHARTER, polish_korean_prose
 from core.retriever import retrieve
 from core.std_config import DEFAULT_PDF_TEMPLATE, load_std_config, resolve_approval_preset
 from core.std_engine import IMAGE_EXTENSIONS
@@ -688,6 +689,18 @@ def _render_publication_html(
     margin: 10px 0 22px 0;
     font-size: 9.5pt;
   }}
+  .article, .form-sheet, .tip-box, .data-table tr {{
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
+  h1, h2, h3, .article-head, .chapter-header {{
+    break-after: avoid;
+    page-break-after: avoid;
+  }}
+  p {{
+    orphans: 3;
+    widows: 3;
+  }}
   .toc-table td {{
     padding: 8px 10px;
     border-bottom: 1px solid #e4e4e7;
@@ -946,7 +959,7 @@ def _render_html_to_pdf(html_content: str, out_pdf: Path) -> str:
     return "pymupdf-story-fallback"
 
 
-def _set_cell_border(cell: Any, color: str = "444444") -> None:
+def _set_cell_border(cell: Any, color: str = "CBD5E1", pad_tb: int = 85, pad_lr: int = 120) -> None:
     tc_pr = cell._tc.get_or_add_tcPr()
     borders = OxmlElement("w:tcBorders")
     for side in ("top", "left", "bottom", "right"):
@@ -957,6 +970,28 @@ def _set_cell_border(cell: Any, color: str = "444444") -> None:
         b.set(qn("w:color"), color)
         borders.append(b)
     tc_pr.append(borders)
+    tc_pr.append(
+        parse_xml(
+            f'<w:tcMar {nsdecls("w")}>'
+            f'<w:top w:w="{pad_tb}" w:type="dxa"/>'
+            f'<w:bottom w:w="{pad_tb}" w:type="dxa"/>'
+            f'<w:left w:w="{pad_lr}" w:type="dxa"/>'
+            f'<w:right w:w="{pad_lr}" w:type="dxa"/>'
+            f'</w:tcMar>'
+        )
+    )
+
+
+def _apply_east_asia(run: Any, font_name: str = "맑은 고딕") -> None:
+    run.font.name = font_name
+    rpr = run._element.get_or_add_rPr()
+    rf = rpr.find(qn("w:rFonts"))
+    if rf is None:
+        rf = OxmlElement("w:rFonts")
+        rpr.insert(0, rf)
+    rf.set(qn("w:ascii"), font_name)
+    rf.set(qn("w:hAnsi"), font_name)
+    rf.set(qn("w:eastAsia"), font_name)
 
 
 def _render_manuscript_docx(
@@ -991,46 +1026,62 @@ def _render_manuscript_docx(
     normal.font.name = "맑은 고딕"
     normal.font.size = Pt(10)
 
+    # Running footer
+    ftr = d.sections[0].footer
+    fp = ftr.paragraphs[0]
+    fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    fr = fp.add_run(f"{cn_docx} · {board['title']} 표준 규정집 ({version_label})")
+    fr.font.size = Pt(8)
+    fr.font.color.rgb = RGBColor(100, 116, 139)
+    _apply_east_asia(fr)
+
     # Title
     p_k = d.add_paragraph()
     p_k.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_k.paragraph_format.keep_with_next = True
     rk = p_k.add_run(f"{denom_header} ({version_label})")
-    rk.font.name = "맑은 고딕"
+    _apply_east_asia(rk)
     rk.font.size = Pt(10)
     rk.font.color.rgb = RGBColor(15, 76, 129)
 
     p_t = d.add_paragraph()
     p_t.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_t.paragraph_format.keep_with_next = True
     rt = p_t.add_run(manuscript.get("title") or board["title"])
-    rt.font.name = "맑은 고딕"
+    _apply_east_asia(rt)
     rt.font.size = Pt(18)
     rt.bold = True
 
     p_ap = d.add_paragraph()
     p_ap.alignment = WD_ALIGN_PARAGRAPH.CENTER
     rap = p_ap.add_run(f"적용 결재선: {' → '.join(ap_slots)}")
-    rap.font.name = "맑은 고딕"
+    _apply_east_asia(rap)
     rap.font.size = Pt(9.5)
     rap.font.color.rgb = RGBColor(82, 82, 91)
 
     if manuscript.get("executive_summary"):
-        p_s = d.add_paragraph(manuscript["executive_summary"])
+        p_s = d.add_paragraph(polish_korean_prose(str(manuscript["executive_summary"]), kind="manual"))
         p_s.paragraph_format.space_after = Pt(10)
+        for r in p_s.runs:
+            _apply_east_asia(r)
 
     # Chapters
     for idx, ch in enumerate(manuscript.get("chapters") or [], start=1):
         h = d.add_heading(ch.get("title") or f"제{idx}장", level=1)
+        h.paragraph_format.keep_with_next = True
         for r in h.runs:
-            r.font.name = "맑은 고딕"
+            _apply_east_asia(r)
         if ch.get("summary"):
-            d.add_paragraph(ch["summary"])
+            ps = d.add_paragraph(polish_korean_prose(str(ch["summary"]), kind="manual"))
+            for r in ps.runs:
+                _apply_east_asia(r)
         for a_idx, art in enumerate(ch.get("articles") or [], start=1):
             p = d.add_paragraph()
             r1 = p.add_run(f"{art.get('number') or f'제{a_idx}조'} ({art.get('title', '')}) ")
             r1.bold = True
-            r1.font.name = "맑은 고딕"
-            r2 = p.add_run(art.get("body", ""))
-            r2.font.name = "맑은 고딕"
+            _apply_east_asia(r1)
+            r2 = p.add_run(polish_korean_prose(str(art.get("body", "")), kind="manual"))
+            _apply_east_asia(r2)
             for pt_item in art.get("points") or []:
                 pl = d.add_paragraph(f"  - {pt_item}")
                 pl.paragraph_format.space_after = Pt(2)
@@ -1576,6 +1627,9 @@ async def generate_committee_draft_stream(
 
     prompt = f"""당신은 {church_name} 행정표준화위원회(① 체계·목차 설계 전문가, ② 교회 법규 위계 검수 전문가, ③ 실무 서식·표 편집자, ④ 최종 교정 편집장)입니다.
 수십 명의 행정·법규 전문가가 모여 완성한 수준의 **공식 정규 행정 표준 규정집 JSON 원고**를 작성하세요.
+조문은 대한민국 법제처 표준 문체(`~한다`, `~하여야 한다`)로 간결·정확하게 작성하세요.
+
+{ANTI_AI_STYLE_CHARTER}
 
 [편찬 대상 게시글]
 제목: {board['title']}

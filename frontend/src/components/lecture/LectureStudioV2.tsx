@@ -8,10 +8,12 @@ import {
   PanelRight,
   Plus,
   Redo2,
+  ShieldCheck,
   Sparkles,
   Undo2,
 } from 'lucide-react';
 import { api } from '../../api';
+import { QualityAuditModal } from '../QualityAuditModal';
 import type {
   AuthState,
   BookBlueprint,
@@ -28,6 +30,7 @@ import type {
   LecturePageParagraph,
   LecturePlan,
   LibraryFolder,
+  QualityAuditReport,
 } from '../../types';
 import { BlockEditorPane } from './BlockEditorPane';
 import { CrossSearchAiDrawer } from './CrossSearchAiDrawer';
@@ -87,6 +90,8 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   const [draftBlocks, setDraftBlocks] = useState<LectureBlock[]>([]);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty'>('saved');
+  const [qualityModal, setQualityModal] = useState<QualityAuditReport | null>(null);
+  const [checkingQuality, setCheckingQuality] = useState(false);
   const undoRef = useRef<LectureBlock[][]>([]);
   const redoRef = useRef<LectureBlock[][]>([]);
   const saveTimerRef = useRef<number | null>(null);
@@ -588,7 +593,17 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 ))}
               </div>
 
-              <span className="px-1.5 text-[11px] text-[#9b9a97]">
+              <span className="inline-flex items-center gap-1.5 px-1.5 text-[11px] text-[#787774]">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    saveState === 'saving'
+                      ? 'animate-pulse bg-[#0f4c81]'
+                      : saveState === 'dirty'
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500'
+                  }`}
+                  aria-hidden="true"
+                />
                 {saveState === 'saving' ? '저장 중…' : saveState === 'dirty' ? '수정됨' : '저장됨'}
               </span>
 
@@ -608,15 +623,15 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                   toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
                 }}
                 title="공유 범위 변경"
-                className="h-7 rounded-[6px] border border-[#e6e3dc] bg-white px-2 text-[11.5px] outline-none dark:border-[#3a3934] dark:bg-[#262623]"
+                className="h-7 rounded-[6px] border border-[#e6e3dc] bg-white px-2 text-[11.5px] font-medium outline-none dark:border-[#3a3934] dark:bg-[#262623]"
               >
-                <option value="private">🔒 나만</option>
+                <option value="private">비공개 (나만)</option>
                 {groups.map((g) => (
                   <option key={g.id} value={`group:${g.id}`}>
-                    👥 {g.name}
+                    그룹: {g.name}
                   </option>
                 ))}
-                <option value="team">🌐 팀 공유</option>
+                <option value="team">팀 전체 공유</option>
               </select>
             </>
           )}
@@ -640,6 +655,34 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium hover:bg-[#f1efea] dark:border-[#3a3934]"
               >
                 <Mic className="h-3.5 w-3.5" /> 강단 뷰
+              </button>
+
+              <button
+                type="button"
+                disabled={checkingQuality}
+                onClick={async () => {
+                  setCheckingQuality(true);
+                  try {
+                    const rep = await api.evaluateQuality('lecture', {
+                      plan: { ...activePlan, blocks: draftBlocks, title: draftTitle },
+                    });
+                    setQualityModal(rep);
+                  } catch (e) {
+                    toast(e instanceof Error ? e.message : '품질 점검에 실패했습니다.');
+                  } finally {
+                    setCheckingQuality(false);
+                  }
+                }}
+                title="54항목 전문가 품질 점검 실행"
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#e6e3dc] px-2 text-[11.5px] font-medium text-[#27272a] hover:bg-[#f1efea] disabled:opacity-50 dark:border-[#3a3934] dark:text-[#ecebe6] dark:hover:bg-[#2a2a26]"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-[#0f4c81] dark:text-[#7cb3e0]" />
+                <span>품질 점검</span>
+                {activePlan.quality_report && (
+                  <span className="tabular-nums-safe rounded bg-[#0f4c81]/10 px-1 text-[10.5px] font-semibold text-[#0f4c81] dark:bg-[#7cb3e0]/20 dark:text-[#7cb3e0]">
+                    {activePlan.quality_report.overall_score.toFixed(0)}
+                  </span>
+                )}
               </button>
 
               {/* Variant C Right Toggle Drawer */}
@@ -1072,6 +1115,14 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             <Sparkles className="h-3.5 w-3.5 text-[#787774]" /> 1장 핵심 요약 시각화
           </button>
         </div>
+      )}
+
+      {qualityModal && (
+        <QualityAuditModal
+          title={draftTitle || activePlan?.title || '강의안'}
+          report={qualityModal}
+          onClose={() => setQualityModal(null)}
+        />
       )}
 
       {toastMsg && (

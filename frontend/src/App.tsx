@@ -1269,10 +1269,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setWorkspace('qa')}
-                  className={`chip-nowrap rounded-[6px] px-2 py-1 text-[11.5px] font-semibold transition ${
+                  className={`chip-nowrap rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'qa'
-                      ? 'bg-white text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.07)]'
-                      : 'text-[#71717a] hover:text-[#18181b]'
+                      ? 'bg-white font-semibold text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                      : 'font-medium text-[#71717a] hover:text-[#18181b]'
                   }`}
                 >
                   행정 Q&amp;A
@@ -1282,10 +1282,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setWorkspace('std')}
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] font-semibold transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'std'
-                      ? 'bg-white text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.07)]'
-                      : 'text-[#71717a] hover:text-[#18181b]'
+                      ? 'bg-white font-semibold text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                      : 'font-medium text-[#71717a] hover:text-[#18181b]'
                   }`}
                 >
                   <FolderKanban className="hidden h-3 w-3 sm:inline" />
@@ -1296,10 +1296,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setWorkspace('lecture')}
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] font-semibold transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'lecture'
-                      ? 'bg-white text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.07)]'
-                      : 'text-[#71717a] hover:text-[#18181b]'
+                      ? 'bg-white font-semibold text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                      : 'font-medium text-[#71717a] hover:text-[#18181b]'
                   }`}
                 >
                   <GraduationCap className="hidden h-3.5 w-3.5 sm:inline" />
@@ -1345,7 +1345,7 @@ export function App() {
         {/* Center (Desktop): Refined 4-Mode Segmented Control with Hover Explanation Cards */}
         <div className="hidden items-center justify-center lg:flex">
           {workspace === 'qa' ? (
-            <div className="inline-flex rounded-lg bg-[#f0f0ee] p-0.5">
+            <div className="inline-flex rounded-lg bg-[#f7f6f3] p-0.5 ring-1 ring-[#eceae4]">
               {ANSWER_MODES.map((opt) => (
                 <div key={opt.id} className="group/mode relative">
                   <button
@@ -1355,10 +1355,10 @@ export function App() {
                       setMode(opt.id);
                       setInstantMode(false);
                     }}
-                    className={`chip-nowrap rounded-[6px] px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                    className={`chip-nowrap rounded-[6px] px-2.5 py-1 text-[11.5px] transition ${
                       mode === opt.id && !instantMode
-                        ? 'bg-white text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.07)]'
-                        : 'text-[#71717a] hover:text-[#18181b]'
+                        ? 'bg-white font-semibold text-[#18181b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                        : 'font-medium text-[#71717a] hover:text-[#18181b]'
                     }`}
                   >
                     {opt.label}
@@ -1439,9 +1439,12 @@ export function App() {
                   type="button"
                   onClick={() => setShowCommandPalette(true)}
                   aria-label="전체 빠른 검색"
-                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
+                  className="inline-flex items-center justify-center rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b] xl:gap-1.5 xl:border xl:border-[#e6e3dc] xl:bg-[#f7f6f3] xl:px-2 xl:py-1 xl:text-[11px] xl:text-[#787774] xl:hover:border-[#d5d1c8]"
                 >
-                  <Search className="h-4 w-4" />
+                  <Search className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
+                  <kbd className="hidden font-sans text-[10px] font-semibold tracking-wide text-[#787774] xl:inline">
+                    Ctrl K
+                  </kbd>
                 </button>
               </ToolbarTip>
 

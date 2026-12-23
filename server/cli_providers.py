@@ -13,6 +13,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 
 import httpx
 
+from core.quality_rubric import ANTI_AI_STYLE_CHARTER
 from core.retriever import RetrievalResult
 from core.verifier import detect_hierarchy_notes
 from server.ai_secrets import decrypt_secret, encrypt_secret, mask_secret
@@ -401,6 +402,8 @@ def build_grounded_prompt(
    "제공된 자료에서 해당 정보를 찾을 수 없습니다."
 3. [source], <cite> 같은 시스템 내부 태그를 출력하지 마세요.
 4. 답변 마지막에 '### 참고 출처' 소제목으로 실제 인용한 문서명, 장·조/항목, 쪽수를 정확히 기재하세요.
+
+{ANTI_AI_STYLE_CHARTER}
 
 [검색 대상 문서]
 {searched_list}
@@ -1099,7 +1102,8 @@ async def generate_autofill_structure(
 [절대 규칙]
 1. 사용자가 입력하거나 기본 정보에 등록하지 않은 개인정보·날짜·금액·사유는 절대 지어내지 말고 빈 문자열("")로 남겨 두세요.
 2. 반드시 순수 JSON 객체만 출력하세요(설명 문장, 코드펜스 외 텍스트 금지).
-3. JSON 스키마:
+3. 공문서 문체는 간결·명확하게 작성하고 AI 상투어와 장식용 이모지를 사용하지 마세요.
+4. JSON 스키마:
 {{
   "document_title": "서식 제목",
   "fields": [{{"label": "항목명", "value": "입력값 또는 빈문자열"}}],

@@ -442,6 +442,32 @@ def _shade_cell(cell: Any, fill_hex: str) -> None:
     tcpr.append(shd)
 
 
+def _apply_hairline_cell(cell: Any, fill_hex: str = "", border_hex: str = "CBD5E1", pad_tb: int = 100, pad_lr: int = 140) -> None:
+    tcpr = cell._tc.get_or_add_tcPr()
+    if fill_hex:
+        tcpr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
+    tcpr.append(
+        parse_xml(
+            f'<w:tcBorders {nsdecls("w")}>'
+            f'<w:top w:val="single" w:sz="4" w:color="{border_hex}"/>'
+            f'<w:bottom w:val="single" w:sz="4" w:color="{border_hex}"/>'
+            f'<w:left w:val="single" w:sz="4" w:color="{border_hex}"/>'
+            f'<w:right w:val="single" w:sz="4" w:color="{border_hex}"/>'
+            f'</w:tcBorders>'
+        )
+    )
+    tcpr.append(
+        parse_xml(
+            f'<w:tcMar {nsdecls("w")}>'
+            f'<w:top w:w="{pad_tb}" w:type="dxa"/>'
+            f'<w:bottom w:w="{pad_tb}" w:type="dxa"/>'
+            f'<w:left w:w="{pad_lr}" w:type="dxa"/>'
+            f'<w:right w:w="{pad_lr}" w:type="dxa"/>'
+            f'</w:tcMar>'
+        )
+    )
+
+
 def export_editable_docx(
     form: dict[str, Any],
     filled_data: dict[str, Any] | None = None,
@@ -464,15 +490,52 @@ def export_editable_docx(
         sec.left_margin = Cm(2.2)
         sec.right_margin = Cm(2.2)
 
-    # Title
+    # Running footer
+    ftr = document.sections[0].footer
+    fp = ftr.paragraphs[0]
+    fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _set_korean_font(fp.add_run(f"LEXIA 공식 서식 · 근거 출처: {form.get('doc_title', '')} (p.{form['page_start']})"), size_pt=8.0, color_rgb=(100, 116, 139))
+
+    # Top classification & compact 3-column approval box (기안 · 검토 · 결재)
+    p_kicker = document.add_paragraph()
+    p_kicker.paragraph_format.space_after = Pt(2)
+    p_kicker.paragraph_format.keep_with_next = True
+    _set_korean_font(p_kicker.add_run(f"LEXIA 공식 행정 서식 · {form.get('category', '행정 서식')}"), size_pt=8.5, bold=True, color_rgb=(30, 58, 95))
+
+    ap_tbl = document.add_table(rows=2, cols=4)
+    ap_tbl.alignment = WD_TABLE_ALIGNMENT.RIGHT
+    lbl_c = ap_tbl.cell(0, 0).merge(ap_tbl.cell(1, 0))
+    lbl_c.width = Cm(1.0)
+    _apply_hairline_cell(lbl_c, fill_hex="F1F5F9", pad_tb=60, pad_lr=60)
+    lbl_c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _set_korean_font(lbl_c.paragraphs[0].add_run("결재"), size_pt=8.5, bold=True, color_rgb=(30, 58, 95))
+    for ci, slot_lbl in enumerate(("기안", "검토", "결재"), start=1):
+        ct = ap_tbl.cell(0, ci)
+        cb = ap_tbl.cell(1, ci)
+        ct.width = Cm(2.0)
+        cb.width = Cm(2.0)
+        _apply_hairline_cell(ct, fill_hex="F8FAFC", pad_tb=45, pad_lr=60)
+        _apply_hairline_cell(cb, pad_tb=140, pad_lr=60)
+        ct.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _set_korean_font(ct.paragraphs[0].add_run(slot_lbl), size_pt=8.5, bold=True, color_rgb=(51, 65, 85))
+
+    # Title with bottom accent rule
     p_title = document.add_paragraph()
     p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_title.paragraph_format.space_before = Pt(8)
+    p_title.paragraph_format.space_after = Pt(4)
+    p_title.paragraph_format.keep_with_next = True
     r_title = p_title.add_run(filled_data.get("document_title") if filled_data and filled_data.get("document_title") else form["title"])
     _set_korean_font(r_title, size_pt=17, bold=True, color_rgb=(15, 23, 42))
+    p_title._p.get_or_add_pPr().append(
+        parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="12" w:space="6" w:color="1E3A5F"/></w:pBdr>')
+    )
 
     # Source subtitle
     p_sub = document.add_paragraph()
     p_sub.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    p_sub.paragraph_format.space_after = Pt(8)
+    p_sub.paragraph_format.keep_with_next = True
     r_sub = p_sub.add_run(f"근거 출처: {form.get('doc_title', '')} (p.{form['page_start']})")
     _set_korean_font(r_sub, size_pt=8.5, color_rgb=(100, 116, 139))
 
@@ -481,14 +544,14 @@ def export_editable_docx(
         fields_list: list[dict[str, str]] = filled_data.get("fields", [])
         if fields_list:
             tbl = document.add_table(rows=len(fields_list), cols=2)
-            tbl.style = "Table Grid"
             tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
             for idx, item in enumerate(fields_list):
                 row = tbl.rows[idx]
                 c0, c1 = row.cells[0], row.cells[1]
                 c0.width = Cm(4.5)
                 c1.width = Cm(12.0)
-                _shade_cell(c0, "EEF2F7")
+                _apply_hairline_cell(c0, fill_hex="F1F5F9")
+                _apply_hairline_cell(c1)
                 p0 = c0.paragraphs[0]
                 _set_korean_font(p0.add_run(str(item.get("label", ""))), size_pt=10, bold=True, color_rgb=(30, 41, 59))
                 p1 = c1.paragraphs[0]
@@ -527,13 +590,11 @@ def export_editable_docx(
             for rows in tables:
                 n_cols = max(len(r) for r in rows)
                 tbl = document.add_table(rows=len(rows), cols=n_cols)
-                tbl.style = "Table Grid"
                 tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
                 for r_idx, r in enumerate(rows):
                     for c_idx in range(n_cols):
                         cell = tbl.rows[r_idx].cells[c_idx]
-                        if r_idx == 0:
-                            _shade_cell(cell, "1E3A5F")
+                        _apply_hairline_cell(cell, fill_hex="1E3A5F" if r_idx == 0 else "")
                         txt = r[c_idx] if c_idx < len(r) else ""
                         p = cell.paragraphs[0]
                         _set_korean_font(
@@ -546,13 +607,13 @@ def export_editable_docx(
         elif form.get("fields"):
             fields = form["fields"]
             tbl = document.add_table(rows=len(fields), cols=2)
-            tbl.style = "Table Grid"
             tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
             for idx, f_label in enumerate(fields):
                 c0, c1 = tbl.rows[idx].cells[0], tbl.rows[idx].cells[1]
                 c0.width = Cm(4.5)
                 c1.width = Cm(12.0)
-                _shade_cell(c0, "EEF2F7")
+                _apply_hairline_cell(c0, fill_hex="F1F5F9")
+                _apply_hairline_cell(c1)
                 _set_korean_font(c0.paragraphs[0].add_run(f_label), size_pt=10, bold=True)
                 _set_korean_font(c1.paragraphs[0].add_run(""), size_pt=10)
             document.add_paragraph()

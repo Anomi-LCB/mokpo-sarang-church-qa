@@ -39,6 +39,7 @@ import type {
   OllamaStatus,
   PdfPackCatalogResponse,
   PdfPackItem,
+  QualityAuditReport,
   QuickSearchResult,
   RegulationDiffResponse,
   ScriptureLookupResponse,
@@ -1122,6 +1123,15 @@ export const api = {
     if (opts?.limit) qs.set('limit', String(opts.limit));
     return reqJson<ScriptureLookupResponse>(`/api/lecture/scripture-lookup?${qs.toString()}`);
   },
+  evaluateQuality: (
+    deliverableType: string,
+    payload: Record<string, unknown>,
+    context: Record<string, unknown> = {}
+  ) =>
+    reqJson<{ ok: boolean } & QualityAuditReport>('/api/quality/evaluate', {
+      method: 'POST',
+      body: JSON.stringify({ deliverable_type: deliverableType, payload, context }),
+    }),
   lectureListCourses: (groupId = '') =>
     reqJson<{ courses: LectureCourse[] }>(
       `/api/lecture/courses${groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''}`

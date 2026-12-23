@@ -129,6 +129,7 @@ export interface VerificationResult {
   summary: string;
   double_verified?: boolean;
   cache_hit?: boolean;
+  quality_score?: number;
 }
 
 export interface RetrievalEngineMeta {
@@ -953,6 +954,24 @@ export interface LectureWorksheetItem {
   source_basis?: string;
 }
 
+export interface QualityCriterionIssue {
+  id: string;
+  domain: string;
+  label: string;
+  score: number;
+  advice: string;
+}
+
+export interface QualityAuditReport {
+  deliverable_type: string;
+  criteria_count: number;
+  overall_score: number;
+  passed_95: boolean;
+  domain_scores: Record<string, number>;
+  criteria_scores: Record<string, number>;
+  below_95: QualityCriterionIssue[];
+}
+
 export interface LecturePlan {
   id: string;
   course_id: string;
@@ -1003,6 +1022,7 @@ export interface LecturePlan {
   owner_label: string;
   version: number;
   ai_engine: string;
+  quality_report?: QualityAuditReport;
   created_at: string;
   updated_at: string;
 }

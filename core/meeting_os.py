@@ -370,15 +370,55 @@ def export_meeting_docx(db: Database, meeting: dict[str, Any]) -> Path:
         if rf is None:
             rf = OxmlElement("w:rFonts")
             rpr.insert(0, rf)
+        rf.set(qn("w:ascii"), "맑은 고딕")
+        rf.set(qn("w:hAnsi"), "맑은 고딕")
         rf.set(qn("w:eastAsia"), "맑은 고딕")
+
+    def _hairline_cell(cell: Any, fill_hex: str = "", left_accent: str = "", pad_tb: int = 100, pad_lr: int = 140) -> None:
+        tcpr = cell._tc.get_or_add_tcPr()
+        if fill_hex:
+            tcpr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
+        left_sz = "18" if left_accent else "4"
+        left_col = left_accent or "CBD5E1"
+        tcpr.append(
+            parse_xml(
+                f'<w:tcBorders {nsdecls("w")}>'
+                f'<w:top w:val="single" w:sz="4" w:color="CBD5E1"/>'
+                f'<w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/>'
+                f'<w:left w:val="single" w:sz="{left_sz}" w:color="{left_col}"/>'
+                f'<w:right w:val="single" w:sz="4" w:color="CBD5E1"/>'
+                f'</w:tcBorders>'
+            )
+        )
+        tcpr.append(
+            parse_xml(
+                f'<w:tcMar {nsdecls("w")}>'
+                f'<w:top w:w="{pad_tb}" w:type="dxa"/>'
+                f'<w:bottom w:w="{pad_tb}" w:type="dxa"/>'
+                f'<w:left w:w="{pad_lr}" w:type="dxa"/>'
+                f'<w:right w:w="{pad_lr}" w:type="dxa"/>'
+                f'</w:tcMar>'
+            )
+        )
+
+    # Running footer
+    ftr = doc.sections[0].footer
+    fp = ftr.paragraphs[0]
+    fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _font(fp.add_run(f"{profile['church_name']} · {meeting['meeting_type']} 공식 회의록 ({meeting['meeting_date']})"), 8.0, False, (100, 116, 139))
 
     p0 = doc.add_paragraph()
     p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p0.paragraph_format.keep_with_next = True
     _font(p0.add_run(f"{profile['church_name']} {meeting['meeting_type']} 회의록 · 결의록"), 16, True, (15, 76, 129))
 
     p1 = doc.add_paragraph()
     p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _font(p1.add_run(meeting["title"]), 12, True)
+    p1.paragraph_format.space_after = Pt(10)
+    p1.paragraph_format.keep_with_next = True
+    _font(p1.add_run(meeting["title"]), 12, True, (30, 41, 59))
+    pPr = p1._p.get_or_add_pPr()
+    pPr.append(parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="12" w:space="6" w:color="1E3A5F"/></w:pBdr>'))
 
     info_rows = [
         ("회의 일시 / 장소", f"{meeting['meeting_date']}  |  {meeting['location']}"),
@@ -389,39 +429,63 @@ def export_meeting_docx(db: Database, meeting: dict[str, Any]) -> Path:
         ),
     ]
     tbl = doc.add_table(rows=len(info_rows), cols=2)
-    tbl.style = "Table Grid"
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     for idx, (k, v) in enumerate(info_rows):
         c0, c1 = tbl.rows[idx].cells[0], tbl.rows[idx].cells[1]
         c0.width = Cm(3.8)
         c1.width = Cm(12.7)
-        c0._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="EEF5FC"/>'))
-        _font(c0.paragraphs[0].add_run(k), 9.5, True, (15, 76, 129))
+        _hairline_cell(c0, fill_hex="F1F5F9")
+        _hairline_cell(c1)
+        _font(c0.paragraphs[0].add_run(k), 9.5, True, (30, 58, 95))
         _font(c1.paragraphs[0].add_run(v), 9.5)
 
     doc.add_paragraph()
     p_h = doc.add_paragraph()
-    _font(p_h.add_run("안건 및 결의 사항"), 12, True, (15, 76, 129))
+    p_h.paragraph_format.keep_with_next = True
+    p_h.paragraph_format.space_after = Pt(4)
+    _font(p_h.add_run("안건 및 결의 사항"), 12, True, (30, 58, 95))
     for i, ag in enumerate(meeting.get("agenda") or [], start=1):
         pa = doc.add_paragraph()
-        _font(pa.add_run(f"안건 {i}. {ag.get('title', '')}  [{ag.get('result', '가결')}]"), 10.5, True)
+        pa.paragraph_format.space_before = Pt(6)
+        pa.paragraph_format.space_after = Pt(2)
+        pa.paragraph_format.keep_with_next = True
+        _font(pa.add_run(f"안건 {i}. {ag.get('title', '')}  [{ag.get('result', '가결')}]"), 10.5, True, (15, 23, 42))
         if ag.get("summary"):
             ps = doc.add_paragraph()
-            _font(ps.add_run(f"  - 토의 요지: {ag['summary']}"), 9.5)
+            ps.paragraph_format.space_after = Pt(3)
+            _font(ps.add_run(f"  - 토의 요지: {ag['summary']}"), 9.5, False, (51, 65, 85))
         if ag.get("resolution"):
-            pr = doc.add_paragraph()
-            _font(pr.add_run(f"  - 결의 주문: {ag['resolution']}"), 10, True, (15, 76, 129))
+            rtbl = doc.add_table(rows=1, cols=1)
+            rcell = rtbl.rows[0].cells[0]
+            rcell.width = Cm(16.5)
+            _hairline_cell(rcell, fill_hex="F4F7FB", left_accent="1E3A5F", pad_tb=80, pad_lr=140)
+            _font(rcell.paragraphs[0].add_run(f"결의 주문: {ag['resolution']}"), 9.8, True, (30, 58, 95))
 
     if meeting.get("notes"):
         pn_h = doc.add_paragraph()
-        _font(pn_h.add_run("기타 보고 및 비고"), 11, True, (15, 76, 129))
+        pn_h.paragraph_format.space_before = Pt(10)
+        pn_h.paragraph_format.keep_with_next = True
+        _font(pn_h.add_run("기타 보고 및 비고"), 11, True, (30, 58, 95))
         pn = doc.add_paragraph()
-        _font(pn.add_run(meeting["notes"]), 9.5)
+        _font(pn.add_run(meeting["notes"]), 9.5, False, (51, 65, 85))
 
     doc.add_paragraph()
-    p_sig = doc.add_paragraph()
-    p_sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    _font(p_sig.add_run(f"의장: {meeting['chairperson']} (인)     서기: {meeting['secretary']} (인)"), 10.5, True)
+    p_sig_h = doc.add_paragraph()
+    p_sig_h.paragraph_format.keep_with_next = True
+    _font(p_sig_h.add_run("회의록 확인 및 서명"), 10, True, (30, 58, 95))
+    sig_tbl = doc.add_table(rows=2, cols=2)
+    sig_tbl.alignment = WD_TABLE_ALIGNMENT.RIGHT
+    for ci, (role_lbl, person_nm) in enumerate((("의장", meeting["chairperson"]), ("서기", meeting["secretary"]))):
+        c_top = sig_tbl.cell(0, ci)
+        c_bot = sig_tbl.cell(1, ci)
+        c_top.width = Cm(4.2)
+        c_bot.width = Cm(4.2)
+        _hairline_cell(c_top, fill_hex="F1F5F9", pad_tb=60, pad_lr=100)
+        _hairline_cell(c_bot, pad_tb=140, pad_lr=100)
+        c_top.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+        c_bot.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _font(c_top.paragraphs[0].add_run(role_lbl), 9.0, True, (30, 58, 95))
+        _font(c_bot.paragraphs[0].add_run(f"{person_nm} (인)"), 9.8, True, (15, 23, 42))
 
     doc.save(str(out_path))
     return out_path

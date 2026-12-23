@@ -149,6 +149,34 @@ def _shade_cell(cell: Any, fill_hex: str) -> None:
     tcpr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
 
 
+def _style_hairline_cell(cell: Any, fill_hex: str = "", border_hex: str = "CBD5E1", left_accent: str = "", pad_tb: int = 90, pad_lr: int = 130) -> None:
+    tcpr = cell._tc.get_or_add_tcPr()
+    if fill_hex:
+        tcpr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
+    lsz = "18" if left_accent else "4"
+    lcol = left_accent or border_hex
+    tcpr.append(
+        parse_xml(
+            f'<w:tcBorders {nsdecls("w")}>'
+            f'<w:top w:val="single" w:sz="4" w:color="{border_hex}"/>'
+            f'<w:bottom w:val="single" w:sz="4" w:color="{border_hex}"/>'
+            f'<w:left w:val="single" w:sz="{lsz}" w:color="{lcol}"/>'
+            f'<w:right w:val="single" w:sz="4" w:color="{border_hex}"/>'
+            f'</w:tcBorders>'
+        )
+    )
+    tcpr.append(
+        parse_xml(
+            f'<w:tcMar {nsdecls("w")}>'
+            f'<w:top w:w="{pad_tb}" w:type="dxa"/>'
+            f'<w:bottom w:w="{pad_tb}" w:type="dxa"/>'
+            f'<w:left w:w="{pad_lr}" w:type="dxa"/>'
+            f'<w:right w:w="{pad_lr}" w:type="dxa"/>'
+            f'</w:tcMar>'
+        )
+    )
+
+
 # ── 1. Word (.docx) Exporter (Academy Workbook / B&W Copier) ──────────────────
 
 def export_lecture_docx(
@@ -178,28 +206,36 @@ def export_lecture_docx(
         sec.left_margin = Cm(1.8)
         sec.right_margin = Cm(1.8)
 
-    # Header banner table (clean publication look)
+    # Running footer
+    ftr = doc.sections[0].footer
+    fp = ftr.paragraphs[0]
+    fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _set_kr_font(fp.add_run(f"LEXIA · {VARIANT_LABELS[variant]} · {plan.get('doc_title', '')} (p.{plan.get('page_start', 1)}~{plan.get('page_end', 1)})"), size_pt=8.0, rgb=(100, 116, 139))
+
+    # Editorial masthead (top accent rule + crisp white background, ideal for both color and B&W print)
+    accent_hex = "111111" if is_bw else "1E3A5F"
     hdr_tbl = doc.add_table(rows=1, cols=2)
     hdr_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     c0, c1 = hdr_tbl.rows[0].cells
-    c0.width = Cm(12.8)
-    c1.width = Cm(4.6)
-    _shade_cell(c0, "111111" if is_bw else "1E3A5F")
-    _shade_cell(c1, "F3F3F3" if is_bw else "264B7A")
+    c0.width = Cm(12.6)
+    c1.width = Cm(4.8)
+    _style_hairline_cell(c0, fill_hex="FFFFFF", border_hex="CBD5E1", left_accent=accent_hex, pad_tb=110, pad_lr=150)
+    _style_hairline_cell(c1, fill_hex="F8FAFC" if not is_bw else "FFFFFF", border_hex="CBD5E1", pad_tb=110, pad_lr=130)
 
     p0 = c0.paragraphs[0]
-    _set_kr_font(p0.add_run(f"LEXIA · {VARIANT_LABELS[variant]}\n"), size_pt=8.5, bold=True, rgb=(220, 220, 220))
-    _set_kr_font(p0.add_run(str(plan.get("title") or "강의안")), size_pt=15, bold=True, rgb=(255, 255, 255))
+    p0.paragraph_format.keep_with_next = True
+    _set_kr_font(p0.add_run(f"LEXIA · {VARIANT_LABELS[variant]}\n"), size_pt=8.5, bold=True, rgb=primary_rgb)
+    _set_kr_font(p0.add_run(str(plan.get("title") or "강의안")), size_pt=15, bold=True, rgb=(15, 23, 42))
 
     p1 = c1.paragraphs[0]
     p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     _set_kr_font(
         p1.add_run(
             f"{plan.get('doc_title', '')}\np.{plan.get('page_start', 1)}~{plan.get('page_end', 1)} · {plan.get('duration_minutes', 50)}분\n"
-            + ("이름: ____________" if variant == "student_worksheet" else datetime.now().strftime("%Y-%m-%d"))
+            + ("성명: ____________" if variant == "student_worksheet" else datetime.now().strftime("%Y-%m-%d"))
         ),
         size_pt=8.5,
-        rgb=(24, 24, 27) if is_bw else (235, 241, 248),
+        rgb=(51, 65, 85),
     )
 
     doc.add_paragraph()
@@ -207,6 +243,7 @@ def export_lecture_docx(
     if variant in ("student_worksheet", "teacher_answer_key"):
         is_key = variant == "teacher_answer_key"
         p_sec1 = doc.add_paragraph()
+        p_sec1.paragraph_format.keep_with_next = True
         _set_kr_font(p_sec1.add_run("01 · 말씀을 들으며 빈칸 채우기" + (" (강사용 정답 포함)" if is_key else "")), size_pt=11.5, bold=True, rgb=primary_rgb)
 
         for it in ws.get("items") or []:
@@ -220,11 +257,12 @@ def export_lecture_docx(
 
         p_sec2 = doc.add_paragraph()
         p_sec2.paragraph_format.space_before = Pt(10)
+        p_sec2.paragraph_format.keep_with_next = True
         _set_kr_font(p_sec2.add_run("02 · 소그룹 나눔 및 묵상 질문"), size_pt=11.5, bold=True, rgb=primary_rgb)
         for idx, q in enumerate(ws.get("reflection_questions") or [], start=1):
             tbl = doc.add_table(rows=1, cols=1)
             cell = tbl.rows[0].cells[0]
-            _shade_cell(cell, soft_hex)
+            _style_hairline_cell(cell, fill_hex=soft_hex, border_hex="CBD5E1", left_accent=accent_hex, pad_tb=90, pad_lr=140)
             cp = cell.paragraphs[0]
             _set_kr_font(cp.add_run(f"Q{idx}. {q}\n\n"), size_pt=9.8, bold=True)
             _set_kr_font(cp.add_run("____________________________________________________________________"), size_pt=9, rgb=(160, 160, 160))
@@ -232,6 +270,7 @@ def export_lecture_docx(
 
         p_sec3 = doc.add_paragraph()
         p_sec3.paragraph_format.space_before = Pt(8)
+        p_sec3.paragraph_format.keep_with_next = True
         _set_kr_font(p_sec3.add_run("03 · 이번 주 실천 체크"), size_pt=11.5, bold=True, rgb=primary_rgb)
         if hw.get("memory_verse"):
             pm = doc.add_paragraph()
@@ -247,13 +286,14 @@ def export_lecture_docx(
             pt_h = doc.add_paragraph()
             pt_h.paragraph_format.space_before = Pt(8)
             pt_h.paragraph_format.space_after = Pt(2)
+            pt_h.paragraph_format.keep_with_next = True
             _set_kr_font(pt_h.add_run(f"{idx:02d}. {b.get('title') or b['type']}"), size_pt=11.5, bold=True, rgb=primary_rgb)
             if b.get("minutes"):
                 _set_kr_font(pt_h.add_run(f"  ({b['minutes']}분)"), size_pt=9, rgb=(100, 116, 139))
             if b.get("quote"):
                 qt = doc.add_table(rows=1, cols=1)
                 qc = qt.rows[0].cells[0]
-                _shade_cell(qc, soft_hex)
+                _style_hairline_cell(qc, fill_hex=soft_hex, border_hex="CBD5E1", left_accent=accent_hex, pad_tb=80, pad_lr=140)
                 _set_kr_font(qc.paragraphs[0].add_run(f"“{b['quote']}”"), size_pt=9.5, rgb=(51, 65, 85))
             if b.get("body"):
                 pb = doc.add_paragraph()
@@ -338,11 +378,11 @@ def render_lecture_handout_html(
 <style>
   @page {{ size: A4; margin: 14mm; }}
   * {{ box-sizing: border-box; }}
-  body {{ font-family: 'Pretendard', 'Malgun Gothic', sans-serif; color: #111827; margin: 0; padding: 18px; background: #fff; font-size: 13px; line-height: 1.65; }}
-  .banner {{ background: {accent}; color: #fff; padding: 16px 20px; border-radius: {'0' if is_bw else '6px'}; display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }}
-  .banner h1 {{ margin: 3px 0 0; font-size: 20px; }}
-  .banner .meta {{ font-size: 11px; opacity: 0.9; text-align: right; }}
-  .badge {{ display: inline-block; padding: 2px 8px; background: rgba(255,255,255,0.2); border-radius: 4px; font-weight: 700; font-size: 11px; }}
+  body {{ font-family: 'Pretendard', 'Malgun Gothic', sans-serif; color: #111827; margin: 0; padding: 18px; background: #fff; font-size: 13px; line-height: 1.68; word-break: keep-all; }}
+  .banner {{ background: #FFFFFF; color: #111827; padding: 14px 18px 12px; border-top: 3.5px solid {accent}; border-bottom: 1px solid #CBD5E1; display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 16px; }}
+  .banner h1 {{ margin: 4px 0 0; font-size: 20px; color: #0F172A; letter-spacing: -0.015em; }}
+  .banner .meta {{ font-size: 11px; color: #475569; text-align: right; }}
+  .badge {{ display: inline-block; padding: 2px 7px; background: {'#F3F3F3' if is_bw else '#EEF2F7'}; color: {accent}; border-radius: 3px; font-weight: 700; font-size: 10.5px; letter-spacing: 0.02em; }}
   .wb-grid {{ display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px; }}
   .bw-stack {{ display: flex; flex-direction: column; gap: 12px; }}
   .side-col {{ display: flex; flex-direction: column; gap: 12px; }}
@@ -688,23 +728,50 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
 
         title_text = f"{b.get('title') or type_ko}{part_suffix}"
         title_size = 28 if len(title_text) <= 32 else 23
-        _add_text(sl, 0.95, 1.32, 11.4, 0.95, title_text, title_size, True, th["text"])
+        _add_text(sl, 0.95, 1.32, 11.4, 0.9, title_text, title_size, True, th["text"])
 
-        y_body = 2.42
-        if spec["quote"]:
-            q_len = len(spec["quote"])
-            q_size = 17 if q_len <= 170 else 14.5
-            q_box = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.95), Inches(y_body), Inches(11.4), Inches(1.55))
-            q_box.fill.solid()
-            q_box.fill.fore_color.rgb = PptRGB(*th["surface"])
-            q_box.line.color.rgb = PptRGB(*th["border"])
-            _add_text(sl, 1.25, y_body + 0.16, 10.8, 1.25, f"“{spec['quote']}”", q_size, False, th["text"])
-            y_body += 1.78
+        btype = str(b.get("type") or "")
+        # Distinct editorial slide layouts: Spotlight Quote/Scripture, 2-Column Discussion/Application, Standard Thesis
+        if spec["quote"] and btype in ("quote", "scripture") and not spec["body"]:
+            # Layout B: Editorial Spotlight Quote (large typographic quote mark + vertical accent bar, no clunky rounded box)
+            _add_accent_bar(sl, 1.15, 2.55, 0.08, 2.5)
+            _add_text(sl, 1.48, 2.35, 10.6, 0.65, "“", 46, True, th["accent"])
+            q_size = 23 if len(spec["quote"]) <= 130 else 19
+            _add_text(sl, 1.48, 2.95, 10.6, 2.1, spec["quote"], q_size, False, th["text"])
+        elif btype in ("discussion", "application") and spec["body"] and not spec["quote"]:
+            # Layout C: Two-column Split (Left: Guidance / Prompt, Right: Structured Action / Question Card)
+            lines_split = [ln.strip() for ln in spec["body"].splitlines() if ln.strip()]
+            mid = max(1, (len(lines_split) + 1) // 2)
+            left_txt = "\n\n".join(lines_split[:mid])
+            right_txt = "\n\n".join(lines_split[mid:]) or "함께 나눈 내용을 한 문장으로 정리해 봅시다."
+            _add_accent_bar(sl, 0.95, 2.55, 5.45, 0.04)
+            _add_text(sl, 0.95, 2.75, 5.45, 3.3, left_txt, 17, False, th["text"])
+            panel = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(6.85), Inches(2.55), Inches(5.5), Inches(3.55))
+            panel.fill.solid()
+            panel.fill.fore_color.rgb = PptRGB(*th["surface"])
+            panel.line.color.rgb = PptRGB(*th["border"])
+            _add_text(sl, 7.18, 2.82, 4.85, 3.0, right_txt, 16.5, False, th["text"])
+        else:
+            # Layout D: Balanced Thesis + Optional Hairline Quote Callout
+            y_body = 2.42
+            if spec["quote"]:
+                q_len = len(spec["quote"])
+                q_size = 17 if q_len <= 170 else 14.5
+                _add_accent_bar(sl, 0.95, y_body, 0.07, 1.42)
+                q_bg = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.02), Inches(y_body), Inches(11.33), Inches(1.42))
+                q_bg.fill.solid()
+                q_bg.fill.fore_color.rgb = PptRGB(*th["surface"])
+                q_bg.line.fill.background()
+                _add_text(sl, 1.32, y_body + 0.16, 10.75, 1.14, f"“{spec['quote']}”", q_size, False, th["text"])
+                y_body += 1.72
 
-        if spec["body"]:
-            b_size = 18 if len(spec["body"]) <= 220 else 15.5
-            _add_text(sl, 0.95, y_body, 11.4, max(1.6, 6.55 - y_body), spec["body"], b_size, False, th["text"])
+            if spec["body"]:
+                b_size = 18 if len(spec["body"]) <= 220 else 15.5
+                _add_text(sl, 0.95, y_body, 11.4, max(1.6, 6.45 - y_body), spec["body"], b_size, False, th["text"])
 
+        # Subtle bottom progress hairline
+        prog_w = 13.333 * ((s_idx + 1) / total_slides)
+        _add_accent_bar(sl, 0, 7.42, prog_w, 0.08)
         _add_text(sl, 0.95, 6.72, 11.4, 0.4, f"{cite_str or plan.get('doc_title', '')}    |    {s_idx + 1} / {total_slides}", 12, False, th["muted"])
 
         if spec["notes"]:
