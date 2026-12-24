@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Copy, FileText, Highlighter, Image as ImageIcon, Loader2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { api, safeAssetUrl } from '../api';
+import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, FileCode2, FileText, Highlighter, Image as ImageIcon, Loader2, RefreshCw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { api, safeAssetUrl, triggerTicketDownload } from '../api';
 import { getOfflinePageText, type OfflineBundle } from '../offlineStore';
+import { MarkdownView } from './MarkdownView';
 
 interface Props {
   docId: string;
@@ -88,9 +89,21 @@ export const PageViewerModal: React.FC<Props> = ({
 }) => {
   const hasHighlight = Boolean(highlightText && highlightText.trim().length >= 4);
   const [pageNo, setPageNo] = useState(initialPage);
-  const [viewMode, setViewMode] = useState<'image' | 'text'>(
+  const [viewMode, setViewMode] = useState<'image' | 'text' | 'markdown'>(
     isOfflineMode || hasHighlight ? 'text' : 'image'
   );
+  const [mdInfo, setMdInfo] = useState<{
+    file_name: string;
+    size_bytes: number;
+    char_count: number;
+    page_count: number;
+    updated_at: string;
+    content: string;
+  } | null>(null);
+  const [mdLoading, setMdLoading] = useState(false);
+  const [mdError, setMdError] = useState('');
+  const [mdSubMode, setMdSubMode] = useState<'preview' | 'raw'>('preview');
+  const [copiedMd, setCopiedMd] = useState(false);
   const [meta, setMeta] = useState<{
     doc_title: string;
     file_type: string;
@@ -193,6 +206,42 @@ export const PageViewerModal: React.FC<Props> = ({
   const pageCount = meta?.page_count || pageNo;
   const [zoom, setZoom] = useState(100);
   const [imgLoading, setImgLoading] = useState(false);
+
+  const loadDocumentMarkdown = (refresh = false) => {
+    if (isOfflineMode) {
+      setMdError('오프라인 모드에서는 전체 .md 파일 로드를 지원하지 않습니다.');
+      return;
+    }
+    setMdLoading(true);
+    setMdError('');
+    api
+      .getDocumentMarkdown(docId, refresh)
+      .then((res) => {
+        setMdInfo({
+          file_name: res.file_name,
+          size_bytes: res.size_bytes,
+          char_count: res.char_count,
+          page_count: res.page_count,
+          updated_at: res.updated_at,
+          content: res.content,
+        });
+      })
+      .catch((e) => {
+        setMdError(e instanceof Error ? e.message : 'Markdown 변환을 불러오지 못했습니다.');
+      })
+      .finally(() => setMdLoading(false));
+  };
+
+  useEffect(() => {
+    if (viewMode === 'markdown' && !mdInfo && !mdLoading && !mdError) {
+      loadDocumentMarkdown(false);
+    }
+  }, [viewMode, docId]);
+
+  useEffect(() => {
+    setMdInfo(null);
+    setMdError('');
+  }, [docId]);
   const [imgNotice, setImgNotice] = useState('');
   const [pageDraft, setPageDraft] = useState(String(pageNo));
 
@@ -252,7 +301,7 @@ export const PageViewerModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
       onClick={onClose}
     >
       <div
@@ -300,29 +349,58 @@ export const PageViewerModal: React.FC<Props> = ({
                 </button>
               </div>
             )}
-            {meta?.file_type === 'pdf' && (
-              <div className="inline-flex rounded-lg bg-[#f0f0ee] p-0.5">
+            <div className="inline-flex rounded-lg border border-lx-border bg-lx-subtle p-0.5">
+              {meta?.file_type === 'pdf' && (
                 <button
                   type="button"
                   onClick={() => setViewMode('image')}
                   className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                    viewMode === 'image' ? 'bg-white text-[#18181b] shadow-2xs' : 'text-[#71717a] hover:text-[#18181b]'
+                    viewMode === 'image' ? 'bg-lx-elevated text-lx-ink shadow-2xs' : 'text-lx-muted hover:text-lx-ink'
                   }`}
                 >
                   <ImageIcon className="h-3 w-3" />
                   <span>원본 스캔</span>
                 </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode('text')}
+                className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  viewMode === 'text' ? 'bg-lx-elevated text-lx-accent shadow-2xs' : 'text-lx-muted hover:text-lx-ink'
+                }`}
+              >
+                <FileText className="h-3 w-3" />
+                <span>{activeHighlight ? '원문 하이라이트' : '텍스트'}</span>
+              </button>
+              {!isOfflineMode && (
                 <button
                   type="button"
-                  onClick={() => setViewMode('text')}
+                  onClick={() => setViewMode('markdown')}
                   className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                    viewMode === 'text' ? 'bg-white text-[#0f4c81] shadow-2xs' : 'text-[#71717a] hover:text-[#18181b]'
+                    viewMode === 'markdown' ? 'bg-lx-elevated text-lx-accent shadow-2xs' : 'text-lx-muted hover:text-lx-ink'
                   }`}
                 >
-                  <FileText className="h-3 w-3" />
-                  <span>{activeHighlight ? '원문 하이라이트' : '텍스트'}</span>
+                  <FileCode2 className="h-3 w-3" />
+                  <span>Markdown</span>
                 </button>
-              </div>
+              )}
+            </div>
+
+            {!isOfflineMode && (
+              <button
+                type="button"
+                title="전체 문서를 Markdown(.md) 파일로 다운로드"
+                onClick={() =>
+                  void triggerTicketDownload(
+                    `/api/documents/${encodeURIComponent(docId)}/markdown/download`,
+                    `${meta?.doc_title || 'document'}.md`
+                  )
+                }
+                className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[11px] font-semibold text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+              >
+                <Download className="h-3 w-3" />
+                <span>.md</span>
+              </button>
             )}
 
             <button
@@ -368,7 +446,101 @@ export const PageViewerModal: React.FC<Props> = ({
               {imgNotice}
             </div>
           )}
-          {loading ? (
+          {viewMode === 'markdown' ? (
+            <div className="mx-auto max-w-3xl overflow-hidden rounded-xl border border-lx-border bg-lx-elevated shadow-[var(--lx-shadow-xs)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-4 py-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-lx-muted">
+                  <div className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setMdSubMode('preview')}
+                      className={`rounded px-2 py-0.5 font-medium transition ${
+                        mdSubMode === 'preview'
+                          ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                          : 'text-lx-muted hover:text-lx-ink'
+                      }`}
+                    >
+                      미리보기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMdSubMode('raw')}
+                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
+                        mdSubMode === 'raw'
+                          ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                          : 'text-lx-muted hover:text-lx-ink'
+                      }`}
+                    >
+                      <Code2 className="h-3 w-3" />
+                      <span>원문 코드</span>
+                    </button>
+                  </div>
+                  {mdInfo && (
+                    <span className="truncate font-mono text-[10.5px] tabular-nums-safe">
+                      {mdInfo.file_name} · {(mdInfo.size_bytes / 1024).toFixed(1)} KB · {mdInfo.char_count.toLocaleString()}자
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={mdLoading}
+                    onClick={() => loadDocumentMarkdown(true)}
+                    title="페이지 원문에서 .md 다시 생성"
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-[11px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${mdLoading ? 'animate-spin' : ''}`} />
+                    <span>다시 변환</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!mdInfo?.content}
+                    onClick={() => {
+                      if (!mdInfo?.content) return;
+                      navigator.clipboard?.writeText(mdInfo.content).catch(() => {});
+                      setCopiedMd(true);
+                      window.setTimeout(() => setCopiedMd(false), 1600);
+                    }}
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-[11px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
+                  >
+                    {copiedMd ? <Check className="h-3 w-3 text-lx-positive-ink" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedMd ? '복사됨' : '복사'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void triggerTicketDownload(
+                        `/api/documents/${encodeURIComponent(docId)}/markdown/download`,
+                        `${meta?.doc_title || 'document'}.md`
+                      )
+                    }
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11px] font-semibold text-lx-accent-ink transition hover:opacity-90"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>.md 다운로드</span>
+                  </button>
+                </div>
+              </div>
+              {mdLoading ? (
+                <div className="flex h-64 items-center justify-center gap-2 text-xs text-lx-muted">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                  <span>Markdown 변환·불러오는 중…</span>
+                </div>
+              ) : mdError ? (
+                <div className="p-8 text-center text-xs text-lx-danger-ink">{mdError}</div>
+              ) : mdSubMode === 'raw' ? (
+                <pre className="max-h-[62vh] overflow-auto p-5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-lx-ink-2">
+                  {mdInfo?.content || ''}
+                </pre>
+              ) : (
+                <div className="max-h-[62vh] overflow-auto p-5 sm:p-6">
+                  <MarkdownView
+                    content={(mdInfo?.content || '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n+/, '')}
+                  />
+                </div>
+              )}
+            </div>
+          ) : loading ? (
             <div className="flex h-64 items-center justify-center text-[#71717a]">
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>

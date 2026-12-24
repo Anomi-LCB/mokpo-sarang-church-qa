@@ -2351,6 +2351,22 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       <span>원본</span>
                                     </button>
                                   )}
+                                  {(s.extracted_text || s.notes) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void triggerTicketDownload(
+                                          `/api/std/submissions/${encodeURIComponent(s.id)}/markdown?download=1`,
+                                          `${s.title || 'submission'}.md`
+                                        )
+                                      }
+                                      title="Markdown(.md) 파일로 다운로드"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11px] font-medium text-lx-ink hover:bg-lx-hover"
+                                    >
+                                      <Download className="h-3 w-3" />
+                                      <span>.md</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => void handleToggleExpandSub(s)}

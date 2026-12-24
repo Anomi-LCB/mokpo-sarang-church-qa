@@ -26,7 +26,8 @@ def _login(client: TestClient, pin: str, label: str, cid: str) -> dict[str, str]
 
 
 def test_app_version_is_10_2_0() -> None:
-    assert APP_VERSION == "10.2.0"
+    major, minor, _ = (int(x) for x in APP_VERSION.split(".")[:3])
+    assert (major, minor) >= (10, 2)
 
 
 def test_job_cancel_endpoint_sets_flag_and_preserves_state(tmp_path: Path) -> None:

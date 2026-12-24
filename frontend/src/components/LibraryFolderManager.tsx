@@ -11,7 +11,9 @@ import {
   ChevronsDown,
   ChevronsUp,
   CloudDownload,
+  Download,
   Eye,
+  FileCode2,
   FileSpreadsheet,
   FileText,
   Folder,
@@ -36,7 +38,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, triggerTicketDownload } from '../api';
 import type { ShelfState } from '../libraryStore';
 import type { DocumentItem, LibraryFolder } from '../types';
 import { ConfirmModal } from './ConfirmModal';
@@ -209,6 +211,10 @@ export const LibraryFolderManager: React.FC<Props> = ({
   // Top toolbar toggles & popovers
   const [showDetails, setShowDetails] = useState<boolean>(false);
   const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
+  const [showMdMenu, setShowMdMenu] = useState<boolean>(false);
+  const [mdStatus, setMdStatus] = useState<{ total_docs: number; converted_count: number; total_bytes: number } | null>(null);
+  const [mdBusy, setMdBusy] = useState<boolean>(false);
+  const externalPdfMdRef = useRef<HTMLInputElement>(null);
   const [openStatusDocId, setOpenStatusDocId] = useState<string | null>(null);
 
   // Batch update modal (for 2+ selected docs)
@@ -1645,6 +1651,138 @@ export const LibraryFolderManager: React.FC<Props> = ({
               >
                 <BookmarkCheck className="h-3.5 w-3.5" />
               </IconTipBtn>
+
+              {/* Native PDF -> Markdown (.md) Archive & Converter Menu */}
+              <div className="relative">
+                <input
+                  ref={externalPdfMdRef}
+                  type="file"
+                  accept=".pdf"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!f) return;
+                    setMdBusy(true);
+                    try {
+                      const res = await api.convertPdfToMarkdown(f, true);
+                      const blob = new Blob([res.markdown], { type: 'text/markdown;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = res.file_name;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+                      setShowMdMenu(false);
+                      flash(
+                        `${res.file_name} 변환 완료 (${res.page_count}쪽 · ${res.char_count.toLocaleString()}자)`
+                      );
+                    } catch (ex) {
+                      setErr(ex instanceof Error ? ex.message : 'PDF → Markdown 변환 실패');
+                    } finally {
+                      setMdBusy(false);
+                    }
+                  }}
+                />
+                <IconTipBtn
+                  tip={showMdMenu ? '' : 'Markdown (.md) 자동 변환 · 일괄 내보내기'}
+                  active={showMdMenu}
+                  onClick={() => {
+                    const next = !showMdMenu;
+                    setShowMdMenu(next);
+                    setShowSortMenu(false);
+                    if (next) {
+                      api
+                        .getNotebookMarkdownStatus(notebookId)
+                        .then((st) =>
+                          setMdStatus({
+                            total_docs: st.total_docs,
+                            converted_count: st.converted_count,
+                            total_bytes: st.total_bytes,
+                          })
+                        )
+                        .catch(() => {});
+                    }
+                  }}
+                >
+                  {mdBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileCode2 className="h-3.5 w-3.5" />}
+                </IconTipBtn>
+                {showMdMenu && (
+                  <div className="absolute top-full right-0 z-50 mt-1.5 w-64 rounded-xl border border-lx-border bg-lx-elevated p-2 text-lx-ink shadow-xl">
+                    <div className="mb-1.5 flex items-center justify-between border-b border-lx-border px-1.5 pb-1.5">
+                      <span className="text-[11.5px] font-semibold">Markdown (.md) 아카이브</span>
+                      {mdStatus && (
+                        <span className="font-mono text-[10.5px] text-lx-accent tabular-nums-safe">
+                          {mdStatus.converted_count}/{mdStatus.total_docs}권
+                        </span>
+                      )}
+                    </div>
+                    {mdStatus && (
+                      <p className="mb-2 px-1.5 text-[10.5px] leading-snug text-lx-muted">
+                        로컬 markdown/ 자동 저장 · {(mdStatus.total_bytes / 1024).toFixed(1)} KB
+                      </p>
+                    )}
+                    <div className="space-y-1">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          disabled={mdBusy}
+                          onClick={async () => {
+                            setMdBusy(true);
+                            try {
+                              const r = await api.convertAllNotebookMarkdown(notebookId, { force: false });
+                              const st = await api.getNotebookMarkdownStatus(notebookId);
+                              setMdStatus({
+                                total_docs: st.total_docs,
+                                converted_count: st.converted_count,
+                                total_bytes: st.total_bytes,
+                              });
+                              flash(
+                                `Markdown 일괄 변환 완료: 신규 ${r.converted}권 · 유지 ${r.skipped}권` +
+                                  (r.failed ? ` · 실패 ${r.failed}권` : '')
+                              );
+                            } catch (ex) {
+                              setErr(ex instanceof Error ? ex.message : '일괄 변환 실패');
+                            } finally {
+                              setMdBusy(false);
+                            }
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover disabled:opacity-45"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 shrink-0 text-lx-accent ${mdBusy ? 'animate-spin' : ''}`} />
+                          <span>전체 문서 .md 일괄 변환·저장</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={mdBusy}
+                        onClick={() => {
+                          setShowMdMenu(false);
+                          void triggerTicketDownload(
+                            `/api/notebooks/${encodeURIComponent(notebookId)}/markdown/export-zip`,
+                            `${notebookId}_markdown.zip`
+                          );
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover disabled:opacity-45"
+                      >
+                        <Download className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
+                        <span>전체 .md 묶음 다운로드 (.zip)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={mdBusy}
+                        onClick={() => externalPdfMdRef.current?.click()}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover disabled:opacity-45"
+                      >
+                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
+                        <span>외부 PDF → .md 즉시 변환</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {isAdmin && (
                 <>

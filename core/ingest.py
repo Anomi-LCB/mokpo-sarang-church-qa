@@ -536,6 +536,13 @@ def ingest_file(
             "error_msg": "",
         }
         db.upsert_document(doc_record)
+        try:
+            from core.pdf_markdown import save_document_markdown
+
+            md_info = save_document_markdown(db, doc_id, pages=pages)
+            doc_record["markdown_path"] = md_info["path"]
+        except Exception:
+            pass
         doc_record["chunk_count"] = len(chunks)
         doc_record["form_count"] = len(forms)
         return [doc_record]
@@ -675,6 +682,13 @@ def replace_document_file(
         "created_at": existing["created_at"],
     }
     db.upsert_document(updated_record)
+    try:
+        from core.pdf_markdown import save_document_markdown
+
+        md_info = save_document_markdown(db, doc_id, pages=pages)
+        updated_record["markdown_path"] = md_info["path"]
+    except Exception:
+        pass
     updated_record["chunk_count"] = len(chunks)
     updated_record["form_count"] = len(forms)
 

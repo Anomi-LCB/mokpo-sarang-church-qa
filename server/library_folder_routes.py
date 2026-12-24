@@ -193,6 +193,13 @@ def api_delete_folder(
                 Path(sp).unlink(missing_ok=True)
             except OSError:
                 pass
+        for did in res.pop("deleted_doc_ids", []) or []:
+            try:
+                from core.pdf_markdown import delete_document_markdown
+
+                delete_document_markdown(existing["notebook_id"], did)
+            except Exception:
+                pass
         neural_engine.invalidate_cache(existing["notebook_id"])
         request.app.state.answer_cache.clear()
         if hasattr(request.app.state, "offline_bundle_cache"):

@@ -412,6 +412,7 @@ def delete_folder(
         desc_ids = get_descendant_folder_ids(db, nb_id, folder_id, include_self=True)
         deleted_docs = 0
         deleted_paths: list[str] = []
+        deleted_doc_ids: list[str] = []
         with db.connect() as conn:
             placeholders = ",".join("?" for _ in desc_ids)
             doc_rows = conn.execute(
@@ -420,6 +421,7 @@ def delete_folder(
             ).fetchall()
             for r in doc_rows:
                 did = str(r["id"])
+                deleted_doc_ids.append(did)
                 sp = str(r["stored_path"] or "").strip()
                 if sp:
                     deleted_paths.append(sp)
@@ -436,6 +438,7 @@ def delete_folder(
             "deleted_folders": len(desc_ids),
             "deleted_docs": deleted_docs,
             "deleted_stored_paths": deleted_paths,
+            "deleted_doc_ids": deleted_doc_ids,
         }
 
     # Default safe mode: move child folders & docs to parent_id

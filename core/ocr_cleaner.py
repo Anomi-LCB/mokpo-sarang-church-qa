@@ -182,6 +182,14 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
                 (int(total_row["tc"] if total_row else 0), doc_id),
             )
 
+    if pages_fixed > 0:
+        try:
+            from core.pdf_markdown import save_document_markdown
+
+            save_document_markdown(db, doc_id)
+        except Exception:
+            pass
+
     return {
         "doc_id": doc_id,
         "doc_title": doc["title"],

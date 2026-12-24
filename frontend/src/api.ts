@@ -549,6 +549,63 @@ export const api = {
       `/api/jobs/${encodeURIComponent(jobId)}/cancel`,
       { method: 'POST' }
     ),
+  getDocumentMarkdown: (docId: string, refresh = false) =>
+    reqJson<{
+      doc_id: string;
+      title: string;
+      file_name: string;
+      path: string;
+      size_bytes: number;
+      char_count: number;
+      page_count: number;
+      updated_at: string;
+      content: string;
+    }>(`/api/documents/${encodeURIComponent(docId)}/markdown${refresh ? '?refresh=1' : ''}`),
+  getNotebookMarkdownStatus: (notebookId: string) =>
+    reqJson<{
+      notebook_id: string;
+      output_dir: string;
+      total_docs: number;
+      converted_count: number;
+      total_bytes: number;
+      files: Array<{
+        doc_id: string;
+        title: string;
+        file_name: string;
+        size_bytes: number;
+        updated_at: string;
+      }>;
+    }>(`/api/notebooks/${encodeURIComponent(notebookId)}/markdown/status`),
+  convertAllNotebookMarkdown: (
+    notebookId: string,
+    payload: { doc_ids?: string[]; force?: boolean } = {}
+  ) =>
+    reqJson<{
+      notebook_id: string;
+      output_dir: string;
+      total: number;
+      converted: number;
+      skipped: number;
+      failed: number;
+    }>(`/api/notebooks/${encodeURIComponent(notebookId)}/markdown/convert-all`, {
+      method: 'POST',
+      body: JSON.stringify({ doc_ids: payload.doc_ids ?? [], force: Boolean(payload.force) }),
+    }),
+  convertPdfToMarkdown: (file: File, saveToExports = true) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('save_to_exports', saveToExports ? 'true' : 'false');
+    return reqJson<{
+      ok: boolean;
+      title: string;
+      file_name: string;
+      saved_path: string;
+      page_count: number;
+      ocr_pages: number;
+      char_count: number;
+      markdown: string;
+    }>('/api/tools/pdf-to-markdown', { method: 'POST', body: fd });
+  },
 
   getRemotePdfPacks: (notebookId: string, url = '') => {
     const q = new URLSearchParams({ notebook_id: notebookId });

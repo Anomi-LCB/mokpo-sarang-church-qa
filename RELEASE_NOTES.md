@@ -1,3 +1,20 @@
+## LEXIA (렉시아) v10.3.0 — 자체 PDF → Markdown (.md) 변환 · 자동 아카이브 시스템
+
+> 서고 문서(PDF·DOCX·HWPX·XLSX 등)를 입수·교체·OCR 정제할 때 구조화된 `.md` 파일로 자동 변환해 영구 저장하고, 뷰어·일괄 ZIP 내보내기·외부 PDF 즉시 변환까지 한곳에서 제공하는 업데이트입니다.
+
+### 주요 변경 사항
+- **자체 PDF → Markdown 변환·저장 엔진 (`core/pdf_markdown.py`, `core/config.py`)**:
+  - 노트북별 `data/notebooks/<id>/markdown/` 폴더에 YAML 프론트매터·목차(`## 목차`)·쪽 마커(`<!-- page: N -->`)·Markdown 표·한국어 편/장/조 헤딩을 보존한 UTF-8 `.md` 자동 저장.
+  - 깨진 PDF 줄바꿈을 자연스러운 문단으로 지능 병합하고, 목록·인용·표 블록은 원형 보존.
+- **입수·교체·OCR·삭제 전 수명주기 자동 동기화 (`core/ingest.py`, `core/ocr_cleaner.py`, `server/main.py`, `core/library_folders.py`)**:
+  - 문서 업로드·교체·OCR 정제 시 `.md` 자동 생성/갱신, 개별·폴더 재귀 삭제 시 `.md` 자동 정리.
+- **REST API & 전용 UI (`PageViewerModal.tsx`, `LibraryFolderManager.tsx`, `StandardizationWorkspace.tsx`, `server/std_routes.py`)**:
+  - 서고 상단 **`Markdown (.md) 아카이브`** 메뉴(상태 확인·전체 일괄 변환·폴더 구조 유지 `.zip` 내려받기·**외부 PDF → `.md` 즉시 변환**).
+  - 원본 뷰어에 **`Markdown`** 탭(미리보기 / 원문 코드 / 복사 / 다시 변환 / `.md 다운로드`) 추가.
+  - 표준화실 제출 자료에 **`.md`** 즉시 다운로드 버튼(`GET /api/std/submissions/{id}/markdown?download=1`) 추가.
+
+---
+
 ## LEXIA (렉시아) v10.2.0 — 릴리스 CI 복구 · 표준화 폴더 트리/작업 취소 · 강의 블록 일괄 비주얼 생성
 
 > `v10.0`~`v10.1` GitHub Actions 자동 배포 실패 원인을 해결하고, 표준화실 대량 작업 제어(취소·폴더 트리)와 강의 준비실 **핵심 블록 일괄 이미지 생성**, 전 포맷(PDF·DOCX·HWPX·PPTX) 실사 무결성 검증을 추가한 업데이트입니다.

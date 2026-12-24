@@ -204,6 +204,11 @@ class OllamaModelReq(BaseModel):
     model: str = Field(default="gemma3:4b", min_length=2, max_length=100)
 
 
+class MarkdownConvertAllReq(BaseModel):
+    doc_ids: list[str] = Field(default_factory=list)
+    force: bool = False
+
+
 class UpdateSettingsReq(BaseModel):
     channel: str | None = None  # github | custom
     github_repo: str | None = None
@@ -1014,6 +1019,12 @@ def create_app(
             Path(doc["stored_path"]).unlink(missing_ok=True)
         except OSError:
             pass
+        try:
+            from core.pdf_markdown import delete_document_markdown
+
+            delete_document_markdown(doc.get("notebook_id", ""), doc_id)
+        except Exception:
+            pass
         return {"ok": True}
 
     @app.get("/api/documents/{doc_id}/page/{page_no}.png")
@@ -1062,6 +1073,163 @@ def create_app(
             "page_no": page_no,
             "is_ocr": bool(page["is_ocr"]),
             "text": page["text"],
+        }
+
+    # ---- Native PDF -> Markdown (.md) Persistent Archive & Converter ----
+    @app.get("/api/documents/{doc_id}/markdown")
+    async def get_document_markdown_route(
+        doc_id: str,
+        request: Request,
+        refresh: int = 0,
+        _: AuthUser = Depends(require_user),
+    ) -> dict[str, Any]:
+        from core.pdf_markdown import ensure_document_markdown
+
+        db: Database = request.app.state.db
+        try:
+            return await asyncio.to_thread(ensure_document_markdown, db, doc_id, bool(refresh))
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/documents/{doc_id}/markdown/download")
+    async def download_document_markdown_route(
+        doc_id: str,
+        request: Request,
+        refresh: int = 0,
+        _: AuthUser = Depends(require_user),
+    ) -> FileResponse:
+        from urllib.parse import quote
+        from core.pdf_markdown import _safe_md_stem, ensure_document_markdown
+
+        db: Database = request.app.state.db
+        try:
+            info = await asyncio.to_thread(ensure_document_markdown, db, doc_id, bool(refresh))
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        dl_name = f"{_safe_md_stem(info['title'])}.md"
+        return FileResponse(
+            path=info["path"],
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(dl_name)}"},
+        )
+
+    @app.get("/api/notebooks/{notebook_id}/markdown/status")
+    def get_notebook_markdown_status_route(
+        notebook_id: str,
+        request: Request,
+        _: AuthUser = Depends(require_user),
+    ) -> dict[str, Any]:
+        from core.pdf_markdown import get_notebook_markdown_status
+
+        return get_notebook_markdown_status(request.app.state.db, notebook_id)
+
+    @app.post("/api/notebooks/{notebook_id}/markdown/convert-all")
+    async def convert_all_notebook_markdown_route(
+        notebook_id: str,
+        body: MarkdownConvertAllReq,
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.pdf_markdown import sync_notebook_markdowns
+
+        db: Database = request.app.state.db
+        res = await asyncio.to_thread(
+            sync_notebook_markdowns,
+            db,
+            notebook_id,
+            body.doc_ids or None,
+            body.force,
+        )
+        db.log_audit(
+            "markdown_convert_all",
+            user.role,
+            user.label,
+            get_client_ip(request),
+            f"Markdown 일괄 변환 ({res['converted']}건 신규, {res['skipped']}건 유지, {res['failed']}건 실패)",
+        )
+        return res
+
+    @app.get("/api/notebooks/{notebook_id}/markdown/export-zip")
+    async def export_notebook_markdown_zip_route(
+        notebook_id: str,
+        request: Request,
+        _: AuthUser = Depends(require_user),
+    ) -> Response:
+        from urllib.parse import quote
+        from core.pdf_markdown import _safe_md_stem, build_markdown_export_zip
+
+        db: Database = request.app.state.db
+        zip_bytes, count = await asyncio.to_thread(build_markdown_export_zip, db, notebook_id, None)
+        nb = db.get_notebook(notebook_id)
+        dl_name = f"{_safe_md_stem((nb or {}).get('name') or notebook_id)}_markdown.zip"
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(dl_name)}",
+                "X-Markdown-Count": str(count),
+            },
+        )
+
+    @app.post("/api/tools/pdf-to-markdown")
+    async def standalone_pdf_to_markdown_route(
+        request: Request,
+        file: UploadFile = File(...),
+        save_to_exports: bool = Form(True),
+        user: AuthUser = Depends(require_user),
+    ) -> dict[str, Any]:
+        from core.config import get_exports_dir
+        from core.pdf_markdown import _safe_md_stem, convert_pdf_file_to_markdown
+
+        orig_name = Path(file.filename or "document.pdf").name
+        if Path(orig_name).suffix.lower() != ".pdf":
+            raise HTTPException(status_code=400, detail="PDF(.pdf) 파일만 Markdown으로 변환할 수 있습니다.")
+
+        max_bytes = 50 * 1024 * 1024
+        tmp_dir = Path(tempfile.mkdtemp(prefix="pdf2md_"))
+        tmp_pdf = tmp_dir / "input.pdf"
+        total = 0
+        try:
+            with tmp_pdf.open("wb") as out_f:
+                while True:
+                    chunk = await file.read(1024 * 256)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise HTTPException(status_code=413, detail="PDF 파일 크기는 최대 50MB까지 지원합니다.")
+                    out_f.write(chunk)
+            stem = Path(orig_name).stem or "document"
+            md_text, meta = await asyncio.to_thread(convert_pdf_file_to_markdown, tmp_pdf, stem)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        safe_name = f"{_safe_md_stem(meta['title'])}.md"
+        saved_path = ""
+        if save_to_exports:
+            exp_dir = get_exports_dir() / "markdown"
+            exp_dir.mkdir(parents=True, exist_ok=True)
+            out_md = exp_dir / safe_name
+            out_md.write_text(md_text, encoding="utf-8")
+            saved_path = str(out_md)
+
+        db: Database = request.app.state.db
+        db.log_audit(
+            "pdf_to_markdown",
+            user.role,
+            user.label,
+            get_client_ip(request),
+            f"PDF→MD 변환: {orig_name} ({meta['page_count']}쪽)",
+        )
+        return {
+            "ok": True,
+            "title": meta["title"],
+            "file_name": safe_name,
+            "saved_path": saved_path,
+            "page_count": meta["page_count"],
+            "ocr_pages": meta["ocr_pages"],
+            "char_count": meta["char_count"],
+            "markdown": md_text,
         }
 
     # ---- Forms & Tables Vault + AI Autofill ----

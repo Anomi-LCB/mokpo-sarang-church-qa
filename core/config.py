@@ -14,7 +14,7 @@ os.environ.setdefault("PYTHONUTF8", "1")
 
 APP_NAME = "LEXIA (렉시아)"
 APP_TAGLINE = "말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실"
-APP_VERSION = "10.2.0"
+APP_VERSION = "10.3.0"
 DEFAULT_UPDATE_REPO = "Anomi-LCB/mokpo-sarang-church-qa"
 DEFAULT_UPDATE_MANIFEST_URL = (
     f"https://github.com/{DEFAULT_UPDATE_REPO}/releases/latest/download/update-manifest.json"
@@ -168,6 +168,12 @@ def get_notebooks_dir() -> Path:
 
 def get_docs_dir(notebook_id: str) -> Path:
     p = get_notebooks_dir() / notebook_id / "docs"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def get_markdown_dir(notebook_id: str) -> Path:
+    p = get_notebooks_dir() / notebook_id / "markdown"
     p.mkdir(parents=True, exist_ok=True)
     return p
 

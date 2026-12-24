@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from core.church_profile import load_church_profile
@@ -577,6 +577,69 @@ def get_submission_detail(
         if bool(board.get("submission_anonymous")) and not can_manage and sub.get("is_anonymous"):
             sub["author_label"] = "익명 교역자"
     return sub
+
+
+@router.get("/submissions/{sub_id}/markdown")
+def get_submission_markdown(
+    sub_id: str,
+    request: Request,
+    download: int = 0,
+    user: AuthUser = Depends(require_user),
+):
+    """Export any standardization submission (notes + extracted text) as structured UTF-8 Markdown."""
+    from urllib.parse import quote
+    from core.pdf_markdown import _safe_md_stem, _yaml_scalar, format_page_to_markdown
+
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    sub = store.get_submission(sub_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="제출 자료를 찾을 수 없습니다.")
+    board = store.get_board(sub["board_id"])
+    if board:
+        _assert_board_access(board, db, user)
+        can_manage = _can_manage_board(board, db, user)
+        if bool(board.get("submission_anonymous")) and not can_manage and sub.get("is_anonymous"):
+            sub["author_label"] = "익명 교역자"
+
+    meta = sub.get("meta") or {}
+    rel_folder = str(meta.get("rel_folder") or "").strip()
+    body_md, _ = format_page_to_markdown(str(sub.get("extracted_text") or ""), 1, is_ocr=bool(meta.get("ocr_applied")))
+    lines = [
+        "---",
+        f"title: {_yaml_scalar(sub.get('title') or '')}",
+        f"submission_id: {_yaml_scalar(sub.get('id') or '')}",
+        f"board_id: {_yaml_scalar(sub.get('board_id') or '')}",
+        f"source_file: {_yaml_scalar(sub.get('file_name') or '')}",
+        f"rel_folder: {_yaml_scalar(rel_folder)}",
+        f"author: {_yaml_scalar(sub.get('author_label') or '')}",
+        f"cluster: {_yaml_scalar(sub.get('ai_cluster_key') or '')}",
+        f"created_at: {_yaml_scalar(sub.get('created_at') or '')}",
+        "---",
+        "",
+        f"# {sub.get('title') or '제출 자료'}",
+        "",
+    ]
+    if sub.get("ai_summary"):
+        lines.extend([f"> **AI 요약**: {sub['ai_summary']}", ""])
+    if sub.get("notes"):
+        lines.extend(["## 제출 메모", "", str(sub["notes"]).strip(), ""])
+    lines.extend(["## 본문", "", body_md or "*(추출된 본문 없음)*", ""])
+    md_text = "\n".join(lines)
+    dl_name = f"{_safe_md_stem(sub.get('title') or sub_id)}.md"
+
+    if download:
+        return Response(
+            content=md_text.encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(dl_name)}"},
+        )
+    return {
+        "id": sub["id"],
+        "title": sub.get("title") or "",
+        "file_name": dl_name,
+        "markdown": md_text,
+    }
 
 
 @router.post("/boards/{board_id}/submissions/bulk")
