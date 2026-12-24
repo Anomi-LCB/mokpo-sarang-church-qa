@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Copy,
   History,
+  Image as ImageIcon,
   Mic,
   PanelLeft,
   PanelRight,
@@ -45,6 +46,7 @@ import {
 import { LectureLeftRail } from './LectureLeftRail';
 import { SeriesCurriculumView } from './SeriesCurriculumView';
 import { SourceReaderPane } from './SourceReaderPane';
+import { VisualStudioModal } from './VisualStudioModal';
 import { STATUS_META } from './constants';
 
 export interface LectureStudioV2Props {
@@ -98,9 +100,14 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   const activePlanIdRef = useRef<string | null>(null);
   const pendingSaveRef = useRef<{ planId: string; blocks: LectureBlock[]; title: string; boundDocs?: LectureBoundDoc[] } | null>(null);
   const saveSeqRef = useRef(0);
+  const openPlanSeqRef = useRef(0);
+  const lastTypingUndoAtRef = useRef(0);
   const undoActionRef = useRef<() => void>(() => {});
   const redoActionRef = useRef<() => void>(() => {});
   const didResumeRef = useRef(false);
+  const [mobilePane, setMobilePane] = useState<'source' | 'editor'>('editor');
+  const [showVisualStudio, setShowVisualStudio] = useState(false);
+  const [visualInitialTab, setVisualInitialTab] = useState<'image' | 'infographic' | 'addon'>('image');
 
   useEffect(() => {
     activePlanIdRef.current = activePlan?.id || null;
@@ -264,8 +271,10 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     if (activePlanIdRef.current && activePlanIdRef.current !== planId) {
       await flushAutosave();
     }
+    const reqSeq = ++openPlanSeqRef.current;
     setActiveCourseId(null);
     const res = await api.lectureGetPlan(planId);
+    if (openPlanSeqRef.current !== reqSeq) return;
     const p = res.plan;
     activePlanIdRef.current = p.id;
     setActivePlan(p);
@@ -281,11 +290,12 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     setPlans((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
   };
 
-  // Debounced 0.8s Autosave
+  // Debounced 0.8s Autosave (increments saveSeqRef immediately so earlier in-flight saves can't clobber 'dirty')
   const scheduleAutosave = useCallback(
     (nextBlocks: LectureBlock[], nextTitle: string, nextBoundDocs?: LectureBoundDoc[]) => {
       const planId = activePlanIdRef.current;
       if (!planId) return;
+      saveSeqRef.current += 1;
       pendingSaveRef.current = { planId, blocks: nextBlocks, title: nextTitle, boundDocs: nextBoundDocs };
       setSaveState('dirty');
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -503,6 +513,12 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
 
   const activeCourse = courses.find((c) => c.id === activeCourseId) || null;
   const focusedBlock = draftBlocks.find((b) => b.id === focusedBlockId) || draftBlocks[0] || null;
+  const isReadOnlyBankPlan = Boolean(
+    activePlan &&
+      auth.role !== 'admin' &&
+      activePlan.owner_id &&
+      activePlan.owner_id !== (auth.owner_id || '')
+  );
 
   const generateWeekPlan = async (wk: LectureCourseWeek) => {
     if (!activeCourse) return;
@@ -651,6 +667,18 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setVisualInitialTab('image');
+                  setShowVisualStudio(true);
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--lx-accent-border)] bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
+                title="이미지·카드뉴스·포스터·인포그래픽 제작실 열기"
+              >
+                <ImageIcon className="h-3.5 w-3.5" /> 비주얼 · 이미지
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowLectern(true)}
                 className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[#dfe2dd] px-2 text-[11.5px] font-medium hover:bg-[#f2f3f0] dark:border-white/12"
               >
@@ -678,7 +706,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-[#0f4c81] dark:text-[#66b2d8]" />
                 <span>품질 점검</span>
-                {activePlan.quality_report && (
+                {typeof activePlan.quality_report?.overall_score === 'number' && (
                   <span className="tabular-nums-safe rounded bg-[#0f4c81]/10 px-1 text-[10.5px] font-semibold text-[#0f4c81] dark:bg-[#7cb3e0]/20 dark:text-[#66b2d8]">
                     {activePlan.quality_report.overall_score.toFixed(0)}
                   </span>
@@ -813,113 +841,190 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             }}
           />
         ) : (
-          <div ref={splitContainerRef} className="flex min-w-0 flex-1 overflow-hidden">
-            {/* Left: Source Reader */}
-            <div style={{ width: activePlan ? `${splitPercent}%` : '50%' }} className="h-full min-w-0 shrink overflow-hidden">
-              <SourceReaderPane
-                boundDocs={boundDocs}
-                activeBookId={activeBookId}
-                onSelectBook={(did) => {
-                  setActiveBookId(did);
-                  setSourcePage(1);
-                }}
-                pageNo={sourcePage}
-                onPageChange={(pg) => {
-                  setSourcePage(pg);
-                  setPulsedExcerpt('');
-                }}
-                pulsedExcerpt={pulsedExcerpt}
-                onInsertQuote={handleInsertQuote}
-                onOpenViewer={onOpenViewer}
-              />
-            </div>
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {/* Read-only Team Bank Banner */}
+            {isReadOnlyBankPlan && activePlan && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/90 px-4 py-1.5 text-[12px] text-amber-900 dark:border-amber-700/40 dark:bg-amber-950/35 dark:text-amber-200">
+                <span>
+                  <strong>팀 공유 강의안 (읽기 전용)</strong> · 작성자: {activePlan.owner_label || '교역자'}
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await api.lectureForkPlan(activePlan.id);
+                    await loadWorkspace();
+                    await openPlan(res.plan.id);
+                    toast('내 작업실로 복제했습니다. 이제 자유롭게 편집할 수 있습니다.');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800 dark:bg-amber-400 dark:text-amber-950"
+                >
+                  <Copy className="h-3 w-3" /> 내 작업실로 복제
+                </button>
+              </div>
+            )}
 
-            {/* 1px Hairline Draggable Splitter inside 9px hit zone */}
-            <div
-              onMouseDown={startSplitDrag}
-              title="좌우 폭 드래그 조절"
-              className="group relative flex w-[9px] shrink-0 cursor-col-resize items-center justify-center bg-transparent"
-            >
-              <span className="h-full w-px bg-lx-border transition group-hover:w-[2px] group-hover:bg-lx-accent" />
-            </div>
+            {/* Mobile (< lg) Source / Editor Switcher */}
+            {activePlan && (
+              <div className="flex shrink-0 border-b border-lx-border bg-lx-rail px-3 py-1.5 lg:hidden">
+                <div className="grid w-full grid-cols-2 gap-1 rounded-lg border border-lx-border bg-lx-surface p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setMobilePane('source')}
+                    className={`rounded-md py-1 text-[12px] font-semibold ${
+                      mobilePane === 'source' ? 'bg-lx-ink text-lx-elevated' : 'text-lx-ink-2'
+                    }`}
+                  >
+                    원문 보기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobilePane('editor')}
+                    className={`rounded-md py-1 text-[12px] font-semibold ${
+                      mobilePane === 'editor' ? 'bg-lx-ink text-lx-elevated' : 'text-lx-ink-2'
+                    }`}
+                  >
+                    강의 편집기
+                  </button>
+                </div>
+              </div>
+            )}
 
-            {/* Right: Editable Block Canvas OR First-Run Guide */}
-            {activePlan ? (
-              <BlockEditorPane
-                title={draftTitle}
-                onTitleChange={(t) => {
-                  setDraftTitle(t);
-                  scheduleAutosave(draftBlocks, t);
-                }}
-                status={activePlan.status}
-                onCycleStatus={async () => {
-                  const nextStatus = STATUS_META[activePlan.status]?.next || 'draft';
-                  const res = await api.lectureUpdatePlan(activePlan.id, { status: nextStatus });
-                  setActivePlan(res.plan);
-                }}
-                targetMinutes={activePlan.duration_minutes}
-                blocks={draftBlocks}
-                focusedBlockId={focusedBlockId}
-                onFocusBlock={setFocusedBlockId}
-                onUpdateBlock={(id, patch) => {
-                  const next = draftBlocks.map((b) => (b.id === id ? { ...b, ...patch } : b));
-                  applyBlocks(next, true);
-                }}
-                onMoveBlock={(id, dir) => {
-                  const idx = draftBlocks.findIndex((b) => b.id === id);
-                  const tgt = idx + dir;
-                  if (idx < 0 || tgt < 0 || tgt >= draftBlocks.length) return;
-                  const next = [...draftBlocks];
-                  const [item] = next.splice(idx, 1);
-                  next.splice(tgt, 0, item);
-                  applyBlocks(next);
-                }}
-                onReorderBlocks={(from, to) => {
-                  const next = [...draftBlocks];
-                  const [item] = next.splice(from, 1);
-                  next.splice(to, 0, item);
-                  applyBlocks(next);
-                }}
-                onDeleteBlock={(id) => {
-                  if (draftBlocks.length <= 1) {
-                    toast('최소 1개의 블록은 유지되어야 합니다.');
-                    return;
-                  }
-                  applyBlocks(draftBlocks.filter((b) => b.id !== id));
-                }}
-                onInsertBlockAfter={(afterId, type: LectureBlockType) => {
-                  const nb: LectureBlock = {
-                    id: `blk_${Date.now()}`,
-                    type,
-                    order: draftBlocks.length,
-                    title: '',
-                    body: '',
-                    quote: '',
-                    minutes: type === 'private_note' ? 0 : 5,
-                    citations: [],
-                    origin: 'human_authored',
-                    locked_by_human: true,
-                    private: type === 'private_note',
-                  };
-                  const idx = draftBlocks.findIndex((b) => b.id === afterId);
-                  const next = [...draftBlocks];
-                  if (idx >= 0) next.splice(idx + 1, 0, nb);
-                  else next.push(nb);
-                  applyBlocks(next);
-                  setFocusedBlockId(nb.id);
-                }}
-                onJumpToCitation={(did, pg, ex) => {
-                  if (did) setActiveBookId(did);
-                  setSourcePage(pg);
-                  setPulsedExcerpt(ex);
-                }}
-                onTriggerBlockAi={(bid, act, inst, ps, pe) => void handleTriggerBlockAi(bid, act, inst, ps, pe)}
-                aiBusyBlockId={aiBusyBlockId}
-                pendingDiff={pendingDiff}
-                onApplyDiff={handleApplyDiff}
-                forkedFromAuthor={activePlan.forked_from_author}
-              />
-            ) : (
+            <div ref={splitContainerRef} className="flex min-w-0 flex-1 overflow-hidden">
+              {/* Left: Source Reader */}
+              <div
+                style={{ width: activePlan ? `${splitPercent}%` : '50%' }}
+                className={`h-full min-w-0 shrink overflow-hidden ${
+                  activePlan && mobilePane !== 'source' ? 'hidden lg:block' : 'w-full lg:w-auto'
+                }`}
+              >
+                <SourceReaderPane
+                  boundDocs={boundDocs}
+                  activeBookId={activeBookId}
+                  onSelectBook={(did) => {
+                    setActiveBookId(did);
+                    setSourcePage(1);
+                  }}
+                  pageNo={sourcePage}
+                  onPageChange={(pg) => {
+                    setSourcePage(pg);
+                    setPulsedExcerpt('');
+                  }}
+                  pulsedExcerpt={pulsedExcerpt}
+                  onInsertQuote={handleInsertQuote}
+                  onOpenViewer={onOpenViewer}
+                />
+              </div>
+
+              {/* 1px Hairline Draggable Splitter inside 9px hit zone */}
+              <div
+                onMouseDown={startSplitDrag}
+                title="좌우 폭 드래그 조절"
+                className="group relative hidden w-[9px] shrink-0 cursor-col-resize items-center justify-center bg-transparent lg:flex"
+              >
+                <span className="h-full w-px bg-lx-border transition group-hover:w-[2px] group-hover:bg-lx-accent" />
+              </div>
+
+              {/* Right: Editable Block Canvas OR First-Run Guide */}
+              {activePlan ? (
+                <div className={`min-w-0 flex-1 overflow-hidden ${mobilePane !== 'editor' ? 'hidden lg:flex' : 'flex'}`}>
+                  <BlockEditorPane
+                    title={draftTitle}
+                    onTitleChange={(t) => {
+                      setDraftTitle(t);
+                      scheduleAutosave(draftBlocks, t);
+                    }}
+                    status={activePlan.status}
+                    onCycleStatus={async () => {
+                      if (isReadOnlyBankPlan) return;
+                      const nextStatus = STATUS_META[activePlan.status]?.next || 'draft';
+                      const res = await api.lectureUpdatePlan(activePlan.id, { status: nextStatus });
+                      setActivePlan(res.plan);
+                    }}
+                    targetMinutes={activePlan.duration_minutes}
+                    blocks={draftBlocks}
+                    focusedBlockId={focusedBlockId}
+                    onFocusBlock={setFocusedBlockId}
+                    readOnly={isReadOnlyBankPlan}
+                    onUpdateBlock={(id, patch) => {
+                      if (isReadOnlyBankPlan) return;
+                      const now = Date.now();
+                      const shouldPushUndo = now - lastTypingUndoAtRef.current > 600;
+                      if (shouldPushUndo) {
+                        pushUndo(draftBlocks);
+                      }
+                      lastTypingUndoAtRef.current = now;
+                      const next = draftBlocks.map((b) => (b.id === id ? { ...b, ...patch } : b));
+                      applyBlocks(next, true);
+                    }}
+                    onMoveBlock={(id, dir) => {
+                      const idx = draftBlocks.findIndex((b) => b.id === id);
+                      const tgt = idx + dir;
+                      if (idx < 0 || tgt < 0 || tgt >= draftBlocks.length) return;
+                      const next = [...draftBlocks];
+                      const [item] = next.splice(idx, 1);
+                      next.splice(tgt, 0, item);
+                      applyBlocks(next);
+                    }}
+                    onReorderBlocks={(from, to) => {
+                      const next = [...draftBlocks];
+                      const [item] = next.splice(from, 1);
+                      next.splice(to, 0, item);
+                      applyBlocks(next);
+                    }}
+                    onDeleteBlock={(id) => {
+                      if (draftBlocks.length <= 1) {
+                        toast('최소 1개의 블록은 유지되어야 합니다.');
+                        return;
+                      }
+                      applyBlocks(draftBlocks.filter((b) => b.id !== id));
+                    }}
+                    onInsertBlockAfter={(afterId, type: LectureBlockType) => {
+                      const nb: LectureBlock = {
+                        id: `blk_${Date.now()}`,
+                        type,
+                        order: draftBlocks.length,
+                        title: '',
+                        body: '',
+                        quote: '',
+                        minutes: type === 'private_note' ? 0 : 5,
+                        citations: [],
+                        origin: 'human_authored',
+                        locked_by_human: true,
+                        private: type === 'private_note',
+                      };
+                      const idx = draftBlocks.findIndex((b) => b.id === afterId);
+                      const next = [...draftBlocks];
+                      if (idx >= 0) next.splice(idx + 1, 0, nb);
+                      else next.push(nb);
+                      applyBlocks(next);
+                      setFocusedBlockId(nb.id);
+                    }}
+                    onJumpToCitation={(did, pg, ex) => {
+                      if (did) setActiveBookId(did);
+                      setSourcePage(pg);
+                      setPulsedExcerpt(ex);
+                      setMobilePane('source');
+                    }}
+                    onOpenVisualForBlock={(bid) => {
+                      setFocusedBlockId(bid);
+                      setVisualInitialTab('image');
+                      setShowVisualStudio(true);
+                    }}
+                    onDetachBlockImage={(bid) => {
+                      const next = draftBlocks.map((b) =>
+                        b.id === bid ? { ...b, image_asset_id: '', image_url: '', image_caption: '' } : b
+                      );
+                      applyBlocks(next);
+                      toast('블록에서 이미지 연결을 해제했습니다.');
+                    }}
+                    onTriggerBlockAi={(bid, act, inst, ps, pe) => void handleTriggerBlockAi(bid, act, inst, ps, pe)}
+                    aiBusyBlockId={aiBusyBlockId}
+                    pendingDiff={pendingDiff}
+                    onApplyDiff={handleApplyDiff}
+                    forkedFromAuthor={activePlan.forked_from_author}
+                  />
+                </div>
+              ) : (
               <div className="flex flex-1 flex-col items-center justify-center bg-lx-surface px-6 text-center">
                 <div className="max-w-lg space-y-3">
                   <div className="font-mono text-[10.5px] font-semibold tracking-[0.14em] text-lx-accent">
@@ -962,6 +1067,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 </div>
               </div>
             )}
+            </div>
           </div>
         )}
 
@@ -1018,6 +1124,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         open={showTocModal}
         onClose={() => setShowTocModal(false)}
         blueprint={blueprint}
+        isAdmin={auth.role === 'admin'}
         onSaved={(bp) => {
           setBlueprint(bp);
           toast('보정된 목차를 저장하고 잠갔습니다.');
@@ -1129,14 +1236,53 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             type="button"
             onClick={() => {
               setExportOpen(false);
-              setExportPreview('summary');
+              setVisualInitialTab('infographic');
+              setShowVisualStudio(true);
             }}
             className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-[#f2f3f0] dark:hover:bg-white/8"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#787774]" /> 1장 핵심 요약 시각화
+            <Sparkles className="h-3.5 w-3.5 text-[#787774]" /> 8종 인포그래픽 · 이미지 제작실
           </button>
         </div>
       )}
+
+      <VisualStudioModal
+        open={showVisualStudio}
+        onClose={() => setShowVisualStudio(false)}
+        plan={activePlan}
+        focusedBlockId={focusedBlockId}
+        initialTab={visualInitialTab}
+        canEdit={!isReadOnlyBankPlan}
+        onInsertAssetToBlock={(asset, blockId) => {
+          const targetId = blockId || draftBlocks[0]?.id;
+          if (!targetId) {
+            toast('먼저 블록을 하나 추가해 주세요.');
+            return;
+          }
+          const next = draftBlocks.map((b) =>
+            b.id === targetId
+              ? { ...b, image_asset_id: asset.id, image_url: asset.url, image_caption: b.image_caption || asset.title }
+              : b
+          );
+          applyBlocks(next);
+          setFocusedBlockId(targetId);
+          setShowVisualStudio(false);
+          toast(`선택한 블록에 '${asset.title}' 이미지를 삽입했습니다.`);
+        }}
+        onAssetsUpdated={(nextAssets) => {
+          if (!activePlan) return;
+          const updated = { ...activePlan, visual_assets: nextAssets };
+          setActivePlan(updated);
+          setPlans((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+        }}
+        onPlanUpdated={(updatedPlan) => {
+          pushUndo(draftBlocks);
+          setActivePlan(updatedPlan);
+          setDraftBlocks(updatedPlan.blocks || []);
+          setPlans((prev) => prev.map((x) => (x.id === updatedPlan.id ? updatedPlan : x)));
+        }}
+        onToast={toast}
+      />
 
       {qualityModal && (
         <QualityAuditModal

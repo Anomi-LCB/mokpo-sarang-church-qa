@@ -1,0 +1,840 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import html
+import io
+import json
+import logging
+import os
+import re
+import subprocess
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from core.database import Database
+from core.lecture_store import BLOCK_TYPE_LABELS, LectureStore, get_lecture_exports_dir, normalize_blocks
+from core.quality_rubric import ANTI_AI_STYLE_CHARTER, polish_korean_prose
+from core.std_publisher import _find_headless_browser
+from server.cli_providers import load_ai_config
+
+logger = logging.getLogger(__name__)
+
+MAX_UPLOAD_IMAGE_BYTES = 15 * 1024 * 1024
+
+VISUAL_PRESETS: list[dict[str, Any]] = [
+    {
+        "id": "cover_banner",
+        "label": "강의 대표 표지",
+        "ratio": "16:9",
+        "width": 1280,
+        "height": 720,
+        "desc": "슬라이드·유튜브·강의안 상단에 어울리는 와이드 표지 이미지",
+    },
+    {
+        "id": "scripture_card",
+        "label": "말씀 · 묵상 카드뉴스",
+        "ratio": "1:1",
+        "width": 1080,
+        "height": 1080,
+        "desc": "정사각형 묵상·핵심 성경구절 공유 카드",
+    },
+    {
+        "id": "key_quote_card",
+        "label": "핵심 문장 인용 카드",
+        "ratio": "4:5",
+        "width": 1080,
+        "height": 1350,
+        "desc": "카톡·모바일에 최적화된 저자 원문 인용 세로 카드",
+    },
+    {
+        "id": "promo_poster",
+        "label": "강의 홍보 포스터",
+        "ratio": "3:4",
+        "width": 1080,
+        "height": 1440,
+        "desc": "주보·단톡방·게시판용 정갈한 특강/과정 안내 포스터",
+    },
+    {
+        "id": "diagram_visual",
+        "label": "핵심 개념 시각 도해",
+        "ratio": "16:9",
+        "width": 1280,
+        "height": 720,
+        "desc": "강의의 논지 흐름 3~4단계를 한눈에 보여주는 도해 이미지",
+    },
+    {
+        "id": "weekly_challenge",
+        "label": "한 주간 실천 카드",
+        "ratio": "4:5",
+        "width": 1080,
+        "height": 1350,
+        "desc": "수강생이 저장해 두고 실천하는 체크리스트 카드",
+    },
+]
+
+VISUAL_STYLES: list[dict[str, Any]] = [
+    {
+        "id": "swiss_line",
+        "label": "스위스 에디토리얼",
+        "bg": "#FAF9F5",
+        "surface": "#FFFFFF",
+        "ink": "#14181F",
+        "muted": "#5C636E",
+        "accent": "#1E3A5F",
+        "accent_soft": "#DCE5F0",
+        "prompt_hint": "minimalist swiss editorial illustration, architectural hairline geometry, warm ivory paper texture, muted slate navy accent, calm sacred academic mood, no text",
+    },
+    {
+        "id": "watercolor",
+        "label": "따뜻한 수채화",
+        "bg": "#FBF7F0",
+        "surface": "#FFFDF9",
+        "ink": "#2C241E",
+        "muted": "#6E5D4F",
+        "accent": "#8C5E3C",
+        "accent_soft": "#EFE3D3",
+        "prompt_hint": "warm contemplative watercolor painting, soft sunlit washes, textured cotton paper, subtle olive and ochre tones, serene pastoral atmosphere, no text",
+    },
+    {
+        "id": "fine_art",
+        "label": "클래식 명화풍",
+        "bg": "#181B20",
+        "surface": "#222730",
+        "ink": "#F4F1EA",
+        "muted": "#B6B2A8",
+        "accent": "#C8A464",
+        "accent_soft": "#343025",
+        "prompt_hint": "classic chiaroscuro oil painting aesthetic, warm candlelight and deep charcoal shadows, museum fine art composition, reverent quiet mood, no text",
+    },
+    {
+        "id": "warm_photo",
+        "label": "자연광 사진풍",
+        "bg": "#F4F3EE",
+        "surface": "#FFFFFF",
+        "ink": "#1F2421",
+        "muted": "#5C645E",
+        "accent": "#3C5A4B",
+        "accent_soft": "#DCE6DF",
+        "prompt_hint": "soft morning sunlight photography, open book on oak desk beside linen curtains, shallow depth of field, calm meditative aesthetic, natural muted greens and warm wood, no text",
+    },
+    {
+        "id": "woodcut",
+        "label": "고전 판화 · 에칭",
+        "bg": "#F3EFE6",
+        "surface": "#F9F6F0",
+        "ink": "#1F1A14",
+        "muted": "#5E5346",
+        "accent": "#6E3B2B",
+        "accent_soft": "#E6D9CF",
+        "prompt_hint": "vintage botanical woodcut engraving and fine line etching illustration, antique cream parchment, sepia charcoal ink crosshatching, classical bookplate ornament, no text",
+    },
+    {
+        "id": "clean_vector",
+        "label": "정갈한 벡터",
+        "bg": "#F5F7FA",
+        "surface": "#FFFFFF",
+        "ink": "#132030",
+        "muted": "#516173",
+        "accent": "#0F4C81",
+        "accent_soft": "#E2ECF6",
+        "prompt_hint": "clean flat editorial vector art, calm Scandinavian geometric shapes, subtle grain, muted indigo and sand palette, modern educational publication style, no text",
+    },
+]
+
+PRESET_BY_ID = {p["id"]: p for p in VISUAL_PRESETS}
+STYLE_BY_ID = {s["id"]: s for s in VISUAL_STYLES}
+
+CREATIVE_ADDONS: list[dict[str, str]] = [
+    {"id": "quiz_pack", "label": "복습 퀴즈 5문항", "desc": "강의 핵심을 점검하는 객관식·단답형 퀴즈와 정답 해설 블록 추가"},
+    {"id": "faq_prep", "label": "예상 질문 · 오해 바로잡기", "desc": "청중이 자주 묻는 난감한 질문 3~4개와 원문 근거 답변 블록 추가"},
+    {"id": "icebreaker_pack", "label": "도입 아이스브레이킹 3선", "desc": "강의 첫 5분 분위기를 자연스럽게 여는 체험·질문 활동 블록 추가"},
+    {"id": "speech_3min", "label": "3분 핵심 요약 대본", "desc": "오프닝·마무리·홍보 영상용 3분 구어체 요약 멘트 블록 추가"},
+]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _safe_id(val: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "", str(val or ""))[:48]
+
+
+def _esc(val: Any) -> str:
+    return html.escape(str(val or ""), quote=True)
+
+
+def get_plan_assets_dir(plan_id: str) -> Path:
+    d = get_lecture_exports_dir() / "assets" / _safe_id(plan_id)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def resolve_asset_file(plan_id: str, asset: dict[str, Any]) -> Path | None:
+    fn = Path(str(asset.get("file_name") or "")).name
+    if not fn:
+        return None
+    p = get_plan_assets_dir(plan_id) / fn
+    return p if (p.exists() and p.is_file()) else None
+
+
+def _detect_image_format(data: bytes) -> tuple[str, str] | None:
+    """Validate image magic bytes strictly (no blind extension trust)."""
+    if len(data) < 12:
+        return None
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png", "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg", "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp", "image/webp"
+    return None
+
+
+def _svg_ornament(style: dict[str, Any], preset_id: str, width: int, height: int) -> str:
+    ac = style["accent"]
+    acs = style["accent_soft"]
+    ink = style["ink"]
+    sid = style["id"]
+    if sid == "swiss_line":
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<circle cx="{int(width * 0.88)}" cy="{int(height * 0.16)}" r="{int(min(width, height) * 0.24)}" fill="none" stroke="{ac}" stroke-opacity="0.14" stroke-width="1.5"/>'
+            f'<circle cx="{int(width * 0.88)}" cy="{int(height * 0.16)}" r="{int(min(width, height) * 0.15)}" fill="{acs}" fill-opacity="0.45"/>'
+            f'<line x1="64" y1="{height - 108}" x2="{width - 64}" y2="{height - 108}" stroke="{ink}" stroke-opacity="0.12" stroke-width="1"/>'
+            f'<rect x="{width - 140}" y="0" width="12" height="{height}" fill="{ac}" fill-opacity="0.08"/>'
+            f"</svg>"
+        )
+    if sid == "watercolor":
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<ellipse cx="{int(width * 0.82)}" cy="{int(height * 0.22)}" rx="{int(width * 0.34)}" ry="{int(height * 0.28)}" fill="{acs}" fill-opacity="0.72"/>'
+            f'<ellipse cx="{int(width * 0.14)}" cy="{int(height * 0.86)}" rx="{int(width * 0.30)}" ry="{int(height * 0.24)}" fill="{ac}" fill-opacity="0.11"/>'
+            f'<ellipse cx="{int(width * 0.65)}" cy="{int(height * 0.88)}" rx="{int(width * 0.22)}" ry="{int(height * 0.16)}" fill="{acs}" fill-opacity="0.55"/>'
+            f"</svg>"
+        )
+    if sid == "fine_art":
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<defs><radialGradient id="gl" cx="76%" cy="22%" r="60%">'
+            f'<stop offset="0%" stop-color="{ac}" stop-opacity="0.28"/>'
+            f'<stop offset="100%" stop-color="{ac}" stop-opacity="0"/>'
+            f'</radialGradient></defs>'
+            f'<rect width="{width}" height="{height}" fill="url(#gl)"/>'
+            f'<rect x="38" y="38" width="{width - 76}" height="{height - 76}" fill="none" stroke="{ac}" stroke-opacity="0.34" stroke-width="1.5"/>'
+            f'<rect x="50" y="50" width="{width - 100}" height="{height - 100}" fill="none" stroke="{ac}" stroke-opacity="0.14" stroke-width="1"/>'
+            f"</svg>"
+        )
+    if sid == "woodcut":
+        lines = "".join(
+            f'<line x1="0" y1="{y}" x2="{width}" y2="{y - 120}" stroke="{ac}" stroke-opacity="0.06" stroke-width="1"/>'
+            for y in range(-120, height + 200, 26)
+        )
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f"{lines}"
+            f'<rect x="36" y="36" width="{width - 72}" height="{height - 72}" fill="none" stroke="{ink}" stroke-opacity="0.38" stroke-width="2.5"/>'
+            f'<rect x="46" y="46" width="{width - 92}" height="{height - 92}" fill="none" stroke="{ink}" stroke-opacity="0.22" stroke-width="1"/>'
+            f"</svg>"
+        )
+    if sid == "warm_photo":
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<defs><linearGradient id="sun" x1="0%" y1="0%" x2="100%" y2="100%">'
+            f'<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65"/>'
+            f'<stop offset="55%" stop-color="{acs}" stop-opacity="0.45"/>'
+            f'<stop offset="100%" stop-color="{ac}" stop-opacity="0.14"/>'
+            f'</linearGradient></defs>'
+            f'<rect width="{width}" height="{height}" fill="url(#sun)"/>'
+            f'<polygon points="{int(width * 0.55)},0 {int(width * 0.85)},0 {width},{height} {int(width * 0.72)},{height}" fill="#FFFFFF" fill-opacity="0.22"/>'
+            f"</svg>"
+        )
+    # clean_vector
+    return (
+        f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+        f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+        f'<path d="M {int(width * 0.62)} {height} Q {int(width * 0.72)} {int(height * 0.42)} {width} {int(height * 0.30)} L {width} {height} Z" fill="{acs}" fill-opacity="0.65"/>'
+        f'<circle cx="{int(width * 0.84)}" cy="{int(height * 0.24)}" r="{int(min(width, height) * 0.08)}" fill="{ac}" fill-opacity="0.16"/>'
+        f'<rect x="64" y="64" width="64" height="5" fill="{ac}"/>'
+        f"</svg>"
+    )
+
+
+def _extract_plan_highlights(plan: dict[str, Any]) -> dict[str, Any]:
+    blocks = [
+        b for b in normalize_blocks(plan.get("blocks") or [])
+        if b.get("type") != "private_note" and not b.get("private")
+    ]
+    quotes = [str(b.get("quote") or "").strip() for b in blocks if str(b.get("quote") or "").strip()]
+    scripture_blks = [b for b in blocks if b.get("type") == "scripture"]
+    app_blks = [b for b in blocks if b.get("type") == "application"]
+    steps: list[dict[str, str]] = []
+    for i, b in enumerate(blocks[:4], start=1):
+        first_line = re.sub(r"\s+", " ", str(b.get("body") or "")).strip()[:54]
+        steps.append(
+            {
+                "no": f"{i:02d}",
+                "title": str(b.get("title") or BLOCK_TYPE_LABELS.get(str(b.get("type")), "핵심"))[:28],
+                "desc": first_line,
+            }
+        )
+    missions: list[str] = []
+    hw = plan.get("homework") or {}
+    if isinstance(hw, dict):
+        missions.extend(str(m).strip() for m in (hw.get("daily_missions") or []) if str(m).strip())
+    if not missions and app_blks:
+        for ln in str(app_blks[0].get("body") or "").splitlines():
+            clean = re.sub(r"^[☐•\-\d.)\s]+", "", ln).strip()
+            if clean:
+                missions.append(clean)
+    return {
+        "title": str(plan.get("title") or "강의안").strip(),
+        "subtitle": str(plan.get("subtitle") or "").strip(),
+        "doc_title": str(plan.get("doc_title") or "").strip(),
+        "pages": f"p.{plan.get('page_start', 1)}~{plan.get('page_end', 1)}",
+        "duration": f"{plan.get('duration_minutes', 50)}분",
+        "quote": quotes[0] if quotes else str(plan.get("author_intent_note") or "")[:160],
+        "scripture_title": str(scripture_blks[0].get("title") or "") if scripture_blks else "",
+        "scripture_body": str(scripture_blks[0].get("quote") or scripture_blks[0].get("body") or "")[:180] if scripture_blks else "",
+        "steps": steps,
+        "missions": missions[:5] or ["오늘 배운 핵심 문장 하루 1회 묵상하기", "이번 주 작은 순종 1가지 실천 기록하기", "소그룹 나눔에서 깨달은 점 나누기"],
+    }
+
+
+def _build_visual_html(
+    preset: dict[str, Any],
+    style: dict[str, Any],
+    info: dict[str, Any],
+    custom_title: str = "",
+    custom_subtitle: str = "",
+    custom_body: str = "",
+    bg_data_uri: str = "",
+) -> str:
+    w, h = int(preset["width"]), int(preset["height"])
+    pid = preset["id"]
+    is_dark = style["id"] == "fine_art" or bool(bg_data_uri)
+    ink = "#F8F6F1" if bg_data_uri else style["ink"]
+    muted = "rgba(248,246,241,0.82)" if bg_data_uri else style["muted"]
+    accent = "#E0BF80" if bg_data_uri else style["accent"]
+    panel_bg = "rgba(18,22,29,0.58)" if bg_data_uri else style["surface"]
+    panel_bd = "rgba(255,255,255,0.22)" if bg_data_uri else f"{style['ink']}22"
+
+    title = (custom_title or info["title"]).strip()[:80]
+    subtitle = (custom_subtitle or info["subtitle"] or f"{info['doc_title']} · {info['pages']}").strip()[:120]
+    body_txt = (custom_body or "").strip()
+
+    bg_layer = ""
+    if bg_data_uri:
+        bg_layer = (
+            f'<img src="{bg_data_uri}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;"/>'
+            '<div style="position:absolute;inset:0;background:linear-gradient(180deg, rgba(12,16,22,0.52) 0%, rgba(12,16,22,0.72) 100%);"></div>'
+        )
+    else:
+        bg_layer = _svg_ornament(style, pid, w, h)
+
+    inner = ""
+    if pid == "diagram_visual":
+        cards = "".join(
+            f'<div style="flex:1;background:{panel_bg};border:1.5px solid {panel_bd};border-top:4px solid {accent};padding:26px 24px;display:flex;flex-direction:column;justify-content:space-between;">'
+            f'<div><div style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.08em;margin-bottom:10px;">STEP {st["no"]}</div>'
+            f'<div style="font-size:23px;font-weight:700;color:{ink};line-height:1.32;margin-bottom:12px;">{_esc(st["title"])}</div>'
+            f'<div style="font-size:15px;color:{muted};line-height:1.58;">{_esc(st["desc"])}</div></div>'
+            f"</div>"
+            for st in (info["steps"] or [{"no": "01", "title": title, "desc": subtitle}])[:4]
+        )
+        inner = (
+            f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
+            f'<div><div style="font-size:14px;font-weight:700;color:{accent};letter-spacing:0.14em;margin-bottom:12px;">LEXIA · CONCEPT FLOW</div>'
+            f'<h1 style="margin:0;font-size:44px;line-height:1.22;font-weight:800;letter-spacing:-0.025em;color:{ink};">{_esc(title)}</h1>'
+            f'<p style="margin:10px 0 0;font-size:20px;color:{muted};">{_esc(subtitle)}</p></div>'
+            f'<div style="display:flex;gap:18px;margin-top:26px;flex:1;max-height:330px;">{cards}</div>'
+            f'<div style="display:flex;justify-content:space-between;font-size:14px;color:{muted};margin-top:18px;">'
+            f'<span>{_esc(info["doc_title"])} · {_esc(info["pages"])}</span><span>{_esc(info["duration"])} 강의</span></div>'
+            f"</div>"
+        )
+    elif pid in ("scripture_card", "key_quote_card"):
+        q_text = body_txt or (info["scripture_body"] if pid == "scripture_card" and info["scripture_body"] else info["quote"]) or subtitle
+        kicker = "SCRIPTURE MEDITATION" if pid == "scripture_card" else "KEY EXCERPT"
+        sub_label = custom_subtitle or (info["scripture_title"] if pid == "scripture_card" and info["scripture_title"] else info["doc_title"])
+        q_fs = 38 if len(q_text) <= 75 else (31 if len(q_text) <= 130 else 26)
+        inner = (
+            f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
+            f'<div style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.16em;">{kicker}</div>'
+            f'<div style="margin:auto 0;padding:10px 0;">'
+            f'<div style="font-family:Georgia, serif;font-size:96px;line-height:0.6;color:{accent};opacity:0.7;margin-bottom:24px;">“</div>'
+            f'<div style="font-family:\'Gowun Batang\',\'Batang\',serif;font-size:{q_fs}px;line-height:1.58;font-weight:600;color:{ink};word-break:keep-all;">{_esc(q_text)}</div>'
+            f'<div style="width:72px;height:3px;background:{accent};margin:34px 0 18px;"></div>'
+            f'<div style="font-size:21px;font-weight:600;color:{ink};">{_esc(title)}</div>'
+            f'<div style="font-size:17px;color:{muted};margin-top:6px;">{_esc(sub_label)} · {_esc(info["pages"])}</div>'
+            f"</div>"
+            f'<div style="display:flex;justify-content:space-between;font-size:14px;color:{muted};border-top:1px solid {panel_bd};padding-top:16px;">'
+            f'<span>LEXIA LECTURE STUDIO</span><span>{_esc(info["pages"])}</span></div>'
+            f"</div>"
+        )
+    elif pid == "weekly_challenge":
+        rows = [ln.strip() for ln in body_txt.splitlines() if ln.strip()][:5] if body_txt else info["missions"]
+        row_html = "".join(
+            f'<div style="display:flex;align-items:flex-start;gap:18px;padding:22px 24px;background:{panel_bg};border:1px solid {panel_bd};border-left:4px solid {accent};">'
+            f'<div style="width:26px;height:26px;border:2px solid {accent};border-radius:4px;flex-shrink:0;margin-top:4px;"></div>'
+            f'<div style="font-size:23px;line-height:1.46;color:{ink};font-weight:500;">{_esc(r)}</div></div>'
+            for r in rows
+        )
+        inner = (
+            f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
+            f'<div><div style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.16em;margin-bottom:14px;">WEEKLY PRACTICE</div>'
+            f'<h1 style="margin:0;font-size:48px;line-height:1.22;font-weight:800;color:{ink};">{_esc(title)}</h1>'
+            f'<p style="margin:12px 0 0;font-size:21px;color:{muted};">{_esc(subtitle)}</p></div>'
+            f'<div style="display:flex;flex-direction:column;gap:16px;margin:auto 0;padding:24px 0;">{row_html}</div>'
+            f'<div style="display:flex;justify-content:space-between;font-size:15px;color:{muted};border-top:1px solid {panel_bd};padding-top:18px;">'
+            f'<span>{_esc(info["doc_title"])}</span><span>한 주간 실천 체크카드</span></div>'
+            f"</div>"
+        )
+    elif pid == "promo_poster":
+        pts = body_txt or info["quote"] or "원문의 핵심 논지와 삶의 실천을 깊이 있게 나눕니다."
+        inner = (
+            f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid {panel_bd};padding-bottom:18px;">'
+            f'<span style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.16em;">LECTURE INVITATION</span>'
+            f'<span style="font-size:15px;font-weight:600;color:{ink};">{_esc(info["duration"])}</span></div>'
+            f'<div style="margin:auto 0;">'
+            f'<div style="font-size:20px;color:{accent};font-weight:600;margin-bottom:18px;">{_esc(info["doc_title"])} · {_esc(info["pages"])}</div>'
+            f'<h1 style="margin:0;font-family:\'Gowun Batang\',\'Batang\',serif;font-size:60px;line-height:1.24;font-weight:700;color:{ink};letter-spacing:-0.02em;word-break:keep-all;">{_esc(title)}</h1>'
+            f'<div style="width:90px;height:4px;background:{accent};margin:30px 0;"></div>'
+            f'<p style="margin:0;font-size:25px;line-height:1.58;color:{muted};word-break:keep-all;">{_esc(subtitle)}</p>'
+            f'<div style="margin-top:34px;padding:24px 28px;background:{panel_bg};border:1px solid {panel_bd};font-size:20px;line-height:1.62;color:{ink};word-break:keep-all;">{_esc(pts[:200])}</div>'
+            f"</div>"
+            f'<div style="display:flex;justify-content:space-between;font-size:16px;color:{muted};border-top:2px solid {accent};padding-top:18px;">'
+            f'<span>LEXIA LECTURE SERIES</span><span>일시·장소 안내와 함께 배포하세요</span></div>'
+            f"</div>"
+        )
+    else:
+        # cover_banner (16:9)
+        t_fs = 58 if len(title) <= 24 else (46 if len(title) <= 42 else 38)
+        inner = (
+            f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+            f'<span style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.18em;">LEXIA · LECTURE COVER</span>'
+            f'<span style="font-size:15px;color:{muted};">{_esc(info["duration"])}</span></div>'
+            f'<div style="margin:auto 0;max-width:980px;">'
+            f'<div style="font-size:20px;color:{accent};font-weight:600;margin-bottom:14px;">{_esc(info["doc_title"])} · {_esc(info["pages"])}</div>'
+            f'<h1 style="margin:0;font-family:\'Gowun Batang\',\'Batang\',serif;font-size:{t_fs}px;line-height:1.24;font-weight:700;color:{ink};letter-spacing:-0.025em;word-break:keep-all;">{_esc(title)}</h1>'
+            f'<div style="width:84px;height:3.5px;background:{accent};margin:24px 0;"></div>'
+            f'<p style="margin:0;font-size:23px;line-height:1.5;color:{muted};word-break:keep-all;">{_esc(body_txt or subtitle)}</p>'
+            f"</div>"
+            f'<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid {panel_bd};padding-top:16px;font-size:15px;color:{muted};">'
+            f'<span>{_esc(info["doc_title"])}</span><span>{_esc(style["label"])}</span></div>'
+            f"</div>"
+        )
+
+    pad = "64px 72px" if w >= h else "76px 72px"
+    font_link = ""  # avoid slow external fetch timeouts in headless render; system Korean fonts always present
+    return (
+        f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/>{font_link}'
+        f"<style>"
+        f"*{{box-sizing:border-box;}}"
+        f"html,body{{margin:0;padding:0;width:{w}px;height:{h}px;overflow:hidden;background:{style['bg']};"
+        f"font-family:'Pretendard Variable','Pretendard','Malgun Gothic','Apple SD Gothic Neo',sans-serif;word-break:keep-all;}}"
+        f".stage{{position:relative;width:{w}px;height:{h}px;padding:{pad};overflow:hidden;}}"
+        f"</style></head><body>"
+        f'<div class="stage">{bg_layer}'
+        f'<div style="position:relative;z-index:2;width:100%;height:100%;">{inner}</div>'
+        f"</div></body></html>"
+    )
+
+
+def _render_html_to_png(html_str: str, out_png: Path, width: int, height: int) -> bool:
+    browser = _find_headless_browser()
+    if not browser:
+        return False
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="lx_media_") as td:
+        hf = Path(td) / "card.html"
+        hf.write_text(html_str, encoding="utf-8")
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        for flag in ("--headless=new", "--headless"):
+            cmd = [
+                browser,
+                flag,
+                "--disable-gpu",
+                "--no-sandbox",
+                "--hide-scrollbars",
+                f"--window-size={width},{height}",
+                "--force-device-scale-factor=2",
+                f"--screenshot={out_png}",
+                hf.as_uri(),
+            ]
+            try:
+                subprocess.run(cmd, capture_output=True, timeout=30, creationflags=creationflags)
+                if out_png.exists() and out_png.stat().st_size > 2000:
+                    return True
+            except Exception as exc:
+                logger.debug("Headless PNG screenshot failed (%s): %s", flag, exc)
+    return False
+
+
+def _render_pillow_fallback_png(
+    out_png: Path,
+    preset: dict[str, Any],
+    style: dict[str, Any],
+    title: str,
+    subtitle: str,
+) -> Path:
+    w, h = int(preset["width"]), int(preset["height"])
+    im = Image.new("RGB", (w, h), style["bg"])
+    draw = ImageDraw.Draw(im)
+    ac = style["accent"]
+    ink = style["ink"]
+    muted = style["muted"]
+    draw.rectangle([0, 0, w, 12], fill=ac)
+    draw.rectangle([64, 64, w - 64, h - 64], outline=ac, width=2)
+    font_paths = [
+        r"C:\Windows\Fonts\malgunbd.ttf",
+        r"C:\Windows\Fonts\malgun.ttf",
+        "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
+    ]
+    f_lg = f_sm = None
+    for fp in font_paths:
+        if Path(fp).exists():
+            f_lg = ImageFont.truetype(fp, 44)
+            f_sm = ImageFont.truetype(fp, 24)
+            break
+    if f_lg is None:
+        f_lg = ImageFont.load_default()
+        f_sm = ImageFont.load_default()
+    draw.text((100, h // 3), title[:32], fill=ink, font=f_lg)
+    draw.text((100, h // 3 + 78), subtitle[:54], fill=muted, font=f_sm)
+    draw.text((100, h - 120), "LEXIA LECTURE STUDIO", fill=ac, font=f_sm)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    im.save(str(out_png), format="PNG")
+    return out_png
+
+
+async def _try_generate_ai_background(db: Database, prompt: str, preset: dict[str, Any]) -> tuple[bytes | None, str]:
+    """Attempt OpenAI gpt-image-1 or Gemini imagen-3.0-generate-002 background artwork when configured."""
+    ai_cfg = load_ai_config(db)
+    api_keys = getattr(ai_cfg, "api_keys", {}) or {}
+    w, h = int(preset["width"]), int(preset["height"])
+    oa_size = "1024x1024" if w == h else ("1536x1024" if w > h else "1024x1536")
+    gm_ratio = preset["ratio"]
+
+    oa_key = (api_keys.get("openai") or os.environ.get("OPENAI_API_KEY") or "").strip()
+    if oa_key:
+        try:
+            async with httpx.AsyncClient(timeout=45) as client:
+                r = await client.post(
+                    "https://api.openai.com/v1/images/generations",
+                    headers={"Authorization": f"Bearer {oa_key}", "Content-Type": "application/json"},
+                    json={"model": "gpt-image-1", "prompt": prompt, "size": oa_size, "n": 1},
+                )
+            if r.status_code == 200:
+                b64 = ((r.json().get("data") or [{}])[0]).get("b64_json") or ""
+                if b64:
+                    return base64.b64decode(b64), "openai:gpt-image-1"
+        except Exception as exc:
+            logger.debug("OpenAI image generation fallback: %s", exc)
+
+    gm_key = (api_keys.get("gemini") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    if gm_key:
+        try:
+            async with httpx.AsyncClient(timeout=45) as client:
+                r = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={gm_key}",
+                    json={
+                        "instances": [{"prompt": prompt}],
+                        "parameters": {"sampleCount": 1, "aspectRatio": gm_ratio},
+                    },
+                )
+            if r.status_code == 200:
+                preds = r.json().get("predictions") or []
+                b64 = (preds[0].get("bytesBase64Encoded") if preds else "") or ""
+                if b64:
+                    return base64.b64decode(b64), "gemini:imagen-3"
+        except Exception as exc:
+            logger.debug("Gemini Imagen generation fallback: %s", exc)
+
+    return None, "offline_editorial"
+
+
+async def generate_visual_asset(
+    db: Database,
+    store: LectureStore,
+    plan: dict[str, Any],
+    preset_id: str = "cover_banner",
+    style_id: str = "swiss_line",
+    custom_title: str = "",
+    custom_subtitle: str = "",
+    custom_body: str = "",
+    custom_prompt: str = "",
+    use_ai: bool = True,
+) -> dict[str, Any]:
+    preset = PRESET_BY_ID.get(preset_id, VISUAL_PRESETS[0])
+    style = STYLE_BY_ID.get(style_id, VISUAL_STYLES[0])
+    info = _extract_plan_highlights(plan)
+    aid = f"img_{uuid.uuid4().hex[:10]}"
+    file_name = f"{aid}.png"
+    out_png = get_plan_assets_dir(plan["id"]) / file_name
+
+    bg_data_uri = ""
+    engine = "offline_editorial"
+    if use_ai:
+        art_prompt = (
+            f"{style['prompt_hint']}. Subject inspired by: {custom_prompt.strip() or info['title']}. "
+            "Absolutely zero text, letters, numbers, watermarks, or logos in the image."
+        )
+        raw_bg, eng = await _try_generate_ai_background(db, art_prompt, preset)
+        if raw_bg:
+            bg_data_uri = f"data:image/png;base64,{base64.b64encode(raw_bg).decode('ascii')}"
+            engine = eng
+
+    html_str = _build_visual_html(
+        preset=preset,
+        style=style,
+        info=info,
+        custom_title=custom_title,
+        custom_subtitle=custom_subtitle,
+        custom_body=custom_body,
+        bg_data_uri=bg_data_uri,
+    )
+    ok = await asyncio.to_thread(_render_html_to_png, html_str, out_png, preset["width"], preset["height"])
+    if not ok:
+        await asyncio.to_thread(
+            _render_pillow_fallback_png,
+            out_png,
+            preset,
+            style,
+            custom_title or info["title"],
+            custom_subtitle or info["subtitle"] or info["doc_title"],
+        )
+        engine = f"{engine}+pillow"
+
+    size_bytes = out_png.stat().st_size if out_png.exists() else 0
+    asset = {
+        "id": aid,
+        "kind": "generated",
+        "preset_id": preset["id"],
+        "preset_label": preset["label"],
+        "style_id": style["id"],
+        "style_label": style["label"],
+        "ratio": preset["ratio"],
+        "width": preset["width"],
+        "height": preset["height"],
+        "title": (custom_title or info["title"])[:80],
+        "file_name": file_name,
+        "mime_type": "image/png",
+        "size_bytes": size_bytes,
+        "engine": engine,
+        "url": f"/api/lecture/plans/{plan['id']}/assets/{aid}/file",
+        "created_at": _now_iso(),
+    }
+    assets = list(plan.get("visual_assets") or [])
+    assets.insert(0, asset)
+    store.update_plan(plan["id"], {"visual_assets": assets[:40]})
+    return asset
+
+
+def save_uploaded_visual_asset(
+    store: LectureStore,
+    plan: dict[str, Any],
+    data: bytes,
+    orig_filename: str,
+    caption: str = "",
+) -> dict[str, Any]:
+    if not data:
+        raise ValueError("빈 파일은 업로드할 수 없습니다.")
+    if len(data) > MAX_UPLOAD_IMAGE_BYTES:
+        raise ValueError("이미지 파일은 최대 15MB까지 업로드할 수 있습니다.")
+    detected = _detect_image_format(data)
+    if not detected:
+        raise ValueError("PNG, JPEG, WEBP 형식의 이미지 파일만 업로드할 수 있습니다.")
+    ext, mime = detected
+    aid = f"img_{uuid.uuid4().hex[:10]}"
+    file_name = f"{aid}{ext}"
+    out_path = get_plan_assets_dir(plan["id"]) / file_name
+
+    # Re-save safely through Pillow with EXIF orientation normalization
+    with Image.open(io.BytesIO(data)) as im:
+        im = ImageOps.exif_transpose(im)
+        if getattr(im, "is_animated", False):
+            im.seek(0)
+        w, h = im.size
+        if w > 2400 or h > 2400:
+            im.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
+            w, h = im.size
+        if ext == ".jpg":
+            im.convert("RGB").save(str(out_path), format="JPEG", quality=88, optimize=True)
+        elif ext == ".webp":
+            im.save(str(out_path), format="WEBP", quality=88)
+        else:
+            im.save(str(out_path), format="PNG", optimize=True)
+
+    asset = {
+        "id": aid,
+        "kind": "uploaded",
+        "preset_id": "upload",
+        "preset_label": "직접 업로드",
+        "style_id": "custom",
+        "style_label": Path(orig_filename or file_name).suffix.lstrip(".").upper(),
+        "ratio": f"{w}×{h}",
+        "width": w,
+        "height": h,
+        "title": (caption.strip() or Path(orig_filename or "업로드 이미지").stem)[:80],
+        "file_name": file_name,
+        "mime_type": mime,
+        "size_bytes": out_path.stat().st_size,
+        "engine": "upload",
+        "url": f"/api/lecture/plans/{plan['id']}/assets/{aid}/file",
+        "created_at": _now_iso(),
+    }
+    assets = list(plan.get("visual_assets") or [])
+    assets.insert(0, asset)
+    store.update_plan(plan["id"], {"visual_assets": assets[:40]})
+    return asset
+
+
+def delete_visual_asset(store: LectureStore, plan: dict[str, Any], asset_id: str) -> bool:
+    assets = list(plan.get("visual_assets") or [])
+    target = next((a for a in assets if str(a.get("id")) == asset_id), None)
+    if not target:
+        return False
+    fp = resolve_asset_file(plan["id"], target)
+    if fp is not None:
+        fp.unlink(missing_ok=True)
+    new_assets = [a for a in assets if str(a.get("id")) != asset_id]
+    # Also detach from any block referencing this asset
+    new_blocks = []
+    for b in normalize_blocks(plan.get("blocks") or []):
+        if str(b.get("image_asset_id") or "") == asset_id:
+            b.pop("image_asset_id", None)
+            b.pop("image_url", None)
+            b.pop("image_caption", None)
+        new_blocks.append(b)
+    store.update_plan(plan["id"], {"visual_assets": new_assets, "blocks": new_blocks})
+    return True
+
+
+async def generate_creative_addon(
+    db: Database,
+    store: LectureStore,
+    plan: dict[str, Any],
+    addon_id: str,
+    use_ai: bool = True,
+) -> dict[str, Any]:
+    """Generate and append a grounded creative lecture block (quiz, FAQ, icebreaker, 3-min script)."""
+    addon = next((a for a in CREATIVE_ADDONS if a["id"] == addon_id), None)
+    if not addon:
+        raise ValueError("지원하지 않는 강의 확장 콘텐츠 유형입니다.")
+
+    pub_blocks = [
+        b for b in normalize_blocks(plan.get("blocks") or [])
+        if b.get("type") != "private_note" and not b.get("private")
+    ]
+    context_text = "\n\n".join(
+        f"[{BLOCK_TYPE_LABELS.get(b['type'], b['type'])}] {b.get('title', '')}\n{b.get('quote', '')}\n{b.get('body', '')}"
+        for b in pub_blocks[:8]
+    )[:9000]
+    info = _extract_plan_highlights(plan)
+
+    new_title = addon["label"]
+    new_body = ""
+    btype = "discussion"
+    mins = 5
+    engine = "offline"
+
+    if addon_id == "quiz_pack":
+        btype, mins = "discussion", 7
+    elif addon_id == "faq_prep":
+        btype, mins = "thesis", 6
+    elif addon_id == "icebreaker_pack":
+        btype, mins = "illustration", 5
+    elif addon_id == "speech_3min":
+        btype, mins = "application", 3
+
+    if use_ai:
+        from core.lecture_studio import run_ai_json_task
+        spec_map = {
+            "quiz_pack": "강의 핵심 내용을 점검하는 5문항 복습 퀴즈(각 문항 뒤에 간단한 정답과 쪽수 근거 포함)",
+            "faq_prep": "청중이 자주 묻거나 오해하기 쉬운 질문 4가지와 원문 근거에 기반한 명쾌한 답변",
+            "icebreaker_pack": "강의 도입 5분에 바로 쓸 수 있는 아이스브레이킹 질문·활동 3가지 (진행 팁 1줄 포함)",
+            "speech_3min": "오프닝·홍보 영상·마무리 정리에 그대로 읽을 수 있는 3분 구어체 핵심 요약 대본",
+        }
+        prompt = f"""당신은 한국 교회 최고 수준의 강의 기획 편집자입니다.
+아래 강의안 원문 근거만을 활용해 '{spec_map[addon_id]}'을 작성해 순수 JSON으로 반환하세요.
+{ANTI_AI_STYLE_CHARTER}
+[강의 제목] {info['title']} ({info['doc_title']} {info['pages']})
+[강의 본문 근거]
+{context_text}
+[출력 JSON]
+{{"title": "블록 제목", "body": "바로 사용할 수 있는 완성형 텍스트 (줄바꿈 포함)"}}"""
+        obj, eng = await run_ai_json_task(db, prompt, timeout_sec=75)
+        if obj and obj.get("body"):
+            new_title = str(obj.get("title") or new_title).strip()
+            new_body = polish_korean_prose(str(obj["body"]), kind="lecture")
+            engine = eng
+
+    if not new_body:
+        # Honest grounded offline synthesis built directly from the plan's actual blocks
+        titles = [b.get("title") or "핵심" for b in pub_blocks if b.get("title")][:5] or [info["title"]]
+        if addon_id == "quiz_pack":
+            lines = [
+                f"Q1. 오늘 강의 '{info['title']}'의 핵심 범위는?  → 정답: {info['doc_title']} {info['pages']}",
+                f"Q2. 오늘 다룬 첫 번째 핵심 주제는 무엇입니까?  → 정답: {titles[0]}",
+            ]
+            if len(titles) > 1:
+                lines.append(f"Q3. 이어서 다룬 핵심 전환 주제는 무엇입니까?  → 정답: {titles[1]}")
+            lines.append(f"Q{len(lines)+1}. 저자가 이 단원에서 강조하는 핵심 문장을 한 줄로 적어 보세요.  → 참고: {info['quote'][:60] or info['title']}")
+            lines.append(f"Q{len(lines)+1}. 이번 주 삶에서 실천할 결단 1가지를 선택하세요.  → 정답: 자유 응답")
+            new_body = "\n".join(lines)
+        elif addon_id == "faq_prep":
+            new_body = (
+                f"Q1. '{info['title']}' 내용을 당장 실천하기 어려운 이유는 무엇일까요?\n"
+                f"→ 원문({info['pages']})은 완벽한 실행보다 작은 순종부터 시작할 것을 권합니다.\n\n"
+                f"Q2. 이전 단원과 이번 주제는 어떻게 이어지나요?\n"
+                f"→ {', '.join(titles[:3])}의 흐름으로 핵심 원리가 확장됩니다.\n\n"
+                "Q3. 소그룹에서 의견이 엇갈릴 때는 어떻게 정리할까요?\n"
+                f"→ 개인 경험보다 저자 원문({info['doc_title']} {info['pages']})과 성경 본문으로 다시 돌아가 확인합니다."
+            )
+        elif addon_id == "icebreaker_pack":
+            new_body = (
+                f"1) 키워드 고르기 (2분): '{', '.join(titles[:3])}' 중 요즘 가장 마음에 걸리는 단어 하나를 고르고 30초씩 나눕니다.\n"
+                "2) 1~10점 체감 온도 (2분): 오늘 주제에 대한 나의 현재 실행 점수를 손가락으로 보여주고 이유를 짧게 말합니다.\n"
+                "3) 한 줄 기대 나눔 (1분): 오늘 강의에서 꼭 확인하고 싶은 질문 1가지를 각자 메모합니다.\n"
+                "진행 팁: 강사가 먼저 솔직한 짧은 경험을 나누면 소그룹이 빠르게 열립니다."
+            )
+        else:
+            new_body = (
+                f"안녕하세요. 오늘 함께 나눈 '{info['title']}'을 3분으로 정리해 드립니다.\n\n"
+                f"첫째, 이 단원({info['doc_title']} {info['pages']})의 출발점은 '{titles[0]}'입니다. "
+                f"{info['quote'][:90] or '원문이 강조하는 본질을 다시 붙드는 것이 핵심입니다.'}\n\n"
+                + (f"둘째, 이어서 '{titles[1]}'을 통해 우리의 관점과 태도를 점검했습니다.\n\n" if len(titles) > 1 else "")
+                + f"마지막으로 이번 주 한 주간 '{info['missions'][0]}'을 꼭 실천해 보시기 바랍니다. 다음 주 나눔 시간에 함께 은혜를 나누겠습니다."
+            )
+
+    new_block = {
+        "id": f"blk_{uuid.uuid4().hex[:10]}",
+        "type": btype,
+        "order": len(plan.get("blocks") or []),
+        "title": new_title,
+        "body": new_body,
+        "quote": "",
+        "minutes": mins,
+        "citations": [],
+        "origin": "ai_draft",
+        "locked_by_human": False,
+        "private": False,
+    }
+    updated_blocks = normalize_blocks([*(plan.get("blocks") or []), new_block])
+    updated_plan = store.update_plan(plan["id"], {"blocks": updated_blocks, "bump_version": False})
+    return {"block": updated_blocks[-1], "plan": updated_plan, "engine": engine}

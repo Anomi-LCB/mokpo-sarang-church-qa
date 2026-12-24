@@ -33,7 +33,10 @@ def _extract_markdown_tables(page: pymupdf.Page) -> list[str]:
     """Use PyMuPDF layout table detection to preserve exact row/column cell alignment as Markdown."""
     md_tables: list[str] = []
     try:
-        finder = page.find_tables()
+        try:
+            finder = page.find_tables(use_layout=False)
+        except TypeError:
+            finder = page.find_tables()
         tables = getattr(finder, "tables", None) or []
         for tbl in tables[:4]:
             rows = tbl.extract() or []

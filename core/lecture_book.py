@@ -716,6 +716,23 @@ def get_book_page_content(db: Database, doc_id: str, page_no: int) -> dict[str, 
     }
 
 
+def get_book_page_cache_path(db: Database, doc_id: str, page_no: int, zoom: float = 1.45) -> Path | None:
+    """Return expected disk cache path for a PDF page PNG without reading bytes."""
+    doc = db.get_document(doc_id)
+    if not doc:
+        return None
+    raw_stored = resolve_stored_path(doc.get("stored_path", ""))
+    if not raw_stored:
+        return None
+    pdf_path = Path(raw_stored)
+    if not pdf_path.exists() or pdf_path.suffix.lower() != ".pdf":
+        return None
+    zoom_clamped = max(0.8, min(2.2, float(zoom or 1.45)))
+    mtime_tag = int(pdf_path.stat().st_mtime_ns) % 10_000_000_000
+    cache_dir = get_lecture_exports_dir() / "page_cache" / doc_id
+    return cache_dir / f"p{int(page_no)}_z{int(zoom_clamped * 100)}_{mtime_tag}.png"
+
+
 def render_book_page_image(db: Database, doc_id: str, page_no: int, zoom: float = 1.45) -> bytes:
     """Render an actual PDF page to PNG bytes (cached on disk under data/exports/lectures/page_cache)."""
     doc = db.get_document(doc_id)

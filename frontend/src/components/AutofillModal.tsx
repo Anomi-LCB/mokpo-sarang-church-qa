@@ -194,6 +194,21 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
     }
   };
 
+  const handleDownloadHwpx = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setError('');
+    try {
+      const res = await api.renderFormHwpx(form.id, effectiveDraft);
+      await triggerTicketDownload(res.download_url, res.filename);
+      setStatusNotice(`작성된 한글(HWPX) 파일(${res.filename}) 다운로드를 시작했습니다.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '한글(HWPX) 파일 생성에 실패했습니다.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const handlePrintPreview = () => {
     const esc = (s: string) =>
       s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] || c);
@@ -749,11 +764,20 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
             <button
               type="button"
               disabled={exporting}
+              onClick={() => void handleDownloadHwpx()}
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3.5 py-2 text-xs font-semibold text-[#18181b] transition hover:bg-black/[0.04] disabled:opacity-50"
+            >
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+              <span>한글(.hwpx) 저장</span>
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
               onClick={() => void handleDownloadDocx()}
               className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#27272a] disabled:opacity-50"
             >
               {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-              <span>작성본 Word(.docx) 저장</span>
+              <span>Word(.docx) 저장</span>
             </button>
           </div>
         </div>

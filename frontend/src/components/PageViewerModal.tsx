@@ -138,7 +138,8 @@ export const PageViewerModal: React.FC<Props> = ({
     };
   }, [docId, pageNo, isOfflineMode, offlineBundle]);
 
-  const activeHighlight = pageNo === initialPage && hasHighlight ? highlightText.trim() : '';
+  const activeHighlight =
+    hasHighlight && (pageNo === initialPage || pageNo === initialPage + 1) ? highlightText.trim() : '';
 
   const highlightedNodes = useMemo(() => {
     const rawText = meta?.text || '';
@@ -251,9 +252,6 @@ export const PageViewerModal: React.FC<Props> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={meta?.doc_title || '원본 페이지 보기'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
       onClick={onClose}
     >

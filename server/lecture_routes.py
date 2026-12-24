@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+import base64
+import hashlib
+import uuid
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -11,6 +15,8 @@ from core.bible import search_scripture_in_db
 from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
 from core.infographic import (
+    INFOGRAPHIC_TEMPLATES,
+    PALETTES,
     export_infographic_pdf,
     export_infographic_png,
     generate_optional_illustration,
@@ -19,6 +25,7 @@ from core.infographic import (
 from core.lecture_book import (
     analyze_book_blueprint,
     extract_book_structure_offline,
+    get_book_page_cache_path,
     get_book_page_content,
     needs_v2_reparse,
     render_book_page_image,
@@ -26,11 +33,23 @@ from core.lecture_book import (
 from core.lecture_export import (
     PPTX_THEMES,
     VARIANT_LABELS,
+    delete_plan_exports,
     export_lecture_docx,
     export_lecture_hwpx,
     export_lecture_pdf,
     export_lecture_pptx,
     render_lecture_handout_html,
+)
+from core.lecture_media import (
+    CREATIVE_ADDONS,
+    VISUAL_PRESETS,
+    VISUAL_STYLES,
+    delete_visual_asset,
+    generate_creative_addon,
+    generate_visual_asset,
+    get_plan_assets_dir,
+    resolve_asset_file,
+    save_uploaded_visual_asset,
 )
 from core.lecture_store import (
     BLOCK_TYPES,
@@ -225,6 +244,21 @@ def _require_plan_read(plan_id: str, db: Database, store: LectureStore, user: Au
     return plan
 
 
+class VisualAssetGenReq(BaseModel):
+    preset_id: str = Field(default="cover_banner")
+    style_id: str = Field(default="swiss_line")
+    custom_title: str = Field(default="", max_length=120)
+    custom_subtitle: str = Field(default="", max_length=180)
+    custom_body: str = Field(default="", max_length=1500)
+    custom_prompt: str = Field(default="", max_length=500)
+    use_ai: bool = True
+
+
+class CreativeAddonReq(BaseModel):
+    addon_id: str = Field(..., min_length=1, max_length=40)
+    use_ai: bool = True
+
+
 def _require_plan_write(plan_id: str, store: LectureStore, user: AuthUser) -> dict[str, Any]:
     existing = store.get_plan(plan_id)
     if not existing:
@@ -232,6 +266,22 @@ def _require_plan_write(plan_id: str, store: LectureStore, user: AuthUser) -> di
     if user.role != "admin" and existing.get("owner_id") and existing.get("owner_id") != user.owner_id:
         raise HTTPException(status_code=403, detail="본인이 작성한 강의안만 수정할 수 있습니다.")
     return existing
+
+
+def _require_course_write(course_id: str, store: LectureStore, user: AuthUser) -> dict[str, Any]:
+    course = store.get_course(course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="강의 과정을 찾을 수 없습니다.")
+    if user.role != "admin" and course.get("owner_id") and course.get("owner_id") != user.owner_id:
+        raise HTTPException(status_code=403, detail="본인이 소유한 강의 과정만 수정할 수 있습니다.")
+    return course
+
+
+def _sanitize_write_response(plan: dict[str, Any] | None, user: AuthUser) -> dict[str, Any] | None:
+    if not plan:
+        return plan
+    is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
+    return sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, is_admin=False, force_strip_private=(not is_owner))
 
 
 # ── Meta & Books (4-Tier Hybrid TOC + Reader) ────────────────────────────────
@@ -298,7 +348,7 @@ async def get_or_init_book_blueprint(
     bp = store.get_blueprint_by_doc(doc_id)
     if needs_v2_reparse(bp):
         try:
-            struct = extract_book_structure_offline(db, doc_id)
+            struct = await asyncio.to_thread(extract_book_structure_offline, db, doc_id)
             bp = store.upsert_blueprint(struct)
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
@@ -315,7 +365,7 @@ async def update_book_toc(
     db, store = _get_stores(request)
     if req.reset_auto:
         try:
-            struct = extract_book_structure_offline(db, doc_id)
+            struct = await asyncio.to_thread(extract_book_structure_offline, db, doc_id)
             struct["toc_locked"] = False
             struct["force_overwrite_toc"] = True
             bp = store.upsert_blueprint(struct)
@@ -325,7 +375,8 @@ async def update_book_toc(
         bp = store.get_blueprint_by_doc(doc_id)
         if not bp:
             try:
-                bp = store.upsert_blueprint(extract_book_structure_offline(db, doc_id))
+                struct = await asyncio.to_thread(extract_book_structure_offline, db, doc_id)
+                bp = store.upsert_blueprint(struct)
             except ValueError as e:
                 raise HTTPException(status_code=404, detail=str(e))
         bp = store.update_blueprint_toc(doc_id, req.chapters, page_offset=req.page_offset, lock=req.lock)
@@ -381,14 +432,24 @@ def get_book_page_image(
     user: AuthUser = Depends(require_user),
 ):
     db, _ = _get_stores(request)
+    # Fast stat-based ETag check BEFORE reading PNG bytes from disk
+    cache_path = get_book_page_cache_path(db, doc_id, page_no, zoom=zoom)
+    if cache_path is not None and cache_path.exists():
+        st = cache_path.stat()
+        fast_etag = f'W/"pg-{st.st_size}-{st.st_mtime_ns}"'
+        if request.headers.get("if-none-match") == fast_etag:
+            return Response(status_code=304, headers={"ETag": fast_etag, "Cache-Control": "private, max-age=3600"})
     try:
         png = render_book_page_image(db, doc_id, page_no, zoom=zoom)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    import hashlib as _hl
-    etag = f'W/"{_hl.sha1(png).hexdigest()[:16]}"'
+    if cache_path is not None and cache_path.exists():
+        st = cache_path.stat()
+        etag = f'W/"pg-{st.st_size}-{st.st_mtime_ns}"'
+    else:
+        etag = f'W/"{hashlib.sha1(png).hexdigest()[:16]}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, max-age=3600"})
     return Response(
@@ -547,6 +608,9 @@ async def create_lecture_plan(
     user: AuthUser = Depends(require_user),
 ):
     db, store = _get_stores(request)
+    course = None
+    if req.course_id:
+        course = _require_course_write(req.course_id, store, user)
     try:
         plan = await generate_lecture_plan(
             db=db,
@@ -574,18 +638,16 @@ async def create_lecture_plan(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-    if req.course_id:
-        course = store.get_course(req.course_id)
-        if course:
-            curr = list(course.get("curriculum") or [])
-            changed = False
-            for wk in curr:
-                if int(wk.get("week_no") or 0) == int(req.week_no):
-                    wk["plan_id"] = plan["id"]
-                    wk["status"] = "draft"
-                    changed = True
-            if changed:
-                store.update_course(req.course_id, {"curriculum": curr})
+    if course is not None:
+        curr = list(course.get("curriculum") or [])
+        changed = False
+        for wk in curr:
+            if int(wk.get("week_no") or 0) == int(req.week_no):
+                wk["plan_id"] = plan["id"]
+                wk["status"] = "draft"
+                changed = True
+        if changed:
+            store.update_course(req.course_id, {"curriculum": curr})
 
     _broadcast(request, "plan_created", plan["id"])
     return {"plan": plan}
@@ -625,7 +687,7 @@ async def update_plan_detail(
         updates.update(derive_aux_from_blocks({**existing, **updates}))
     updated = store.update_plan(plan_id, updates)
     _broadcast(request, "plan_updated", plan_id)
-    return {"plan": updated}
+    return {"plan": _sanitize_write_response(updated, user)}
 
 
 @router.patch("/plans/{plan_id}/blocks")
@@ -654,7 +716,7 @@ async def autosave_plan_blocks(
         updates["status"] = req.status
     updates.update(derive_aux_from_blocks({**existing, **updates}))
     updated = store.update_plan(plan_id, updates)
-    return {"plan": updated}
+    return {"plan": _sanitize_write_response(updated, user)}
 
 
 @router.post("/plans/{plan_id}/blocks/{block_id}/ai-refine")
@@ -704,6 +766,8 @@ async def transform_density_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     _broadcast(request, "plan_updated", plan_id)
+    if isinstance(res, dict) and res.get("plan"):
+        res = {**res, "plan": _sanitize_write_response(res["plan"], user)}
     return res
 
 
@@ -755,7 +819,7 @@ async def restore_plan_snapshot(
     if not restored:
         raise HTTPException(status_code=404, detail="복원할 스냅샷을 찾을 수 없습니다.")
     _broadcast(request, "plan_updated", plan_id)
-    return {"plan": restored}
+    return {"plan": _sanitize_write_response(restored, user)}
 
 
 @router.post("/plans/{plan_id}/fork")
@@ -795,6 +859,7 @@ async def delete_plan(plan_id: str, request: Request, user: AuthUser = Depends(r
     if user.role != "admin" and existing["owner_id"] and existing["owner_id"] != user.owner_id:
         raise HTTPException(status_code=403, detail="본인이 작성한 강의안 또는 관리자만 삭제할 수 있습니다.")
     store.delete_plan(plan_id)
+    delete_plan_exports(plan_id)
     _broadcast(request, "plan_deleted", plan_id)
     return {"ok": True}
 
@@ -807,6 +872,26 @@ async def get_kakao_copy(plan_id: str, request: Request, user: AuthUser = Depend
     plan = _require_plan_read(plan_id, db, store, user)
     safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
     return {"kakao_cards": build_kakao_notice_v2(safe)}
+
+
+def _resolve_plan_illustration_uri(plan: dict[str, Any]) -> str:
+    ig = plan.get("infographic") or {}
+    if not isinstance(ig, dict):
+        return ""
+    direct = str(ig.get("illustration_data_uri") or "").strip()
+    if direct:
+        return direct
+    aid = str(ig.get("illustration_asset_id") or "").strip()
+    if not aid:
+        return ""
+    assets = plan.get("visual_assets") or []
+    asset = next((a for a in assets if isinstance(a, dict) and str(a.get("id") or "") == aid), None)
+    fp = resolve_asset_file(plan["id"], asset) if asset else (get_plan_assets_dir(plan["id"]) / f"{aid}.png")
+    if fp and fp.exists() and fp.is_file():
+        mime = str((asset or {}).get("mime_type") or "image/png")
+        b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
+        return f"data:{mime};base64,{b64}"
+    return ""
 
 
 @router.get("/plans/{plan_id}/infographic/html")
@@ -822,7 +907,7 @@ async def get_infographic_html(
     plan = _require_plan_read(plan_id, db, store, user)
     safe = sanitize_plan_for_viewer(plan, viewer_owner_id=user.owner_id, force_strip_private=True)
     tmpl = theme or template or "academy_quadrant"
-    illust = str((safe.get("infographic") or {}).get("illustration_data_uri") or "")
+    illust = _resolve_plan_illustration_uri(safe)
     html_str = render_infographic_html(safe, template_id=tmpl, palette_id=palette, illustration_data_uri=illust)
     return JSONResponse({"html": html_str})
 
@@ -834,11 +919,202 @@ async def generate_plan_illustration(plan_id: str, request: Request, user: AuthU
     data_uri, message = await generate_optional_illustration(
         db, f"{plan.get('title', '')} {plan.get('subtitle', '')}"
     )
+    asset_url = ""
     if data_uri:
+        # Store generated illustration on disk instead of bloating SQLite with MB-sized base64
         ig = dict(plan.get("infographic") or {})
-        ig["illustration_data_uri"] = data_uri
-        store.update_plan(plan_id, {"infographic": ig})
-    return {"ok": bool(data_uri), "has_illustration": bool(data_uri), "message": message}
+        ig.pop("illustration_data_uri", None)
+        if data_uri.startswith("data:") and "," in data_uri:
+            try:
+                _, b64_part = data_uri.split(",", 1)
+                raw = base64.b64decode(b64_part)
+                aid = f"ill_{uuid.uuid4().hex[:10]}"
+                fn = f"{aid}.png"
+                out = get_plan_assets_dir(plan_id) / fn
+                out.write_bytes(raw)
+                asset_url = f"/api/lecture/plans/{plan_id}/assets/{aid}/file"
+                ig["illustration_asset_id"] = aid
+                ig["illustration_url"] = asset_url
+                assets = list(plan.get("visual_assets") or [])
+                assets.insert(
+                    0,
+                    {
+                        "id": aid,
+                        "kind": "illustration",
+                        "preset_id": "cover_banner",
+                        "preset_label": "인포그래픽 삽화",
+                        "style_id": "fine_art",
+                        "style_label": "AI 삽화",
+                        "ratio": "16:9",
+                        "width": 1024,
+                        "height": 1024,
+                        "title": f"{plan.get('title', '강의')} 삽화",
+                        "file_name": fn,
+                        "mime_type": "image/png",
+                        "size_bytes": len(raw),
+                        "engine": "ai_illustration",
+                        "url": asset_url,
+                        "created_at": "",
+                    },
+                )
+                store.update_plan(plan_id, {"infographic": ig, "visual_assets": assets[:40]})
+            except Exception:
+                ig["illustration_data_uri"] = data_uri
+                store.update_plan(plan_id, {"infographic": ig})
+    return {"ok": bool(data_uri), "has_illustration": bool(data_uri), "url": asset_url, "message": message}
+
+
+# ── Visual Studio (Images, Cardnews, Posters, Infographics) & Creative Add-ons ──
+
+@router.get("/media/presets")
+async def get_media_presets(user: AuthUser = Depends(require_user)):
+    palette_labels = {
+        "navy": "딥 네이비",
+        "forest": "포레스트 그린",
+        "burgundy": "버건디",
+        "amber": "앰버 오커",
+    }
+    return {
+        "presets": VISUAL_PRESETS,
+        "styles": VISUAL_STYLES,
+        "infographic_templates": [
+            {"id": "academy_quadrant", "label": "아카데미 4분면 요약", "desc": "핵심 논지·원문·질문·실천 4분면 카드"},
+            {"id": "editorial_timeline", "label": "에디토리얼 타임라인", "desc": "흐름 중심 1장 요약"},
+            *INFOGRAPHIC_TEMPLATES,
+        ],
+        "infographic_palettes": [
+            {"id": k, "label": palette_labels.get(k, k), **v}
+            for k, v in PALETTES.items()
+        ],
+        "creative_addons": CREATIVE_ADDONS,
+    }
+
+
+@router.get("/plans/{plan_id}/assets")
+async def list_plan_assets(plan_id: str, request: Request, user: AuthUser = Depends(require_user)):
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
+    return {"assets": list(plan.get("visual_assets") or [])}
+
+
+@router.post("/plans/{plan_id}/assets/generate")
+async def generate_plan_asset_route(
+    plan_id: str,
+    req: VisualAssetGenReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    plan = _require_plan_write(plan_id, store, user)
+    asset = await generate_visual_asset(
+        db=db,
+        store=store,
+        plan=plan,
+        preset_id=req.preset_id,
+        style_id=req.style_id,
+        custom_title=req.custom_title,
+        custom_subtitle=req.custom_subtitle,
+        custom_body=req.custom_body,
+        custom_prompt=req.custom_prompt,
+        use_ai=req.use_ai,
+    )
+    _broadcast(request, "plan_updated", plan_id)
+    return {"ok": True, "asset": asset}
+
+
+@router.post("/plans/{plan_id}/assets/upload")
+async def upload_plan_asset_route(
+    plan_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    caption: str = Form(""),
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    plan = _require_plan_write(plan_id, store, user)
+    data = await file.read(16 * 1024 * 1024)
+    try:
+        asset = await asyncio.to_thread(
+            save_uploaded_visual_asset,
+            store,
+            plan,
+            data,
+            file.filename or "image.png",
+            caption,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _broadcast(request, "plan_updated", plan_id)
+    return {"ok": True, "asset": asset}
+
+
+@router.get("/plans/{plan_id}/assets/{asset_id}/file")
+def get_plan_asset_file(
+    plan_id: str,
+    asset_id: str,
+    request: Request,
+    download: int = Query(default=0),
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
+    asset = next((a for a in (plan.get("visual_assets") or []) if str(a.get("id")) == asset_id), None)
+    if not asset:
+        raise HTTPException(status_code=404, detail="이미지 자산을 찾을 수 없습니다.")
+    fp = resolve_asset_file(plan_id, asset)
+    if fp is None:
+        raise HTTPException(status_code=404, detail="이미지 파일이 디스크에 존재하지 않습니다.")
+    st = fp.stat()
+    etag = f'W/"ast-{st.st_size}-{st.st_mtime_ns}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, max-age=3600"})
+    dl_name = f"{asset.get('title') or asset_id}{fp.suffix}"
+    headers = {"ETag": etag, "Cache-Control": "private, max-age=3600"}
+    if download:
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(dl_name)}"
+    return FileResponse(
+        path=str(fp),
+        media_type=str(asset.get("mime_type") or "image/png"),
+        headers=headers,
+    )
+
+
+@router.delete("/plans/{plan_id}/assets/{asset_id}")
+async def delete_plan_asset_route(
+    plan_id: str,
+    asset_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    plan = _require_plan_write(plan_id, store, user)
+    ok = delete_visual_asset(store, plan, asset_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="이미지 자산을 찾을 수 없습니다.")
+    _broadcast(request, "plan_updated", plan_id)
+    return {"ok": True}
+
+
+@router.post("/plans/{plan_id}/creative-addon")
+async def add_creative_addon_route(
+    plan_id: str,
+    req: CreativeAddonReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    plan = _require_plan_write(plan_id, store, user)
+    try:
+        res = await generate_creative_addon(db, store, plan, req.addon_id, use_ai=req.use_ai)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _broadcast(request, "plan_updated", plan_id)
+    return {
+        "ok": True,
+        "block": res["block"],
+        "engine": res["engine"],
+        "plan": _sanitize_write_response(res["plan"], user),
+    }
 
 
 @router.get("/plans/{plan_id}/handout/html")
@@ -872,14 +1148,14 @@ def _run_export(plan: dict[str, Any], fmt: str, variant: str, theme: str, palett
         media = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     elif f == "png":
         safe = sanitize_plan_for_viewer(plan, force_strip_private=True)
-        illust = str((safe.get("infographic") or {}).get("illustration_data_uri") or "")
+        illust = _resolve_plan_illustration_uri(safe)
         path = export_infographic_png(
             safe, template_id=(theme or template or "academy_quadrant"), palette_id=palette, illustration_data_uri=illust
         )
         media = "image/png"
     elif f == "infographic_pdf":
         safe = sanitize_plan_for_viewer(plan, force_strip_private=True)
-        illust = str((safe.get("infographic") or {}).get("illustration_data_uri") or "")
+        illust = _resolve_plan_illustration_uri(safe)
         path = export_infographic_pdf(
             safe, template_id=(theme or template or "academy_quadrant"), palette_id=palette, illustration_data_uri=illust
         )

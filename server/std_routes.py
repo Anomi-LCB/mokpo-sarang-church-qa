@@ -344,7 +344,11 @@ def get_board_detail(
         "board": board,
         "can_manage": can_manage,
         "submissions": store.list_submissions(board_id, mask_anonymous=mask_sub),
-        "proposals": store.list_proposals(board_id, viewer_voter_id=user.owner_id, anonymous_votes=anon_votes),
+        "proposals": store.list_proposals(
+            board_id,
+            viewer_voter_id=user.owner_id or user.label,
+            anonymous_votes=anon_votes,
+        ),
         "comments": store.list_comments(board_id, mask_anonymous=mask_sub),
         "memories": store.list_cross_memories(board_id=board_id, visible_board_ids=visible_ids),
         "publications": store.list_publications(board_id),
@@ -468,7 +472,14 @@ async def create_submission(
         file_name = orig_name
         file_type = ext.lstrip(".")
         stored_path = str(dest)
-        extracted_text, file_meta = await asyncio.to_thread(extract_submission_file, dest)
+        try:
+            extracted_text, file_meta = await asyncio.to_thread(extract_submission_file, dest)
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=400,
+                detail=f"첨부 파일을 해석할 수 없습니다({orig_name}): {exc}",
+            )
 
     final_title = title.strip() or (Path(file_name).stem if file_name else "") or notes.strip()[:40]
     if not final_title:
@@ -833,6 +844,7 @@ def cast_vote(
                 detail=f"마감일({board['deadline']})이 지나 투표가 자동 마감되었습니다.",
             )
     allow_change = bool(board.get("allow_vote_change", 1)) if board else True
+    anon_votes = (board.get("vote_visibility") == "anonymous") if board else False
     try:
         updated = store.cast_vote(
             proposal_id=proposal_id,
@@ -841,6 +853,7 @@ def cast_vote(
             voter_label=user.label,
             comment=body.comment,
             allow_change=allow_change,
+            anonymous_votes=anon_votes,
         )
         if board:
             _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
@@ -864,9 +877,12 @@ def update_proposal(
     board = store.get_board(prop["board_id"])
     if board:
         _assert_board_manage(board, db, user)
-    updated = store.update_proposal(
-        proposal_id, status=body.status, winning_option_id=body.winning_option_id
-    )
+    try:
+        updated = store.update_proposal(
+            proposal_id, status=body.status, winning_option_id=body.winning_option_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not updated:
         raise HTTPException(status_code=404, detail="투표 안건을 찾을 수 없습니다.")
     if board:

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  Edit3,
   Loader2,
   Plus,
   RotateCcw,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { ConfirmModal } from './ConfirmModal';
 import type {
   ChurchProfile,
   DocumentItem,
@@ -63,6 +65,8 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
   const [mNotes, setMNotes] = useState('');
   const [liveAudit, setLiveAudit] = useState<MeetingQuorumAudit | null>(null);
   const [savingMeeting, setSavingMeeting] = useState(false);
+  const [editingMeetingId, setEditingMeetingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MeetingRecord | null>(null);
 
   const [oldDocId, setOldDocId] = useState(documents[0]?.id || '');
   const [newDocId, setNewDocId] = useState(documents[1]?.id || documents[0]?.id || '');
@@ -110,6 +114,14 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
   }, [loadMeetings]);
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleteTarget) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, deleteTarget]);
+
+  useEffect(() => {
     if (churchProfile) {
       setProf(churchProfile);
       setDeptText((churchProfile.departments || []).join(', '));
@@ -134,6 +146,34 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
     }
   };
 
+  const resetMeetingForm = () => {
+    setEditingMeetingId(null);
+    setMTitle('');
+    setMLocation('당회실');
+    setMNotes('');
+    setMAgenda([{ title: '', result: '가결', summary: '', resolution: '' }]);
+  };
+
+  const startEditMeeting = (m: MeetingRecord) => {
+    setEditingMeetingId(m.id);
+    setMType(m.meeting_type || '당회');
+    setMTitle(m.title || '');
+    setMDate((m.meeting_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10));
+    setMLocation(m.location || '당회실');
+    setMChair(m.chairperson || '당회장');
+    setMSec(m.secretary || '서기');
+    setMTotal(m.total_members || 0);
+    setMPresent(m.present_members || 0);
+    setMProxy(m.proxy_members || 0);
+    setMResKind((m.resolution_kind as 'general' | 'officer_election' | 'bylaw_amendment') || 'general');
+    setMAgenda(
+      m.agenda && m.agenda.length > 0
+        ? m.agenda.map((a) => ({ title: a.title || '', result: a.result || '가결', summary: a.summary || '', resolution: a.resolution || '' }))
+        : [{ title: '', result: '가결', summary: '', resolution: '' }]
+    );
+    setMNotes(m.notes || '');
+  };
+
   const handleSaveMeeting = async () => {
     if (!mTitle.trim()) {
       setErr('회의 제목을 입력해 주세요.');
@@ -141,7 +181,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
     }
     setSavingMeeting(true);
     try {
-      await api.createMeeting({
+      const payload = {
         meeting_type: mType,
         title: mTitle.trim(),
         meeting_date: mDate,
@@ -154,11 +194,15 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
         resolution_kind: mResKind,
         agenda: mAgenda.filter((a) => a.title.trim()),
         notes: mNotes.trim(),
-      });
-      setMTitle('');
-      setMNotes('');
-      setMAgenda([{ title: '', result: '가결', summary: '', resolution: '' }]);
-      flash('회의록을 저장했습니다.');
+      };
+      if (editingMeetingId) {
+        await api.updateMeeting(editingMeetingId, payload);
+        flash('회의록을 수정했습니다.');
+      } else {
+        await api.createMeeting(payload);
+        flash('회의록을 저장했습니다.');
+      }
+      resetMeetingForm();
       await loadMeetings();
     } catch (e) {
       setErr(e instanceof Error ? e.message : '회의록 저장 실패');
@@ -228,8 +272,17 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="행정 실무 OS"
+        onClick={(e) => e.stopPropagation()}
+        className="modal-enter flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
+      >
         {/* Notion / Craft Modal Header */}
         <div className="flex items-start justify-between border-b border-[#eceae4] bg-[#fbfbf9] px-6 pt-5 pb-0">
           <div>
@@ -334,6 +387,13 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                     placeholder="서기"
                     className="rounded-lg border border-black/[0.14] bg-white px-3 py-2 text-[13.5px]"
                   />
+                  <input
+                    type="text"
+                    value={mLocation}
+                    onChange={(e) => setMLocation(e.target.value)}
+                    placeholder="장소 (예: 당회실)"
+                    className="rounded-lg border border-black/[0.14] bg-white px-3 py-2 text-[13.5px] sm:col-span-3"
+                  />
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-4">
@@ -434,6 +494,15 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       </select>
                       <input
                         type="text"
+                        placeholder="안건 요약 · 토의 배경 (선택)"
+                        value={ag.summary}
+                        onChange={(e) =>
+                          setMAgenda((prev) => prev.map((x, i) => (i === idx ? { ...x, summary: e.target.value } : x)))
+                        }
+                        className="rounded-md border border-black/[0.12] bg-white px-3 py-1.5 text-[13px] sm:col-span-4"
+                      />
+                      <input
+                        type="text"
                         placeholder="결의 주문 (예: 원안대로 승인하기로 가결하다)"
                         value={ag.resolution}
                         onChange={(e) =>
@@ -445,15 +514,37 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                   ))}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={savingMeeting}
-                  onClick={() => void handleSaveMeeting()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-[#191919] disabled:opacity-45"
-                >
-                  {savingMeeting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  <span>회의록 · 결의록 저장</span>
-                </button>
+                <div>
+                  <label className="mb-1 block text-[12.5px] font-semibold text-[#52525b]">회의 비고 · 후속 조치 메모</label>
+                  <textarea
+                    rows={2}
+                    value={mNotes}
+                    onChange={(e) => setMNotes(e.target.value)}
+                    placeholder="차기 회의 확인 사항, 기도 제목, 공지 일정 등 (선택)"
+                    className="w-full rounded-lg border border-black/[0.14] bg-white px-3 py-2 text-[13px]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingMeeting}
+                    onClick={() => void handleSaveMeeting()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-[#191919] disabled:opacity-45"
+                  >
+                    {savingMeeting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    <span>{editingMeetingId ? '회의록 수정 저장' : '회의록 · 결의록 저장'}</span>
+                  </button>
+                  {editingMeetingId && (
+                    <button
+                      type="button"
+                      onClick={resetMeetingForm}
+                      className="rounded-md border border-black/[0.14] bg-white px-3.5 py-2 text-[13px] font-medium text-[#52525b]"
+                    >
+                      편집 취소
+                    </button>
+                  )}
+                </div>
               </section>
 
               <section className="border-t border-black/[0.08] pt-6">
@@ -478,6 +569,14 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
+                            onClick={() => startEditMeeting(m)}
+                            title="회의록 수정"
+                            className="inline-flex items-center gap-1 rounded-md border border-black/[0.14] bg-white px-2.5 py-1.5 text-[12.5px] font-semibold text-[#18181b]"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" /> 수정
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => void api.downloadMeetingDocx(m.id, m.title)}
                             className="inline-flex items-center gap-1 rounded-md border border-black/[0.14] bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#18181b]"
                           >
@@ -485,17 +584,17 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                           </button>
                           <button
                             type="button"
+                            disabled={!isAdmin}
+                            title={isAdmin ? '행정 Q&A 자료실에 등재' : '관리자만 등재할 수 있습니다'}
                             onClick={() => void handlePublishMeeting(m.id)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#2f3437] px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#191919]"
+                            className="inline-flex items-center gap-1 rounded-md bg-[#2f3437] px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#191919] disabled:opacity-40"
                           >
                             <Upload className="h-3.5 w-3.5" /> Q&amp;A 등재
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
-                              await api.deleteMeeting(m.id);
-                              await loadMeetings();
-                            }}
+                            onClick={() => setDeleteTarget(m)}
+                            aria-label="회의록 삭제"
                             className="rounded-md p-1.5 text-[#71717a] hover:bg-black/[0.06] hover:text-[#18181b]"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -736,6 +835,22 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="회의록 삭제"
+        description={`"${deleteTarget?.title || ''}" 회의록을 삭제하시겠습니까?`}
+        confirmLabel="삭제"
+        tone="danger"
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          const id = deleteTarget.id;
+          setDeleteTarget(null);
+          await api.deleteMeeting(id);
+          await loadMeetings();
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 };

@@ -481,48 +481,50 @@ def evaluate_deliverable_quality(
     scores["print_and_beamer_contrast"] = _clamp((99.0 if not re.search(r"color:\s*#?(?:ccc|ddd|e5e5e5);[^}]*background:\s*#fff", html_str, re.I) else 72.0) - emoji_hits * 10.0)
 
     # ── Domain 5: format_standards ─────────────────────────────────────────
+    # Mark unmeasured / inapplicable criteria as None so they are excluded from averages
+    # instead of awarding free 98–100 inflation.
     if docx_path and docx_path.exists():
         with zipfile.ZipFile(docx_path, "r") as _dzf:
             _docx_names = " ".join(_dzf.namelist()).lower()
         d_ok = ("w:eastAsia" in docx_xml) and ("w:pgMar" in docx_xml) and ("w:tcMar" in docx_xml) and ("footer" in _docx_names)
         scores["docx_editorial_spec"] = 100.0 if d_ok else 72.0
     else:
-        scores["docx_editorial_spec"] = 98.0
+        scores["docx_editorial_spec"] = None
 
     if hwpx_path and hwpx_path.exists():
         scores["hwpx_ksx6101_integrity"] = 100.0 if (hwpx_ok and hwpx_entries >= 7) else 45.0
     else:
-        scores["hwpx_ksx6101_integrity"] = 98.0
+        scores["hwpx_ksx6101_integrity"] = None
 
     if pptx_info is not None:
         var_score = 100.0 if (pptx_info["ok"] and pptx_info["layout_signatures"] >= min(3, max(1, pptx_info["slide_count"]))) else 68.0
         scores["pptx_layout_variety"] = var_score
     else:
-        scores["pptx_layout_variety"] = 98.0
+        scores["pptx_layout_variety"] = None
 
     if html_str:
         h_ok = ("@page" in html_str) and ("keep-all" in html_str) and ("orphans" in html_str or "break-inside" in html_str)
         scores["html_pdf_print_spec"] = 100.0 if h_ok else 74.0
     else:
-        scores["html_pdf_print_spec"] = 98.0
+        scores["html_pdf_print_spec"] = None
 
     if dtype == "infographic" and html_str:
         ig_ok = ("keep-all" in html_str) and ("border-radius: 20px" not in html_str) and ("box-shadow: 0 12px 36px" not in html_str)
         scores["infographic_swiss_grid"] = 100.0 if ig_ok else 70.0
     else:
-        scores["infographic_swiss_grid"] = 98.0
+        scores["infographic_swiss_grid"] = None
 
     if dtype == "form":
         f_ok = bool(re.search(r"결재|기안|검토", combined + docx_xml)) and bool(re.search(r"근거|출처", combined + docx_xml))
         scores["official_form_convention"] = 100.0 if f_ok else 72.0
     else:
-        scores["official_form_convention"] = 98.0
+        scores["official_form_convention"] = None
 
     if dtype == "meeting":
         m_ok = all(k in (combined + docx_xml) for k in ("정족수", "의장", "서기"))
         scores["meeting_minutes_convention"] = 100.0 if m_ok else 70.0
     else:
-        scores["meeting_minutes_convention"] = 98.0
+        scores["meeting_minutes_convention"] = None
 
     if dtype == "kakao":
         k_lines = [ln for ln in combined.splitlines() if ln.strip()]
@@ -530,21 +532,24 @@ def evaluate_deliverable_quality(
         k_ok = (len(combined) <= 900) and (max_ln <= 140)
         scores["kakao_mobile_scanability"] = 100.0 if k_ok else 72.0
     else:
-        scores["kakao_mobile_scanability"] = 98.0
+        scores["kakao_mobile_scanability"] = None
 
     if dtype == "manual":
         man_ok = ("제1조" in (combined + html_str + docx_xml)) and ("표준" in (combined + html_str + docx_xml))
         scores["manual_codification_spec"] = 100.0 if man_ok else 74.0
     else:
-        scores["manual_codification_spec"] = 98.0
+        scores["manual_codification_spec"] = None
 
     # ── Domain 6: recursive_quality_loop ───────────────────────────────────
-    # De-inflated: derive genuine scores from Domains 1–5 and real post-polish checks
+    # De-inflated: derive genuine scores from Domains 1–5 (applicable only) and real post-polish checks
     _d1_to_5_buckets: dict[str, list[float]] = {}
     for _crit in RUBRIC_CRITERIA:
         if _crit["domain"] == "recursive_quality_loop":
             continue
-        _d1_to_5_buckets.setdefault(_crit["domain"], []).append(_clamp(scores[_crit["id"]]))
+        _val = scores.get(_crit["id"])
+        if _val is None:
+            continue
+        _d1_to_5_buckets.setdefault(_crit["domain"], []).append(_clamp(_val))
     _d1_to_5_means = {d: (sum(vs) / len(vs)) for d, vs in _d1_to_5_buckets.items() if vs}
     avg_d1_5 = (sum(_d1_to_5_means.values()) / len(_d1_to_5_means)) if _d1_to_5_means else 0.0
     min_d1_5 = min(_d1_to_5_means.values()) if _d1_to_5_means else 0.0
@@ -578,14 +583,20 @@ def evaluate_deliverable_quality(
     )
     scores["e2e_gate_verifiable"] = 100.0 if (clean_after_polish and not priv_leaked and avg_d1_5 >= 90.0) else 45.0
 
-    # Aggregate domain averages & overall mean across all 54 criteria
+    # Aggregate domain averages & overall mean across applicable criteria only
     domain_buckets: dict[str, list[float]] = {}
     below_95: list[dict[str, Any]] = []
+    applicable_scores: dict[str, float] = {}
+    inapplicable_ids: list[str] = []
     for crit in RUBRIC_CRITERIA:
         cid = crit["id"]
         dom = crit["domain"]
-        sc = _clamp(scores[cid])
-        scores[cid] = sc
+        raw_val = scores.get(cid)
+        if raw_val is None:
+            inapplicable_ids.append(cid)
+            continue
+        sc = _clamp(raw_val)
+        applicable_scores[cid] = sc
         domain_buckets.setdefault(dom, []).append(sc)
         if sc < 95.0:
             below_95.append(
@@ -599,14 +610,17 @@ def evaluate_deliverable_quality(
             )
 
     domain_scores = {dom: round(sum(vals) / len(vals), 2) for dom, vals in domain_buckets.items()}
-    overall_score = round(sum(scores.values()) / len(scores), 2)
+    overall_score = round(sum(applicable_scores.values()) / max(1, len(applicable_scores)), 2)
     return {
         "deliverable_type": dtype,
         "criteria_count": len(RUBRIC_CRITERIA),
+        "applicable_count": len(applicable_scores),
+        "total_criteria_defined": len(RUBRIC_CRITERIA),
+        "inapplicable_criteria": inapplicable_ids,
         "overall_score": overall_score,
         "passed_95": overall_score >= 95.0 and clean_after_polish and not priv_leaked,
         "domain_scores": domain_scores,
-        "criteria_scores": scores,
+        "criteria_scores": applicable_scores,
         "below_95": below_95,
     }
 

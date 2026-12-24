@@ -129,6 +129,11 @@ def run_ocr_clean_for_doc(doc_id: str, request: Request, admin: AuthUser = Depen
         report = clean_document_ocr_in_db(db, doc_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    doc = db.get_document(doc_id)
+    if doc:
+        request.app.state.answer_cache.clear()
+        if hasattr(request.app.state, "offline_bundle_cache"):
+            request.app.state.offline_bundle_cache.pop(doc.get("notebook_id"), None)
     return {"ok": True, "report": report}
 
 
@@ -146,6 +151,10 @@ def run_ocr_clean_all(
         rep = clean_document_ocr_in_db(db, d["id"])
         reports.append(rep)
         total_fixes += int(rep["total_fixes"])
+    if total_fixes > 0:
+        request.app.state.answer_cache.clear()
+        if hasattr(request.app.state, "offline_bundle_cache"):
+            request.app.state.offline_bundle_cache.pop(notebook_id, None)
     return {"ok": True, "total_fixes": total_fixes, "reports": reports}
 
 
@@ -246,6 +255,9 @@ def publish_meeting_resolutions(
         res = publish_meeting_to_qa(db, store, meeting_id, notebook_id=notebook_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    request.app.state.answer_cache.clear()
+    if hasattr(request.app.state, "offline_bundle_cache"):
+        request.app.state.offline_bundle_cache.pop(notebook_id, None)
     return {"ok": True, **res}
 
 

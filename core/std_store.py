@@ -886,10 +886,15 @@ class StandardizationStore:
                 opt_map[oid]["vote_count"] += 1
                 if viewer_voter_id and v["voter_id"] == viewer_voter_id:
                     my_vote_option_id = oid
-                if not anonymous_votes:
-                    opt_map[oid]["voters"].append(
-                        {"label": v["voter_label"], "comment": v["comment"], "updated_at": v["updated_at"]}
-                    )
+                opt_map[oid]["voters"].append(
+                    {
+                        "voter_label": "익명" if anonymous_votes else v["voter_label"],
+                        "comment": v["comment"],
+                        "updated_at": v["updated_at"],
+                    }
+                )
+            for o in opts:
+                o["vote_pct"] = round((o["vote_count"] / total_votes) * 100) if total_votes > 0 else 0
             p["options"] = opts
             p["total_votes"] = total_votes
             p["my_vote_option_id"] = my_vote_option_id
@@ -904,29 +909,41 @@ class StandardizationStore:
         voter_label: str,
         comment: str = "",
         allow_change: bool = True,
+        anonymous_votes: bool = False,
     ) -> dict[str, Any]:
         ts = _now_iso()
+        clean_comment = comment.strip()[:500]
+        clean_voter_id = voter_id[:60]
+        clean_voter_label = voter_label[:60]
         with self.connect() as conn:
-            existing = conn.execute(
-                "SELECT * FROM std_votes WHERE proposal_id = ? AND voter_id = ?",
-                (proposal_id, voter_id),
+            opt_row = conn.execute(
+                "SELECT id FROM std_proposal_options WHERE id = ? AND proposal_id = ?",
+                (option_id, proposal_id),
             ).fetchone()
-            if existing and not allow_change:
-                raise ValueError("이 게시글은 1회 확정 투표 정책이 적용되어 투표를 변경할 수 없습니다.")
-            if existing:
-                conn.execute(
-                    "UPDATE std_votes SET option_id = ?, voter_label = ?, comment = ?, updated_at = ? WHERE id = ?",
-                    (option_id, voter_label[:60], comment.strip()[:500], ts, existing["id"]),
-                )
-            else:
-                conn.execute(
-                    """
-                    INSERT INTO std_votes(proposal_id, option_id, voter_id, voter_label, comment, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (proposal_id, option_id, voter_id[:60], voter_label[:60], comment.strip()[:500], ts, ts),
-                )
-        return self.get_proposal(proposal_id, viewer_voter_id=voter_id)  # type: ignore[return-value]
+            if not opt_row:
+                raise ValueError("해당 안건에 속하지 않는 투표 후보안입니다.")
+
+            if not allow_change:
+                existing = conn.execute(
+                    "SELECT id FROM std_votes WHERE proposal_id = ? AND voter_id = ?",
+                    (proposal_id, clean_voter_id),
+                ).fetchone()
+                if existing:
+                    raise ValueError("이 게시글은 1회 확정 투표 정책이 적용되어 투표를 변경할 수 없습니다.")
+
+            conn.execute(
+                """
+                INSERT INTO std_votes(proposal_id, option_id, voter_id, voter_label, comment, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(proposal_id, voter_id) DO UPDATE SET
+                    option_id = excluded.option_id,
+                    voter_label = excluded.voter_label,
+                    comment = CASE WHEN excluded.comment != '' THEN excluded.comment ELSE std_votes.comment END,
+                    updated_at = excluded.updated_at
+                """,
+                (proposal_id, option_id, clean_voter_id, clean_voter_label, clean_comment, ts, ts),
+            )
+        return self.get_proposal(proposal_id, viewer_voter_id=clean_voter_id, anonymous_votes=anonymous_votes)  # type: ignore[return-value]
 
     def update_proposal(self, proposal_id: str, status: str | None = None, winning_option_id: str | None = None) -> dict[str, Any] | None:
         cur = self.get_proposal(proposal_id)
@@ -935,6 +952,13 @@ class StandardizationStore:
         new_status = status if status in ("open", "closed", "adopted") else cur["status"]
         new_win = winning_option_id if winning_option_id is not None else cur["winning_option_id"]
         with self.connect() as conn:
+            if winning_option_id:
+                opt_row = conn.execute(
+                    "SELECT id FROM std_proposal_options WHERE id = ? AND proposal_id = ?",
+                    (winning_option_id, proposal_id),
+                ).fetchone()
+                if not opt_row:
+                    raise ValueError("해당 안건에 속하지 않는 채택 후보안입니다.")
             conn.execute(
                 "UPDATE std_proposals SET status = ?, winning_option_id = ?, updated_at = ? WHERE id = ?",
                 (new_status, new_win, _now_iso(), proposal_id),
@@ -1123,14 +1147,22 @@ class StandardizationStore:
     def list_publications(self, board_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM std_publications WHERE board_id = ? ORDER BY created_at DESC",
+                """
+                SELECT id, board_id, version_label, title, pdf_path, docx_path, hwpx_path,
+                       committee_report_json, law_audit_json, diff_report_json,
+                       published_doc_id, forms_registered, created_by, created_at
+                FROM std_publications
+                WHERE board_id = ?
+                ORDER BY created_at DESC
+                """,
                 (board_id,),
             ).fetchall()
             out = []
             for r in rows:
-                d = self._row_to_pub(r)
-                d.pop("html_snapshot", None)
-                d.pop("manuscript", None)
+                d = dict(r)
+                d["committee_report"] = json.loads(d.pop("committee_report_json", "{}") or "{}")
+                d["law_audit"] = json.loads(d.pop("law_audit_json", "[]") or "[]")
+                d["diff_report"] = json.loads(d.pop("diff_report_json", "{}") or "{}")
                 out.append(d)
             return out
 

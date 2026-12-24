@@ -556,10 +556,19 @@ def _render_publication_html(
 <style>
   @page {{
     size: A4;
-    margin: 20mm 18mm 20mm 18mm;
+    margin: 20mm 18mm 22mm 18mm;
+    @bottom-center {{
+      content: counter(page) " / " counter(pages);
+      font-size: 8.5pt;
+      color: #71717a;
+      font-family: "Pretendard", "Malgun Gothic", sans-serif;
+    }}
   }}
   @page :first {{
     margin: 0;
+    @bottom-center {{
+      content: "";
+    }}
   }}
   * {{ box-sizing: border-box; }}
   body {{
@@ -575,9 +584,7 @@ def _render_publication_html(
     print-color-adjust: exact;
   }}
   .cover {{
-    height: 296mm;
-    max-height: 296mm;
-    overflow: hidden;
+    min-height: 288mm;
     padding: 18mm 22mm 16mm 22mm;
     display: flex;
     flex-direction: column;
@@ -1004,6 +1011,25 @@ def _apply_east_asia(run: Any, font_name: str = "맑은 고딕") -> None:
     rf.set(qn("w:eastAsia"), font_name)
 
 
+def _set_row_props(row: Any, is_header: bool = False, cant_split: bool = True) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    if is_header and tr_pr.find(qn("w:tblHeader")) is None:
+        tr_pr.append(OxmlElement("w:tblHeader"))
+    if cant_split and tr_pr.find(qn("w:cantSplit")) is None:
+        tr_pr.append(OxmlElement("w:cantSplit"))
+
+
+def _apply_cell_font(cell: Any, size_pt: float = 9.0, bold: bool = False, color: RGBColor | None = None) -> None:
+    for p in cell.paragraphs:
+        for r in p.runs:
+            _apply_east_asia(r)
+            r.font.size = Pt(size_pt)
+            if bold:
+                r.bold = True
+            if color is not None:
+                r.font.color.rgb = color
+
+
 def _render_manuscript_docx(
     board: dict[str, Any],
     manuscript: dict[str, Any],
@@ -1075,8 +1101,80 @@ def _render_manuscript_docx(
         for r in p_s.runs:
             _apply_east_asia(r)
 
+    # Table of Contents
+    chapters_list = list(manuscript.get("chapters") or [])
+    forms_list = list(manuscript.get("standard_forms") or [])
+    checklists_list = list(manuscript.get("checklists") or [])
+    toc_items: list[tuple[str, str, str]] = []
+    for idx, ch in enumerate(chapters_list, start=1):
+        toc_items.append((f"제{idx}장", str(ch.get("title") or f"제{idx}장"), f"{len(ch.get('articles') or [])}개 조항"))
+    if forms_list:
+        toc_items.append(("부록 1", "표준 행정 서식 및 결재 양식", f"{len(forms_list)}종"))
+    if checklists_list:
+        toc_items.append(("부록 2", "실무 절차 점검표 (체크리스트)", f"{len(checklists_list)}개 영역"))
+    if vote_summary:
+        toc_items.append(("부록 3", "교역자 투표 합의 요약", f"{len(vote_summary)}건"))
+    if image_attachments:
+        toc_items.append(("부록 4", "현장 참고 이미지 및 제출 서식 사본", f"{len(image_attachments)}장"))
+    diff_rows_toc = (diff_report or {}).get("rows") or []
+    if diff_rows_toc:
+        toc_items.append((f"부록 {5 if image_attachments else 4}", f"신·구조문 대조표 ({diff_report.get('prev_version', '')} → {version_label})", f"{len(diff_rows_toc)}건"))
+    if toc_items:
+        h_toc = d.add_heading("목 차", level=1)
+        h_toc.paragraph_format.keep_with_next = True
+        for r in h_toc.runs:
+            _apply_east_asia(r)
+        toc_tbl = d.add_table(rows=len(toc_items), cols=3)
+        toc_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        for ti, (t_no, t_title, t_note) in enumerate(toc_items):
+            row = toc_tbl.rows[ti]
+            _set_row_props(row, is_header=False, cant_split=True)
+            row.cells[0].width = Cm(2.4)
+            row.cells[1].width = Cm(11.4)
+            row.cells[2].width = Cm(3.0)
+            row.cells[0].text = t_no
+            row.cells[1].text = t_title
+            row.cells[2].text = t_note
+            _apply_cell_font(row.cells[0], size_pt=9.5, bold=True, color=RGBColor(15, 76, 129))
+            _apply_cell_font(row.cells[1], size_pt=9.5)
+            _apply_cell_font(row.cells[2], size_pt=9.0, color=RGBColor(113, 113, 122))
+            for ci in range(3):
+                _set_cell_border(row.cells[ci], color="E4E4E7", pad_tb=65, pad_lr=90)
+        d.add_paragraph("")
+
+    # Law Hierarchy Audit Table
+    if law_audit:
+        h_law = d.add_heading("상위 법규 위계 검수 결과", level=1)
+        h_law.paragraph_format.keep_with_next = True
+        for r in h_law.runs:
+            _apply_east_asia(r)
+        ltbl = d.add_table(rows=len(law_audit) + 1, cols=3)
+        ltbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _set_row_props(ltbl.rows[0], is_header=True, cant_split=True)
+        for ci, h_txt in enumerate(["참조 상위 법규", "검수 판정", "검수 의견 및 반영 사항"]):
+            c = ltbl.rows[0].cells[ci]
+            c.text = h_txt
+            c._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="ECECE9"/>'))
+            _apply_cell_font(c, size_pt=9.0, bold=True)
+            _set_cell_border(c)
+        for ri, item in enumerate(law_audit, start=1):
+            row = ltbl.rows[ri]
+            _set_row_props(row, is_header=False, cant_split=True)
+            row.cells[0].width = Cm(4.2)
+            row.cells[1].width = Cm(2.4)
+            row.cells[2].width = Cm(10.2)
+            row.cells[0].text = str(item.get("source") or "관련 법규")
+            row.cells[1].text = str(item.get("status") or "정합 확인")
+            row.cells[2].text = str(item.get("note") or "")
+            _apply_cell_font(row.cells[0], size_pt=9.0, bold=True)
+            _apply_cell_font(row.cells[1], size_pt=8.5, bold=True)
+            _apply_cell_font(row.cells[2], size_pt=9.0)
+            for ci in range(3):
+                _set_cell_border(row.cells[ci])
+        d.add_paragraph("")
+
     # Chapters
-    for idx, ch in enumerate(manuscript.get("chapters") or [], start=1):
+    for idx, ch in enumerate(chapters_list, start=1):
         h = d.add_heading(ch.get("title") or f"제{idx}장", level=1)
         h.paragraph_format.keep_with_next = True
         for r in h.runs:
@@ -1095,24 +1193,53 @@ def _render_manuscript_docx(
             for pt_item in art.get("points") or []:
                 pl = d.add_paragraph(f"  - {pt_item}")
                 pl.paragraph_format.space_after = Pt(2)
+                for r in pl.runs:
+                    _apply_east_asia(r)
             if art.get("practical_tip"):
                 ptip = d.add_paragraph(f"  [실무 가이드] {art['practical_tip']}")
                 ptip.paragraph_format.space_after = Pt(4)
+                for r in ptip.runs:
+                    _apply_east_asia(r)
+        if ch.get("table") and ch["table"].get("headers"):
+            headers = list(ch["table"]["headers"])
+            t_rows = list(ch["table"].get("rows") or [])
+            ctbl = d.add_table(rows=len(t_rows) + 1, cols=len(headers))
+            ctbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+            _set_row_props(ctbl.rows[0], is_header=True, cant_split=True)
+            for ci, h_txt in enumerate(headers):
+                c = ctbl.rows[0].cells[ci]
+                c.text = str(h_txt)
+                c._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="F4F4F2"/>'))
+                _apply_cell_font(c, size_pt=9.0, bold=True)
+                _set_cell_border(c)
+            for ri, tr_data in enumerate(t_rows, start=1):
+                row = ctbl.rows[ri]
+                _set_row_props(row, is_header=False, cant_split=True)
+                for ci in range(len(headers)):
+                    c = row.cells[ci]
+                    c.text = str(tr_data[ci]) if ci < len(tr_data) else ""
+                    _apply_cell_font(c, size_pt=9.0)
+                    _set_cell_border(c)
+            d.add_paragraph("")
 
     # Standard Forms with Real Church Approval Line Box
-    for f_idx, fm in enumerate(manuscript.get("standard_forms") or [], start=1):
+    for f_idx, fm in enumerate(forms_list, start=1):
         d.add_page_break()
         fh = d.add_heading(f"표준 서식 제{f_idx}호: {fm.get('title', '')}", level=1)
+        fh.paragraph_format.keep_with_next = True
         for r in fh.runs:
-            r.font.name = "맑은 고딕"
+            _apply_east_asia(r)
 
         # Approval line table
         ap_tbl = d.add_table(rows=2, cols=len(ap_slots) + 1)
         ap_tbl.alignment = WD_TABLE_ALIGNMENT.RIGHT
+        _set_row_props(ap_tbl.rows[0], is_header=True, cant_split=True)
+        _set_row_props(ap_tbl.rows[1], is_header=False, cant_split=True)
         lbl_cell = ap_tbl.cell(0, 0).merge(ap_tbl.cell(1, 0))
         lbl_cell.text = "결재"
         lbl_cell.width = Cm(1.1)
         lbl_cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="ECECE9"/>'))
+        _apply_cell_font(lbl_cell, size_pt=8.5, bold=True)
         _set_cell_border(lbl_cell)
         for ci, slot in enumerate(ap_slots, start=1):
             c_top = ap_tbl.cell(0, ci)
@@ -1122,6 +1249,8 @@ def _render_manuscript_docx(
             c_top.width = Cm(2.1)
             c_bot.width = Cm(2.1)
             c_top._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="F4F4F2"/>'))
+            _apply_cell_font(c_top, size_pt=8.5, bold=True)
+            _apply_cell_font(c_bot, size_pt=8.5)
             _set_cell_border(c_top)
             _set_cell_border(c_bot)
         d.add_paragraph("")
@@ -1130,6 +1259,7 @@ def _render_manuscript_docx(
         tbl = d.add_table(rows=len(fields), cols=2)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
         for i, fld in enumerate(fields):
+            _set_row_props(tbl.rows[i], is_header=False, cant_split=True)
             c0, c1 = tbl.rows[i].cells[0], tbl.rows[i].cells[1]
             c0.width = Cm(4.8)
             c1.width = Cm(12.0)
@@ -1137,34 +1267,92 @@ def _render_manuscript_docx(
             c1.text = ""
             shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="F4F4F2"/>')
             c0._tc.get_or_add_tcPr().append(shading)
+            _apply_cell_font(c0, size_pt=9.5, bold=True)
+            _apply_cell_font(c1, size_pt=9.5)
             _set_cell_border(c0)
             _set_cell_border(c1)
 
         if show_deleg_note and deleg_note:
             p_dn = d.add_paragraph(deleg_note)
-            p_dn.runs[0].font.size = Pt(8.5)
-            p_dn.runs[0].font.color.rgb = RGBColor(82, 82, 91)
+            for r in p_dn.runs:
+                _apply_east_asia(r)
+                r.font.size = Pt(8.5)
+                r.font.color.rgb = RGBColor(82, 82, 91)
 
-        d.add_paragraph(f"\n{default_stmt}").alignment = WD_ALIGN_PARAGRAPH.CENTER
-        d.add_paragraph("20    년      월      일").alignment = WD_ALIGN_PARAGRAPH.CENTER
-        d.add_paragraph("신청인(작성자):                  (인)").alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        for p_txt, align in (
+            (f"\n{default_stmt}", WD_ALIGN_PARAGRAPH.CENTER),
+            ("20    년      월      일", WD_ALIGN_PARAGRAPH.CENTER),
+            ("신청인(작성자):                  (인)", WD_ALIGN_PARAGRAPH.RIGHT),
+        ):
+            p_foot = d.add_paragraph(p_txt)
+            p_foot.alignment = align
+            for r in p_foot.runs:
+                _apply_east_asia(r)
         pr = d.add_paragraph()
         pr.alignment = WD_ALIGN_PARAGRAPH.CENTER
         rr = pr.add_run(default_recipient)
+        _apply_east_asia(rr)
         rr.bold = True
         rr.font.size = Pt(12)
+
+    # Checklists Appendix in DOCX
+    if checklists_list:
+        d.add_page_break()
+        ch_h = d.add_heading("부록 2. 실무 절차 점검표 (체크리스트)", level=1)
+        ch_h.paragraph_format.keep_with_next = True
+        for r in ch_h.runs:
+            _apply_east_asia(r)
+        for ck in checklists_list:
+            sub_h = d.add_heading(str(ck.get("title") or "실무 점검 항목"), level=2)
+            sub_h.paragraph_format.keep_with_next = True
+            for r in sub_h.runs:
+                _apply_east_asia(r)
+            for it in ck.get("items") or []:
+                p_it = d.add_paragraph(f"☐ {it}")
+                p_it.paragraph_format.space_after = Pt(2)
+                for r in p_it.runs:
+                    _apply_east_asia(r)
+
+    # Voting Consensus Summary Appendix in DOCX
+    if vote_summary:
+        d.add_page_break()
+        vh = d.add_heading("부록 3. 교역자 투표 합의 요약", level=1)
+        vh.paragraph_format.keep_with_next = True
+        for r in vh.runs:
+            _apply_east_asia(r)
+        vtbl = d.add_table(rows=len(vote_summary) + 1, cols=3)
+        vtbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _set_row_props(vtbl.rows[0], is_header=True, cant_split=True)
+        for ci, h_txt in enumerate(["표준화 안건", "최종 채택 규격", "득표 결과"]):
+            c = vtbl.rows[0].cells[ci]
+            c.text = h_txt
+            c._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="ECECE9"/>'))
+            _apply_cell_font(c, size_pt=9.0, bold=True)
+            _set_cell_border(c)
+        for ri, vs in enumerate(vote_summary, start=1):
+            row = vtbl.rows[ri]
+            _set_row_props(row, is_header=False, cant_split=True)
+            row.cells[0].text = str(vs.get("cluster_title") or "")
+            row.cells[1].text = str(vs.get("adopted_title") or "")
+            row.cells[2].text = f"{vs.get('votes', 0)}표 / 총 {vs.get('total_votes', 0)}표"
+            _apply_cell_font(row.cells[0], size_pt=9.0, bold=True)
+            _apply_cell_font(row.cells[1], size_pt=9.0)
+            _apply_cell_font(row.cells[2], size_pt=9.0)
+            for ci in range(3):
+                _set_cell_border(row.cells[ci])
 
     # Reference Images Appendix in DOCX
     if image_attachments:
         d.add_page_break()
         ih = d.add_heading("부록: 현장 참고 이미지 및 제출 서식 사본", level=1)
+        ih.paragraph_format.keep_with_next = True
         for r in ih.runs:
-            r.font.name = "맑은 고딕"
+            _apply_east_asia(r)
         for i_idx, img in enumerate(image_attachments, start=1):
             p_cap = d.add_paragraph(f"참고 자료 {i_idx}. {img['title']} ({img['file_name']})")
-            if p_cap.runs:
-                p_cap.runs[0].bold = True
-                p_cap.runs[0].font.name = "맑은 고딕"
+            for r in p_cap.runs:
+                r.bold = True
+                _apply_east_asia(r)
             try:
                 if Path(img["path"]).exists():
                     d.add_picture(img["path"], width=Cm(14.0))
@@ -1176,22 +1364,30 @@ def _render_manuscript_docx(
     if diff_rows:
         d.add_page_break()
         dh = d.add_heading(f"신·구조문 대조표 ({diff_report.get('prev_version', '이전')} → {version_label})", level=1)
+        dh.paragraph_format.keep_with_next = True
         for r in dh.runs:
-            r.font.name = "맑은 고딕"
+            _apply_east_asia(r)
         dtbl = d.add_table(rows=len(diff_rows) + 1, cols=3)
         dtbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _set_row_props(dtbl.rows[0], is_header=True, cant_split=True)
         headers = ["조항 / 구분", f"현행 ({diff_report.get('prev_version', '이전')})", f"개정안 ({version_label})"]
         for ci, h_txt in enumerate(headers):
             c = dtbl.rows[0].cells[ci]
             c.text = h_txt
             c._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="ECECE9"/>'))
+            _apply_cell_font(c, size_pt=9.0, bold=True)
             _set_cell_border(c)
         for ri, dr in enumerate(diff_rows, start=1):
-            dtbl.rows[ri].cells[0].text = f"{dr.get('article', '')}\n[{dr.get('status', '')}]"
-            dtbl.rows[ri].cells[1].text = dr.get("before", "")
-            dtbl.rows[ri].cells[2].text = dr.get("after", "")
+            row = dtbl.rows[ri]
+            _set_row_props(row, is_header=False, cant_split=True)
+            row.cells[0].text = f"{dr.get('article', '')}\n[{dr.get('status', '')}]"
+            row.cells[1].text = dr.get("before", "")
+            row.cells[2].text = dr.get("after", "")
+            _apply_cell_font(row.cells[0], size_pt=9.0, bold=True)
+            _apply_cell_font(row.cells[1], size_pt=9.0)
+            _apply_cell_font(row.cells[2], size_pt=9.0)
             for ci in range(3):
-                _set_cell_border(dtbl.rows[ri].cells[ci])
+                _set_cell_border(row.cells[ci])
 
     out_docx.parent.mkdir(parents=True, exist_ok=True)
     d.save(str(out_docx))

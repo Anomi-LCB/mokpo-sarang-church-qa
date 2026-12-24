@@ -4,11 +4,14 @@ import {
   ArrowUp,
   BookOpen,
   GripVertical,
+  Image as ImageIcon,
   Loader2,
   Lock,
   Plus,
   Sparkles,
   Trash2,
+  Unlock,
+  X,
 } from 'lucide-react';
 import type {
   LectureAiDiff,
@@ -44,6 +47,9 @@ interface BlockEditorPaneProps {
   pendingDiff: LectureAiDiff | null;
   onApplyDiff: (mode: 'replace' | 'append' | 'cancel') => void;
   forkedFromAuthor?: string;
+  readOnly?: boolean;
+  onOpenVisualForBlock?: (blockId: string) => void;
+  onDetachBlockImage?: (blockId: string) => void;
 }
 
 export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
@@ -66,6 +72,9 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
   pendingDiff,
   onApplyDiff,
   forkedFromAuthor,
+  readOnly = false,
+  onOpenVisualForBlock,
+  onDetachBlockImage,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -269,7 +278,31 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                     >
                       <ArrowDown className="h-3 w-3" />
                     </button>
-                    {!isPrivate && (
+                    {!isPrivate && !readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateBlock(blk.id, { locked_by_human: !blk.locked_by_human })}
+                        className={`rounded border p-1 transition ${
+                          blk.locked_by_human
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-600/40 dark:bg-amber-950/30 dark:text-amber-300'
+                            : 'border-[#dfe2dd] bg-white text-[#6b6963] hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#1f2632]'
+                        }`}
+                        title={blk.locked_by_human ? '잠금 해제 (밀도 변환 대상에 포함)' : '잠금 (밀도 변환 시 보호)'}
+                      >
+                        {blk.locked_by_human ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+                      </button>
+                    )}
+                    {!isPrivate && onOpenVisualForBlock && !readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenVisualForBlock(blk.id)}
+                        className="inline-flex items-center gap-1 rounded border border-[#dfe2dd] bg-white px-2 py-0.5 text-[11px] font-medium text-[#5c5a55] hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#1f2632] dark:text-[#c7c5bf]"
+                        title="이 블록에 이미지·카드뉴스 만들기/삽입"
+                      >
+                        <ImageIcon className="h-3 w-3" /> 이미지
+                      </button>
+                    )}
+                    {!isPrivate && !readOnly && (
                       <button
                         type="button"
                         onClick={() => setOpenAiId((cur) => (cur === blk.id ? null : blk.id))}
@@ -278,14 +311,16 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                         <Sparkles className="h-3 w-3" /> AI 다듬기
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onDeleteBlock(blk.id)}
-                      className="rounded border border-[#dfe2dd] bg-white p-1 text-[#8c8982] hover:border-[#fda29b] hover:text-[#b42318] dark:border-white/12 dark:bg-[#1f2632]"
-                      title="블록 삭제"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteBlock(blk.id)}
+                        className="rounded border border-[#dfe2dd] bg-white p-1 text-[#8c8982] hover:border-[#fda29b] hover:text-[#b42318] dark:border-white/12 dark:bg-[#1f2632]"
+                        title="블록 삭제"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -304,16 +339,64 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                   className="mb-1 w-full rounded bg-transparent px-1 py-0.5 text-[15px] font-bold text-[#191919] outline-none focus:bg-[#f7f6f3] dark:text-[#ecebe6] dark:focus:bg-[#2a2a26]"
                 />
 
-                {/* Verified Quote / Scripture Box (2-track editorial distinction) */}
-                {blk.quote && (
+                {/* Verified Quote / Scripture Box (2-track editorial distinction, inline editable) */}
+                {(blk.quote || blk.type === 'quote' || blk.type === 'scripture') && (
                   <div
-                    className={`mb-2 px-3.5 py-2.5 font-serif text-[13.5px] leading-[1.8] ${
+                    className={`mb-2 px-3.5 py-2 font-serif text-[13.5px] leading-[1.8] ${
                       blk.type === 'scripture'
                         ? 'lx-scripture-callout text-lx-ink'
                         : 'lx-legal-callout text-lx-ink-2'
                     }`}
                   >
-                    “{blk.quote}”
+                    <textarea
+                      rows={Math.max(1, Math.min(8, Math.ceil((blk.quote || '').length / 54) + (blk.quote || '').split('\n').length - 1))}
+                      value={blk.quote || ''}
+                      readOnly={readOnly}
+                      onChange={(e) =>
+                        onUpdateBlock(blk.id, {
+                          quote: e.target.value,
+                          origin: blk.origin === 'ai_draft' ? 'human_edited' : blk.origin,
+                        })
+                      }
+                      placeholder="핵심 원문 인용구 또는 성경 본문 (선택)"
+                      className="w-full resize-none bg-transparent outline-none"
+                    />
+                  </div>
+                )}
+
+                {/* Attached Visual Asset (embedded in PPTX / DOCX / HTML exports) */}
+                {blk.image_url && (
+                  <div className="mb-2 overflow-hidden rounded-lg border border-lx-border bg-lx-rail p-2">
+                    <div className="relative flex justify-center">
+                      <img
+                        src={blk.image_url}
+                        alt={blk.image_caption || blk.title || '삽입 이미지'}
+                        className="max-h-64 rounded object-contain"
+                        loading="lazy"
+                      />
+                      {!readOnly && onDetachBlockImage && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDetachBlockImage(blk.id);
+                          }}
+                          title="이미지 연결 해제"
+                          className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white hover:bg-black/80"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      readOnly={readOnly}
+                      value={blk.image_caption || ''}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => onUpdateBlock(blk.id, { image_caption: e.target.value })}
+                      placeholder="이미지 설명(캡션) 입력 · PPT/DOCX/인쇄물에 함께 표시됩니다"
+                      className="mt-1.5 w-full rounded bg-transparent px-1.5 py-0.5 text-center text-[11.5px] text-lx-muted outline-none focus:bg-lx-elevated"
+                    />
                   </div>
                 )}
 
@@ -321,6 +404,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                 <div className="relative">
                   <textarea
                     value={blk.body}
+                    readOnly={readOnly}
                     rows={Math.max(2, Math.min(14, (blk.body || '').split('\n').length + Math.ceil((blk.body || '').length / 56)))}
                     onInput={(e) => {
                       const el = e.currentTarget;
@@ -329,7 +413,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                     }}
                     onChange={(e) => {
                       const val = e.target.value;
-                      if (val === '/') {
+                      if (!readOnly && (val === '/' || val.endsWith('\n/'))) {
                         setSlashBlockId(blk.id);
                       } else if (slashBlockId === blk.id) {
                         setSlashBlockId(null);
@@ -352,7 +436,12 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onUpdateBlock(blk.id, { body: '' });
+                            const stripped = blk.body.endsWith('\n/')
+                              ? blk.body.slice(0, -2)
+                              : blk.body === '/'
+                                ? ''
+                                : blk.body;
+                            onUpdateBlock(blk.id, { body: stripped });
                             onInsertBlockAfter(blk.id, bt);
                             setSlashBlockId(null);
                           }}

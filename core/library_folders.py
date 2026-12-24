@@ -411,14 +411,18 @@ def delete_folder(
     if mode == "delete_recursive":
         desc_ids = get_descendant_folder_ids(db, nb_id, folder_id, include_self=True)
         deleted_docs = 0
+        deleted_paths: list[str] = []
         with db.connect() as conn:
             placeholders = ",".join("?" for _ in desc_ids)
             doc_rows = conn.execute(
-                f"SELECT id FROM documents WHERE notebook_id = ? AND folder_id IN ({placeholders})",
+                f"SELECT id, stored_path FROM documents WHERE notebook_id = ? AND folder_id IN ({placeholders})",
                 [nb_id, *desc_ids],
             ).fetchall()
             for r in doc_rows:
                 did = str(r["id"])
+                sp = str(r["stored_path"] or "").strip()
+                if sp:
+                    deleted_paths.append(sp)
                 conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (did,))
                 conn.execute("DELETE FROM documents WHERE id = ?", (did,))
                 deleted_docs += 1
@@ -431,6 +435,7 @@ def delete_folder(
             "mode": mode,
             "deleted_folders": len(desc_ids),
             "deleted_docs": deleted_docs,
+            "deleted_stored_paths": deleted_paths,
         }
 
     # Default safe mode: move child folders & docs to parent_id

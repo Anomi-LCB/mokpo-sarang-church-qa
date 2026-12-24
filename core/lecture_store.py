@@ -140,6 +140,8 @@ CREATE TABLE IF NOT EXISTS lecture_plans (
     worksheet_json TEXT NOT NULL DEFAULT '{}',
     infographic_json TEXT NOT NULL DEFAULT '{}',
     kakao_cards_json TEXT NOT NULL DEFAULT '{}',
+    quality_report_json TEXT NOT NULL DEFAULT '{}',
+    visual_assets_json TEXT NOT NULL DEFAULT '[]',
     schema_version INTEGER NOT NULL DEFAULT 2,
     lecture_mode TEXT NOT NULL DEFAULT 'expository',
     density TEXT NOT NULL DEFAULT 'pulpit_spoken',
@@ -260,21 +262,31 @@ def normalize_blocks(blocks: Any) -> list[dict[str, Any]]:
             mins = max(0, min(180, int(b.get("minutes") if b.get("minutes") is not None else 0)))
         except Exception:
             mins = 0
-        out.append(
-            {
-                "id": str(b.get("id") or f"blk_{uuid.uuid4().hex[:10]}"),
-                "type": btype,
-                "order": idx,
-                "title": str(b.get("title") or "").strip(),
-                "body": str(b.get("body") or ""),
-                "quote": str(b.get("quote") or "").strip(),
-                "minutes": mins,
-                "citations": _normalize_citations(b.get("citations")),
-                "origin": origin,
-                "locked_by_human": bool(b.get("locked_by_human")) or origin in ("human_edited", "human_authored"),
-                "private": is_private,
-            }
+        locked_explicit = (
+            bool(b.get("locked_by_human"))
+            if "locked_by_human" in b
+            else origin in ("human_edited", "human_authored")
         )
+        item: dict[str, Any] = {
+            "id": str(b.get("id") or f"blk_{uuid.uuid4().hex[:10]}"),
+            "type": btype,
+            "order": idx,
+            "title": str(b.get("title") or "").strip(),
+            "body": str(b.get("body") or ""),
+            "quote": str(b.get("quote") or "").strip(),
+            "minutes": mins,
+            "citations": _normalize_citations(b.get("citations")),
+            "origin": origin,
+            "locked_by_human": locked_explicit,
+            "private": is_private,
+        }
+        if b.get("image_asset_id"):
+            item["image_asset_id"] = str(b["image_asset_id"]).strip()
+        if b.get("image_url"):
+            item["image_url"] = str(b["image_url"]).strip()
+        if b.get("image_caption"):
+            item["image_caption"] = str(b["image_caption"]).strip()[:200]
+        out.append(item)
     return out
 
 
@@ -536,6 +548,8 @@ class LectureStore:
             _ensure_column(conn, "lecture_plans", "forked_from_id", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "lecture_plans", "forked_from_author", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "lecture_plans", "last_opened_at", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "lecture_plans", "quality_report_json", "TEXT NOT NULL DEFAULT '{}'")
+            _ensure_column(conn, "lecture_plans", "visual_assets_json", "TEXT NOT NULL DEFAULT '[]'")
 
     # ── Book Blueprints ──────────────────────────────────────────────────────
 
@@ -844,7 +858,7 @@ class LectureStore:
                 ),
             )
             if "curriculum" in updates:
-                valid_statuses = {"unwritten", "draft", "confirmed", "delivered"}
+                valid_statuses = {"unwritten", "draft", "confirmed", "completed"}
                 linked_ids: list[str] = []
                 for wk in curriculum:
                     pid = str(wk.get("plan_id") or "").strip()
@@ -943,6 +957,14 @@ class LectureStore:
             "worksheet": _loads_safe(row["worksheet_json"], {}),
             "infographic": _loads_safe(row["infographic_json"], {}),
             "kakao_cards": _loads_safe(row["kakao_cards_json"], {}),
+            "quality_report": (
+                (lambda qr: qr if isinstance(qr, dict) and isinstance(qr.get("overall_score"), (int, float)) else None)(
+                    _loads_safe(row["quality_report_json"], {})
+                )
+                if "quality_report_json" in keys
+                else None
+            ),
+            "visual_assets": _loads_safe(row["visual_assets_json"], []) if "visual_assets_json" in keys else [],
             "schema_version": int(row["schema_version"] or 1) if "schema_version" in keys else 1,
             "lecture_mode": str(row["lecture_mode"]) if "lecture_mode" in keys else "expository",
             "density": str(row["density"]) if "density" in keys else "pulpit_spoken",
@@ -984,11 +1006,12 @@ class LectureStore:
                     chapter_title, author_intent_note, core_summary_3lines_json,
                     segments_json, anticipated_qa_json, homework_json, hymns_json,
                     worksheet_json, infographic_json, kakao_cards_json,
+                    quality_report_json, visual_assets_json,
                     schema_version, lecture_mode, density, bound_docs_json, blocks_json,
                     status, scheduled_date, forked_from_id, forked_from_author, last_opened_at,
                     group_id, is_shared, owner_id, owner_label, version, ai_engine,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pid,
@@ -1013,6 +1036,8 @@ class LectureStore:
                     _dumps(data.get("worksheet") or {}),
                     _dumps(data.get("infographic") or {}),
                     _dumps(data.get("kakao_cards") or {}),
+                    _dumps(data.get("quality_report") or {}),
+                    _dumps(data.get("visual_assets") or []),
                     2,
                     str(data.get("lecture_mode") or "expository"),
                     str(data.get("density") or "pulpit_spoken"),
@@ -1082,6 +1107,13 @@ class LectureStore:
             elif scope == "group":
                 if not group_id or p["group_id"] != group_id:
                     continue
+            # Strip heavy inline base64 data URIs from list responses
+            ig = p.get("infographic")
+            if isinstance(ig, dict) and ig.get("illustration_data_uri"):
+                ig_copy = dict(ig)
+                ig_copy["has_illustration"] = True
+                ig_copy.pop("illustration_data_uri", None)
+                p["infographic"] = ig_copy
             out.append(p)
         return out
 
@@ -1111,7 +1143,8 @@ class LectureStore:
                     author_intent_note = ?, core_summary_3lines_json = ?,
                     segments_json = ?, anticipated_qa_json = ?, homework_json = ?,
                     hymns_json = ?, worksheet_json = ?, infographic_json = ?,
-                    kakao_cards_json = ?, schema_version = ?, lecture_mode = ?,
+                    kakao_cards_json = ?, quality_report_json = ?, visual_assets_json = ?,
+                    schema_version = ?, lecture_mode = ?,
                     density = ?, bound_docs_json = ?, blocks_json = ?,
                     status = ?, scheduled_date = ?, last_opened_at = ?,
                     group_id = ?, is_shared = ?, version = ?, updated_at = ?
@@ -1137,6 +1170,8 @@ class LectureStore:
                     _dumps(merged["worksheet"]),
                     _dumps(merged["infographic"]),
                     _dumps(merged["kakao_cards"]),
+                    _dumps(merged.get("quality_report") or {}),
+                    _dumps(merged.get("visual_assets") or []),
                     2,
                     str(merged.get("lecture_mode") or "expository"),
                     str(merged.get("density") or "pulpit_spoken"),
@@ -1270,7 +1305,19 @@ class LectureStore:
             return None
         # Always save a safety snapshot before restoring
         self.create_snapshot(plan_id, label="복원 직전 자동 백업", trigger_kind="pre_restore")
-        return self.update_plan(plan_id, {"blocks": snap["blocks"], "bump_version": True})
+        meta = snap.get("meta") if isinstance(snap.get("meta"), dict) else {}
+        updates: dict[str, Any] = {"blocks": snap["blocks"], "bump_version": True}
+        if meta.get("title"):
+            updates["title"] = str(meta["title"])
+        if meta.get("density"):
+            updates["density"] = str(meta["density"])
+        try:
+            from core.lecture_studio import derive_aux_from_blocks
+            plan_cur = self.get_plan(plan_id) or {}
+            updates.update(derive_aux_from_blocks({**plan_cur, **updates}))
+        except Exception:
+            pass
+        return self.update_plan(plan_id, updates)
 
     # ── Custom Church Hymns (legacy DB compatibility only; no UI) ────────────
 

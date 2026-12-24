@@ -808,6 +808,42 @@ export interface LectureCitation {
   verified: boolean;
 }
 
+export interface LectureVisualAsset {
+  id: string;
+  kind: string;
+  preset_id: string;
+  preset_label: string;
+  style_id: string;
+  style_label: string;
+  ratio: string;
+  width: number;
+  height: number;
+  title: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  engine: string;
+  url: string;
+  created_at: string;
+}
+
+export interface LectureMediaPresets {
+  presets: Array<{ id: string; label: string; ratio: string; width: number; height: number; desc: string }>;
+  styles: Array<{
+    id: string;
+    label: string;
+    bg: string;
+    surface: string;
+    ink: string;
+    muted: string;
+    accent: string;
+    accent_soft: string;
+  }>;
+  infographic_templates: Array<{ id: string; label: string; desc?: string }>;
+  infographic_palettes: Array<{ id: string; label: string; primary?: string; accent?: string }>;
+  creative_addons: Array<{ id: string; label: string; desc: string }>;
+}
+
 export interface LectureBlock {
   id: string;
   type: LectureBlockType;
@@ -820,6 +856,9 @@ export interface LectureBlock {
   origin: LectureBlockOrigin;
   locked_by_human: boolean;
   private: boolean;
+  image_asset_id?: string;
+  image_url?: string;
+  image_caption?: string;
 }
 
 export interface LectureSnapshot {
@@ -1025,6 +1064,7 @@ export interface LecturePlan {
   version: number;
   ai_engine: string;
   quality_report?: QualityAuditReport;
+  visual_assets?: LectureVisualAsset[];
   created_at: string;
   updated_at: string;
 }

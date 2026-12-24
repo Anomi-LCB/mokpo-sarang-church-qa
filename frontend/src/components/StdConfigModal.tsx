@@ -19,7 +19,8 @@ const CommaKeywordInput: React.FC<{
   onCommit: (next: string[]) => void;
   placeholder?: string;
   className?: string;
-}> = ({ values, onCommit, placeholder, className }) => {
+  maxItems?: number;
+}> = ({ values, onCommit, placeholder, className, maxItems }) => {
   const joined = values.join(', ');
   const [raw, setRaw] = useState(joined);
   const [focused, setFocused] = useState(false);
@@ -28,11 +29,13 @@ const CommaKeywordInput: React.FC<{
     if (!focused) setRaw(joined);
   }, [joined, focused]);
 
-  const parse = (s: string) =>
-    s
+  const parse = (s: string) => {
+    const arr = s
       .split(',')
       .map((k) => k.trim())
       .filter(Boolean);
+    return maxItems ? arr.slice(0, maxItems) : arr;
+  };
 
   return (
     <input
@@ -431,23 +434,12 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                         <label className="mb-1 block text-[11px] font-medium text-[#52525b]">
                           결재 단계 (쉼표로 구분 · 왼쪽→오른쪽 순서)
                         </label>
-                        <input
-                          type="text"
-                          value={p.slots.join(', ')}
-                          onChange={(e) =>
+                        <CommaKeywordInput
+                          values={p.slots}
+                          maxItems={7}
+                          onCommit={(nextSlots) =>
                             setPresets(
-                              presets.map((x, i) =>
-                                i === idx
-                                  ? {
-                                      ...x,
-                                      slots: e.target.value
-                                        .split(',')
-                                        .map((s) => s.trim())
-                                        .filter(Boolean)
-                                        .slice(0, 7),
-                                    }
-                                  : x
-                              )
+                              presets.map((x, i) => (i === idx ? { ...x, slots: nextSlots } : x))
                             )
                           }
                           placeholder="총무, 부장, 지도교역자, 당회장"

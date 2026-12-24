@@ -143,6 +143,9 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const [subTitle, setSubTitle] = useState('');
   const [subNotes, setSubNotes] = useState('');
   const [subFiles, setSubFiles] = useState<File[]>([]);
+  const [showSubComposer, setShowSubComposer] = useState(false);
+  const [confirmDeleteSub, setConfirmDeleteSub] = useState<StdSubmission | null>(null);
+  const [confirmDeleteProp, setConfirmDeleteProp] = useState<StdProposal | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState('');
   const [selectedSubIds, setSelectedSubIds] = useState<string[]>([]);
@@ -1265,7 +1268,22 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       </div>
                     )}
 
-                    {/* Pastor / Member Multi-File Drag & Drop Upload Composer */}
+                    {/* Collapsible Pastor / Member Multi-File Drag & Drop Upload Composer */}
+                    {!showSubComposer && subFiles.length === 0 ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-[#fafaf9] px-4 py-2.5">
+                        <span className="text-xs text-[#52525b]">
+                          제출 자료 <strong>{detail.submissions.length}건</strong> · PDF, Word, HWPX, Excel, PPTX, 이미지 지원
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowSubComposer(true)}
+                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#27272a]"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>+ 자료 제출</span>
+                        </button>
+                      </div>
+                    ) : (
                     <form
                       onSubmit={handleSubmitFile}
                       onDragOver={(e) => {
@@ -1291,9 +1309,18 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         <span className="text-xs font-semibold text-[#18181b]">
                           행정 파일 및 현장 의견 제출
                         </span>
-                        <span className="text-[11px] text-[#71717a]">
-                          PDF · Word · 한글(HWPX) · Excel · PPTX · 이미지(사진 자동 글자인식) · 여러 파일 끌어다 놓기 (개당 30MB)
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-[#71717a]">
+                            PDF · Word · 한글(HWPX) · Excel · PPTX · 이미지 (개당 30MB)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowSubComposer(false)}
+                            className="rounded px-2 py-0.5 text-[11px] text-[#71717a] hover:bg-black/[0.05]"
+                          >
+                            접기
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1388,6 +1415,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         </button>
                       </div>
                     </form>
+                    )}
 
                     {/* Manager Manual Multi-Select Move / Copy / Merge Bar */}
                     {canManageBoard && selectedSubIds.length > 0 && (
@@ -1586,7 +1614,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => void api.stdDeleteSubmission(s.id).then(() => refreshActiveBoard())}
+                                        onClick={() => setConfirmDeleteSub(s)}
                                         aria-label="제출 삭제"
                                         title="제출 삭제"
                                         className="rounded-md p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
@@ -1790,7 +1818,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 {canManageBoard && (
                                   <button
                                     type="button"
-                                    onClick={() => void api.stdDeleteProposal(prop.id).then(() => refreshActiveBoard())}
+                                    onClick={() => setConfirmDeleteProp(prop)}
                                     title="안건 삭제"
                                     className="rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
                                   >
@@ -2442,6 +2470,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 <div className="overflow-hidden rounded-xl border border-black/[0.12] bg-[#f4f4f2] p-2">
                                   <iframe
                                     title={`${pub.title} 미리보기`}
+                                    sandbox="allow-same-origin"
                                     src={`/api/std/publications/${pub.id}/preview`}
                                     className="h-[520px] w-full rounded-lg bg-white"
                                   />
@@ -2570,6 +2599,47 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           try {
             await api.stdDeleteBoard(id);
             await loadBoards();
+          } catch (e) {
+            flashNotice(e instanceof Error ? e.message : '삭제에 실패했습니다.');
+          }
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteSub)}
+        title="제출 자료 삭제"
+        description={`"${confirmDeleteSub?.title || ''}" 제출 자료를 삭제하시겠습니까?`}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setConfirmDeleteSub(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteSub) return;
+          const id = confirmDeleteSub.id;
+          setConfirmDeleteSub(null);
+          try {
+            await api.stdDeleteSubmission(id);
+            await refreshActiveBoard();
+          } catch (e) {
+            flashNotice(e instanceof Error ? e.message : '삭제에 실패했습니다.');
+          }
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteProp)}
+        title="투표 안건 삭제"
+        description={`"${confirmDeleteProp?.cluster_title || ''}" 투표 안건을 삭제하시겠습니까?`}
+        impactNotes={['해당 안건의 후보안과 투표 이력이 함께 삭제됩니다.']}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setConfirmDeleteProp(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteProp) return;
+          const id = confirmDeleteProp.id;
+          setConfirmDeleteProp(null);
+          try {
+            await api.stdDeleteProposal(id);
+            await refreshActiveBoard();
           } catch (e) {
             flashNotice(e instanceof Error ? e.message : '삭제에 실패했습니다.');
           }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -627,6 +628,8 @@ def create_app(
         )
         if not nb:
             raise HTTPException(status_code=404, detail="노트북을 찾을 수 없습니다.")
+        request.app.state.answer_cache.clear()
+        request.app.state.offline_bundle_cache.pop(notebook_id, None)
         db.log_audit("notebook_updated", user.role, user.label, get_client_ip(request), f"노트북 규칙 수정: {nb['name']}")
         return nb
 
@@ -685,6 +688,13 @@ def create_app(
             raw = json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             gz = gzip.compress(raw, compresslevel=5)
             cache[notebook_id] = (etag, raw, gz)
+            if isinstance(cache, OrderedDict):
+                cache.move_to_end(notebook_id)
+            while len(cache) > 4:
+                if isinstance(cache, OrderedDict):
+                    cache.popitem(last=False)
+                else:
+                    cache.pop(next(iter(cache)), None)
             request.app.state.offline_bundle_cache = cache
 
         accept_enc = (request.headers.get("accept-encoding") or "").lower()
@@ -770,6 +780,8 @@ def create_app(
             "error": "",
         }
         request.app.state.jobs[job_id] = job_state
+        while len(request.app.state.jobs) > 100:
+            request.app.state.jobs.popitem(last=False)
 
         def _worker() -> None:
             try:
@@ -855,6 +867,8 @@ def create_app(
         if body.priority is not None:
             updated["priority"] = body.priority
         db.upsert_document(updated)
+        request.app.state.answer_cache.clear()
+        request.app.state.offline_bundle_cache.pop(updated.get("notebook_id"), None)
         db.log_audit("doc_updated", user.role, user.label, get_client_ip(request), f"문서 정보 수정: {updated['title']}")
         return updated
 
@@ -921,6 +935,8 @@ def create_app(
             "error": "",
         }
         request.app.state.jobs[job_id] = job_state
+        while len(request.app.state.jobs) > 100:
+            request.app.state.jobs.popitem(last=False)
 
         def _worker() -> None:
             try:
@@ -1056,7 +1072,10 @@ def create_app(
             raise HTTPException(status_code=404, detail="서식을 찾을 수 없습니다.")
         fmt_low = fmt.lower()
         if fmt_low == "pdf":
-            out = export_original_pdf(form)
+            try:
+                out = export_original_pdf(form)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             media = "application/pdf"
         elif fmt_low == "docx":
             out = export_editable_docx(form)
@@ -1147,6 +1166,33 @@ def create_app(
             "download_url": f"/api/exports/autofill/{quote(out_docx.name)}",
         }
 
+    @app.post("/api/forms/{form_id}/render-hwpx")
+    def render_edited_form_hwpx(
+        form_id: str,
+        body: FormRenderDocxReq,
+        request: Request,
+        _: AuthUser = Depends(require_user),
+    ) -> dict[str, Any]:
+        """Instant 100% offline HWPX rendering directly from the user's live edited A4 preview."""
+        db: Database = request.app.state.db
+        form = db.get_form(form_id)
+        if not form:
+            raise HTTPException(status_code=404, detail="서식을 찾을 수 없습니다.")
+        structured = {
+            "document_title": body.document_title,
+            "fields": body.fields,
+            "body_paragraphs": body.body_paragraphs,
+            "date_line": body.date_line,
+            "signer_line": body.signer_line,
+            "recipient_line": body.recipient_line,
+        }
+        out_hwpx = export_editable_hwpx(form, filled_data=structured)
+        return {
+            "ok": True,
+            "filename": out_hwpx.name,
+            "download_url": f"/api/exports/autofill/{quote(out_hwpx.name)}",
+        }
+
     @app.get("/api/exports/autofill/{filename}")
     def download_autofill_file(
         filename: str,
@@ -1158,9 +1204,14 @@ def create_app(
         if not target.exists():
             raise HTTPException(status_code=404, detail="생성된 파일을 찾을 수 없습니다.")
         encoded = quote(safe_name)
+        media = (
+            "application/hwp+zip"
+            if safe_name.lower().endswith(".hwpx")
+            else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
         return FileResponse(
             path=str(target),
-            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            media_type=media,
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
         )
 
@@ -1488,6 +1539,7 @@ def create_app(
                 # Two-Layer Verified Answer Cache (<15ms exact or semantic hit, zero LLM wait!)
                 answer_cache: TwoLayerAnswerCache = request.app.state.answer_cache
                 corpus_fp = db.get_corpus_fingerprint(body.notebook_id)
+                rules_hash = hashlib.sha1((nb.get("system_rules") or "").encode("utf-8")).hexdigest()[:12]
                 query_vec = None
                 if not retrieval.followup_rewritten:
                     if neural_engine.is_embed_installed():
@@ -1507,6 +1559,7 @@ def create_app(
                         query_vec=query_vec,
                         provider=provider_id,
                         model=cli_model or "",
+                        rules_hash=rules_hash,
                     )
                     if cached_ans:
                         c_text = str(cached_ans["text"])
@@ -1575,6 +1628,7 @@ def create_app(
                 full_parts: list[str] = []
                 offline_fallback_used = False
                 local_pc_engine_used = False
+                client_aborted = False
                 try:
                     async for used_pid, piece in stream_cli_with_failover(
                         provider_id,
@@ -1588,6 +1642,7 @@ def create_app(
                             yield _sse("status", {"stage": "failover", "message": switch_queue.pop(0)})
                         active_provider = used_pid
                         if await request.is_disconnected():
+                            client_aborted = True
                             break
                         full_parts.append(piece)
                         yield _sse("delta", {"text": piece})
@@ -1626,6 +1681,10 @@ def create_app(
                     full_parts.append(instant_md)
                     yield _sse("delta", {"text": instant_md})
 
+                if client_aborted:
+                    logger.info("Chat stream aborted by client; skipping DB write, verify, and cache.")
+                    return
+
                 full_text = "".join(full_parts).strip() or NO_EVIDENCE_MESSAGE
                 is_negative = (not offline_fallback_used and not local_pc_engine_used) and (
                     "찾을 수 없습니다" in full_text[:120] or "정보가 없습니다" in full_text[:120]
@@ -1641,6 +1700,8 @@ def create_app(
                     and not await request.is_disconnected()
                 ):
                     yield _sse("status", {"stage": "verifying", "message": "이중 원문 재대조 수행 중 (조항·숫자·쪽수 검수)..."})
+                    pass1_ver = verify_citations(full_text, retrieval)
+                    pass1_unv = len(pass1_ver.get("unverified_refs") or [])
                     v_prompt = build_double_verify_prompt(body.query, full_text, retrieval)
                     v_parts: list[str] = []
                     try:
@@ -1652,12 +1713,27 @@ def create_app(
                             timeout_sec=120,
                             ai_config=ai_cfg,
                         ):
+                            if await request.is_disconnected():
+                                client_aborted = True
+                                break
                             v_parts.append(v_piece)
+                        if client_aborted:
+                            logger.info("Chat stream aborted during double verification; skipping persist/cache.")
+                            return
                         refined = "".join(v_parts).strip()
                         if len(refined) > 30:
-                            full_text = refined
-                            double_verified = True
-                            yield _sse("replace", {"text": full_text})
+                            pass2_ver = verify_citations(refined, retrieval)
+                            pass2_unv = len(pass2_ver.get("unverified_refs") or [])
+                            if pass2_unv <= pass1_unv:
+                                full_text = refined
+                                double_verified = True
+                                yield _sse("replace", {"text": full_text})
+                            else:
+                                logger.info(
+                                    "Double verification pass increased unverified refs (%d -> %d); keeping pass-1 answer.",
+                                    pass1_unv,
+                                    pass2_unv,
+                                )
                     except Exception as exc:
                         logger.warning("Double verification pass failed; keeping initial answer: %s", exc)
 
@@ -1719,6 +1795,7 @@ def create_app(
                         query_vec=query_vec,
                         provider=provider_id,
                         model=cli_model or "",
+                        rules_hash=rules_hash,
                     )
 
                 db.add_message(
@@ -2222,6 +2299,8 @@ def create_app(
             "error": "",
         }
         request.app.state.jobs[job_id] = job_state
+        while len(request.app.state.jobs) > 100:
+            request.app.state.jobs.popitem(last=False)
 
         def _worker() -> None:
             try:

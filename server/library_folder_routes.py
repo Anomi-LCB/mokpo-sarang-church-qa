@@ -29,7 +29,7 @@ from core.library_folders import (
     should_exclude_relpath,
     update_folder,
 )
-from server.auth import AuthUser, get_client_ip, require_admin, require_user
+from server.auth import AuthUser, PinAuthManager, get_client_ip, require_admin, require_user
 
 router = APIRouter(tags=["library-folders"])
 
@@ -180,14 +180,23 @@ def api_delete_folder(
     if not existing:
         raise HTTPException(status_code=404, detail="폴더를 찾을 수 없습니다.")
     if mode == "delete_recursive":
+        auth: PinAuthManager = request.app.state.auth
+        auth.verify_admin_pin(request.headers.get("X-Admin-Pin"), get_client_ip(request), user.label)
         create_backup(db.db_path, reason="pre_del_folder")
     try:
         res = delete_folder(db, folder_id, mode=mode)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if mode == "delete_recursive":
+        for sp in res.pop("deleted_stored_paths", []) or []:
+            try:
+                Path(sp).unlink(missing_ok=True)
+            except OSError:
+                pass
         neural_engine.invalidate_cache(existing["notebook_id"])
         request.app.state.answer_cache.clear()
+        if hasattr(request.app.state, "offline_bundle_cache"):
+            request.app.state.offline_bundle_cache.pop(existing["notebook_id"], None)
     db.log_audit(
         "folder_deleted",
         user.role,
@@ -364,8 +373,28 @@ async def api_upload_folder_recursive(
         safe_disk_dir = tmp_dir / f"f_{idx:04d}"
         safe_disk_dir.mkdir(parents=True, exist_ok=True)
         dest = safe_disk_dir / orig_name
-        with dest.open("wb") as out_f:
-            shutil.copyfileobj(uf.file, out_f)
+        max_upload_bytes = 100 * 1024 * 1024
+        total_written = 0
+        try:
+            with dest.open("wb") as out_f:
+                while True:
+                    chunk = await uf.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_written += len(chunk)
+                    if total_written > max_upload_bytes:
+                        out_f.close()
+                        dest.unlink(missing_ok=True)
+                        skipped.append({"path": norm_rel, "reason": "파일 크기 100MB 초과"})
+                        total_written = -1
+                        break
+                    out_f.write(chunk)
+        except Exception:
+            dest.unlink(missing_ok=True)
+            skipped.append({"path": norm_rel, "reason": "파일 저장 실패"})
+            continue
+        if total_written < 0:
+            continue
         queued.append((dest, orig_name, dir_segments))
 
     if not queued:

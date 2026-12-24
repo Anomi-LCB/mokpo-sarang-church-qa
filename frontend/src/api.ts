@@ -414,10 +414,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-  deleteFolder: (folderId: string, mode: 'move_to_parent' | 'delete_recursive' = 'move_to_parent') =>
+  deleteFolder: (
+    folderId: string,
+    mode: 'move_to_parent' | 'delete_recursive' = 'move_to_parent',
+    adminPin?: string
+  ) =>
     reqJson<{ ok: boolean; mode: string; deleted_folders: number; moved_docs?: number; deleted_docs?: number }>(
       `/api/folders/${encodeURIComponent(folderId)}?mode=${encodeURIComponent(mode)}`,
-      { method: 'DELETE' }
+      {
+        method: 'DELETE',
+        headers: adminPin ? { 'X-Admin-Pin': adminPin } : undefined,
+      }
     ),
   reorderFolders: (notebookId: string, parentId: string, orderedFolderIds: string[]) =>
     reqJson<LibraryFolder[]>(`/api/notebooks/${encodeURIComponent(notebookId)}/folders/reorder`, {
@@ -643,6 +650,14 @@ export const api = {
   renderFormDocx: (formId: string, draft: StructuredFormDraft) =>
     reqJson<{ ok: boolean; filename: string; download_url: string }>(
       `/api/forms/${encodeURIComponent(formId)}/render-docx`,
+      {
+        method: 'POST',
+        body: JSON.stringify(draft),
+      }
+    ),
+  renderFormHwpx: (formId: string, draft: StructuredFormDraft) =>
+    reqJson<{ ok: boolean; filename: string; download_url: string }>(
+      `/api/forms/${encodeURIComponent(formId)}/render-hwpx`,
       {
         method: 'POST',
         body: JSON.stringify(draft),
@@ -1279,9 +1294,9 @@ export const api = {
       `/api/lecture/plans/${encodeURIComponent(planId)}/kakao`,
       { signal }
     ),
-  lectureGetInfographicHtml: (planId: string, theme = 'academy_quadrant', signal?: AbortSignal) =>
+  lectureGetInfographicHtml: (planId: string, theme = 'academy_quadrant', palette = 'navy', signal?: AbortSignal) =>
     reqJson<{ html: string }>(
-      `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/html?theme=${encodeURIComponent(theme)}`,
+      `/api/lecture/plans/${encodeURIComponent(planId)}/infographic/html?theme=${encodeURIComponent(theme)}&palette=${encodeURIComponent(palette)}`,
       { signal }
     ),
   lectureGenerateIllustration: (planId: string) =>
@@ -1296,11 +1311,13 @@ export const api = {
     ),
   lectureDownloadExport: async (
     planId: string,
-    opts: { format: string; variant?: string; theme?: string; filenameFallback?: string }
+    opts: { format: string; variant?: string; theme?: string; template?: string; palette?: string; filenameFallback?: string }
   ) => {
     const qs = new URLSearchParams({ format: opts.format });
     if (opts.variant) qs.set('variant', opts.variant);
     if (opts.theme) qs.set('theme', opts.theme);
+    if (opts.template) qs.set('template', opts.template);
+    if (opts.palette) qs.set('palette', opts.palette);
     const resp = await fetch(`/api/lecture/plans/${encodeURIComponent(planId)}/export?${qs.toString()}`, {
       headers: authHeaders(),
     });
@@ -1327,6 +1344,48 @@ export const api = {
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 15000);
   },
+
+  lectureGetMediaPresets: () =>
+    reqJson<import('./types').LectureMediaPresets>('/api/lecture/media/presets'),
+  lectureListAssets: (planId: string) =>
+    reqJson<{ assets: import('./types').LectureVisualAsset[] }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/assets`
+    ),
+  lectureGenerateAsset: (
+    planId: string,
+    payload: {
+      preset_id: string;
+      style_id: string;
+      custom_title?: string;
+      custom_subtitle?: string;
+      custom_body?: string;
+      custom_prompt?: string;
+      use_ai?: boolean;
+    }
+  ) =>
+    reqJson<{ ok: boolean; asset: import('./types').LectureVisualAsset }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/assets/generate`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  lectureUploadAsset: (planId: string, file: File, caption = '') => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (caption) fd.append('caption', caption);
+    return reqJson<{ ok: boolean; asset: import('./types').LectureVisualAsset }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/assets/upload`,
+      { method: 'POST', body: fd }
+    );
+  },
+  lectureDeleteAsset: (planId: string, assetId: string) =>
+    reqJson<{ ok: boolean }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/assets/${encodeURIComponent(assetId)}`,
+      { method: 'DELETE' }
+    ),
+  lectureAddCreativeAddon: (planId: string, addonId: string, useAi = true) =>
+    reqJson<{ ok: boolean; block: LectureBlock; engine: string; plan: LecturePlan }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/creative-addon`,
+      { method: 'POST', body: JSON.stringify({ addon_id: addonId, use_ai: useAi }) }
+    ),
 
   // ---- Phase 2: Church Profile, OCR Auto-Cleaner, Admin Meeting & Diff OS ----
   getChurchProfile: () => reqJson<{ profile: ChurchProfile }>('/api/profile'),

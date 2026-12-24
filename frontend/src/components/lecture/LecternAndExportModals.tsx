@@ -2,8 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Copy,
   Download,
+  Eye,
+  EyeOff,
   Loader2,
   Lock,
+  Maximize2,
+  Minimize2,
   Moon,
   Pause,
   Play,
@@ -16,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../api';
+import { ConfirmModal } from '../ConfirmModal';
 import type {
   BookBlueprint,
   CollabGroup,
@@ -61,11 +66,38 @@ export const LecternViewModal: React.FC<{
   const [theme, setTheme] = useState<'warm' | 'dark'>(initialPrefs.theme);
   const [fontSize, setFontSize] = useState(initialPrefs.fontSize);
   const [ipadMode, setIpadMode] = useState(initialPrefs.ipadMode);
+  const [showPrivate, setShowPrivate] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const [sec, setSec] = useState(targetMinutes * 60);
   const [running, setRunning] = useState(false);
+  const [activeBlockIdx, setActiveBlockIdx] = useState(0);
   const endTsRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const blockRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const modalBoxRef = useRef<HTMLDivElement>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+
+  const visibleBlocks = showPrivate ? blocks : blocks.filter((b) => b.type !== 'private_note' && !b.private);
+
+  const requestClose = () => {
+    if (running) setConfirmClose(true);
+    else onClose();
+  };
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void modalBoxRef.current?.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   useEffect(() => {
     try {
@@ -126,24 +158,35 @@ export const LecternViewModal: React.FC<{
     };
   }, [open]);
 
-  // Keyboard / Bluetooth clicker navigation & Escape close
+  // Keyboard / Bluetooth clicker block-step navigation & Escape close
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !running) {
-        onClose();
+      if (e.key === 'Escape') {
+        if (confirmClose) setConfirmClose(false);
+        else requestClose();
       } else if (e.key === ' ' && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
         e.preventDefault();
         setRunning((r) => !r);
       } else if (e.key === 'PageDown' || e.key === 'ArrowDown') {
-        scrollRef.current?.scrollBy({ top: Math.round((scrollRef.current.clientHeight || 480) * 0.7), behavior: 'smooth' });
+        e.preventDefault();
+        setActiveBlockIdx((cur) => {
+          const next = Math.min(Math.max(0, visibleBlocks.length - 1), cur + 1);
+          blockRefs.current[next]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return next;
+        });
       } else if (e.key === 'PageUp' || e.key === 'ArrowUp') {
-        scrollRef.current?.scrollBy({ top: -Math.round((scrollRef.current.clientHeight || 480) * 0.7), behavior: 'smooth' });
+        e.preventDefault();
+        setActiveBlockIdx((cur) => {
+          const next = Math.max(0, cur - 1);
+          blockRefs.current[next]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return next;
+        });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, running, onClose]);
+  }, [open, running, confirmClose, visibleBlocks.length, onClose]);
 
   if (!open) return null;
   const isOver = sec < 0;
@@ -151,20 +194,30 @@ export const LecternViewModal: React.FC<{
   const mm = String(Math.floor(absSec / 60)).padStart(2, '0');
   const ss = String(absSec % 60).padStart(2, '0');
 
+  let cumMin = 0;
+  const pacingLabels = visibleBlocks.map((b) => {
+    const startM = cumMin;
+    const dur = Math.max(0, b.minutes || 0);
+    cumMin += dur;
+    const fmt = (m: number) => `${String(Math.floor(m)).padStart(2, '0')}:00`;
+    return dur > 0 ? `${fmt(startM)} ~ ${fmt(cumMin)}` : fmt(startM);
+  });
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`강단 발표 뷰: ${title}`}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      onClick={() => {
-        if (!running) onClose();
-      }}
+      onClick={requestClose}
     >
       <div
+        ref={modalBoxRef}
         onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[14px] border shadow-2xl transition-all ${
-          ipadMode ? 'max-w-[768px]' : 'max-w-[920px]'
+        className={`modal-enter flex w-full flex-col overflow-hidden border shadow-2xl transition-all ${
+          isFullscreen ? 'h-screen max-h-screen max-w-none rounded-none' : 'max-h-[90vh] rounded-[14px]'
+        } ${
+          !isFullscreen && (ipadMode ? 'max-w-[768px]' : 'max-w-[920px]')
         } ${
           theme === 'dark'
             ? 'border-[#2d3039] bg-[#111317] text-[#f2f0e9]'
@@ -173,10 +226,18 @@ export const LecternViewModal: React.FC<{
       >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-current/15 px-5 py-3">
           <div className="min-w-0">
-            <div className="text-[11px] opacity-65">강단 발표 원고 뷰 (강사 전용 메모 포함 · 화면 꺼짐 방지)</div>
+            <div className="text-[11px] opacity-65">강단 발표 원고 뷰 · PageUp/PageDown 블록 이동 · 화면 꺼짐 방지</div>
             <h2 className="truncate text-[16px] font-bold">{title}</h2>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+            <button
+              type="button"
+              onClick={() => setShowPrivate((v) => !v)}
+              className="inline-flex items-center gap-1 rounded border border-current/25 px-2 py-1"
+              title="강사 전용 메모 표시/숨김"
+            >
+              {showPrivate ? <><Eye className="h-3.5 w-3.5" /> 메모 표시</> : <><EyeOff className="h-3.5 w-3.5" /> 메모 숨김</>}
+            </button>
             <button type="button" onClick={() => setTheme((t) => (t === 'warm' ? 'dark' : 'warm'))} className="inline-flex items-center gap-1 rounded border border-current/25 px-2 py-1">
               {theme === 'dark' ? <><Sun className="h-3.5 w-3.5" /> 웜페이퍼</> : <><Moon className="h-3.5 w-3.5" /> 저눈부심 다크</>}
             </button>
@@ -184,6 +245,9 @@ export const LecternViewModal: React.FC<{
             <button type="button" onClick={() => setFontSize((f) => Math.min(42, f + 2))} className="rounded border border-current/25 px-2 py-1">A+</button>
             <button type="button" onClick={() => setIpadMode((v) => !v)} className={`rounded border border-current/25 px-2 py-1 ${ipadMode ? 'bg-current/15 font-bold' : ''}`}>
               768px
+            </button>
+            <button type="button" onClick={toggleFullscreen} className="rounded border border-current/25 p-1" title="전체화면 전환">
+              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
             </button>
             <span className={`px-2 font-mono text-[14px] font-bold tabular-nums ${isOver ? 'text-red-500' : sec <= 60 ? 'text-amber-500' : ''}`}>
               {isOver ? `+${mm}:${ss}` : `${mm}:${ss}`}
@@ -203,27 +267,35 @@ export const LecternViewModal: React.FC<{
             >
               초기화
             </button>
-            <button type="button" onClick={onClose} className="rounded p-1 hover:bg-current/10" aria-label="강단 뷰 닫기">
+            <button type="button" onClick={requestClose} className="rounded p-1 hover:bg-current/10" aria-label="강단 뷰 닫기">
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
         <div ref={scrollRef} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-8 py-6">
-          {blocks.map((b, i) => {
+          {visibleBlocks.map((b, i) => {
             const isPriv = b.type === 'private_note' || b.private;
+            const isCurrent = i === activeBlockIdx;
             return (
               <div
                 key={b.id}
+                ref={(el) => {
+                  blockRefs.current[i] = el;
+                }}
+                onClick={() => setActiveBlockIdx(i)}
                 className={
                   isPriv
                     ? `rounded-[8px] border-l-4 px-4 py-3 ${
                         theme === 'dark' ? 'border-[#c8a464] bg-[#262013] text-[#fcd34d]' : 'border-[#d97706] bg-[#fef3c7] text-[#78350f]'
                       }`
-                    : 'border-b border-current/10 pb-5'
+                    : `border-b border-current/10 pb-5 ${isCurrent ? 'opacity-100' : 'opacity-90'}`
                 }
               >
-                <div className="mb-1 text-[11.5px] font-bold opacity-70">
-                  {String(i + 1).padStart(2, '0')} · {BLOCK_TYPE_META[b.type]?.label || b.type} · {b.minutes}분
+                <div className="mb-1 flex items-center justify-between gap-2 text-[11.5px] font-bold opacity-70">
+                  <span>
+                    {String(i + 1).padStart(2, '0')} · {BLOCK_TYPE_META[b.type]?.label || b.type} · {b.minutes}분
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums">{pacingLabels[i]}</span>
                 </div>
                 {b.title && <h3 className="mb-2 font-bold" style={{ fontSize: fontSize + 3 }}>{b.title}</h3>}
                 {b.quote && (
@@ -237,6 +309,19 @@ export const LecternViewModal: React.FC<{
           })}
         </div>
       </div>
+      <ConfirmModal
+        open={confirmClose}
+        title="타이머가 실행 중입니다"
+        description="강단 발표 타이머가 진행 중입니다. 강단 뷰를 닫으시겠습니까?"
+        confirmLabel="닫기"
+        tone="warning"
+        onConfirm={() => {
+          setConfirmClose(false);
+          setRunning(false);
+          onClose();
+        }}
+        onCancel={() => setConfirmClose(false)}
+      />
     </div>
   );
 };
@@ -246,10 +331,20 @@ export const TocEditorModal: React.FC<{
   open: boolean;
   onClose: () => void;
   blueprint: BookBlueprint | null;
+  isAdmin?: boolean;
   onSaved: (bp: BookBlueprint) => void;
-}> = ({ open, onClose, blueprint, onSaved }) => {
+}> = ({ open, onClose, blueprint, isAdmin = true, onSaved }) => {
   const [rows, setRows] = useState<Array<{ title: string; page_start: number; page_end: number; part?: string }>>([]);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (blueprint) {
@@ -282,7 +377,7 @@ export const TocEditorModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[85vh] w-full max-w-[660px] flex-col rounded-[12px] border border-[#dfe2dd] bg-white shadow-xl dark:border-white/12 dark:bg-[#161b23]">
+      <div role="dialog" aria-modal="true" aria-label="목차 보정" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[85vh] w-full max-w-[660px] flex-col rounded-[12px] border border-[#dfe2dd] bg-white shadow-xl dark:border-white/12 dark:bg-[#161b23]">
         <div className="flex items-center justify-between border-b border-[#dfe2dd] px-5 py-3.5 dark:border-white/10">
           <div>
             <div className="text-[11px] text-[#787774]">4단 하이브리드 목차 보정 · 잠금 ({blueprint.toc_source})</div>
@@ -332,19 +427,20 @@ export const TocEditorModal: React.FC<{
         <div className="flex items-center justify-between border-t border-[#dfe2dd] px-5 py-3 dark:border-white/10">
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !isAdmin}
             onClick={() => void save(true)}
-            className="inline-flex items-center gap-1 rounded border border-[#cfd4cc] px-3 py-1.5 text-[12px] font-medium hover:bg-[#f2f3f0] dark:border-white/12"
+            className="inline-flex items-center gap-1 rounded border border-[#cfd4cc] px-3 py-1.5 text-[12px] font-medium hover:bg-[#f2f3f0] disabled:opacity-45 dark:border-white/12"
           >
             <RotateCcw className="h-3.5 w-3.5" /> 자동 재추출
           </button>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
+            {!isAdmin && <span className="text-[11px] text-[#9b9a97]">목차 보정·잠금은 관리자만 가능합니다</span>}
             <button type="button" onClick={onClose} className="rounded border border-[#cfd4cc] px-3 py-1.5 text-[12px]">취소</button>
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || !isAdmin}
               onClick={() => void save(false)}
-              className="inline-flex items-center gap-1 rounded bg-[#191919] px-3.5 py-1.5 text-[12px] font-semibold text-white dark:bg-[#ecebe6] dark:text-[#191919]"
+              className="inline-flex items-center gap-1 rounded bg-[#191919] px-3.5 py-1.5 text-[12px] font-semibold text-white disabled:opacity-45 dark:bg-[#ecebe6] dark:text-[#191919]"
             >
               <Lock className="h-3.5 w-3.5" /> 보정 목차 잠금 저장
             </button>
@@ -377,6 +473,15 @@ export const SnapshotsModal: React.FC<{
   };
 
   useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  useEffect(() => {
     if (open && planId) void load();
   }, [open, planId]);
 
@@ -384,7 +489,7 @@ export const SnapshotsModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[80vh] w-full max-w-[520px] flex-col rounded-[12px] border border-[#dfe2dd] bg-white shadow-xl dark:border-white/12 dark:bg-[#161b23]">
+      <div role="dialog" aria-modal="true" aria-label="버전 스냅샷 복원" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[80vh] w-full max-w-[520px] flex-col rounded-[12px] border border-[#dfe2dd] bg-white shadow-xl dark:border-white/12 dark:bg-[#161b23]">
         <div className="flex items-center justify-between border-b border-[#dfe2dd] px-5 py-3.5 dark:border-white/10">
           <h3 className="text-[15px] font-bold">버전 스냅샷 복원</h3>
           <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
@@ -480,6 +585,15 @@ export const ExportPreviewModal: React.FC<{
     }
   }, [open, plan, mode, variant, wsTheme, sumTheme]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open || !plan) return null;
 
   const copyText = (text: string, tag: string) => {
@@ -507,7 +621,7 @@ export const ExportPreviewModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="flex h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-[12px] border border-[#dfe2dd] bg-white shadow-2xl dark:border-white/12 dark:bg-[#161b23]">
+      <div role="dialog" aria-modal="true" aria-label="출력물 미리보기" onClick={(e) => e.stopPropagation()} className="modal-enter flex h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-[12px] border border-[#dfe2dd] bg-white shadow-2xl dark:border-white/12 dark:bg-[#161b23]">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#dfe2dd] px-5 py-3 dark:border-white/10">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-bold">
@@ -628,6 +742,15 @@ export const BookBlueprintModal: React.FC<{
   const [busyMode, setBusyMode] = useState<string>('');
   const [msg, setMsg] = useState('');
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open || !blueprint) return null;
 
   const runAnalyze = async (mode: 'quick' | 'hybrid' | 'full') => {
@@ -651,7 +774,7 @@ export const BookBlueprintModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[88vh] w-full max-w-[780px] flex-col overflow-hidden rounded-[12px] border border-[#dfe2dd] bg-white shadow-2xl dark:border-white/12 dark:bg-[#161b23]">
+      <div role="dialog" aria-modal="true" aria-label="도서 저자 의도 지도" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[88vh] w-full max-w-[780px] flex-col overflow-hidden rounded-[12px] border border-[#dfe2dd] bg-white shadow-2xl dark:border-white/12 dark:bg-[#161b23]">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#dfe2dd] px-5 py-3.5 dark:border-white/10">
           <div>
             <div className="text-[11px] text-[#787774]">
@@ -781,6 +904,15 @@ export const CreateStudioModal: React.FC<{
   }, [defaultDocId, books, open]);
 
   useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  useEffect(() => {
     if (!open || !primaryDocId) return;
     api
       .lectureGetBlueprint(primaryDocId)
@@ -836,7 +968,7 @@ export const CreateStudioModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[88vh] w-full max-w-[580px] flex-col rounded-[12px] border border-[#dfe2dd] bg-white shadow-2xl dark:border-white/12 dark:bg-[#161b23]">
+      <div role="dialog" aria-modal="true" aria-label={kind === 'lecture' ? '새 강의안 만들기' : '새 시리즈 만들기'} onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[88vh] w-full max-w-[580px] flex-col rounded-[12px] border border-[#dfe2dd] bg-white shadow-2xl dark:border-white/12 dark:bg-[#161b23]">
         <div className="flex items-center justify-between border-b border-[#dfe2dd] px-5 py-3.5 dark:border-white/10">
           <h3 className="text-[15px] font-bold">{kind === 'lecture' ? '새 강의안 만들기' : '새 다중 교재 시리즈 만들기'}</h3>
           <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>

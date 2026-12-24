@@ -1,3 +1,29 @@
+## LEXIA (렉시아) v10.0.0 — 3대 워크스페이스 P0 하드닝 & 강의 비주얼 · 창작 제작실
+
+> 90항목 객관 감사에서 발굴한 핵심 결함(표준화·행정 Q&A·강의 준비실)을 일괄 해결하고, 강의 준비실에 **이미지·카드뉴스·포스터·시각 도해·8종 인포그래픽·확장 콘텐츠 제작실**을 새로 탑재한 메이저 업데이트입니다.
+
+### 주요 변경 사항
+- **강의 비주얼 · 창작 제작실 (`core/lecture_media.py`, `VisualStudioModal.tsx`)**:
+  - 6종 비율 프리셋(16:9 표지·1:1 묵상카드·4:5 인용카드·3:4 홍보포스터·16:9 시각도해·4:5 주간 실천카드) × 6종 아트 스타일(스위스 에디토리얼·따뜻한 수채화·클래식 명화·자연광 사진·고전 판화·정갈한 벡터).
+  - OpenAI `gpt-image-1` / Gemini `imagen-3` 배경 이미지 생성 지원 + **미설정 시 100% 오프라인 0원 HTML+SVG 2× PNG 제작**.
+  - 디스크 기반 자산 관리(SQLite base64 비대화 제거), 매직바이트 업로드 검증(15MB), 블록 이미지 삽입/캡션/해제 및 DOCX·HTML·PPTX 내보내기 자동 포함.
+  - 8종 인포그래픽 템플릿 × 4종 팔레트 전체 개방, 4종 강의 확장 콘텐츠(복습 퀴즈 5문항·예상 질문/오해 바로잡기·도입 아이스브레이킹 3선·3분 요약 대본) 1클릭 블록 추가.
+- **표준화실 P0 수정 (`core/std_store.py`, `server/std_routes.py`, `core/std_publisher.py`, `StdConfigModal.tsx`)**:
+  - `list_proposals` 득표율(`vote_pct`)·익명 라벨(`voter_label`)·익명 코멘트 복구, `cast_vote` 후보안 소속 검증·원자적 `ON CONFLICT` 업서트·코멘트 보존·익명 정책 준수, `update_proposal` 채택안 검증.
+  - `list_publications` 경량 조회(대용량 HTML/JSON 제외), PDF `@page` 쪽번호 및 표지 오버플로 해소, DOCX 목차·상위법규 감사·장별 표·체크리스트·투표요약 완전 출력 및 전 영역 맑은 고딕 동아시아 폰트 적용.
+  - `+ 자료 제출` 접기/펼치기, 제출/안건 삭제 `ConfirmModal`, 미리보기 `iframe` `sandbox="allow-same-origin"`, 결재 단계 쉼표 입력 버그 수정.
+- **행정 Q&A P0·보안 수정 (`server/main.py`, `core/report.py`, `core/ocr_cleaner.py`, `server/library_folder_routes.py`)**:
+  - `chat_stream` 중단 시 저장/캐시 방지, `rules_hash` 캐시 격리, 이중 검증 단조 회귀 방어, 작업/번들 캐시 상한 적용, 문서/노트북/OCR/결의록 등재 시 캐시 자동 무효화.
+  - 비-PDF 서식 PDF 요청 400 처리, 편집본 **한글(`.hwpx`) 즉시 저장** API/버튼 추가, Word 보고서 마크다운 표·인용구·검증 유의 박스 파싱.
+  - 폴더 재귀 삭제 `X-Admin-Pin` 보호 및 디스크 파일 삭제, 폴더 재귀 업로드 100MB 제한, OCR 정제 시 `context_header`/FTS5 및 `chunk_refs` 재구축.
+  - `AdminOsModal` 회의록 장소/안건요약/비고 입력·기존 회의록 수정·삭제 확인·관리자 권한 게이트.
+- **강의 준비실 P0·UX (`server/lecture_routes.py`, `core/lecture_store.py`, `core/lecture_export.py`, `core/forms.py`)**:
+  - `POST /plans/generate` 타인 `course_id` IDOR 차단, 관리자 쓰기 응답 `private_note` 격리, `update_course` `completed` 동기화, HWPX A4 `<hp:secPr>`·줄바꿈·가변 열 너비, PPTX 줄바꿈 기반 폰트 크기 조정.
+  - 타이핑 디바운스 실행취소(`Ctrl+Z`), 자동저장/강의 전환 레이스 가드, 모바일 `원문/편집기` 전환 탭, 팀 공유 강의 읽기 전용 배너·1클릭 복제, 블록 잠금/해제·인라인 인용구 편집, 원문 인용 점프 `scrollIntoView`+펄스, 강단 뷰 누적 시간표시·블록 단위 `PageUp`/`PageDown`·전체화면·메모 숨김·실행 중 닫기 확인.
+  - `core/quality_rubric.py`: 미적용 포맷 항목을 평균에서 제외해 허수 점수 제거(`criteria_count: 54` 호환 유지 + `applicable_count` 제공).
+
+---
+
 ## LEXIA (렉시아) v9.1.0 — 라이브 실사 검수 기반 다크모드 · 타이포 · 모달 정밀 마감
 
 > `v9.0.0` 라이브 브라우저 실사 검수(라이트/다크 `1440×900`)에서 확인된 7개 세부 결함과 마스터플랜 잔여 마감 항목을 일괄 수정한 품질 패치입니다.

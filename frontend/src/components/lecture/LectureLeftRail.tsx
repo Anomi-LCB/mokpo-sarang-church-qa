@@ -99,7 +99,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
   const isMine = (p: { owner_id?: string }) => !p.owner_id || !ownerId || p.owner_id === ownerId;
   const myCourses = courses.filter((c) => isMine(c));
   const mySinglePlans = plans.filter((p) => isMine(p) && !p.course_id);
-  const bankPlans = plans.filter((p) => p.is_shared || !!p.group_id);
+  const bankPlans = plans.filter((p) => !isMine(p) && (p.is_shared || !!p.group_id));
   const bankCourses = courses.filter((c) => !isMine(c) && (c.is_shared || !!c.group_id));
   const boundSet = new Set(boundDocs.map((d) => d.doc_id));
 

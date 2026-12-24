@@ -130,7 +130,7 @@ def detect_forms_for_pdf(doc_id: str, doc_title: str, pdf_path: Path, pages_data
             tables = []
             if drawings_count >= 8:
                 try:
-                    tf = page.find_tables()
+                    tf = _safe_find_tables(page)
                     tables = [t for t in tf.tables if t.row_count >= 2 and t.col_count >= 2]
                 except Exception:
                     tables = []
@@ -305,6 +305,14 @@ def export_original_pdf(form: dict[str, Any], out_path: Path | None = None) -> P
     return out_path
 
 
+def _safe_find_tables(page: pymupdf.Page) -> Any:
+    """Disable PyMuPDF 2.2+ ONNX layout gating to prevent native worker-thread crashes."""
+    try:
+        return page.find_tables(use_layout=False)
+    except TypeError:
+        return page.find_tables()
+
+
 def _extract_pdf_tables_data(pdf_path: Path, page_start: int, page_end: int) -> list[list[list[str]]]:
     all_tables: list[list[list[str]]] = []
     if not pdf_path.exists() or pdf_path.suffix.lower() != ".pdf":
@@ -314,7 +322,7 @@ def _extract_pdf_tables_data(pdf_path: Path, page_start: int, page_end: int) -> 
         for pno in range(page_start, page_end + 1):
             if 1 <= pno <= len(doc):
                 try:
-                    tf = doc[pno - 1].find_tables()
+                    tf = _safe_find_tables(doc[pno - 1])
                     for t in tf.tables:
                         rows = t.extract()
                         cleaned = [
@@ -635,21 +643,40 @@ def export_editable_docx(
 
 
 def _hwpx_para(text: str, para_pr_id: int = 0, char_pr_id: int = 0) -> str:
-    safe = xml_escape(text or "")
-    return (
+    raw = str(text or "")
+    lines = raw.replace("\r\n", "\n").split("\n")
+    if len(lines) <= 1:
+        safe = xml_escape(raw)
+        return (
+            f'<hp:p id="0" paraPrIDRef="{para_pr_id}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">'
+            f'<hp:run charPrIDRef="{char_pr_id}"><hp:t>{safe}</hp:t></hp:run>'
+            f"</hp:p>"
+        )
+    return "".join(
         f'<hp:p id="0" paraPrIDRef="{para_pr_id}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">'
-        f'<hp:run charPrIDRef="{char_pr_id}"><hp:t>{safe}</hp:t></hp:run>'
+        f'<hp:run charPrIDRef="{char_pr_id}"><hp:t>{xml_escape(ln)}</hp:t></hp:run>'
         f"</hp:p>"
+        for ln in lines
     )
 
 
-def _hwpx_table(rows: list[list[str]], header_row: bool = True) -> str:
+def _hwpx_table(
+    rows: list[list[str]],
+    header_row: bool = True,
+    col_ratios: list[float] | None = None,
+) -> str:
     if not rows:
         return ""
     col_cnt = max(len(r) for r in rows)
     row_cnt = len(rows)
     total_w = 42520  # ~150mm in HWPUNIT (1mm ≈ 283.465)
-    col_w = max(3000, total_w // max(1, col_cnt))
+    if col_ratios and len(col_ratios) == col_cnt and sum(col_ratios) > 0:
+        r_sum = float(sum(col_ratios))
+        col_widths = [max(2400, int(total_w * (float(r) / r_sum))) for r in col_ratios]
+    else:
+        base_w = max(3000, total_w // max(1, col_cnt))
+        col_widths = [base_w] * col_cnt
+    table_w = sum(col_widths)
     tr_xml: list[str] = []
     for r_idx, row in enumerate(rows):
         is_hdr = header_row and r_idx == 0
@@ -658,16 +685,21 @@ def _hwpx_table(rows: list[list[str]], header_row: bool = True) -> str:
         cells_xml: list[str] = []
         for c_idx in range(col_cnt):
             val = row[c_idx] if c_idx < len(row) else ""
-            safe = xml_escape(val)
+            lines = str(val or "").replace("\r\n", "\n").split("\n")
+            cell_ps = "".join(
+                f'<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">'
+                f'<hp:run charPrIDRef="{cpr_id}"><hp:t>{xml_escape(ln)}</hp:t></hp:run>'
+                f"</hp:p>"
+                for ln in lines
+            )
+            cw = col_widths[c_idx]
             cells_xml.append(
                 f'<hp:tc name="" header="{1 if is_hdr else 0}" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="{bf_id}">'
                 f'<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">'
-                f'<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">'
-                f'<hp:run charPrIDRef="{cpr_id}"><hp:t>{safe}</hp:t></hp:run>'
-                f"</hp:p></hp:subList>"
+                f"{cell_ps}</hp:subList>"
                 f'<hp:cellAddr colAddr="{c_idx}" rowAddr="{r_idx}"/>'
                 f'<hp:cellSpan colSpan="1" rowSpan="1"/>'
-                f'<hp:cellSz width="{col_w}" height="2400"/>'
+                f'<hp:cellSz width="{cw}" height="2400"/>'
                 f'<hp:cellMargin left="283" right="283" top="142" bottom="142"/>'
                 f"</hp:tc>"
             )
@@ -677,7 +709,7 @@ def _hwpx_table(rows: list[list[str]], header_row: bool = True) -> str:
         f'<hp:tbl id="100" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" '
         f'lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" rowCnt="{row_cnt}" colCnt="{col_cnt}" '
         f'cellSpacing="0" borderFillIDRef="3" noAdjust="0">'
-        f'<hp:sz width="{col_w * col_cnt}" widthRelTo="ABSOLUTE" height="{row_cnt * 2400}" heightRelTo="ABSOLUTE" protect="0"/>'
+        f'<hp:sz width="{table_w}" widthRelTo="ABSOLUTE" height="{row_cnt * 2400}" heightRelTo="ABSOLUTE" protect="0"/>'
         f'<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" '
         f'vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>'
         f'<hp:outMargin left="0" right="0" top="142" bottom="283"/>'
@@ -870,6 +902,32 @@ def write_hwpx_package(out_path: Path, doc_title: str, body_blocks: list[str]) -
         "</hh:styles>"
         "</hh:refList></hh:head>"
     )
+    sec_pr_xml = (
+        '<hp:secPr id="" textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" '
+        'outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0">'
+        '<hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/>'
+        '<hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/>'
+        '<hp:visibility hideFirstHeader="0" hideFirstFooter="0" hideFirstMasterPage="0" border="SHOW_ALL" fill="SHOW_ALL" hideFirstPageNum="0" hideFirstEmptyLine="0" showLineNumber="0"/>'
+        '<hp:pagePr landscape="WIDELY" width="59528" height="84188" gutterType="LEFT_ONLY">'
+        '<hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"/>'
+        "</hp:pagePr></hp:secPr>"
+    )
+    if body_blocks and "hp:secPr" not in body_blocks[0]:
+        first_blk = body_blocks[0]
+        if "<hp:run " in first_blk:
+            idx_r = first_blk.find(">", first_blk.find("<hp:run "))
+            if idx_r != -1:
+                body_blocks = [first_blk[: idx_r + 1] + sec_pr_xml + first_blk[idx_r + 1 :], *body_blocks[1:]]
+        else:
+            body_blocks = [
+                f'<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="2">{sec_pr_xml}<hp:t></hp:t></hp:run></hp:p>',
+                *body_blocks,
+            ]
+    elif not body_blocks:
+        body_blocks = [
+            f'<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="2">{sec_pr_xml}<hp:t></hp:t></hp:run></hp:p>'
+        ]
+
     section0_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
         '<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" '

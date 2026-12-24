@@ -123,31 +123,52 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
                 total_fixes += cnt
 
         chunk_rows = conn.execute(
-            "SELECT id, heading, section_path, content, parent_content FROM chunks WHERE doc_id = ?",
+            "SELECT id, heading, section_path, context_header, content, parent_content FROM chunks WHERE doc_id = ?",
             (doc_id,),
         ).fetchall()
+        from core.korean_nlp import extract_legal_references
         for r in chunk_rows:
             c_head, f1 = clean_ocr_text(str(r["heading"] or ""))
             c_sec, f2 = clean_ocr_text(str(r["section_path"] or ""))
+            c_ctx, f_ctx = clean_ocr_text(str(r["context_header"] or ""))
             c_body, f3 = clean_ocr_text(str(r["content"] or ""))
             c_par, f4 = clean_ocr_text(str(r["parent_content"] or ""))
-            c_sum = f1 + f2 + f3 + f4
+            c_sum = f1 + f2 + f_ctx + f3 + f4
             if c_sum > 0:
-                new_tokens = build_search_tokens(f"{c_head} {c_sec} {c_body}")
+                new_tokens = build_search_tokens(f"{c_ctx} {c_head} {c_sec} {c_body}")
+                fts_content = f"{c_ctx}\n{c_body}".strip() if c_ctx else c_body
+                fts_heading = " · ".join(x for x in (c_sec, c_head) if x).strip() or c_head
                 conn.execute(
                     """
                     UPDATE chunks
-                    SET heading = ?, section_path = ?, content = ?, parent_content = ?, search_tokens = ?, char_len = ?
+                    SET heading = ?, section_path = ?, context_header = ?, content = ?, parent_content = ?, search_tokens = ?, char_len = ?
                     WHERE id = ?
                     """,
-                    (c_head, c_sec, c_body, c_par, new_tokens, len(c_body), r["id"]),
+                    (c_head, c_sec, c_ctx, c_body, c_par, new_tokens, len(c_body), r["id"]),
                 )
-                # Keep FTS5 index synchronized matching exact chunks_fts columns
+                # Keep FTS5 index synchronized preserving context_header & section_path
                 conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (r["id"],))
                 conn.execute(
                     "INSERT INTO chunks_fts(content, heading, search_tokens, doc_id, notebook_id, chunk_id) VALUES (?, ?, ?, ?, ?, ?)",
-                    (c_body, c_head, new_tokens, doc_id, notebook_id, r["id"]),
+                    (fts_content, fts_heading, new_tokens, doc_id, notebook_id, r["id"]),
                 )
+                # Rebuild legal cross-references for cleaned chunk
+                conn.execute("DELETE FROM chunk_refs WHERE source_chunk_id = ?", (r["id"],))
+                for ref in extract_legal_references(c_body, self_article=c_head):
+                    conn.execute(
+                        """
+                        INSERT INTO chunk_refs(source_chunk_id, doc_id, notebook_id, ref_type, ref_target, target_doc_hint)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            r["id"],
+                            doc_id,
+                            notebook_id,
+                            ref.get("ref_type", "article"),
+                            ref.get("ref_target", ""),
+                            ref.get("target_doc_hint", ""),
+                        ),
+                    )
                 chunks_fixed += 1
                 total_fixes += c_sum
 

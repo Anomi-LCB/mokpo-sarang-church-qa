@@ -1627,14 +1627,6 @@ class Database:
             ).fetchone()
             return str(row["role"]) if row else ""
 
-    def get_user_group_ids(self, owner_id: str) -> set[str]:
-        with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT group_id FROM collab_group_members WHERE owner_id = ?",
-                (owner_id,),
-            ).fetchall()
-            return {str(r["group_id"]) for r in rows}
-
     def list_ready_documents_meta(self, notebook_id: str) -> list[dict[str, Any]]:
         """Lightweight metadata query for retrieval without COUNT(*) subqueries."""
         with self.connect() as conn:

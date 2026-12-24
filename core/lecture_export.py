@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
+import os
 import re
+import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -89,6 +93,75 @@ def _all_blocks(plan: dict[str, Any]) -> list[dict[str, Any]]:
     if raw:
         return normalize_blocks(raw)
     return convert_v1_segments_to_blocks(plan)
+
+
+def _resolve_block_image_path(plan: dict[str, Any], block: dict[str, Any]) -> Path | None:
+    asset_id = str(block.get("image_asset_id") or "").strip()
+    if not asset_id:
+        return None
+    safe_pid = re.sub(r"[^A-Za-z0-9_-]", "", str(plan.get("id") or ""))
+    safe_aid = re.sub(r"[^A-Za-z0-9_-]", "", asset_id)
+    if not safe_pid or not safe_aid:
+        return None
+    assets_dir = get_lecture_exports_dir() / "assets" / safe_pid
+    if not assets_dir.exists():
+        return None
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        cand = assets_dir / f"{safe_aid}{ext}"
+        if cand.exists() and cand.is_file():
+            return cand
+    # Also check matching asset record stored in visual_assets list
+    for a in plan.get("visual_assets") or []:
+        if isinstance(a, dict) and str(a.get("id") or "") == asset_id:
+            fn = Path(str(a.get("file_name") or "")).name
+            if fn:
+                cand = assets_dir / fn
+                if cand.exists() and cand.is_file():
+                    return cand
+    return None
+
+
+def _file_to_data_uri(path: Path) -> str:
+    ext = path.suffix.lower()
+    mime = "image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png")
+    b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{b64}"
+
+
+def _atomic_tmp_path(out_path: Path) -> Path:
+    return out_path.with_name(f".{out_path.name}.{os.getpid()}.tmp")
+
+
+def _commit_tmp(tmp_path: Path, out_path: Path) -> Path:
+    os.replace(str(tmp_path), str(out_path))
+    return out_path
+
+
+def cleanup_stale_exports(max_age_days: int = 7) -> int:
+    """Remove stale cached export files older than max_age_days (never deletes user assets/)."""
+    cutoff = time.time() - max(1, max_age_days) * 86400
+    removed = 0
+    base = get_lecture_exports_dir()
+    for sub in ("docx", "pdf", "hwpx", "pptx", "infographic"):
+        d = base / sub
+        if not d.exists():
+            continue
+        for f in d.iterdir():
+            try:
+                if f.is_file() and f.stat().st_mtime < cutoff:
+                    f.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    return removed
+
+
+def delete_plan_exports(plan_id: str) -> None:
+    """Delete disk visual assets associated with a deleted lecture plan."""
+    safe_pid = re.sub(r"[^A-Za-z0-9_-]", "", str(plan_id or ""))
+    if not safe_pid:
+        return
+    shutil.rmtree(get_lecture_exports_dir() / "assets" / safe_pid, ignore_errors=True)
 
 
 def _public_blocks(plan: dict[str, Any]) -> list[dict[str, Any]]:
@@ -301,9 +374,22 @@ def export_lecture_docx(
                 pb = doc.add_paragraph()
                 pb.paragraph_format.space_after = Pt(4)
                 _set_kr_font(pb.add_run(str(b["body"])), size_pt=9.8)
+            img_path = _resolve_block_image_path(plan, b)
+            if img_path is not None:
+                try:
+                    p_img = doc.add_paragraph()
+                    p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    p_img.add_run().add_picture(str(img_path), width=Cm(13.5))
+                    if b.get("image_caption"):
+                        p_cap = doc.add_paragraph()
+                        p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        _set_kr_font(p_cap.add_run(str(b["image_caption"])), size_pt=8.5, rgb=(100, 116, 139))
+                except Exception:
+                    pass
 
-    doc.save(str(out_path))
-    return out_path
+    tmp_docx = _atomic_tmp_path(out_path)
+    doc.save(str(tmp_docx))
+    return _commit_tmp(tmp_docx, out_path)
 
 
 # ── 2. HTML Handout Preview (Academy 2-col Workbook / B&W Copier) ────────────
@@ -367,13 +453,24 @@ def render_lecture_handout_html(
         </div>"""
     else:
         filtered_blocks = _filter_blocks_for_variant(blocks, variant)
-        body_html = "".join(
-            f'<div class="box" style="margin-bottom:10px;">'
-            f'<h3>{i:02d}. {_esc(b.get("title") or BLOCK_TYPE_LABELS.get(b["type"], b["type"]))} <span class="pg">{_esc(b.get("minutes", 0))}분</span></h3>'
-            + (f'<blockquote>“{_esc(b["quote"])}”</blockquote>' if b.get("quote") else "")
-            + f'<p style="white-space:pre-wrap; margin:6px 0 0;">{_esc(b.get("body") or "")}</p></div>'
-            for i, b in enumerate(filtered_blocks, start=1)
-        )
+        chunks_html: list[str] = []
+        for i, b in enumerate(filtered_blocks, start=1):
+            img_html = ""
+            img_path = _resolve_block_image_path(plan, b)
+            if img_path is not None:
+                try:
+                    uri = _file_to_data_uri(img_path)
+                    cap = f'<div style="font-size:10.5px;color:#64748B;margin-top:4px;text-align:center;">{_esc(b["image_caption"])}</div>' if b.get("image_caption") else ""
+                    img_html = f'<div style="margin:8px 0;text-align:center;break-inside:avoid;"><img src="{uri}" alt="{_esc(b.get("image_caption") or b.get("title") or "")}" style="max-width:100%;max-height:260px;border-radius:4px;border:1px solid {card_bd};"/>{cap}</div>'
+                except Exception:
+                    img_html = ""
+            chunks_html.append(
+                f'<div class="box" style="margin-bottom:10px;">'
+                f'<h3>{i:02d}. {_esc(b.get("title") or BLOCK_TYPE_LABELS.get(b["type"], b["type"]))} <span class="pg">{_esc(b.get("minutes", 0))}분</span></h3>'
+                + (f'<blockquote>“{_esc(b["quote"])}”</blockquote>' if b.get("quote") else "")
+                + f'<p style="white-space:pre-wrap; margin:6px 0 0;">{_esc(b.get("body") or "")}</p>{img_html}</div>'
+            )
+        body_html = "".join(chunks_html)
 
     return f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8" />
@@ -586,7 +683,7 @@ def export_lecture_hwpx(
         for it in ws.get("items") or []:
             txt = _fill_blank_with_answer(str(it.get("prompt_with_blank") or ""), str(it.get("answer") or "")) if is_key else str(it.get("prompt_with_blank") or "")
             rows.append([str(it.get("no", "")), txt, f"p.{it.get('page_ref', '')}"])
-        parts.append(_hwpx_table(rows, header_row=True))
+        parts.append(_hwpx_table(rows, header_row=True, col_ratios=[0.12, 0.74, 0.14]))
         parts.append(_hwpx_para("", para_pr_id=0, char_pr_id=2))
         parts.append(_hwpx_para("■ 소그룹 나눔 질문", para_pr_id=0, char_pr_id=3))
         for i, q in enumerate(ws.get("reflection_questions") or [], start=1):
@@ -605,7 +702,9 @@ def export_lecture_hwpx(
                 parts.append(_hwpx_para(str(b["body"]), para_pr_id=0, char_pr_id=2))
             parts.append(_hwpx_para("", para_pr_id=0, char_pr_id=2))
 
-    return write_hwpx_package(out_path, str(plan.get("title") or "강의안"), parts)
+    tmp_hwpx = _atomic_tmp_path(out_path)
+    write_hwpx_package(tmp_hwpx, str(plan.get("title") or "강의안"), parts)
+    return _commit_tmp(tmp_hwpx, out_path)
 
 
 # ── 5. 16:9 PPTX Exporter (Sanctuary Dark Default + Editorial + Academy) ─────
@@ -742,13 +841,35 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
         _add_text(sl, 0.95, 1.32, 11.4, 0.9, title_text, title_size, True, th["text"])
 
         btype = str(b.get("type") or "")
-        # Distinct editorial slide layouts: Spotlight Quote/Scripture, 2-Column Discussion/Application, Standard Thesis
-        if spec["quote"] and btype in ("quote", "scripture") and not spec["body"]:
-            # Layout B: Editorial Spotlight Quote (large typographic quote mark + vertical accent bar, no clunky rounded box)
+        block_img = _resolve_block_image_path(plan, b) if spec["part"] == 1 else None
+        # Distinct editorial slide layouts: Spotlight Quote/Scripture, Image Feature, 2-Column Discussion/Application, Standard Thesis
+        if block_img is not None:
+            # Layout E: Editorial Visual Split (left text, right framed illustration/card)
+            try:
+                sl.shapes.add_picture(str(block_img), Inches(7.15), Inches(2.4), width=Inches(5.2))
+                if b.get("image_caption"):
+                    _add_text(sl, 7.15, 6.05, 5.2, 0.4, str(b["image_caption"]), 11, False, th["muted"], PP_ALIGN.CENTER)
+            except Exception:
+                block_img = None
+        if block_img is not None:
+            y_left = 2.45
+            if spec["quote"]:
+                q_disp = str(spec["quote"]).strip()[:200]
+                _add_accent_bar(sl, 0.95, y_left, 0.07, 1.35)
+                _add_text(sl, 1.2, y_left, 5.55, 1.35, f"“{q_disp}”", 14.5, False, th["text"])
+                y_left += 1.6
+            if spec["body"]:
+                ln_cnt = max(1, spec["body"].count("\n") + 1)
+                b_size = 15.5 if (len(spec["body"]) <= 180 and ln_cnt <= 5) else 13.5
+                _add_text(sl, 0.95, y_left, 5.8, max(1.6, 6.3 - y_left), spec["body"], b_size, False, th["text"])
+        elif spec["quote"] and btype in ("quote", "scripture") and len(spec["body"]) <= 60:
+            # Layout B: Editorial Spotlight Quote (large typographic quote mark + vertical accent bar)
             _add_accent_bar(sl, 1.15, 2.55, 0.08, 2.5)
             _add_text(sl, 1.48, 2.35, 10.6, 0.65, "“", 46, True, th["accent"])
             q_size = 23 if len(spec["quote"]) <= 130 else 19
             _add_text(sl, 1.48, 2.95, 10.6, 2.1, spec["quote"], q_size, False, th["text"])
+            if spec["body"]:
+                _add_text(sl, 1.48, 5.2, 10.6, 0.95, spec["body"], 14.5, False, th["muted"])
         elif btype in ("discussion", "application") and spec["body"] and not spec["quote"]:
             # Layout C: Two-column Split (Left: Guidance / Prompt, Right: Structured Action / Question Card)
             lines_split = [ln.strip() for ln in spec["body"].splitlines() if ln.strip()]
@@ -756,12 +877,14 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
             left_txt = "\n\n".join(lines_split[:mid])
             right_txt = "\n\n".join(lines_split[mid:]) or "함께 나눈 내용을 한 문장으로 정리해 봅시다."
             _add_accent_bar(sl, 0.95, 2.55, 5.45, 0.04)
-            _add_text(sl, 0.95, 2.75, 5.45, 3.3, left_txt, 17, False, th["text"])
+            l_size = 17 if len(left_txt) <= 140 and left_txt.count("\n") <= 4 else 14.5
+            r_size = 16.5 if len(right_txt) <= 140 and right_txt.count("\n") <= 4 else 14.0
+            _add_text(sl, 0.95, 2.75, 5.45, 3.3, left_txt, l_size, False, th["text"])
             panel = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(6.85), Inches(2.55), Inches(5.5), Inches(3.55))
             panel.fill.solid()
             panel.fill.fore_color.rgb = PptRGB(*th["surface"])
             panel.line.color.rgb = PptRGB(*th["border"])
-            _add_text(sl, 7.18, 2.82, 4.85, 3.0, right_txt, 16.5, False, th["text"])
+            _add_text(sl, 7.18, 2.82, 4.85, 3.0, right_txt, r_size, False, th["text"])
         else:
             # Layout D: Balanced Thesis + Optional Hairline Quote Callout
             y_body = 2.42
@@ -781,7 +904,14 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
                 y_body += q_box_h + 0.28
 
             if spec["body"]:
-                b_size = 18 if len(spec["body"]) <= 220 else 15.5
+                b_lines = spec["body"].count("\n") + 1
+                b_len = len(spec["body"])
+                if b_lines >= 8 or b_len > 300:
+                    b_size = 13.5
+                elif b_lines >= 6 or b_len > 220:
+                    b_size = 15.0
+                else:
+                    b_size = 17.5
                 _add_text(sl, 0.95, y_body, 11.4, max(1.6, 6.45 - y_body), spec["body"], b_size, False, th["text"])
 
         # Subtle bottom progress hairline
@@ -792,5 +922,6 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
         if spec["notes"]:
             sl.notes_slide.notes_text_frame.text = "\n\n".join(spec["notes"])
 
-    prs.save(str(out_path))
-    return out_path
+    tmp_pptx = _atomic_tmp_path(out_path)
+    prs.save(str(tmp_pptx))
+    return _commit_tmp(tmp_pptx, out_path)

@@ -125,36 +125,139 @@ def export_qa_report_docx(
 
     doc.add_paragraph()
 
-    # Main Answer Body
+    # Main Answer Body (supports Markdown tables, blockquotes, headings, bullets)
     p_sec1 = doc.add_paragraph()
     p_sec1.paragraph_format.keep_with_next = True
     _set_kr_font(p_sec1.add_run("1. 검토 내용 및 안내"), size_pt=12.5, bold=True, rgb=(15, 76, 129))
 
-    for raw_ln in answer.replace("\r\n", "\n").splitlines():
-        ln = raw_ln.strip()
+    v_status = str((verification or {}).get("status") or "")
+    v_unverified = list((verification or {}).get("unverified_refs") or [])
+    if v_status in ("partial", "unverified") or v_unverified:
+        caveat = doc.add_table(rows=1, cols=1)
+        caveat.alignment = WD_TABLE_ALIGNMENT.CENTER
+        cc = caveat.rows[0].cells[0]
+        cc.width = Cm(16.5)
+        _hairline_cell(cc, "FFFBEB")
+        extra = f" (미검증 인용 후보: {', '.join(str(x) for x in v_unverified[:5])})" if v_unverified else ""
+        _set_kr_font(
+            cc.paragraphs[0].add_run(f"※ 검증 유의: 일부 조항·수치의 원문 자동 대조가 완전하지 않습니다.{extra} 아래 원문 발췌와 함께 재확인해 주세요."),
+            size_pt=9.0,
+            bold=True,
+            rgb=(146, 64, 14),
+        )
+        doc.add_paragraph()
+
+    def _strip_md_inline(txt: str) -> str:
+        t = re.sub(r"\*\*([^*]+)\*\*", r"\1", txt)
+        t = re.sub(r"`([^`]+)`", r"\1", t)
+        return re.sub(r"\*([^*]+)\*", r"\1", t)
+
+    def _is_table_sep(line: str) -> bool:
+        return bool(re.match(r"^\|?[\s:\-\|]+\|?$", line)) and "-" in line
+
+    def _split_table_row(line: str) -> list[str]:
+        inner = line.strip()
+        if inner.startswith("|"):
+            inner = inner[1:]
+        if inner.endswith("|"):
+            inner = inner[:-1]
+        return [_strip_md_inline(c.strip()) for c in inner.split("|")]
+
+    lines = answer.replace("\r\n", "\n").splitlines()
+    li = 0
+    while li < len(lines):
+        ln = lines[li].strip()
+        li += 1
         if not ln:
             continue
-        if ln.startswith("### "):
+        # Parse Markdown table block
+        if "|" in ln and li < len(lines) and _is_table_sep(lines[li].strip()):
+            header_cells = _split_table_row(ln)
+            li += 1  # skip separator row
+            data_rows: list[list[str]] = []
+            while li < len(lines) and "|" in lines[li].strip():
+                cand = lines[li].strip()
+                if not cand:
+                    break
+                data_rows.append(_split_table_row(cand))
+                li += 1
+            ncols = max(len(header_cells), max((len(r) for r in data_rows), default=0))
+            if ncols > 0:
+                mt = doc.add_table(rows=len(data_rows) + 1, cols=ncols)
+                mt.alignment = WD_TABLE_ALIGNMENT.CENTER
+                col_w = Cm(round(16.5 / ncols, 2))
+                for ci in range(ncols):
+                    cell = mt.rows[0].cells[ci]
+                    cell.width = col_w
+                    _hairline_cell(cell, "F1F5F9")
+                    _set_kr_font(
+                        cell.paragraphs[0].add_run(header_cells[ci] if ci < len(header_cells) else ""),
+                        size_pt=9.2,
+                        bold=True,
+                        rgb=(15, 23, 42),
+                    )
+                for ri, rvals in enumerate(data_rows, start=1):
+                    for ci in range(ncols):
+                        cell = mt.rows[ri].cells[ci]
+                        cell.width = col_w
+                        _hairline_cell(cell)
+                        _set_kr_font(
+                            cell.paragraphs[0].add_run(rvals[ci] if ci < len(rvals) else ""),
+                            size_pt=9.0,
+                            rgb=(30, 41, 59),
+                        )
+                doc.add_paragraph()
+            continue
+
+        if ln.startswith("> "):
+            bq = doc.add_table(rows=1, cols=1)
+            bq.alignment = WD_TABLE_ALIGNMENT.CENTER
+            bc = bq.rows[0].cells[0]
+            bc.width = Cm(16.5)
+            tcPr = bc._tc.get_or_add_tcPr()
+            tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="F8FAFC"/>'))
+            tcPr.append(
+                parse_xml(
+                    f'<w:tcBorders {nsdecls("w")}>'
+                    '<w:top w:val="none"/><w:right w:val="none"/><w:bottom w:val="none"/>'
+                    '<w:left w:val="single" w:sz="18" w:space="0" w:color="0F4C81"/>'
+                    '</w:tcBorders>'
+                )
+            )
+            tcPr.append(
+                parse_xml(
+                    f'<w:tcMar {nsdecls("w")}>'
+                    '<w:top w:w="70" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/>'
+                    '<w:left w:w="160" w:type="dxa"/><w:right w:w="120" w:type="dxa"/>'
+                    '</w:tcMar>'
+                )
+            )
+            bq_lines = [_strip_md_inline(ln[2:].strip())]
+            while li < len(lines) and lines[li].strip().startswith("> "):
+                bq_lines.append(_strip_md_inline(lines[li].strip()[2:].strip()))
+                li += 1
+            _set_kr_font(bc.paragraphs[0].add_run("\n".join(bq_lines)), size_pt=9.5, rgb=(51, 65, 85))
+            doc.add_paragraph()
+        elif ln.startswith("### "):
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(8)
             p.paragraph_format.space_after = Pt(3)
             p.paragraph_format.keep_with_next = True
-            _set_kr_font(p.add_run(ln[4:].replace("**", "")), size_pt=11, bold=True, rgb=(15, 23, 42))
+            _set_kr_font(p.add_run(_strip_md_inline(ln[4:])), size_pt=11, bold=True, rgb=(15, 23, 42))
         elif ln.startswith("## "):
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(10)
             p.paragraph_format.space_after = Pt(4)
             p.paragraph_format.keep_with_next = True
-            _set_kr_font(p.add_run(ln[3:].replace("**", "")), size_pt=12, bold=True, rgb=(15, 23, 42))
+            _set_kr_font(p.add_run(_strip_md_inline(ln[3:])), size_pt=12, bold=True, rgb=(15, 23, 42))
         elif ln.startswith("# "):
             p = doc.add_paragraph()
             p.paragraph_format.keep_with_next = True
-            _set_kr_font(p.add_run(ln[2:].replace("**", "")), size_pt=13, bold=True, rgb=(15, 23, 42))
+            _set_kr_font(p.add_run(_strip_md_inline(ln[2:])), size_pt=13, bold=True, rgb=(15, 23, 42))
         else:
             p = doc.add_paragraph()
             p.paragraph_format.space_after = Pt(3)
-            clean = re.sub(r"\*\*([^*]+)\*\*", r"\1", ln)
-            clean = re.sub(r"^[-*]\s+", "• ", clean)
+            clean = _strip_md_inline(re.sub(r"^[-*]\s+", "• ", ln))
             _set_kr_font(p.add_run(clean), size_pt=10, rgb=(30, 41, 59))
 
     # Grounded Original Clauses Appendix

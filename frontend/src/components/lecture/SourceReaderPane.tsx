@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, Image as ImageIcon, Loader2, Plus } from 'lucide-react';
 import { api } from '../../api';
 import type { LectureBoundDoc, LecturePageContent, LecturePageParagraph } from '../../types';
@@ -31,6 +31,27 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
   const [imgLoading, setImgLoading] = useState(false);
   const [err, setErr] = useState('');
   const [pageInput, setPageInput] = useState(String(pageNo));
+  const pulsedRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (pulsedExcerpt && pulsedExcerpt.trim()) {
+      setViewMode('text');
+    }
+  }, [pulsedExcerpt, pageNo, activeBookId]);
+
+  useEffect(() => {
+    if (pageData && !pageData.has_pdf_image && viewMode === 'image') {
+      setViewMode('text');
+    }
+  }, [pageData, viewMode]);
+
+  useEffect(() => {
+    if (!pulsedExcerpt || viewMode !== 'text') return;
+    const t = window.setTimeout(() => {
+      pulsedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [pulsedExcerpt, pageData, viewMode]);
 
   useEffect(() => {
     setPageInput(String(pageNo));
@@ -239,9 +260,10 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                   return (
                     <div
                       key={para.id}
+                      ref={isPulsed ? pulsedRef : undefined}
                       className={`group relative rounded-[6px] border p-2.5 transition ${
                         isPulsed
-                          ? 'border-[#f59e0b] bg-[#fef3c7]/70 dark:bg-[#423315]'
+                          ? 'lx-citation-pulse border-[#f59e0b] bg-[#fef3c7]/70 dark:bg-[#423315]'
                           : 'border-transparent hover:border-[#dfe2dd] hover:bg-[#f7f6f3] dark:hover:border-[#3a3934] dark:hover:bg-[#262623]'
                       }`}
                     >

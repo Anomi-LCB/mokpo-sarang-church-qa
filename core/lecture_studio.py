@@ -704,30 +704,53 @@ async def generate_lecture_plan(
         dens_info = DENSITY_BY_ID[density]
         aud = AUDIENCE_BY_ID.get(audience_preset, AUDIENCE_PRESETS[0])
 
-        # Stage 1 (Map) for deep_write on long chapters
+        # Stage 1 (Map) for deep_write on long chapters (parallel Semaphore(3) + db.get_page_range)
         evidence_map_text = ""
         if gen_mode == "deep_write" and len(target_pages) > 14:
             chunk_size = 18
-            map_summaries: list[str] = []
-            for start_i in range(0, len(target_pages), chunk_size):
-                chunk = target_pages[start_i : start_i + chunk_size]
-                packed = _pack_pages_text(_sample_pages_evenly(chunk, 12), max_chars=13000)
+            chunks: list[list[dict[str, Any]]] = [
+                target_pages[i : i + chunk_size] for i in range(0, len(target_pages), chunk_size)
+            ]
+            sem = asyncio.Semaphore(3)
+
+            async def _map_chunk(chunk: list[dict[str, Any]]) -> tuple[int, str, str]:
                 c_ps, c_pe = chunk[0]["page_no"], chunk[-1]["page_no"]
+                # Read fresh range via db.get_page_range when available
+                try:
+                    fresh = await asyncio.to_thread(db.get_page_range, doc_id, c_ps, c_pe)
+                    use_chunk = fresh if fresh else chunk
+                except Exception:
+                    use_chunk = chunk
+                packed = _pack_pages_text(_sample_pages_evenly(use_chunk, 12), max_chars=13000)
                 m_prompt = f"""당신은 신학·목회 도서 정독 연구위원입니다.
 아래 원문 구간(p.{c_ps}~{c_pe})의 실제 논지 전개, 비유/예화, 실제 수록된 성경구절, 대표 인용구(정확한 쪽수)만 JSON으로 추출하세요.
 [도서명] {doc['title']}
 {packed}
 [출력 JSON]
 {{"flow": "구간 논지 전개 3문장", "metaphors": ["책 속 비유/사례"], "quotes": [{{"quote": "실제 원문 문장", "page": {c_ps}}}], "scriptures": ["장:절"]}}"""
-                m_obj, m_eng = await run_ai_json_task(db, m_prompt, timeout_sec=90)
-                if m_obj:
-                    ai_engine = m_eng
-                    qs = " / ".join(f"[p.{q.get('page')}] {q.get('quote')}" for q in (m_obj.get("quotes") or [])[:3] if isinstance(q, dict))
-                    map_summaries.append(
-                        f"▶ p.{c_ps}~{c_pe} 논지: {m_obj.get('flow', '')}\n"
-                        f"  비유: {', '.join(str(x) for x in (m_obj.get('metaphors') or [])[:3])}\n"
-                        f"  근거 인용: {qs}"
-                    )
+                async with sem:
+                    m_obj, m_eng = await run_ai_json_task(db, m_prompt, timeout_sec=90)
+                if not m_obj:
+                    return c_ps, "", ""
+                qs = " / ".join(
+                    f"[p.{q.get('page')}] {q.get('quote')}"
+                    for q in (m_obj.get("quotes") or [])[:3]
+                    if isinstance(q, dict)
+                )
+                txt = (
+                    f"▶ p.{c_ps}~{c_pe} 논지: {m_obj.get('flow', '')}\n"
+                    f"  비유: {', '.join(str(x) for x in (m_obj.get('metaphors') or [])[:3])}\n"
+                    f"  근거 인용: {qs}"
+                )
+                return c_ps, txt, m_eng
+
+            mapped = await asyncio.gather(*(_map_chunk(ch) for ch in chunks))
+            map_summaries: list[str] = []
+            for _, m_txt, m_eng in sorted(mapped, key=lambda x: x[0]):
+                if m_txt:
+                    map_summaries.append(m_txt)
+                    if m_eng:
+                        ai_engine = m_eng
             if map_summaries:
                 evidence_map_text = "\n\n".join(map_summaries)
 
@@ -957,7 +980,7 @@ async def refine_lecture_block(
                 "original_title": orig_title,
                 "original_body": orig_body,
                 "proposed_title": str(ai_obj.get("title") or orig_title),
-                "proposed_body": str(ai_obj.get("body") or orig_body),
+                "proposed_body": polish_korean_prose(str(ai_obj.get("body") or orig_body), kind="lecture"),
                 "proposed_quote": str(ai_obj.get("quote") or orig_quote),
                 "proposed_citations": verified_tmp["citations"],
                 "summary": str(ai_obj.get("summary") or f"'{goal}' 제안이 준비되었습니다."),
@@ -995,7 +1018,7 @@ async def refine_lecture_block(
         "original_title": orig_title,
         "original_body": orig_body,
         "proposed_title": orig_title,
-        "proposed_body": new_body,
+        "proposed_body": polish_korean_prose(new_body, kind="lecture"),
         "proposed_quote": new_quote,
         "proposed_citations": blk.get("citations") or [],
         "summary": f"오프라인 원문 기반 '{goal}' 제안입니다. [교체] 또는 [아래에 덧붙이기]를 선택하세요.",
@@ -1048,7 +1071,7 @@ async def transform_plan_density(
             async with sem:
                 diff = await refine_lecture_block(db, plan_ctx, blk["id"], action=act, use_ai=use_ai)
             updated_b = dict(blk)
-            updated_b["body"] = diff["proposed_body"]
+            updated_b["body"] = polish_korean_prose(diff["proposed_body"], kind="lecture")
             updated_b["title"] = diff["proposed_title"]
             return i, updated_b
 
