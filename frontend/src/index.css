@@ -370,6 +370,7 @@ html.dark :is(
 
 html.dark :is(
   .bg-\[\#efeee9\], .bg-\[\#f0f0ee\], .bg-\[\#f1f0ec\], .bg-\[\#ededeb\], .bg-\[\#e4e4e7\],
+  .bg-\[\#eceae4\], .bg-\[\#e6e4de\],
   .bg-black\/\[0\.04\], .bg-black\/\[0\.05\], .bg-black\/\[0\.06\],
   .bg-zinc-50, .bg-zinc-100, .bg-\[\#37352f\]\/\[0\.06\], .bg-\[\#37352f\]\/\[0\.08\]
 ):not([data-paper="a4"], [data-paper="a4"] *) {
@@ -377,7 +378,7 @@ html.dark :is(
 }
 
 html.dark :is(
-  .bg-\[\#eef5fc\], .bg-\[\#eef5fc\]\/70, .bg-\[\#f0f6fc\], .bg-\[\#ebf1f6\],
+  .bg-\[\#eef5fc\], .bg-\[\#eef5fc\]\/70, .bg-\[\#f0f6fc\], .bg-\[\#ebf1f6\], .bg-\[\#e8eef5\],
   .bg-blue-50, .bg-blue-50\/60, .bg-blue-50\/70, .bg-blue-100, .bg-sky-50,
   .bg-\[\#0f4c81\]\/10, .bg-\[\#0f4c81\]\/12, .bg-\[\#0f4c81\]\/18, .bg-\[\#0f4c81\]\/\[0\.04\],
   .bg-\[\#0f4c81\]\/\[0\.06\], .bg-\[\#0f4c81\]\/\[0\.07\]
@@ -458,7 +459,7 @@ html.dark :is(
   color: var(--lx-ink-secondary);
 }
 html.dark :is(
-  .text-\[\#52525b\], .text-\[\#6b6a66\], .text-\[\#787774\], .text-\[\#6e6e73\],
+  .text-\[\#52525b\], .text-\[\#55534e\], .text-\[\#6b6a66\], .text-\[\#787774\], .text-\[\#6e6e73\],
   .text-\[\#71717a\], .text-\[\#6b6963\], .text-\[\#475569\], .text-\[\#64748b\], .text-slate-600
 ):not([data-paper="a4"], [data-paper="a4"] *) {
   color: var(--lx-ink-muted);

@@ -123,12 +123,21 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
               </span>
             )}
           </div>
-          <input
-            type="text"
+          <textarea
+            rows={1}
             value={title}
-            onChange={(e) => onTitleChange(e.target.value)}
+            onChange={(e) => {
+              onTitleChange(e.target.value);
+              e.currentTarget.style.height = 'auto';
+              e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
+            }}
+            ref={(el) => {
+              if (!el) return;
+              el.style.height = 'auto';
+              el.style.height = `${el.scrollHeight}px`;
+            }}
             placeholder="강의 제목을 입력하세요"
-            className="w-full rounded bg-transparent px-1 py-0.5 text-[23px] font-bold tracking-[-0.02em] text-[#191919] outline-none focus:bg-[#f7f6f3] dark:text-[#ecebe6] dark:focus:bg-[#2a2a26]"
+            className="w-full resize-none overflow-hidden rounded bg-transparent px-1 py-0.5 font-serif text-[22px] font-bold leading-[1.35] tracking-[-0.02em] text-lx-ink outline-none focus:bg-lx-rail"
           />
         </div>
 

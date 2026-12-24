@@ -1,3 +1,26 @@
+## LEXIA (렉시아) v9.1.0 — 라이브 실사 검수 기반 다크모드 · 타이포 · 모달 정밀 마감
+
+> `v9.0.0` 라이브 브라우저 실사 검수(라이트/다크 `1440×900`)에서 확인된 7개 세부 결함과 마스터플랜 잔여 마감 항목을 일괄 수정한 품질 패치입니다.
+
+### 주요 변경 사항
+- **서고 모달 다크모드 가독성 완전 복구 (`LibraryFolderManager.tsx`, `LibraryModal.tsx`, `index.css`)**:
+  - 활성 폴더(`전체 서고 23`)의 흰 배경/흰 글자 충돌 해결 → `bg-lx-accent-soft` + `text-lx-accent` + 링 강조.
+  - 고정 문서 아이콘 사각형, `a1`–`a4` 코드 팩 배지, `필수` 배지 및 주요 버튼의 `#2f3437`/`#18181b` 다크 반전 번짐 제거, 행 액션 `.mac-hover-reveal` 통일.
+  - `index.css` 레거시 다크 브릿지에 `#eceae4`, `#e6e4de`, `#e8eef5`, `#55534e` 안전 매핑 추가.
+- **강의 준비실 정밀 마감 (`LectureStudioV2.tsx`, `BlockEditorPane.tsx`, `SourceReaderPane.tsx`)**:
+  - `교차검색 · AI` 버튼 다크 대비 복구, 활성 `목차·강의` 토글 톤 다운(내보내기 버튼만 주 강조).
+  - 긴 강의 제목이 글자 중간에서 잘리던 단일 행 `<input>`을 자동 줄바꿈 `font-serif` `<textarea>`로 교체.
+  - 원문 리더 헤더 좌측 여백 확보(`px-4`).
+- **헤더 툴팁 · 서식함 · 빠른 검색 (`App.tsx`, `FormsVault.tsx`, `CommandPaletteModal.tsx`)**:
+  - 헤더 워크스페이스 툴팁을 간결한 1줄 문구로 압축해 하단 툴바 가림 해소.
+  - `FormsVault` 카테고리 필터 스크롤바 및 텍스트 잘림 제거(`flex-wrap`).
+  - `CommandPaletteModal` 상단 퀵액션 `flex-wrap` 전환 및 현재 테마에 맞춰 `라이트 모드`/`다크 모드` 동적 표기.
+- **모달 크롬 & 읽기 경험 (`PageViewerModal.tsx`, `StandardizationWorkspace.tsx`, `StdCreateBoardModal.tsx`)**:
+  - `PageViewerModal`: `role="dialog"`, 상·하단 `bg-lx-rail` 통일, 텍스트 보기 **글자 크기 조절(`작게/보통/크게`)** 및 **페이지 복사** 버튼 추가.
+  - `StandardizationWorkspace`: 강렬한 검정 다중 선택 바를 차분한 Monograph 카드 바로 교체, `StdCreateBoardModal` `modal-enter` 적용.
+
+---
+
 ## LEXIA (렉시아) v9.0.0 — Modern Academic Monograph 플래그십 비주얼 대개편
 
 > 4개 전문 에이전트(Design System Architect · Design Benchmark Researcher · Brand/Type/Motion Specialist · Workspace Cohesion Auditor)의 병렬 감사·벤치마킹 결과를 토대로 **시안 B(Modern Academic Monograph — 현대 학술 총서)** 디자인 시스템을 전 워크스페이스에 일괄 적용한 메이저 비주얼 업그레이드입니다.

@@ -356,7 +356,7 @@ export const ChatPanel: React.FC<Props> = memo(({
       </div>
 
       {/* Group Collaborative Chat Banner */}
-      {activeSession && (activeSession.group_id || activeSession.is_shared) && (
+      {activeSession && (Boolean(activeSession.group_id) || Boolean(activeSession.is_shared)) && (
         <div className="flex items-center justify-between gap-2 border-b border-[#0f4c81]/15 bg-[#0f4c81]/[0.04] px-4 py-1.5 text-[11.5px] text-[#0f4c81]">
           <div className="flex min-w-0 items-center gap-1.5">
             <Users className="h-3.5 w-3.5 shrink-0" />
@@ -448,7 +448,7 @@ export const ChatPanel: React.FC<Props> = memo(({
               <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 {msg.role === 'user' ? (
                   <div className="flex max-w-[88%] flex-col items-end gap-1 sm:max-w-[78%]">
-                    {msg.author_label && (activeSession?.group_id || activeSession?.is_shared) && (
+                    {Boolean(msg.author_label) && (Boolean(activeSession?.group_id) || Boolean(activeSession?.is_shared)) && (
                       <span className="px-1 text-[10.5px] font-medium text-lx-muted">{msg.author_label}</span>
                     )}
                     <div

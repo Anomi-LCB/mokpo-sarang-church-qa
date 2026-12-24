@@ -136,17 +136,17 @@ const IconTipBtn: React.FC<{
       aria-label={tip}
       className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition disabled:cursor-not-allowed disabled:opacity-35 ${
         primary
-          ? 'border-[#2f3437] bg-[#2f3437] text-white hover:bg-[#191919]'
+          ? 'border-transparent bg-lx-accent text-lx-accent-ink hover:opacity-90'
           : active
-            ? 'border-[#2f3437] bg-[#efeee9] text-[#191919]'
+            ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
             : danger
-              ? 'border-[#eceae4] bg-white text-[#52514e] hover:border-red-200 hover:bg-red-50 hover:text-red-600'
-              : 'border-[#eceae4] bg-white text-[#52514e] hover:bg-[#f7f6f3] hover:text-[#191919]'
+              ? 'border-lx-border bg-lx-elevated text-lx-muted hover:border-red-400/40 hover:bg-lx-danger-bg hover:text-lx-danger-ink'
+              : 'border-lx-border bg-lx-elevated text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
       }`}
     >
       {children}
       {typeof badge === 'number' && badge > 0 && (
-        <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#2f3437] px-1 text-[9.5px] font-bold text-white">
+        <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-lx-accent px-1 text-[9.5px] font-bold text-lx-accent-ink">
           {badge}
         </span>
       )}
@@ -1242,17 +1242,17 @@ export const LibraryFolderManager: React.FC<Props> = ({
             }}
             className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition ${
               dropTargetFolderId === '__all__'
-                ? 'bg-[#e6e4de] ring-1 ring-[#2f3437]'
+                ? 'bg-lx-accent-soft ring-1 ring-[var(--lx-accent-border)] text-lx-accent'
                 : selectedFolderId === '__all__'
-                  ? 'bg-[#eceae4] font-semibold text-[#191919]'
-                  : 'text-[#37352f] hover:bg-[#efeee9]'
+                  ? 'bg-lx-accent-soft font-semibold text-lx-accent ring-1 ring-[var(--lx-accent-border)]'
+                  : 'text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
             }`}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <Layers className="h-3.5 w-3.5 shrink-0 text-[#787774]" />
+              <Layers className={`h-3.5 w-3.5 shrink-0 ${selectedFolderId === '__all__' ? 'text-lx-accent' : 'text-lx-muted'}`} />
               <span className="truncate">전체 서고</span>
             </span>
-            <span className="text-[11px] text-[#787774]">{documents.length}</span>
+            <span className={`font-mono text-[11px] tabular-nums-safe ${selectedFolderId === '__all__' ? 'text-lx-accent' : 'text-lx-muted'}`}>{documents.length}</span>
           </button>
 
           <button
@@ -1780,7 +1780,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => folderInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-lx-accent px-3 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink hover:opacity-90"
                 >
                   <FolderInput className="h-3.5 w-3.5" />
                   <span>PC 폴더 선택하여 시작</span>
@@ -1828,8 +1828,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 onClick={() => setCategory(cat)}
                 className={`chip-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
                   category === cat
-                    ? 'bg-[#2f3437] text-white'
-                    : 'bg-[#f7f6f3] text-[#52514e] hover:bg-[#eceae4]'
+                    ? 'bg-lx-accent text-lx-accent-ink'
+                    : 'bg-lx-pill text-lx-muted hover:text-lx-ink'
                 }`}
               >
                 {cat}
@@ -1884,7 +1884,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={onOpenDownloadTab}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#191919]"
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-md bg-lx-accent px-3.5 py-2 text-xs font-semibold text-lx-accent-ink hover:opacity-90"
                   >
                     <CloudDownload className="h-3.5 w-3.5" />
                     <span>서버에서 PDF 코드로 내려받기</span>
@@ -2066,10 +2066,10 @@ export const LibraryFolderManager: React.FC<Props> = ({
                                 ? `선택한 ${checkedDocIds.size}권 한꺼번에 끌어 이동`
                                 : '6점을 끌어 순서 변경 또는 폴더로 이동 (상·하단 자동 스크롤)'
                             }
-                            className={`cursor-grab rounded py-0.5 text-[#9b9a97] transition hover:bg-[#efeee9] hover:text-[#191919] active:cursor-grabbing ${
+                            className={`cursor-grab rounded py-0.5 text-lx-faint transition hover:bg-lx-hover hover:text-lx-ink active:cursor-grabbing ${
                               isChecked || dragDocId
                                 ? 'opacity-100'
-                                : 'opacity-0 group-hover:opacity-100'
+                                : 'mac-hover-reveal'
                             }`}
                           >
                             <GripVertical className="h-3.5 w-3.5" />
@@ -2098,8 +2098,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       <div
                         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded ${
                           status !== 'archive'
-                            ? 'bg-[#2f3437] text-white'
-                            : 'bg-[#f1f0ec] text-[#787774]'
+                            ? 'border border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
+                            : 'bg-lx-pill text-lx-muted'
                         }`}
                       >
                         {doc.file_type === 'xlsx' ? (
@@ -2190,7 +2190,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       className={`flex shrink-0 items-center gap-1 transition-opacity duration-100 ${
                         isMenuOpen
                           ? 'opacity-100'
-                          : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                          : 'mac-hover-reveal'
                       }`}
                     >
                       {isAdmin && (
@@ -2227,12 +2227,12 @@ export const LibraryFolderManager: React.FC<Props> = ({
                           title="작업대 배치 상태 변경 (불러오기 · 고정 · 필수)"
                           className={`chip-nowrap inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
                             status === 'admin_pin'
-                              ? 'border-[#0f4c81]/30 bg-[#e8eef5] text-[#0f4c81]'
+                              ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
                               : status === 'user_pin'
-                                ? 'border-[#2f3437] bg-[#2f3437] text-white'
+                                ? 'border-transparent bg-lx-accent text-lx-accent-ink'
                                 : status === 'shelf'
-                                  ? 'border-[#dcdad3] bg-[#f1f0ec] text-[#191919]'
-                                  : 'border-[#eceae4] bg-white text-[#37352f] hover:bg-[#f7f6f3]'
+                                  ? 'border-lx-border bg-lx-pill text-lx-ink'
+                                  : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover'
                           }`}
                         >
                           {status === 'admin_pin' && <ShieldCheck className="h-3 w-3" />}
@@ -2426,7 +2426,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       onClick={() =>
                         void handleMoveDocsToFolder(Array.from(checkedDocIds), batchTargetFolder)
                       }
-                      className="rounded-md bg-[#2f3437] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
+                      className="rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink hover:opacity-90"
                     >
                       이동
                     </button>
@@ -2481,7 +2481,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 />
                 <button
                   type="submit"
-                  className="rounded-md bg-[#2f3437] px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-[#191919]"
+                  className="rounded-md bg-lx-accent px-3 py-1 text-[11.5px] font-semibold text-lx-accent-ink hover:opacity-90"
                 >
                   폴더 생성 · 이동
                 </button>

@@ -74,7 +74,7 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-black/[0.08] bg-white p-5 shadow-2xl"
+        className="modal-enter max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-lx-border bg-lx-elevated p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-black/[0.07] pb-3">

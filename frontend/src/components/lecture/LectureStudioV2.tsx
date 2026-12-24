@@ -550,8 +550,8 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             onClick={() => setLeftOpen((v) => !v)}
             className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-medium transition ${
               leftOpen
-                ? 'border-[#191919] bg-[#191919] text-white dark:border-[#ecebe6] dark:bg-[#ecebe6] dark:text-[#191919]'
-                : 'border-[#dfe2dd] bg-white text-[#55534e] hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#1f2632]'
+                ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
+                : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
             }`}
             title="내 강의 / 교재·목차 레일 토글"
           >
@@ -691,8 +691,8 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 onClick={() => setRightOpen((v) => !v)}
                 className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-semibold transition ${
                   rightOpen
-                    ? 'border-[#134b7a] bg-[#eaf1f6] text-[#134b7a] dark:border-[#66b2d8]/40 dark:bg-[#66b2d8]/15 dark:text-[#66b2d8]'
-                    : 'border-[#dfe2dd] bg-white text-[#55534e] hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#1f2632]'
+                    ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
+                    : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
                 }`}
               >
                 <PanelRight className="h-3.5 w-3.5" />

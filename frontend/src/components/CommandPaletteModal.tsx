@@ -12,6 +12,7 @@ import {
   Settings,
   Shield,
   SquarePen,
+  Sun,
   Users,
   X,
 } from 'lucide-react';
@@ -184,8 +185,8 @@ export const CommandPaletteModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Quick Actions Bar — single horizontal strip */}
-        <div className="scroll-fade-r flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-black/[0.06] bg-[#fafaf9] px-4 py-2">
+        {/* Quick Actions Bar — clean wrapped strip (zero right-edge clipping) */}
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-lx-border bg-lx-rail px-4 py-2">
           {(
             [
               { id: 'new_chat', label: '새 대화', icon: SquarePen },
@@ -194,7 +195,9 @@ export const CommandPaletteModal: React.FC<Props> = ({
               { id: 'std', label: '표준화실', icon: FolderKanban },
               { id: 'lecture', label: '강의 준비실', icon: GraduationCap },
               { id: 'admin_os', label: '행정 OS', icon: Shield },
-              { id: 'toggle_dark', label: '다크 모드', icon: Moon },
+              document.documentElement.classList.contains('dark')
+                ? { id: 'toggle_dark', label: '라이트 모드', icon: Sun }
+                : { id: 'toggle_dark', label: '다크 모드', icon: Moon },
               { id: 'settings', label: '환경 설정', icon: Settings },
             ] as Array<{ id: CommandQuickAction; label: string; icon: React.ComponentType<{ className?: string }> }>
           ).map(({ id, label, icon: Icon }) => (
@@ -205,9 +208,9 @@ export const CommandPaletteModal: React.FC<Props> = ({
                 onClose();
                 onQuickAction(id);
               }}
-              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181b] hover:bg-[#f4f4f2]"
+              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11px] font-medium text-lx-ink transition hover:border-lx-accent-border hover:bg-lx-hover"
             >
-              <Icon className="h-3 w-3 text-[#0f4c81]" />
+              <Icon className="h-3 w-3 text-lx-accent" />
               <span>{label}</span>
             </button>
           ))}

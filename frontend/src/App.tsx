@@ -126,12 +126,15 @@ const ToolbarTip: React.FC<{
   children: React.ReactNode;
 }> = ({ label, align = 'center', className = '', children }) => {
   const hasDisplayClass = /\b(hidden|flex|inline-flex|block|inline-block|grid)\b/.test(className);
+  const compact = label.length <= 28;
   return (
     <div className={`group/tip relative ${hasDisplayClass ? '' : 'inline-flex'} items-center ${className}`}>
       {children}
       <div
         role="tooltip"
-        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 hidden max-w-[260px] whitespace-normal rounded-lg border border-black/[0.08] bg-[#18181b] px-2.5 py-1 text-[11px] leading-snug font-medium text-white opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:visible group-has-[:focus-visible]/tip:opacity-100 lg:block dark:border-white/12 dark:bg-[#27272e] dark:text-[#f4f4f6] ${
+        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 hidden rounded-lg border border-black/[0.08] bg-[#18181b] px-2.5 py-1 text-[11px] leading-snug font-medium text-white opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:visible group-has-[:focus-visible]/tip:opacity-100 lg:block dark:border-white/12 dark:bg-[#222936] dark:text-[#eff2f6] ${
+          compact ? 'whitespace-nowrap' : 'max-w-[300px] whitespace-normal'
+        } ${
           align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
         }`}
       >
@@ -1306,7 +1309,7 @@ export function App() {
           {/* Sole Primary 3-Workspace Switcher */}
           {!isOfflineMode && (
             <div className="inline-flex shrink-0 rounded-lg border border-lx-border bg-lx-rail p-0.5">
-              <ToolbarTip label="교회 법규·행정 원문 검색 및 질문" align="left">
+              <ToolbarTip label="법규·행정 원문 검색" align="left">
                 <button
                   type="button"
                   onClick={() => setWorkspace('qa')}
@@ -1319,7 +1322,7 @@ export function App() {
                   행정 Q&amp;A
                 </button>
               </ToolbarTip>
-              <ToolbarTip label="부서 자료 수집 · 투표 · 정규 PDF 편찬" align="left">
+              <ToolbarTip label="자료 수집 · 투표 · PDF 편찬" align="left">
                 <button
                   type="button"
                   onClick={() => setWorkspace('std')}
@@ -1333,7 +1336,7 @@ export function App() {
                   <span>표준화실</span>
                 </button>
               </ToolbarTip>
-              <ToolbarTip label="책 PDF 저자 의도 해부 · 강의안 · 학습지 · 인포그래픽" align="left">
+              <ToolbarTip label="교재 원문 해부 · 강의안 집필" align="left">
                 <button
                   type="button"
                   onClick={() => setWorkspace('lecture')}
@@ -1680,7 +1683,7 @@ export function App() {
         <Suspense
           fallback={
             <div className="flex flex-1 items-center justify-center bg-white text-xs text-[#71717a]">
-              강의 준비실 v5.0 불러오는 중...
+              강의 준비실 불러오는 중...
             </div>
           }
         >

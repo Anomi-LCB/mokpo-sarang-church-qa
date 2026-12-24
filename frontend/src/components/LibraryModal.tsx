@@ -682,7 +682,7 @@ export const LibraryModal: React.FC<Props> = ({
                             />
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="chip-nowrap rounded bg-[#18181b] px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-white">
+                                <span className="chip-nowrap rounded border border-lx-border bg-lx-pill px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-lx-ink">
                                   {pack.pack_id}
                                 </span>
                                 <span className="text-xs font-semibold text-[#18181b]">{pack.title}</span>
@@ -746,7 +746,7 @@ export const LibraryModal: React.FC<Props> = ({
                                 setCatalogError('');
                                 void runPackDownload([{ pack_id: pack.pack_id, code: c }]);
                               }}
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#27272a] disabled:opacity-45"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-[11px] font-semibold text-lx-accent-ink hover:opacity-90 disabled:opacity-45"
                             >
                               <CloudDownload className="h-3 w-3" />
                               <span>이 자료만 받기</span>
@@ -967,7 +967,7 @@ export const LibraryModal: React.FC<Props> = ({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="chip-nowrap rounded bg-[#18181b] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                            <span className="chip-nowrap rounded border border-lx-border bg-lx-pill px-1.5 py-0.5 font-mono text-[10px] font-bold text-lx-ink">
                               {hp.pack_id}
                             </span>
                             <span className="truncate text-xs font-semibold text-[#18181b]">{hp.title}</span>

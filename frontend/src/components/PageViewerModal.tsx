@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileText, Highlighter, Image as ImageIcon, Loader2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, FileText, Highlighter, Image as ImageIcon, Loader2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, safeAssetUrl } from '../api';
 import { getOfflinePageText, type OfflineBundle } from '../offlineStore';
 
@@ -99,6 +99,8 @@ export const PageViewerModal: React.FC<Props> = ({
     text: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [textScale, setTextScale] = useState<'sm' | 'md' | 'lg'>('md');
+  const [copiedPage, setCopiedPage] = useState(false);
   const textBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -256,11 +258,14 @@ export const PageViewerModal: React.FC<Props> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={meta?.doc_title || '원본 페이지 보기'}
         data-modal="page-viewer"
-        className="modal-enter flex h-[min(90dvh,800px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(90dvh,800px)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-lx-border bg-lx-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/[0.07] bg-[#fafaf9] px-4 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-4 py-3">
           <div className="min-w-[140px] flex-1">
             <h3 className="truncate text-sm font-semibold text-[#18181b]">{meta?.doc_title || '원본 페이지 보기'}</h3>
             <p className="text-[11px] text-[#71717a] tabular-nums-safe">
@@ -393,16 +398,62 @@ export const PageViewerModal: React.FC<Props> = ({
               />
             </div>
           ) : (
-            <div
-              ref={textBoxRef}
-              className="mx-auto max-w-2xl rounded-xl border border-black/[0.08] bg-white p-5 whitespace-pre-wrap text-[13.5px] leading-7 text-[#27272a]"
-            >
-              {highlightedNodes.nodes || '추출된 텍스트가 없습니다.'}
+            <div className="mx-auto max-w-2xl overflow-hidden rounded-xl border border-lx-border bg-lx-elevated shadow-[var(--lx-shadow-xs)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-4 py-2">
+                <div className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface p-0.5 text-[11px]">
+                  {(
+                    [
+                      { id: 'sm', label: '작게' },
+                      { id: 'md', label: '보통' },
+                      { id: 'lg', label: '크게' },
+                    ] as const
+                  ).map((sz) => (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      onClick={() => setTextScale(sz.id)}
+                      className={`rounded px-2 py-0.5 font-medium transition ${
+                        textScale === sz.id
+                          ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                          : 'text-lx-muted hover:text-lx-ink'
+                      }`}
+                    >
+                      {sz.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={!meta?.text}
+                  onClick={() => {
+                    if (!meta?.text) return;
+                    navigator.clipboard?.writeText(meta.text).catch(() => {});
+                    setCopiedPage(true);
+                    window.setTimeout(() => setCopiedPage(false), 1600);
+                  }}
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
+                >
+                  {copiedPage ? <Check className="h-3 w-3 text-lx-positive-ink" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedPage ? '복사됨' : '페이지 복사'}</span>
+                </button>
+              </div>
+              <div
+                ref={textBoxRef}
+                className={`p-5 whitespace-pre-wrap font-serif text-lx-ink-2 sm:p-6 ${
+                  textScale === 'sm'
+                    ? 'text-[13px] leading-[1.72]'
+                    : textScale === 'lg'
+                      ? 'text-[16px] leading-[1.88]'
+                      : 'text-[14.5px] leading-[1.82]'
+                }`}
+              >
+                {highlightedNodes.nodes || '추출된 텍스트가 없습니다.'}
+              </div>
             </div>
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-black/[0.07] bg-white px-4 py-2.5">
+        <div className="flex items-center justify-between border-t border-lx-border bg-lx-rail px-4 py-2.5">
           <button
             type="button"
             disabled={pageNo <= 1}
