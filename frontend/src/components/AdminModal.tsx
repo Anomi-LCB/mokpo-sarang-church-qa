@@ -1135,7 +1135,7 @@ export const AdminModal: React.FC<Props> = ({
                 LEXIA <span className="font-medium text-[#787774]">렉시아</span> · 환경 설정
               </h3>
               <span className="rounded bg-[#efeee9] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#52514e]">
-                v{updateInfo?.current_version || '10.4.0'}
+                v{updateInfo?.current_version || '10.5.0'}
               </span>
             </div>
             <p className="mt-0.5 truncate text-[11.5px] text-[#787774]">

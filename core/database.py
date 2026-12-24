@@ -127,6 +127,14 @@ CREATE TABLE IF NOT EXISTS chunks (
     FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS chunk_parents (
+    doc_id TEXT NOT NULL,
+    parent_key TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (doc_id, parent_key),
+    FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS chunk_refs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_chunk_id INTEGER NOT NULL,
@@ -493,6 +501,17 @@ class Database:
                 conn.execute("ALTER TABLE chunks ADD COLUMN parent_content TEXT NOT NULL DEFAULT ''")
             if "chunk_type" not in chunk_cols:
                 conn.execute("ALTER TABLE chunks ADD COLUMN chunk_type TEXT NOT NULL DEFAULT 'clause'")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chunk_parents (
+                    doc_id TEXT NOT NULL,
+                    parent_key TEXT NOT NULL,
+                    content TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (doc_id, parent_key),
+                    FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
+                )
+                """
+            )
 
     def ensure_default_notebook(self) -> dict[str, Any]:
         nb = self.get_notebook(DEFAULT_NOTEBOOK_ID)
@@ -748,6 +767,7 @@ class Database:
         with self.connect() as conn:
             conn.execute("DELETE FROM pages WHERE doc_id = ?", (doc_id,))
             conn.execute("DELETE FROM chunk_refs WHERE doc_id = ?", (doc_id,))
+            conn.execute("DELETE FROM chunk_parents WHERE doc_id = ?", (doc_id,))
             conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
             conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
 
@@ -770,6 +790,7 @@ class Database:
                 ],
             )
 
+            parent_map: dict[str, str] = {}
             for ch in chunks:
                 ctx_hdr = ch.get("context_header", "") or ""
                 heading = ch.get("heading", "") or ""
@@ -777,12 +798,18 @@ class Database:
                 content = ch["content"]
                 parent_key = ch.get("parent_key", "") or ""
                 raw_parent = ch.get("parent_content", "") or ""
-                # Only persist parent_content when it adds real article context (avoids duplicating content verbatim)
-                parent_content = (
+                useful_parent = (
                     raw_parent
                     if (len(raw_parent) > len(content) + 60 and len(raw_parent) <= 4000)
                     else ""
                 )
+                inline_parent = ""
+                if useful_parent:
+                    if parent_key:
+                        if len(useful_parent) > len(parent_map.get(parent_key, "")):
+                            parent_map[parent_key] = useful_parent
+                    else:
+                        inline_parent = useful_parent
                 chunk_type = ch.get("chunk_type", "clause") or "clause"
 
                 tok = build_search_tokens(f"{ctx_hdr} {heading} {sec_path} {content}")
@@ -806,7 +833,7 @@ class Database:
                         len(content),
                         parent_key,
                         ctx_hdr,
-                        parent_content,
+                        inline_parent,
                         chunk_type,
                     ),
                 )
@@ -840,6 +867,11 @@ class Database:
                             for r in refs
                         ],
                     )
+            if parent_map:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO chunk_parents(doc_id, parent_key, content) VALUES (?, ?, ?)",
+                    [(doc_id, pk, ptxt) for pk, ptxt in parent_map.items()],
+                )
 
     # ---- v4.0 Corpus Fingerprint, Legal Cross-References & Local Neural Embeddings ----
     def get_corpus_fingerprint(self, notebook_id: str) -> str:
@@ -874,9 +906,13 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT id, doc_id, page_start, page_end, heading, section_path, content,
-                       parent_key, context_header, parent_content, chunk_type
-                FROM chunks WHERE id IN ({ph})
+                SELECT c.id, c.doc_id, c.page_start, c.page_end, c.heading, c.section_path, c.content,
+                       c.parent_key, c.context_header,
+                       COALESCE(NULLIF(cp.content, ''), c.parent_content) AS parent_content,
+                       c.chunk_type
+                FROM chunks c
+                LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
+                WHERE c.id IN ({ph})
                 """,
                 chunk_ids,
             ).fetchall()

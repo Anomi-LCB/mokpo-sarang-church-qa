@@ -668,6 +668,27 @@ export const api = {
         };
       };
     }>('/api/storage/optimize', { method: 'POST', body: JSON.stringify(opts) }),
+  pruneOriginalsToMarkdown: (
+    payload: { notebook_id?: string; doc_ids?: string[] },
+    adminPin: string
+  ) =>
+    reqJson<{
+      ok: boolean;
+      pruned_count: number;
+      reclaimed_bytes: number;
+      errors: string[];
+      audit: {
+        total_bytes: number;
+        docs_active_bytes: number;
+        docs_active_count: number;
+        docs_pruned_count: number;
+        markdown_bytes: number;
+      };
+    }>('/api/storage/prune-originals', {
+      method: 'POST',
+      headers: { 'X-Admin-Pin': adminPin },
+      body: JSON.stringify(payload),
+    }),
 
   getRemotePdfPacks: (notebookId: string, url = '') => {
     const q = new URLSearchParams({ notebook_id: notebookId });

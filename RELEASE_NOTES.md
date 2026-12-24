@@ -1,3 +1,17 @@
+## LEXIA (렉시아) v10.5.0 — `chunk_parents` 정규화 중복 제거(-31 MB) & PDF 무손실 압축·원본 비우기 UI
+
+> SQLite 내부에서 형제 청크마다 반복 저장되던 상위 조문(`parent_content`)을 전용 `chunk_parents` 테이블로 정규화해 DB 용량을 추가 대폭 절감하고, 서고에서 **기존 PDF 무손실 압축** 및 **PIN 보호 원본 비우기(`.md.gz`만 보관)**를 직접 실행할 수 있도록 완성한 업데이트입니다.
+
+### 주요 변경 사항
+- **`chunk_parents` 정규화 중복 제거 (`core/database.py`, `core/retriever.py`, `core/compact_storage.py`, `server/pdf_packs.py`)**:
+  - 동일 `(doc_id, parent_key)` 상위 조문을 단 1회만 `chunk_parents`에 저장하고 검색·PDF 팩 내보내기/가져오기 시 `LEFT JOIN`으로 투명 복원.
+  - 기존 DB의 중복 `parent_content`를 `POST /api/storage/optimize` 실행 시 자동 마이그레이션·정리(`VACUUM` 포함).
+- **서고 초경량 저장 관리 UI 완성 (`LibraryFolderManager.tsx`, `AdminPinConfirmModal.tsx`)**:
+  - **`기존 PDF 무손실 압축`** 원클릭 버튼 추가(`garbage=4, deflate=True, clean=True`).
+  - **`원본 비우고 .md.gz만 보관`** PIN 확인(`AdminPinConfirmModal`, `z-[70]`) 흐름 추가 — 검색·강의 준비실·`.md.gz` 아카이브는 100% 보존되며, 삭제 전 자동 `.db.gz` 백업 생성.
+
+---
+
 ## LEXIA (렉시아) v10.4.0 — 전 자료 초경량 데이터화 · 자동 압축 저장 엔진
 
 > Markdown 아카이브(`.md.gz`), SQLite 중복 토큰 제거, DB 백업(`.db.gz`), PDF 무손실 스트림 압축, 업로드 이미지 WebP 자동 변환 및 고아 파일 자동 정리를 통합한 초경량 저장 시스템입니다.

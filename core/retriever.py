@@ -148,10 +148,13 @@ def _lexical_candidates_for_subquery(
             match_expr = " OR ".join(dict.fromkeys(primary_terms))
             sql = f"""
                 SELECT c.id, c.doc_id, c.page_start, c.page_end, c.heading, c.section_path, c.content,
-                       c.parent_key, c.context_header, c.parent_content, c.chunk_type,
+                       c.parent_key, c.context_header,
+                       COALESCE(NULLIF(cp.content, ''), c.parent_content) AS parent_content,
+                       c.chunk_type,
                        bm25(chunks_fts, 1.0, 2.5, 1.5) AS raw_bm25
                 FROM chunks_fts
                 JOIN chunks c ON c.id = chunks_fts.chunk_id
+                LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
                 WHERE chunks_fts MATCH ?
                   AND c.notebook_id = ?
                   AND c.doc_id IN ({placeholders})
@@ -167,10 +170,13 @@ def _lexical_candidates_for_subquery(
             bg_expr = " OR ".join(dict.fromkeys(bigram_terms))
             bg_sql = f"""
                 SELECT c.id, c.doc_id, c.page_start, c.page_end, c.heading, c.section_path, c.content,
-                       c.parent_key, c.context_header, c.parent_content, c.chunk_type,
+                       c.parent_key, c.context_header,
+                       COALESCE(NULLIF(cp.content, ''), c.parent_content) AS parent_content,
+                       c.chunk_type,
                        bm25(chunks_fts, 1.0, 2.5, 1.5) AS raw_bm25
                 FROM chunks_fts
                 JOIN chunks c ON c.id = chunks_fts.chunk_id
+                LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
                 WHERE chunks_fts MATCH ?
                   AND c.notebook_id = ?
                   AND c.doc_id IN ({placeholders})
@@ -185,11 +191,14 @@ def _lexical_candidates_for_subquery(
         for ref in clause_refs[:4]:
             rows = conn.execute(
                 f"""
-                SELECT id, doc_id, page_start, page_end, heading, section_path, content,
-                       parent_key, context_header, parent_content, chunk_type, -11.0 AS raw_bm25
-                FROM chunks
-                WHERE notebook_id = ? AND doc_id IN ({placeholders})
-                  AND (heading LIKE ? OR context_header LIKE ? OR content LIKE ?)
+                SELECT c.id, c.doc_id, c.page_start, c.page_end, c.heading, c.section_path, c.content,
+                       c.parent_key, c.context_header,
+                       COALESCE(NULLIF(cp.content, ''), c.parent_content) AS parent_content,
+                       c.chunk_type, -11.0 AS raw_bm25
+                FROM chunks c
+                LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
+                WHERE c.notebook_id = ? AND c.doc_id IN ({placeholders})
+                  AND (c.heading LIKE ? OR c.context_header LIKE ? OR c.content LIKE ?)
                 LIMIT 25
                 """,
                 [notebook_id, *allowed_doc_ids, f"%{ref}%", f"%{ref}%", f"%{ref}%"],
@@ -204,11 +213,14 @@ def _lexical_candidates_for_subquery(
                 spaced_pat = f"%{kw[:2]} {kw[2:]}%"
                 rows = conn.execute(
                     f"""
-                    SELECT id, doc_id, page_start, page_end, heading, section_path, content,
-                           parent_key, context_header, parent_content, chunk_type, -8.0 AS raw_bm25
-                    FROM chunks
-                    WHERE notebook_id = ? AND doc_id IN ({placeholders})
-                      AND (heading LIKE ? OR content LIKE ?)
+                    SELECT c.id, c.doc_id, c.page_start, c.page_end, c.heading, c.section_path, c.content,
+                           c.parent_key, c.context_header,
+                           COALESCE(NULLIF(cp.content, ''), c.parent_content) AS parent_content,
+                           c.chunk_type, -8.0 AS raw_bm25
+                    FROM chunks c
+                    LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
+                    WHERE c.notebook_id = ? AND c.doc_id IN ({placeholders})
+                      AND (c.heading LIKE ? OR c.content LIKE ?)
                     LIMIT 16
                     """,
                     [notebook_id, *allowed_doc_ids, spaced_pat, spaced_pat],
@@ -323,12 +335,15 @@ def _expand_cross_references(
             t_ph = ",".join("?" for _ in target_doc_ids)
             row = conn.execute(
                 f"""
-                SELECT id, doc_id, page_start, page_end, heading, section_path, content,
-                       parent_key, context_header, parent_content, chunk_type
-                FROM chunks
-                WHERE notebook_id = ? AND doc_id IN ({t_ph})
-                  AND (parent_key = ? OR heading LIKE ? OR context_header LIKE ?)
-                ORDER BY CASE WHEN parent_key = ? THEN 0 ELSE 1 END, id ASC
+                SELECT c.id, c.doc_id, c.page_start, c.page_end, c.heading, c.section_path, c.content,
+                       c.parent_key, c.context_header,
+                       COALESCE(NULLIF(cp.content, ''), c.parent_content) AS parent_content,
+                       c.chunk_type
+                FROM chunks c
+                LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
+                WHERE c.notebook_id = ? AND c.doc_id IN ({t_ph})
+                  AND (c.parent_key = ? OR c.heading LIKE ? OR c.context_header LIKE ?)
+                ORDER BY CASE WHEN c.parent_key = ? THEN 0 ELSE 1 END, c.id ASC
                 LIMIT 1
                 """,
                 [notebook_id, *target_doc_ids, target, f"%{target}%", f"%{target}%", target],

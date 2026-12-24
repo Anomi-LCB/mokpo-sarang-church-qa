@@ -197,9 +197,13 @@ def _extract_doc_index_dump(db: Database, doc_id: str) -> dict[str, Any]:
             dict(r)
             for r in conn.execute(
                 """
-                SELECT id, page_start, page_end, heading, section_path, content, search_tokens,
-                       char_len, parent_key, context_header, parent_content, chunk_type
-                FROM chunks WHERE doc_id = ? ORDER BY id
+                SELECT c.id, c.page_start, c.page_end, c.heading, c.section_path, c.content, c.search_tokens,
+                       c.char_len, c.parent_key, c.context_header,
+                       COALESCE(NULLIF(cp.content, ''), c.parent_content) AS parent_content,
+                       c.chunk_type
+                FROM chunks c
+                LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
+                WHERE c.doc_id = ? ORDER BY c.id
                 """,
                 (doc_id,),
             ).fetchall()
@@ -529,6 +533,7 @@ def import_decrypted_pack_into_db(
         # Cleanly replace any prior copy of this same document ID
         conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
         conn.execute("DELETE FROM chunk_refs WHERE doc_id = ?", (doc_id,))
+        conn.execute("DELETE FROM chunk_parents WHERE doc_id = ?", (doc_id,))
         conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
         conn.execute("DELETE FROM pages WHERE doc_id = ?", (doc_id,))
         conn.execute("DELETE FROM forms_catalog WHERE doc_id = ?", (doc_id,))
@@ -581,6 +586,7 @@ def import_decrypted_pack_into_db(
 
         old_to_new_chunk_id: dict[int, int] = {}
         fts_rows: list[tuple[Any, ...]] = []
+        parent_map: dict[str, str] = {}
         for ch in chunks:
             tok_val = str(ch.get("search_tokens") or "")
             if not tok_val:
@@ -589,6 +595,15 @@ def import_decrypted_pack_into_db(
                 tok_val = build_search_tokens(
                     f"{ch.get('context_header') or ''} {ch.get('heading') or ''} {ch.get('section_path') or ''} {ch.get('content') or ''}"
                 )
+            p_key = str(ch.get("parent_key") or "")
+            p_txt = str(ch.get("parent_content") or "")
+            inline_parent = ""
+            if p_txt:
+                if p_key:
+                    if len(p_txt) > len(parent_map.get(p_key, "")):
+                        parent_map[p_key] = p_txt
+                else:
+                    inline_parent = p_txt
             cur = conn.execute(
                 """
                 INSERT INTO chunks (
@@ -607,9 +622,9 @@ def import_decrypted_pack_into_db(
                     str(ch.get("content") or ""),
                     "",
                     int(ch.get("char_len") or len(str(ch.get("content") or ""))),
-                    str(ch.get("parent_key") or ""),
+                    p_key,
                     str(ch.get("context_header") or ""),
-                    str(ch.get("parent_content") or ""),
+                    inline_parent,
                     str(ch.get("chunk_type") or "clause"),
                 ),
             )
@@ -624,6 +639,12 @@ def import_decrypted_pack_into_db(
                     notebook_id,
                     new_cid,
                 )
+            )
+
+        if parent_map:
+            conn.executemany(
+                "INSERT OR REPLACE INTO chunk_parents(doc_id, parent_key, content) VALUES (?, ?, ?)",
+                [(doc_id, pk, pt) for pk, pt in parent_map.items()],
             )
 
         if fts_rows:

@@ -44,6 +44,9 @@ import type { DocumentItem, LibraryFolder } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 import type { FolderRuleDraft } from './library/FolderRulePanel';
 
+const AdminPinConfirmModal = lazy(() =>
+  import('./AdminPinConfirmModal').then((m) => ({ default: m.AdminPinConfirmModal }))
+);
 const BatchUpdateModal = lazy(() =>
   import('./library/BatchUpdateModal').then((m) => ({ default: m.BatchUpdateModal }))
 );
@@ -217,6 +220,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
     total_bytes: number;
     reclaimable_safe_bytes: number;
     docs_active_bytes: number;
+    docs_active_count?: number;
     db_bytes: number;
     markdown_bytes: number;
     markdown_gzip_count: number;
@@ -227,6 +231,10 @@ export const LibraryFolderManager: React.FC<Props> = ({
       compact_images_webp: boolean;
       prune_original_after_index: boolean;
     };
+  } | null>(null);
+  const [prunePinTarget, setPrunePinTarget] = useState<{
+    docCount: number;
+    reclaimMb: number;
   } | null>(null);
   const [mdBusy, setMdBusy] = useState<boolean>(false);
   const externalPdfMdRef = useRef<HTMLInputElement>(null);
@@ -1905,6 +1913,52 @@ export const LibraryFolderManager: React.FC<Props> = ({
                               {mdBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
                               <span>안전 일괄 최적화 실행</span>
                             </button>
+                            <button
+                              type="button"
+                              disabled={mdBusy}
+                              onClick={async () => {
+                                setMdBusy(true);
+                                try {
+                                  const res = await api.optimizeStorage({
+                                    compact_pdfs: true,
+                                    clean_exports_days: 7,
+                                    compact_db: false,
+                                  });
+                                  const au = await api.getStorageAudit();
+                                  setStorageAudit(au);
+                                  flash(
+                                    `PDF 무손실 압축 완료: ${res.details.pdfs_compacted || 0}권 압축 · ${(res.saved_bytes / (1024 * 1024)).toFixed(2)} MB 절감`
+                                  );
+                                } catch (ex) {
+                                  setErr(ex instanceof Error ? ex.message : 'PDF 압축 실패');
+                                } finally {
+                                  setMdBusy(false);
+                                }
+                              }}
+                              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-lx-border bg-lx-surface px-2.5 py-1.5 text-[11px] font-medium text-lx-ink-2 transition hover:bg-lx-hover disabled:opacity-45"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>기존 PDF 무손실 압축</span>
+                            </button>
+                            {storageAudit.docs_active_bytes > 0 && (
+                              <button
+                                type="button"
+                                disabled={mdBusy}
+                                onClick={() => {
+                                  setShowMdMenu(false);
+                                  setPrunePinTarget({
+                                    docCount: storageAudit.docs_active_count || 0,
+                                    reclaimMb: storageAudit.docs_active_bytes / (1024 * 1024),
+                                  });
+                                }}
+                                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-lx-border px-2.5 py-1.5 text-[10.5px] font-medium text-lx-danger-ink transition hover:bg-lx-danger-bg disabled:opacity-45"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>
+                                  원본 비우고 .md.gz만 보관 (약 {(storageAudit.docs_active_bytes / (1024 * 1024)).toFixed(0)} MB 절감)
+                                </span>
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -2807,6 +2861,24 @@ export const LibraryFolderManager: React.FC<Props> = ({
         onCancel={() => setDeleteFolderTarget(null)}
         onConfirm={confirmDeleteFolder}
       />
+      {prunePinTarget && (
+        <Suspense fallback={null}>
+          <AdminPinConfirmModal
+            title="원본 비우기 (.md.gz만 보관)"
+            targetName={`스캔 이미지 원본 ${prunePinTarget.docCount || '전체'}권 삭제 · 약 ${prunePinTarget.reclaimMb.toFixed(1)} MB 절감 (검색·강의·.md.gz는 100% 보존)`}
+            onClose={() => setPrunePinTarget(null)}
+            onConfirm={async (pin) => {
+              const res = await api.pruneOriginalsToMarkdown({ notebook_id: notebookId }, pin);
+              const au = await api.getStorageAudit();
+              setStorageAudit(au);
+              onRefresh();
+              flash(
+                `원본 비우기 완료: ${res.pruned_count}권 · ${(res.reclaimed_bytes / (1024 * 1024)).toFixed(1)} MB 회수 (.md.gz·검색 유지)`
+              );
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

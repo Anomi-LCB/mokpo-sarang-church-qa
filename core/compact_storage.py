@@ -225,7 +225,19 @@ def get_storage_audit(db: Database) -> dict[str, Any]:
                 "SELECT COALESCE(SUM(LENGTH(CAST(parent_content AS BLOB))), 0) FROM chunks "
                 "WHERE parent_content != '' AND (LENGTH(parent_content) <= LENGTH(content) + 60 OR LENGTH(parent_content) > 4000)"
             ).fetchone()
-            db_redundant_bytes = int((row_tok[0] if row_tok else 0) + (row_par[0] if row_par else 0))
+            row_dup_par_tot = conn.execute(
+                "SELECT COALESCE(SUM(LENGTH(CAST(parent_content AS BLOB))), 0) FROM chunks "
+                "WHERE parent_content != '' AND parent_key != '' AND LENGTH(parent_content) > LENGTH(content) + 60 AND LENGTH(parent_content) <= 4000"
+            ).fetchone()
+            row_dup_par_uniq = conn.execute(
+                "SELECT COALESCE(SUM(mx), 0) FROM ("
+                "  SELECT MAX(LENGTH(CAST(parent_content AS BLOB))) AS mx FROM chunks "
+                "  WHERE parent_content != '' AND parent_key != '' AND LENGTH(parent_content) > LENGTH(content) + 60 AND LENGTH(parent_content) <= 4000 "
+                "  GROUP BY doc_id, parent_key"
+                ")"
+            ).fetchone()
+            dup_par_waste = max(0, int((row_dup_par_tot[0] if row_dup_par_tot else 0) - (row_dup_par_uniq[0] if row_dup_par_uniq else 0)))
+            db_redundant_bytes = int((row_tok[0] if row_tok else 0) + (row_par[0] if row_par else 0) + dup_par_waste)
     except Exception:
         pass
 
@@ -356,6 +368,7 @@ def optimize_storage(
         "pdfs_compacted": 0,
         "pdf_bytes_saved": 0,
         "db_rows_deduped": 0,
+        "db_parents_normalized": 0,
     }
 
     # 1. Remove orphaned files inside notebooks/*/docs/
@@ -458,6 +471,17 @@ def optimize_storage(
     if compact_db:
         try:
             with db.connect() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS chunk_parents (
+                        doc_id TEXT NOT NULL,
+                        parent_key TEXT NOT NULL,
+                        content TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY (doc_id, parent_key),
+                        FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
+                    )
+                    """
+                )
                 c1 = conn.execute(
                     "UPDATE chunks SET search_tokens = '' WHERE search_tokens != ''"
                 )
@@ -465,7 +489,22 @@ def optimize_storage(
                     "UPDATE chunks SET parent_content = '' "
                     "WHERE parent_content != '' AND (LENGTH(parent_content) <= LENGTH(content) + 60 OR LENGTH(parent_content) > 4000)"
                 )
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO chunk_parents(doc_id, parent_key, content)
+                    SELECT doc_id, parent_key, parent_content
+                    FROM chunks
+                    WHERE parent_content != '' AND parent_key != ''
+                      AND LENGTH(parent_content) > LENGTH(content) + 60
+                      AND LENGTH(parent_content) <= 4000
+                    GROUP BY doc_id, parent_key
+                    """
+                )
+                c3 = conn.execute(
+                    "UPDATE chunks SET parent_content = '' WHERE parent_content != '' AND parent_key != ''"
+                )
                 details["db_rows_deduped"] = max(0, c1.rowcount) + max(0, c2.rowcount)
+                details["db_parents_normalized"] = max(0, c3.rowcount)
                 conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')")
         except Exception:
             pass
