@@ -73,7 +73,7 @@ def _build_approval_table_html(slots: list[str], compact: bool = False) -> str:
     )
 
 
-def _collect_board_image_attachments(submissions: list[dict[str, Any]], max_images: int = 8) -> list[dict[str, Any]]:
+def _collect_board_image_attachments(submissions: list[dict[str, Any]], max_images: int = 24) -> list[dict[str, Any]]:
     """Prepare resized image previews (data URI + path) for inclusion in publication PDF/DOCX appendices."""
     attachments: list[dict[str, Any]] = []
     try:
@@ -196,6 +196,72 @@ _NUM_RULE_RE = re.compile(r"(\d+(?:,\d{3})*(?:\.\d+)?\s*(?:만\s*원|억\s*원|�
 _AUTH_TERMS = ("당회장", "당회", "제직회", "공동의회", "노회", "총회", "재정부장", "재정부", "위원장", "부서장", "지도교역자", "위임전결")
 
 
+def _build_cluster_corpus_map(submissions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group ALL active submissions by cluster (or subfolder), deduplicating identical file_hash."""
+    groups: dict[str, dict[str, Any]] = {}
+    seen_hashes: set[str] = set()
+    for s in submissions:
+        fh = str(s.get("file_hash") or "").strip()
+        is_dup = bool(fh and fh in seen_hashes)
+        if fh:
+            seen_hashes.add(fh)
+        rel_folder = str((s.get("meta") or {}).get("rel_folder") or "").strip()
+        leaf_folder = [p.strip() for p in rel_folder.replace("\\", "/").split("/") if p.strip()][-1] if rel_folder else ""
+        key = str(s.get("ai_cluster_key") or "").strip() or leaf_folder or "기타 수합 자료"
+        g = groups.setdefault(
+            key,
+            {
+                "cluster_key": key,
+                "items": [],
+                "unique_items": [],
+                "duplicate_count": 0,
+                "tags": [],
+            },
+        )
+        g["items"].append(s)
+        if is_dup:
+            g["duplicate_count"] += 1
+        else:
+            g["unique_items"].append(s)
+        for t in s.get("ai_tags") or []:
+            ts = str(t).strip()
+            if ts and ts not in g["tags"] and len(g["tags"]) < 8:
+                g["tags"].append(ts)
+
+    clusters: list[dict[str, Any]] = []
+    for key, g in groups.items():
+        ranked = sorted(
+            g["unique_items"] or g["items"],
+            key=lambda x: len((x.get("extracted_text") or "").strip()),
+            reverse=True,
+        )
+        summaries = [
+            f"- {x['title']} ({x.get('file_name') or '직접작성'}): {(x.get('ai_summary') or x.get('notes') or '')[:160]}"
+            for x in ranked[:12]
+        ]
+        excerpts = [
+            f"[{x['title']}]\n{((x.get('extracted_text') or x.get('notes') or '').strip())[:700]}"
+            for x in ranked[:4]
+            if (x.get("extracted_text") or x.get("notes") or "").strip()
+        ]
+        clusters.append(
+            {
+                "cluster_key": key,
+                "total_count": len(g["items"]),
+                "unique_count": len(g["unique_items"]),
+                "duplicate_count": g["duplicate_count"],
+                "titles": [str(x["title"]) for x in g["items"]],
+                "file_names": [str(x.get("file_name") or "직접작성") for x in g["items"]],
+                "tags": g["tags"],
+                "summaries_text": "\n".join(summaries),
+                "excerpts_text": "\n\n".join(excerpts),
+                "representative_items": ranked,
+            }
+        )
+    clusters.sort(key=lambda c: c["total_count"], reverse=True)
+    return clusters
+
+
 def run_v4_law_conflict_audit(
     db: Database,
     board: dict[str, Any],
@@ -205,16 +271,16 @@ def run_v4_law_conflict_audit(
     """Cross-audit draft materials against superior church laws (총회헌법 > 정관 > 시행세칙) using Engine v4.0."""
     query_seed = (
         f"{board['title']} {board['category']} "
-        + " ".join(v["cluster_title"] for v in vote_summary[:3])
+        + " ".join(v["cluster_title"] for v in vote_summary[:5])
         + " "
-        + " ".join(s["title"] for s in submissions[:4])
+        + " ".join(s["title"] for s in submissions[:10])
     ).strip()
     law_retrieval = retrieve(db, DEFAULT_NOTEBOOK_ID, query_seed, None, 7)
 
     draft_blob = "\n".join(
         [board.get("title", ""), board.get("description", "")]
         + [v.get("adopted_content", "") for v in vote_summary]
-        + [(s.get("notes") or "") + "\n" + (s.get("extracted_text") or "")[:1200] for s in submissions[:8]]
+        + [(s.get("notes") or "") + "\n" + (s.get("extracted_text") or "")[:600] for s in submissions[:150]]
     )
     draft_nums = {re.sub(r"\s+", "", m.group(0)) for m in _NUM_RULE_RE.finditer(draft_blob)}
     draft_auths = {t for t in _AUTH_TERMS if t in draft_blob}
@@ -1649,19 +1715,35 @@ def _build_offline_manuscript(
                 }
             )
 
-    # Also include active submissions not covered by proposals
+    # Group ALL active submissions by cluster (no silent [:12] truncation!)
+    clusters = _build_cluster_corpus_map(submissions)
     sub_articles: list[dict[str, Any]] = []
     art_base = len(adopted_articles) + 3
-    for idx, s in enumerate(submissions[:12]):
-        excerpt = (s.get("extracted_text") or s.get("notes") or s.get("ai_summary") or "").strip()
+    for idx, cl in enumerate(clusters[:40]):
+        reps = cl["representative_items"]
+        first = reps[0] if reps else {}
+        excerpt = (first.get("extracted_text") or first.get("notes") or first.get("ai_summary") or "").strip()
         lines = [ln.strip() for ln in excerpt.splitlines() if ln.strip() and not ln.startswith("[p.")]
+        if cl["total_count"] == 1 and first:
+            body_text = " ".join(lines[:4])[:650] or first.get("ai_summary", "")
+            pts = lines[4:8]
+            tip = f"제출 자료 반영 ({first.get('file_name') or '직접 제출'})"
+        else:
+            body_text = (
+                f"주제 '{cl['cluster_key']}'로 수합된 총 {cl['total_count']}건(중복 제외 {cl['unique_count']}건)의 자료를 통합 반영한다. "
+                + (" ".join(lines[:3])[:480] if lines else "")
+            ).strip()
+            pts = [f"{fn}" for fn in cl["file_names"][:20]]
+            if len(cl["file_names"]) > 20:
+                pts.append(f"외 {len(cl['file_names']) - 20}개 파일")
+            tip = f"반영 파일 {cl['total_count']}건 ({', '.join(cl['titles'][:5])}{' 외' if len(cl['titles']) > 5 else ''})"
         sub_articles.append(
             {
                 "number": f"제{art_base + idx}조",
-                "title": s["title"],
-                "body": " ".join(lines[:4])[:650] or s.get("ai_summary", ""),
-                "points": lines[4:8],
-                "practical_tip": f"제출 자료 반영 ({s.get('file_name') or '직접 제출'})",
+                "title": cl["cluster_key"] if cl["total_count"] > 1 else first.get("title", cl["cluster_key"]),
+                "body": body_text,
+                "points": pts,
+                "practical_tip": tip,
             }
         )
 
@@ -1819,11 +1901,53 @@ async def generate_committee_draft_stream(
     provider_id = ai_cfg.cli_provider
     failover = ai_cfg.failover_enabled
 
-    materials_text = "\n\n".join(
-        f"[제출물 {i + 1}: {s['title']} ({s['file_name'] or '직접작성'})]\n"
-        f"요약: {s['ai_summary']}\n메모: {s['notes'][:500]}\n본문:\n{(s['extracted_text'] or '')[:1400]}"
-        for i, s in enumerate(submissions[:8])
-    )
+    if len(submissions) <= 10:
+        materials_text = "\n\n".join(
+            f"[제출물 {i + 1}: {s['title']} ({s['file_name'] or '직접작성'})]\n"
+            f"요약: {s['ai_summary']}\n메모: {s['notes'][:500]}\n본문:\n{(s['extracted_text'] or '')[:1400]}"
+            for i, s in enumerate(submissions)
+        )
+    else:
+        # Map-Reduce Stage 1.5 for large corpora (>10 files)
+        clusters = _build_cluster_corpus_map(submissions)
+        yield {
+            "event": "stage",
+            "stage": 1,
+            "role": "대량 자료 맵-리듀스 연구원",
+            "message": f"대량 자료 {len(submissions)}건 → {len(clusters)}개 주제 묶음 병렬 요약 중...",
+        }
+        sem = asyncio.Semaphore(3)
+
+        async def _map_cluster(cl: dict[str, Any]) -> str:
+            base_digest = (
+                f"[주제 묶음: {cl['cluster_key']} | 총 {cl['total_count']}건(고유 {cl['unique_count']}건)]\n"
+                f"키워드: {', '.join(cl['tags'])}\n"
+                f"포함 자료 목록:\n{cl['summaries_text']}\n"
+            )
+            if not cl["excerpts_text"]:
+                return base_digest
+            m_prompt = f"""다음은 '{cl['cluster_key']}' 주제로 수합된 교회 행정 자료 {cl['total_count']}건입니다.
+핵심 규정 기준, 기한·금액 수치, 필수 서식 항목, 공통 합의점과 차이점만 한국어 4~6줄로 압축 요약하세요.
+
+{base_digest}
+대표 발췌:
+{cl['excerpts_text'][:2800]}"""
+            try:
+                async with sem:
+                    m_parts: list[str] = []
+                    async for _, piece in stream_cli_with_failover(
+                        provider_id, m_prompt, failover_enabled=failover, timeout_sec=40, ai_config=ai_cfg
+                    ):
+                        m_parts.append(piece)
+                summary_out = "".join(m_parts).strip()
+                if summary_out:
+                    return f"[주제 묶음: {cl['cluster_key']} | {cl['total_count']}건]\n{summary_out[:900]}"
+            except Exception:
+                pass
+            return base_digest + (f"대표 발췌 요약: {cl['excerpts_text'][:400]}" if cl["excerpts_text"] else "")
+
+        mapped_digests = await asyncio.gather(*(_map_cluster(c) for c in clusters[:40]))
+        materials_text = "\n\n".join(mapped_digests)
     votes_text = "\n\n".join(
         f"[투표 채택안: {v['cluster_title']} — {v['adopted_label']} ({v['votes']}/{v['total_votes']}표)]\n{v['adopted_content'][:900]}"
         for v in vote_summary

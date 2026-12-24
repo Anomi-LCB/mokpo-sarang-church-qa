@@ -6,6 +6,8 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Columns2,
   Copy,
@@ -17,7 +19,9 @@ import {
   FilePlus2,
   FileSpreadsheet,
   FileText,
+  Folder,
   FolderKanban,
+  FolderUp,
   GitMerge,
   Image as ImageIcon,
   Layers,
@@ -29,6 +33,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -48,6 +53,7 @@ import type {
   QualityAuditReport,
   StdBoard,
   StdBoardDetail,
+  StdBulkJobStatus,
   StdConfig,
   StdCrossMemory,
   StdDiffReport,
@@ -66,10 +72,13 @@ import { StdCreateBoardModal } from './std/StdCreateBoardModal';
 import {
   IMAGE_EXTS,
   STD_ACCEPT_ATTR,
+  STD_MAX_BULK_FILES,
+  STD_PAGE_SIZE,
   STATUS_META,
   computeDeadlineInfo,
   formatFileSize,
   isImageSubmission,
+  isZipFile,
 } from './std/stdHelpers';
 import { StdSubmissionLightbox } from './std/StdSubmissionLightbox';
 
@@ -138,13 +147,25 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const [newAllowChange, setNewAllowChange] = useState(true);
   const [newAutoRoute, setNewAutoRoute] = useState(false);
 
-  // Multi-file Drag & Drop Submission composer
+  // Multi-file / Folder / ZIP Bulk Submission composer
   const fileRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
+  const queuedRelPathsRef = useRef<WeakMap<File, string>>(new WeakMap());
+  const bulkPollTimerRef = useRef<number | null>(null);
   const [subTitle, setSubTitle] = useState('');
   const [subNotes, setSubNotes] = useState('');
   const [subFiles, setSubFiles] = useState<File[]>([]);
+  const [bulkAiMode, setBulkAiMode] = useState<'fast' | 'ai'>('fast');
+  const [bulkSkipDuplicates, setBulkSkipDuplicates] = useState(true);
+  const [bulkJob, setBulkJob] = useState<StdBulkJobStatus | null>(null);
+  const [showSkippedDetails, setShowSkippedDetails] = useState(false);
   const [showSubComposer, setShowSubComposer] = useState(false);
   const [confirmDeleteSub, setConfirmDeleteSub] = useState<StdSubmission | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState<{
+    ids: string[];
+    title: string;
+    description: string;
+  } | null>(null);
   const [confirmDeleteProp, setConfirmDeleteProp] = useState<StdProposal | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState('');
@@ -152,6 +173,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const [batchTargetBoardId, setBatchTargetBoardId] = useState('');
   const [batchMergedTitle, setBatchMergedTitle] = useState('');
   const [expandedSubId, setExpandedSubId] = useState('');
+  const [fullTextBySubId, setFullTextBySubId] = useState<Record<string, string>>({});
+  const [loadingSubTextId, setLoadingSubTextId] = useState('');
+  const [subSearch, setSubSearch] = useState('');
+  const [subClusterFilter, setSubClusterFilter] = useState('all');
+  const [subTypeFilter, setSubTypeFilter] = useState('all');
+  const [subDupOnly, setSubDupOnly] = useState(false);
+  const [subPage, setSubPage] = useState(1);
   const [lightboxSub, setLightboxSub] = useState<StdSubmission | null>(null);
   const [editingSubId, setEditingSubId] = useState('');
   const [editSubTitle, setEditSubTitle] = useState('');
@@ -309,6 +337,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     setShowGlobalMemoryView(false);
     setActiveBoardId(bid);
     setSelectedSubIds([]);
+    setSubPage(1);
+    setSubSearch('');
+    setSubClusterFilter('all');
+    setSubTypeFilter('all');
+    setSubDupOnly(false);
+    setExpandedSubId('');
+    setFullTextBySubId({});
     setError('');
     try {
       const d = await api.stdGetBoard(bid);
@@ -358,21 +393,168 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     }
   };
 
-  const addQueuedFiles = (incoming: FileList | File[]) => {
-    const arr = Array.from(incoming || []);
+  useEffect(() => {
+    return () => {
+      if (bulkPollTimerRef.current !== null) {
+        window.clearTimeout(bulkPollTimerRef.current);
+        bulkPollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setSubPage(1);
+  }, [subSearch, subClusterFilter, subTypeFilter, subDupOnly, activeBoardId]);
+
+  const getQueuedRelPath = (f: File): string => {
+    const stored = queuedRelPathsRef.current.get(f);
+    if (stored) return stored;
+    const wPath = (f as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    return wPath;
+  };
+
+  const stopBulkPoll = () => {
+    if (bulkPollTimerRef.current !== null) {
+      window.clearTimeout(bulkPollTimerRef.current);
+      bulkPollTimerRef.current = null;
+    }
+  };
+
+  const pollBulkJob = useCallback(
+    (jobId: string, initialBoardId: string) => {
+      stopBulkPoll();
+      const tick = async () => {
+        try {
+          const j = await api.getJob(jobId);
+          setBulkJob({
+            id: j.id,
+            status: j.status,
+            progress: j.progress ?? 0,
+            processed: j.processed,
+            total: j.total,
+            succeeded: j.succeeded,
+            skipped_duplicates: j.skipped_duplicates,
+            failed: j.failed,
+            skipped_count: j.skipped_count,
+            skipped_items: j.skipped_items,
+            current_file: j.current_file,
+            message: j.message || '',
+            error: j.error || '',
+          });
+          if (j.status === 'done') {
+            stopBulkPoll();
+            await refreshActiveBoard(initialBoardId);
+            flashNotice(j.message || '대량 처리가 완료되었습니다.');
+            return;
+          }
+          if (j.status === 'error') {
+            stopBulkPoll();
+            setError(j.error || j.message || '대량 처리 중 오류가 발생했습니다.');
+            return;
+          }
+        } catch {
+          // transient poll failure; retry
+        }
+        bulkPollTimerRef.current = window.setTimeout(() => void tick(), 700);
+      };
+      void tick();
+    },
+    [refreshActiveBoard]
+  );
+
+  const addQueuedFiles = (incoming: FileList | File[] | Array<{ file: File; relPath?: string }>) => {
+    const arr: Array<File | { file: File; relPath?: string }> = Array.isArray(incoming)
+      ? incoming
+      : Array.from(incoming || []);
     if (arr.length === 0) return;
+    setShowSubComposer(true);
     setSubFiles((prev) => {
-      const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
+      const seen = new Set(
+        prev.map((f) => `${getQueuedRelPath(f) || f.name}:${f.size}`)
+      );
       const next = [...prev];
-      for (const f of arr) {
-        const key = `${f.name}:${f.size}`;
+      let overflow = 0;
+      for (const item of arr) {
+        const f = item instanceof File ? item : item.file;
+        const explicitRel = item instanceof File ? '' : item.relPath || '';
+        const rel =
+          explicitRel ||
+          (f as File & { webkitRelativePath?: string }).webkitRelativePath ||
+          '';
+        if (rel) queuedRelPathsRef.current.set(f, rel);
+        const key = `${rel || f.name}:${f.size}`;
         if (!seen.has(key)) {
+          if (next.length >= STD_MAX_BULK_FILES) {
+            overflow += 1;
+            continue;
+          }
           seen.add(key);
           next.push(f);
         }
       }
-      return next.slice(0, 12);
+      if (overflow > 0) {
+        flashNotice(`최대 ${STD_MAX_BULK_FILES}개까지 한 번에 등록할 수 있습니다. (초과 ${overflow}개 제외)`);
+      }
+      return next;
     });
+  };
+
+  const collectDroppedEntries = async (
+    dt: DataTransfer
+  ): Promise<Array<{ file: File; relPath: string }>> => {
+    const items = dt.items ? Array.from(dt.items) : [];
+    const hasEntries = items.some(
+      (it) => typeof (it as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }).webkitGetAsEntry === 'function'
+    );
+    if (!hasEntries) {
+      return Array.from(dt.files || []).map((file) => ({ file, relPath: '' }));
+    }
+
+    const collected: Array<{ file: File; relPath: string }> = [];
+    const readEntry = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
+      if (collected.length >= STD_MAX_BULK_FILES) return;
+      if (entry.isFile) {
+        const file = await new Promise<File | null>((resolve) => {
+          (entry as FileSystemFileEntry).file(
+            (f) => resolve(f),
+            () => resolve(null)
+          );
+        });
+        if (file) {
+          collected.push({ file, relPath: prefix ? `${prefix}/${file.name}` : file.name });
+        }
+      } else if (entry.isDirectory) {
+        const reader = (entry as FileSystemDirectoryEntry).createReader();
+        const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+        let batch: FileSystemEntry[] = [];
+        do {
+          batch = await new Promise<FileSystemEntry[]>((resolve) => {
+            reader.readEntries(
+              (entries) => resolve(entries || []),
+              () => resolve([])
+            );
+          });
+          for (const child of batch) {
+            await readEntry(child, nextPrefix);
+            if (collected.length >= STD_MAX_BULK_FILES) return;
+          }
+        } while (batch.length > 0);
+      }
+    };
+
+    const roots: FileSystemEntry[] = [];
+    for (const it of items) {
+      const entry = (it as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }).webkitGetAsEntry?.();
+      if (entry) roots.push(entry);
+    }
+    if (roots.length === 0) {
+      return Array.from(dt.files || []).map((file) => ({ file, relPath: '' }));
+    }
+    for (const r of roots) {
+      await readEntry(r, '');
+      if (collected.length >= STD_MAX_BULK_FILES) break;
+    }
+    return collected;
   };
 
   const handleSubmitFile = async (e: React.FormEvent) => {
@@ -382,51 +564,82 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     setError('');
     setUploadProgressText('');
     try {
-      const filesToSend: Array<File | null> = subFiles.length > 0 ? subFiles : [null];
-      let totalMem = 0;
-      let totalAuto = 0;
-      const duplicateNotes: string[] = [];
+      const useBulkEndpoint =
+        subFiles.length > 1 ||
+        subFiles.some((f) => isZipFile(f.name) || Boolean(getQueuedRelPath(f)));
 
-      for (let idx = 0; idx < filesToSend.length; idx++) {
-        const f = filesToSend[idx];
-        const perTitle =
-          filesToSend.length === 1
-            ? subTitle.trim()
-            : subTitle.trim()
-              ? `${subTitle.trim()} (${idx + 1})`
-              : '';
-        setUploadProgressText(
-          f
-            ? `${idx + 1} / ${filesToSend.length} 처리 중: ${f.name} (내용 추출 · AI 분석 중...)`
-            : '현장 의견 등록 및 AI 분석 중...'
-        );
-        const res = await api.stdSubmit(activeBoardId, {
-          title: perTitle,
-          notes: subNotes.trim(),
-          file: f,
-          use_ai: true,
-        });
-        totalMem += res.analysis?.memories?.length || 0;
-        totalAuto += res.analysis?.auto_applied_count || 0;
-        if (res.duplicate_of) {
-          duplicateNotes.push(`${f?.name || res.submission.title} (기존 '${res.duplicate_of.title}'와 동일)`);
+      if (useBulkEndpoint) {
+        setUploadProgressText(`대량 파일 ${subFiles.length}건 전송 중...`);
+        const fd = new FormData();
+        const relPaths: string[] = [];
+        for (const f of subFiles) {
+          fd.append('files', f);
+          relPaths.push(getQueuedRelPath(f) || f.name);
         }
+        fd.append('relative_paths_json', JSON.stringify(relPaths));
+        fd.append('notes', subNotes.trim());
+        fd.append('ai_mode', bulkAiMode);
+        fd.append('skip_duplicates', bulkSkipDuplicates ? 'true' : 'false');
+
+        const res = await api.stdBulkSubmit(activeBoardId, fd);
+        setSubTitle('');
+        setSubNotes('');
+        setSubFiles([]);
+        setUploadProgressText('');
+        if (fileRef.current) fileRef.current.value = '';
+        if (folderRef.current) folderRef.current.value = '';
+        setShowSkippedDetails(false);
+        setBulkJob({
+          id: res.job_id,
+          status: 'running',
+          progress: 0,
+          processed: 0,
+          total: res.queued,
+          succeeded: 0,
+          skipped_duplicates: 0,
+          failed: 0,
+          skipped_count: res.skipped_count,
+          skipped_items: res.skipped_items,
+          current_file: '',
+          message: `대량 자료 ${res.queued}건 처리 시작 (제외/미지원 ${res.skipped_count}건)...`,
+          error: '',
+        });
+        pollBulkJob(res.job_id, activeBoardId);
+        return;
       }
+
+      const f = subFiles[0] || null;
+      setUploadProgressText(
+        f
+          ? `처리 중: ${f.name} (내용 추출 · AI 분석 중...)`
+          : '현장 의견 등록 및 AI 분석 중...'
+      );
+      const res = await api.stdSubmit(activeBoardId, {
+        title: subTitle.trim(),
+        notes: subNotes.trim(),
+        file: f,
+        use_ai: bulkAiMode === 'ai',
+      });
+      const totalMem = res.analysis?.memories?.length || 0;
+      const totalAuto = res.analysis?.auto_applied_count || 0;
+      const dupMsg = res.duplicate_of
+        ? ` · 참고: 기존 '${res.duplicate_of.title}'와 동일 파일 감지`
+        : '';
 
       setSubTitle('');
       setSubNotes('');
       setSubFiles([]);
       setUploadProgressText('');
       if (fileRef.current) fileRef.current.value = '';
+      if (folderRef.current) folderRef.current.value = '';
       await refreshActiveBoard();
 
-      const dupMsg = duplicateNotes.length > 0 ? ` · 참고: 중복 파일 ${duplicateNotes.length}건 감지` : '';
       flashNotice(
         totalAuto > 0
-          ? `${filesToSend.length}건 제출 완료 · AI가 고신뢰도 교차 분류 ${totalAuto}건을 자동 배치했습니다(되돌리기 가능)${dupMsg}`
+          ? `제출 완료 · AI가 고신뢰도 교차 분류 ${totalAuto}건을 자동 배치했습니다(되돌리기 가능)${dupMsg}`
           : totalMem > 0
-            ? `${filesToSend.length}건 제출 완료 · AI가 타 분류 추천 ${totalMem}건을 교차 기억함에 기록했습니다${dupMsg}`
-            : `${filesToSend.length}건의 행정 자료 제출 및 AI 요약·분류 분석이 완료되었습니다${dupMsg}`
+            ? `제출 완료 · AI가 타 분류 추천 ${totalMem}건을 교차 기억함에 기록했습니다${dupMsg}`
+            : `행정 자료 제출 및 분석이 완료되었습니다${dupMsg}`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : '제출 처리 오류');
@@ -435,6 +648,134 @@ export const StandardizationWorkspace: React.FC<Props> = ({
       setBusy(false);
     }
   };
+
+  const handleBulkAnalyzeSelected = async (ids: string[]) => {
+    if (!activeBoardId || ids.length === 0 || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.stdBulkAnalyzeSubmissions(activeBoardId, ids, true);
+      setBulkJob({
+        id: res.job_id,
+        status: 'running',
+        progress: 0,
+        processed: 0,
+        total: res.total,
+        succeeded: 0,
+        failed: 0,
+        message: `선택한 자료 ${res.total}건 AI 정밀 재분석 시작...`,
+        error: '',
+      });
+      pollBulkJob(res.job_id, activeBoardId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '일괄 재분석 시작 실패');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleExpandSub = async (s: StdSubmission) => {
+    if (expandedSubId === s.id) {
+      setExpandedSubId('');
+      return;
+    }
+    setExpandedSubId(s.id);
+    const totalLen = s.extracted_text_len || 0;
+    const loadedLen = s.extracted_text?.length || 0;
+    if (totalLen > loadedLen && !fullTextBySubId[s.id]) {
+      setLoadingSubTextId(s.id);
+      try {
+        const full = await api.stdGetSubmission(s.id);
+        setFullTextBySubId((prev) => ({ ...prev, [s.id]: full.extracted_text || '' }));
+      } catch {
+        // fallback to lean preview
+      } finally {
+        setLoadingSubTextId((prev) => (prev === s.id ? '' : prev));
+      }
+    }
+  };
+
+  const duplicateMeta = useMemo(() => {
+    const subs = detail?.submissions || [];
+    const byHash = new Map<string, StdSubmission[]>();
+    for (const s of subs) {
+      const h = (s.file_hash || '').trim();
+      if (!h) continue;
+      const list = byHash.get(h) || [];
+      list.push(s);
+      byHash.set(h, list);
+    }
+    const newerDupIds = new Set<string>();
+    const allDupGroupIds = new Set<string>();
+    byHash.forEach((group) => {
+      if (group.length <= 1) return;
+      const sorted = [...group].sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
+      sorted.forEach((item, idx) => {
+        allDupGroupIds.add(item.id);
+        if (idx > 0) newerDupIds.add(item.id);
+      });
+    });
+    return { newerDupIds, allDupGroupIds };
+  }, [detail?.submissions]);
+
+  const clusterCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of detail?.submissions || []) {
+      const k = (s.ai_cluster_key || '').trim() || '미분류';
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [detail?.submissions]);
+
+  const filteredSubmissions = useMemo(() => {
+    const q = subSearch.trim().toLowerCase();
+    return (detail?.submissions || []).filter((s) => {
+      if (subDupOnly && !duplicateMeta.allDupGroupIds.has(s.id)) return false;
+      if (subClusterFilter !== 'all') {
+        const ck = (s.ai_cluster_key || '').trim() || '미분류';
+        if (ck !== subClusterFilter) return false;
+      }
+      if (subTypeFilter !== 'all') {
+        const ext = (s.file_type || '').toLowerCase();
+        const isImg = isImageSubmission(s);
+        if (subTypeFilter === 'pdf' && ext !== 'pdf') return false;
+        if (subTypeFilter === 'doc' && !['docx', 'doc', 'hwpx', 'hwp', 'txt', 'md'].includes(ext)) return false;
+        if (subTypeFilter === 'sheet' && !['xlsx', 'xls', 'csv'].includes(ext)) return false;
+        if (subTypeFilter === 'pptx' && ext !== 'pptx' && !s.meta?.is_pptx) return false;
+        if (subTypeFilter === 'image' && !isImg) return false;
+      }
+      if (q) {
+        const hay = [
+          s.title,
+          s.file_name,
+          s.meta?.rel_folder || '',
+          s.ai_summary,
+          s.ai_cluster_key,
+          ...(s.ai_tags || []),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [detail?.submissions, subSearch, subClusterFilter, subTypeFilter, subDupOnly, duplicateMeta]);
+
+  const totalSubPages = Math.max(1, Math.ceil(filteredSubmissions.length / STD_PAGE_SIZE));
+  const safeSubPage = Math.min(subPage, totalSubPages);
+  const pagedSubmissions = useMemo(() => {
+    const start = (safeSubPage - 1) * STD_PAGE_SIZE;
+    return filteredSubmissions.slice(start, start + STD_PAGE_SIZE);
+  }, [filteredSubmissions, safeSubPage]);
+
+  const totalQueuedBytes = useMemo(
+    () => subFiles.reduce((acc, f) => acc + (f.size || 0), 0),
+    [subFiles]
+  );
+
+  const allFilteredSelected =
+    filteredSubmissions.length > 0 &&
+    filteredSubmissions.every((s) => selectedSubIds.includes(s.id));
 
   const handleSaveSubmissionEdit = async (subId: string, reanalyze = false) => {
     if (busy) return;
@@ -1268,16 +1609,16 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       </div>
                     )}
 
-                    {/* Collapsible Pastor / Member Multi-File Drag & Drop Upload Composer */}
+                    {/* Collapsible Bulk File / Folder / ZIP Drag & Drop Upload Composer */}
                     {!showSubComposer && subFiles.length === 0 ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-[#fafaf9] px-4 py-2.5">
-                        <span className="text-xs text-[#52525b]">
-                          제출 자료 <strong>{detail.submissions.length}건</strong> · PDF, Word, HWPX, Excel, PPTX, 이미지 지원
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lx-border bg-lx-subtle px-4 py-2.5">
+                        <span className="text-xs text-lx-muted">
+                          제출 자료 <strong className="text-lx-ink">{detail.submissions.length}건</strong> · PDF, Word, HWPX, Excel, PPTX, 이미지, ZIP · PC 폴더 통째로 (최대 {STD_MAX_BULK_FILES}개)
                         </span>
                         <button
                           type="button"
                           onClick={() => setShowSubComposer(true)}
-                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#27272a]"
+                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:opacity-90"
                         >
                           <Upload className="h-3.5 w-3.5" />
                           <span>+ 자료 제출</span>
@@ -1294,95 +1635,142 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         e.preventDefault();
                         setDragActive(false);
                       }}
-                      onDrop={(e) => {
+                      onDrop={async (e) => {
                         e.preventDefault();
                         setDragActive(false);
-                        if (e.dataTransfer.files?.length) addQueuedFiles(e.dataTransfer.files);
+                        const entries = await collectDroppedEntries(e.dataTransfer);
+                        if (entries.length > 0) addQueuedFiles(entries);
                       }}
                       className={`space-y-3 rounded-xl border p-4 transition ${
                         dragActive
-                          ? 'border-[#0f4c81] bg-[#0f4c81]/[0.05] ring-2 ring-[#0f4c81]/25'
-                          : 'border-black/[0.08] bg-[#fafaf9]'
+                          ? 'border-lx-accent bg-lx-accent/5 ring-2 ring-lx-accent/25'
+                          : 'border-lx-border bg-lx-subtle'
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="text-xs font-semibold text-[#18181b]">
-                          행정 파일 및 현장 의견 제출
+                        <span className="text-xs font-semibold text-lx-ink">
+                          행정 파일 · 폴더 · ZIP 대량 제출
                         </span>
                         <div className="flex items-center gap-2">
-                          <span className="text-[11px] text-[#71717a]">
-                            PDF · Word · 한글(HWPX) · Excel · PPTX · 이미지 (개당 30MB)
+                          <span className="text-[11px] text-lx-muted">
+                            문서 · PPTX · 이미지 · ZIP · 폴더 (최대 {STD_MAX_BULK_FILES}개, 총 500MB)
                           </span>
                           <button
                             type="button"
                             onClick={() => setShowSubComposer(false)}
-                            className="rounded px-2 py-0.5 text-[11px] text-[#71717a] hover:bg-black/[0.05]"
+                            className="rounded px-2 py-0.5 text-[11px] text-lx-muted hover:bg-lx-hover"
                           >
                             접기
                           </button>
                         </div>
                       </div>
 
+                      {/* Hidden File & Directory Pickers */}
+                      <input
+                        ref={fileRef}
+                        type="file"
+                        multiple
+                        accept={STD_ACCEPT_ATTR}
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.length) addQueuedFiles(e.target.files);
+                        }}
+                      />
+                      <input
+                        ref={folderRef}
+                        type="file"
+                        multiple
+                        {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.length) addQueuedFiles(e.target.files);
+                        }}
+                      />
+
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         <input
                           type="text"
                           value={subTitle}
                           onChange={(e) => setSubTitle(e.target.value)}
-                          placeholder="자료 제목 (파일명 자동 사용 시 비워두기)"
-                          className="rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[16px] text-[#18181b] outline-none focus:border-[#18181b] lg:text-xs"
+                          placeholder={subFiles.length > 1 ? '대량 제출은 파일명이 자동으로 제목이 됩니다' : '자료 제목 (파일명 자동 사용 시 비워두기)'}
+                          disabled={subFiles.length > 1}
+                          className="rounded-lg border border-lx-border bg-lx-surface px-3 py-2 text-[16px] text-lx-ink outline-none focus:border-lx-accent disabled:opacity-60 lg:text-xs"
                         />
-                        <div className="flex items-center gap-2">
-                          <input
-                            ref={fileRef}
-                            type="file"
-                            multiple
-                            accept={STD_ACCEPT_ATTR}
-                            className="hidden"
-                            onChange={(e) => {
-                              if (e.target.files?.length) addQueuedFiles(e.target.files);
-                            }}
-                          />
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => fileRef.current?.click()}
-                            className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-black/[0.18] bg-white px-3 py-2 text-xs font-medium text-[#3f3f46] hover:border-[#18181b]"
+                            className="chip-nowrap flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-lx-border-strong bg-lx-surface px-3 py-2 text-xs font-medium text-lx-ink hover:border-lx-accent"
                           >
-                            <FilePlus2 className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
-                            <span className="truncate">
-                              {subFiles.length > 0
-                                ? `파일 ${subFiles.length}개 선택됨 (추가 선택 가능)`
-                                : '파일 선택 또는 여기에 끌어다 놓기 (문서·PPTX·사진)'}
-                            </span>
+                            <FilePlus2 className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
+                            <span>파일 여러 개 / ZIP 선택</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => folderRef.current?.click()}
+                            className="chip-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-lx-border-strong bg-lx-surface px-3 py-2 text-xs font-medium text-lx-ink hover:border-lx-accent"
+                          >
+                            <FolderUp className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
+                            <span>PC 폴더 통째로 선택</span>
                           </button>
                         </div>
                       </div>
 
                       {subFiles.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {subFiles.map((f, fIdx) => (
-                            <span
-                              key={`${f.name}-${f.size}-${fIdx}`}
-                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-md border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-[#18181b]"
-                            >
-                              {IMAGE_EXTS.has((f.name.split('.').pop() || '').toLowerCase()) ? (
-                                <ImageIcon className="h-3 w-3 text-[#0f4c81]" />
-                              ) : f.name.toLowerCase().endsWith('.pptx') ? (
-                                <Presentation className="h-3 w-3 text-amber-700" />
-                              ) : (
-                                <FileText className="h-3 w-3 text-[#52525b]" />
-                              )}
-                              <span className="max-w-[180px] truncate">{f.name}</span>
-                              <span className="text-[10px] text-[#8a8a8e]">{formatFileSize(f.size)}</span>
-                              <button
-                                type="button"
-                                onClick={() => setSubFiles((prev) => prev.filter((_, i) => i !== fIdx))}
-                                aria-label="대기 파일 제거"
-                                className="text-[#8a8a8e] hover:text-red-600"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
+                        <div className="space-y-1.5 rounded-lg border border-lx-border bg-lx-surface p-2.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-lx-ink">
+                              대기 중: <span className="font-mono text-lx-accent">{subFiles.length}개</span> · {formatFileSize(totalQueuedBytes)}
                             </span>
-                          ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSubFiles([]);
+                                if (fileRef.current) fileRef.current.value = '';
+                                if (folderRef.current) folderRef.current.value = '';
+                              }}
+                              className="text-lx-muted hover:text-lx-danger-ink"
+                            >
+                              비우기
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {subFiles.slice(0, 8).map((f, fIdx) => {
+                              const rel = getQueuedRelPath(f);
+                              return (
+                                <span
+                                  key={`${rel || f.name}-${f.size}-${fIdx}`}
+                                  title={rel || f.name}
+                                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11px] font-medium text-lx-ink"
+                                >
+                                  {isZipFile(f.name) ? (
+                                    <Layers className="h-3 w-3 text-lx-accent" />
+                                  ) : IMAGE_EXTS.has((f.name.split('.').pop() || '').toLowerCase()) ? (
+                                    <ImageIcon className="h-3 w-3 text-lx-accent" />
+                                  ) : f.name.toLowerCase().endsWith('.pptx') ? (
+                                    <Presentation className="h-3 w-3 text-amber-600" />
+                                  ) : (
+                                    <FileText className="h-3 w-3 text-lx-muted" />
+                                  )}
+                                  <span className="max-w-[180px] truncate">{rel || f.name}</span>
+                                  <span className="text-[10px] text-lx-muted">{formatFileSize(f.size)}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSubFiles((prev) => prev.filter((_, i) => i !== fIdx))}
+                                    aria-label="대기 파일 제거"
+                                    className="text-lx-muted hover:text-lx-danger-ink"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                            {subFiles.length > 8 && (
+                              <span className="chip-nowrap inline-flex items-center rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11px] font-medium text-lx-muted">
+                                + {subFiles.length - 8}개 더
+                              </span>
+                            )}
+                          </div>
                         </div>
                       )}
 
@@ -1390,39 +1778,265 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         rows={2}
                         value={subNotes}
                         onChange={(e) => setSubNotes(e.target.value)}
-                        placeholder="현장에서 사용 중인 규격 설명이나 개선이 필요한 점을 적어 주세요..."
-                        className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[16px] leading-relaxed text-[#18181b] outline-none focus:border-[#18181b] lg:text-xs"
+                        placeholder="공통 메모 또는 현장에서 사용 중인 규격 설명을 적어 주세요..."
+                        className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-2 text-[16px] leading-relaxed text-lx-ink outline-none focus:border-lx-accent lg:text-xs"
                       />
 
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lx-border bg-lx-surface px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                          <div className="inline-flex rounded-md border border-lx-border bg-lx-subtle p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setBulkAiMode('fast')}
+                              className={`chip-nowrap rounded px-2 py-1 font-medium transition ${
+                                bulkAiMode === 'fast'
+                                  ? 'bg-lx-surface text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                                  : 'text-lx-muted hover:text-lx-ink'
+                              }`}
+                            >
+                              초고속 일괄 분류 (권장)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBulkAiMode('ai')}
+                              className={`chip-nowrap rounded px-2 py-1 font-medium transition ${
+                                bulkAiMode === 'ai'
+                                  ? 'bg-lx-surface text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                                  : 'text-lx-muted hover:text-lx-ink'
+                              }`}
+                            >
+                              AI 정밀 분석
+                            </button>
+                          </div>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-lx-ink">
+                            <input
+                              type="checkbox"
+                              checked={bulkSkipDuplicates}
+                              onChange={(e) => setBulkSkipDuplicates(e.target.checked)}
+                              className="h-3.5 w-3.5 accent-[var(--lx-accent)]"
+                            />
+                            <span>중복 파일 자동 건너뛰기</span>
+                          </label>
+                        </div>
+                        <span className="text-[11px] text-lx-muted">
+                          {detail.board.submission_anonymous ? '익명 제출 게시글' : '실명 기록 게시글'}
+                        </span>
+                      </div>
+
                       {uploadProgressText && (
-                        <div className="flex items-center gap-2 rounded-lg border border-[#0f4c81]/20 bg-[#0f4c81]/[0.05] px-3 py-2 text-xs font-medium text-[#0f4c81]">
+                        <div className="flex items-center gap-2 rounded-lg border border-lx-accent-border bg-lx-accent/5 px-3 py-2 text-xs font-medium text-lx-accent">
                           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                           <span className="truncate">{uploadProgressText}</span>
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-[#8a8a8e]">
-                          {detail.board.submission_anonymous ? '익명 제출 게시글' : '실명 기록 게시글'}
-                        </span>
+                      <div className="flex items-center justify-end gap-2">
                         <button
                           type="submit"
                           disabled={busy || (subFiles.length === 0 && !subTitle.trim() && !subNotes.trim())}
-                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-40"
+                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-4 py-2 text-xs font-semibold text-lx-accent-ink hover:opacity-90 disabled:opacity-40"
                         >
                           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-                          <span>{subFiles.length > 1 ? `${subFiles.length}개 일괄 제출 · AI 분석` : '제출 및 AI 분석'}</span>
+                          <span>
+                            {subFiles.length > 1 || subFiles.some((f) => isZipFile(f.name) || Boolean(getQueuedRelPath(f)))
+                              ? `${subFiles.length}건 일괄 등록 시작`
+                              : '제출 및 분석'}
+                          </span>
                         </button>
                       </div>
                     </form>
                     )}
 
-                    {/* Manager Manual Multi-Select Move / Copy / Merge Bar */}
+                    {/* Live Bulk Ingestion / Re-analysis Progress Bar */}
+                    {bulkJob && (
+                      <div className="space-y-2 rounded-xl border border-lx-border bg-lx-surface px-4 py-3 shadow-[var(--lx-shadow-xs)]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            {bulkJob.status === 'running' ? (
+                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-lx-accent" />
+                            ) : bulkJob.status === 'done' ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                            ) : (
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-lx-danger-ink" />
+                            )}
+                            <span className="truncate text-xs font-semibold text-lx-ink">{bulkJob.message}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-lx-accent tabular-nums-safe">
+                              {bulkJob.progress}%
+                            </span>
+                            {bulkJob.status !== 'running' && (
+                              <button
+                                type="button"
+                                onClick={() => setBulkJob(null)}
+                                aria-label="진행률 닫기"
+                                className="rounded p-0.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-lx-subtle">
+                          <div
+                            className={`h-full transition-all duration-300 ${
+                              bulkJob.status === 'error'
+                                ? 'bg-red-500'
+                                : bulkJob.status === 'done'
+                                  ? 'bg-emerald-600'
+                                  : 'bg-lx-accent'
+                            }`}
+                            style={{ width: `${Math.min(100, Math.max(0, bulkJob.progress))}%` }}
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-lx-muted">
+                          <div className="flex flex-wrap items-center gap-2.5 font-mono tabular-nums-safe">
+                            {typeof bulkJob.total === 'number' && (
+                              <span>처리 {bulkJob.processed ?? 0}/{bulkJob.total}</span>
+                            )}
+                            {typeof bulkJob.succeeded === 'number' && (
+                              <span className="text-emerald-700">성공 {bulkJob.succeeded}</span>
+                            )}
+                            {(bulkJob.skipped_duplicates || 0) > 0 && (
+                              <span>중복 제외 {bulkJob.skipped_duplicates}</span>
+                            )}
+                            {(bulkJob.failed || 0) > 0 && (
+                              <span className="text-red-600">실패 {bulkJob.failed}</span>
+                            )}
+                            {(bulkJob.skipped_count || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowSkippedDetails((v) => !v)}
+                                className="underline hover:text-lx-ink"
+                              >
+                                제외/미지원 {bulkJob.skipped_count}건 {showSkippedDetails ? '접기' : '보기'}
+                              </button>
+                            )}
+                          </div>
+                          {bulkJob.current_file && (
+                            <span className="max-w-[260px] truncate">{bulkJob.current_file}</span>
+                          )}
+                        </div>
+                        {showSkippedDetails && bulkJob.skipped_items && bulkJob.skipped_items.length > 0 && (
+                          <div className="max-h-32 overflow-y-auto rounded-lg border border-lx-border bg-lx-subtle p-2 text-[11px] text-lx-muted">
+                            {bulkJob.skipped_items.slice(0, 30).map((it, i) => (
+                              <div key={`${it.path}-${i}`} className="flex justify-between gap-2 py-0.5">
+                                <span className="truncate">{it.path}</span>
+                                <span className="shrink-0">{it.reason}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Scalable Submissions Browser: Search / Cluster / Type / Dedup / Select-All */}
+                    {detail.submissions.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lx-border bg-lx-surface px-3 py-2">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                          <div className="relative min-w-[180px] flex-1 sm:max-w-[260px]">
+                            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-lx-muted" />
+                            <input
+                              type="text"
+                              value={subSearch}
+                              onChange={(e) => setSubSearch(e.target.value)}
+                              placeholder="제목·파일명·폴더·요약·태그 검색"
+                              className="w-full rounded-md border border-lx-border bg-lx-subtle py-1.5 pl-8 pr-2.5 text-xs text-lx-ink outline-none focus:border-lx-accent"
+                            />
+                          </div>
+                          <select
+                            value={subClusterFilter}
+                            onChange={(e) => setSubClusterFilter(e.target.value)}
+                            className="rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-xs text-lx-ink outline-none"
+                          >
+                            <option value="all">전체 묶음 ({detail.submissions.length})</option>
+                            {clusterCounts.map(([k, cnt]) => (
+                              <option key={k} value={k}>
+                                {k} ({cnt})
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={subTypeFilter}
+                            onChange={(e) => setSubTypeFilter(e.target.value)}
+                            className="rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-xs text-lx-ink outline-none"
+                          >
+                            <option value="all">전체 형식</option>
+                            <option value="pdf">PDF</option>
+                            <option value="doc">Word·HWPX</option>
+                            <option value="sheet">Excel</option>
+                            <option value="pptx">PPTX</option>
+                            <option value="image">이미지</option>
+                          </select>
+                          <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-[11px] font-medium text-lx-ink">
+                            <input
+                              type="checkbox"
+                              checked={subDupOnly}
+                              onChange={(e) => setSubDupOnly(e.target.checked)}
+                              className="h-3.5 w-3.5 accent-[var(--lx-accent)]"
+                            />
+                            <span>중복만 보기 ({duplicateMeta.allDupGroupIds.size})</span>
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canManageBoard && (
+                            <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-lx-ink">
+                              <input
+                                type="checkbox"
+                                checked={allFilteredSelected}
+                                onChange={() => {
+                                  if (allFilteredSelected) {
+                                    const filteredSet = new Set(filteredSubmissions.map((s) => s.id));
+                                    setSelectedSubIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+                                  } else {
+                                    const merged = new Set([
+                                      ...selectedSubIds,
+                                      ...filteredSubmissions.map((s) => s.id),
+                                    ]);
+                                    setSelectedSubIds(Array.from(merged));
+                                  }
+                                }}
+                                className="h-3.5 w-3.5 accent-[var(--lx-accent)]"
+                              />
+                              <span>전체 선택 ({filteredSubmissions.length})</span>
+                            </label>
+                          )}
+                          {canManageBoard && duplicateMeta.newerDupIds.size > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                setConfirmBulkDelete({
+                                  ids: Array.from(duplicateMeta.newerDupIds),
+                                  title: '중복 파일 정리',
+                                  description: `가장 먼저 제출된 원본은 유지하고, 동일한 내용의 중복 파일 ${duplicateMeta.newerDupIds.size}건을 삭제하시겠습니까?`,
+                                })
+                              }
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2.5 py-1 text-[11px] font-semibold text-lx-ink hover:bg-lx-hover"
+                            >
+                              <Trash2 className="h-3 w-3 text-red-600" />
+                              <span>중복 {duplicateMeta.newerDupIds.size}건 정리</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Manager Manual Multi-Select Move / Copy / Merge / AI Analyze / Delete Bar */}
                     {canManageBoard && selectedSubIds.length > 0 && (
                       <div className="lx-tray-enter flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--lx-accent-border)] bg-lx-elevated px-4 py-2.5 text-lx-ink shadow-[var(--lx-shadow-xs)]">
-                        <span className="font-mono text-xs font-semibold text-lx-accent tabular-nums-safe">
-                          {selectedSubIds.length}개 자료 선택됨
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-semibold text-lx-accent tabular-nums-safe">
+                            {selectedSubIds.length}개 자료 선택됨
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSubIds([])}
+                            className="text-[11px] text-lx-muted hover:text-lx-ink"
+                          >
+                            해제
+                          </button>
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <select
                             value={batchTargetBoardId}
@@ -1470,24 +2084,56 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             <GitMerge className="h-3 w-3" />
                             <span>통합 병합</span>
                           </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleBulkAnalyzeSelected(selectedSubIds)}
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                          >
+                            <Sparkles className="h-3 w-3 text-lx-accent" />
+                            <span>선택 AI 일괄 정밀분석</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              setConfirmBulkDelete({
+                                ids: selectedSubIds,
+                                title: '선택 자료 일괄 삭제',
+                                description: `선택한 자료 ${selectedSubIds.length}건을 삭제하시겠습니까?`,
+                              })
+                            }
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>선택 일괄 삭제</span>
+                          </button>
                         </div>
                       </div>
                     )}
 
                     {/* Submissions List */}
-                    <div className="divide-y divide-black/[0.06] rounded-xl border border-black/[0.07] bg-white">
+                    <div className="divide-y divide-lx-border rounded-xl border border-lx-border bg-lx-surface">
                       {detail.submissions.length === 0 ? (
-                        <div className="p-10 text-center text-xs text-[#8a8a8e]">
-                          아직 제출된 행정 파일이 없습니다. 위 양식에서 문서·PPTX·사진 파일을 올려보세요.
+                        <div className="p-10 text-center text-xs text-lx-muted">
+                          아직 제출된 행정 파일이 없습니다. 위 양식에서 문서·PPTX·사진·ZIP·폴더를 올려보세요.
+                        </div>
+                      ) : filteredSubmissions.length === 0 ? (
+                        <div className="p-10 text-center text-xs text-lx-muted">
+                          현재 검색·필터 조건에 맞는 제출 자료가 없습니다.
                         </div>
                       ) : (
-                        detail.submissions.map((s) => {
+                        pagedSubmissions.map((s) => {
                           const checked = selectedSubIds.includes(s.id);
                           const expanded = expandedSubId === s.id;
                           const isImg = isImageSubmission(s);
                           const isPptx = Boolean(s.meta?.is_pptx) || (s.file_type || '').toLowerCase() === 'pptx';
                           const canEditThis = canManageBoard || s.owner_id === currentOwnerId;
                           const isEditing = editingSubId === s.id;
+                          const isDupItem = duplicateMeta.allDupGroupIds.has(s.id);
+                          const relFolder = s.meta?.rel_folder || '';
+                          const expandedText =
+                            fullTextBySubId[s.id] !== undefined ? fullTextBySubId[s.id] : s.extracted_text;
                           return (
                             <div key={s.id} className="p-4 space-y-2.5">
                               <div className="flex items-start justify-between gap-2">
@@ -1501,7 +2147,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                           prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
                                         )
                                       }
-                                      className="mt-1 h-4 w-4 accent-[#18181b]"
+                                      className="mt-1 h-4 w-4 accent-[var(--lx-accent)]"
                                     />
                                   )}
                                   {isImg && s.stored_path && (
@@ -1509,7 +2155,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       type="button"
                                       onClick={() => setLightboxSub(s)}
                                       title="이미지 크게 보기"
-                                      className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-black/[0.1] bg-[#f7f7f5] transition hover:opacity-90"
+                                      className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-lx-border bg-lx-subtle transition hover:opacity-90"
                                     >
                                       <img
                                         src={safeAssetUrl(`/api/std/submissions/${encodeURIComponent(s.id)}/file`)}
@@ -1521,38 +2167,49 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                   )}
                                   <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                      <h3 className="text-[13.5px] font-semibold text-[#18181b]">{s.title}</h3>
+                                      <h3 className="text-[13.5px] font-semibold text-lx-ink">{s.title}</h3>
+                                      {relFolder && (
+                                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-lx-subtle px-1.5 py-0.5 text-[10.5px] font-medium text-lx-muted">
+                                          <Folder className="h-3 w-3 text-lx-accent" />
+                                          <span className="max-w-[180px] truncate">{relFolder}</span>
+                                        </span>
+                                      )}
                                       {s.file_name && (
-                                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-[#f7f7f5] px-1.5 py-0.5 text-[10.5px] font-medium text-[#52525b]">
+                                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-lx-subtle px-1.5 py-0.5 text-[10.5px] font-medium text-lx-muted">
                                           {isImg ? (
-                                            <ImageIcon className="h-3 w-3 text-[#0f4c81]" />
+                                            <ImageIcon className="h-3 w-3 text-lx-accent" />
                                           ) : isPptx ? (
-                                            <Presentation className="h-3 w-3 text-amber-700" />
+                                            <Presentation className="h-3 w-3 text-amber-600" />
                                           ) : (
                                             <FileText className="h-3 w-3" />
                                           )}
                                           <span>{s.file_name}</span>
-                                          {s.file_size ? <span className="text-[#8a8a8e]">({formatFileSize(s.file_size)})</span> : null}
+                                          {s.file_size ? <span>({formatFileSize(s.file_size)})</span> : null}
+                                        </span>
+                                      )}
+                                      {isDupItem && (
+                                        <span className="chip-nowrap rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                          중복
                                         </span>
                                       )}
                                       {isPptx && (s.meta?.slide_count || 0) > 0 && (
-                                        <span className="chip-nowrap rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                        <span className="chip-nowrap rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
                                           슬라이드 {s.meta?.slide_count}장
                                           {(s.meta?.table_count || 0) > 0 ? ` · 표 ${s.meta?.table_count}` : ''}
                                         </span>
                                       )}
                                       {isImg && (s.meta?.ocr_chars || 0) > 0 && (
-                                        <span className="chip-nowrap rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                        <span className="chip-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
                                           사진 글자인식 완료
                                         </span>
                                       )}
                                       {s.source_origin !== 'direct' && (
-                                        <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
+                                        <span className="chip-nowrap rounded bg-lx-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-lx-accent">
                                           {s.source_origin === 'moved' ? '이동됨' : s.source_origin === 'copied' ? '병행 복사본' : 'AI 통합 병합본'}
                                         </span>
                                       )}
                                     </div>
-                                    <p className="mt-0.5 text-[11px] text-[#8a8a8e]">
+                                    <p className="mt-0.5 text-[11px] text-lx-muted">
                                       {s.author_label} · {s.created_at.slice(0, 16).replace('T', ' ')}
                                       {s.ai_cluster_key ? ` · 묶음: ${s.ai_cluster_key}` : ''}
                                     </p>
@@ -1570,7 +2227,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         )
                                       }
                                       title="원본 파일 다운로드"
-                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-[#fafaf9] px-2 py-1 text-[11px] font-medium text-[#18181b] hover:bg-black/[0.05]"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11px] font-medium text-lx-ink hover:bg-lx-hover"
                                     >
                                       <Download className="h-3 w-3" />
                                       <span>원본</span>
@@ -1578,8 +2235,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                   )}
                                   <button
                                     type="button"
-                                    onClick={() => setExpandedSubId(expanded ? '' : s.id)}
-                                    className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#52525b] hover:bg-black/[0.05]"
+                                    onClick={() => void handleToggleExpandSub(s)}
+                                    className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
                                   >
                                     <Eye className="h-3.5 w-3.5" />
                                     <span>{expanded ? '접기' : '내용'}</span>
@@ -1599,7 +2256,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                           }
                                         }}
                                         title="제목·메모·묶음 수정"
-                                        className="rounded-md p-1 text-[#71717a] hover:bg-black/[0.05] hover:text-[#18181b]"
+                                        className="rounded-md p-1 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
                                       >
                                         <Pencil className="h-3.5 w-3.5" />
                                       </button>
@@ -1608,7 +2265,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         disabled={busy}
                                         onClick={() => void handleReanalyzeSubmission(s)}
                                         title="AI 요약·분류 다시 분석"
-                                        className="rounded-md p-1 text-[#71717a] hover:bg-black/[0.05] hover:text-[#0f4c81] disabled:opacity-40"
+                                        className="rounded-md p-1 text-lx-muted hover:bg-lx-hover hover:text-lx-accent disabled:opacity-40"
                                       >
                                         <RefreshCw className="h-3.5 w-3.5" />
                                       </button>
@@ -1617,7 +2274,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         onClick={() => setConfirmDeleteSub(s)}
                                         aria-label="제출 삭제"
                                         title="제출 삭제"
-                                        className="rounded-md p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
+                                        className="rounded-md p-1 text-lx-muted hover:bg-red-500/10 hover:text-red-600"
                                       >
                                         <Trash2 className="h-3.5 w-3.5" />
                                       </button>
@@ -1627,21 +2284,21 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               </div>
 
                               {isEditing && (
-                                <div className="ml-6 space-y-2 rounded-lg border border-[#0f4c81]/25 bg-[#fafaf9] p-3">
+                                <div className="ml-6 space-y-2 rounded-lg border border-lx-accent-border bg-lx-subtle p-3">
                                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                     <input
                                       type="text"
                                       value={editSubTitle}
                                       onChange={(e) => setEditSubTitle(e.target.value)}
                                       placeholder="자료 제목"
-                                      className="rounded-md border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-semibold"
+                                      className="rounded-md border border-lx-border bg-lx-surface px-2.5 py-1.5 text-xs font-semibold text-lx-ink"
                                     />
                                     <input
                                       type="text"
                                       value={editSubCluster}
                                       onChange={(e) => setEditSubCluster(e.target.value)}
                                       placeholder="유사 규격 묶음명 (예: 재정 지출·결의 규격)"
-                                      className="rounded-md border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                                      className="rounded-md border border-lx-border bg-lx-surface px-2.5 py-1.5 text-xs text-lx-ink"
                                     />
                                   </div>
                                   <textarea
@@ -1649,13 +2306,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     value={editSubNotes}
                                     onChange={(e) => setEditSubNotes(e.target.value)}
                                     placeholder="현장 설명 및 메모"
-                                    className="w-full rounded-md border border-black/[0.1] bg-white p-2 text-xs"
+                                    className="w-full rounded-md border border-lx-border bg-lx-surface p-2 text-xs text-lx-ink"
                                   />
                                   <div className="flex flex-wrap justify-end gap-1.5">
                                     <button
                                       type="button"
                                       onClick={() => setEditingSubId('')}
-                                      className="chip-nowrap rounded-md px-2.5 py-1 text-[11px] text-[#71717a]"
+                                      className="chip-nowrap rounded-md px-2.5 py-1 text-[11px] text-lx-muted"
                                     >
                                       취소
                                     </button>
@@ -1663,7 +2320,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       type="button"
                                       disabled={busy}
                                       onClick={() => void handleSaveSubmissionEdit(s.id, false)}
-                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#18181b] px-2.5 py-1 text-[11px] font-semibold text-white"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-ink px-2.5 py-1 text-[11px] font-semibold text-lx-surface"
                                     >
                                       <Save className="h-3 w-3" />
                                       <span>저장</span>
@@ -1672,7 +2329,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       type="button"
                                       disabled={busy}
                                       onClick={() => void handleSaveSubmissionEdit(s.id, true)}
-                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#0f4c81] px-2.5 py-1 text-[11px] font-semibold text-white"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11px] font-semibold text-lx-accent-ink"
                                     >
                                       <Sparkles className="h-3 w-3" />
                                       <span>저장 + AI 재분석</span>
@@ -1682,21 +2339,35 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               )}
 
                               {s.ai_summary && (
-                                <p className="pl-6 text-xs leading-relaxed text-[#3f3f46]">{s.ai_summary}</p>
+                                <p className="pl-6 text-xs leading-relaxed text-lx-ink/85">{s.ai_summary}</p>
                               )}
                               {s.ai_tags.length > 0 && (
                                 <div className="flex flex-wrap gap-1 pl-6">
                                   {s.ai_tags.map((tag) => (
-                                    <span key={tag} className="chip-nowrap rounded bg-[#f7f7f5] px-2 py-0.5 text-[10.5px] text-[#71717a]">
+                                    <span key={tag} className="chip-nowrap rounded bg-lx-subtle px-2 py-0.5 text-[10.5px] text-lx-muted">
                                       #{tag}
                                     </span>
                                   ))}
                                 </div>
                               )}
                               {expanded && (
-                                <div className="ml-6 rounded-lg border border-black/[0.06] bg-[#fafaf9] p-3 text-xs leading-relaxed whitespace-pre-wrap text-[#27272a]">
-                                  {s.notes && <p className="mb-2 font-medium text-[#0f4c81]">[제출 메모] {s.notes}</p>}
-                                  {s.extracted_text ? s.extracted_text.slice(0, 3200) : '추출된 본문 없음'}
+                                <div className="ml-6 rounded-lg border border-lx-border bg-lx-subtle p-3 text-xs leading-relaxed whitespace-pre-wrap text-lx-ink">
+                                  {s.notes && <p className="mb-2 font-medium text-lx-accent">[제출 메모] {s.notes}</p>}
+                                  {loadingSubTextId === s.id ? (
+                                    <span className="inline-flex items-center gap-1.5 text-lx-muted">
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      전체 본문을 불러오는 중...
+                                    </span>
+                                  ) : expandedText ? (
+                                    expandedText.slice(0, 8000)
+                                  ) : (
+                                    '추출된 본문 없음'
+                                  )}
+                                  {expandedText && expandedText.length > 8000 && (
+                                    <p className="mt-2 text-[11px] text-lx-muted">
+                                      (총 {expandedText.length.toLocaleString()}자 중 앞 8,000자 미리보기 · 전체 내용은 원본 다운로드)
+                                    </p>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -1704,6 +2375,38 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         })
                       )}
                     </div>
+
+                    {/* Submissions Pagination */}
+                    {filteredSubmissions.length > STD_PAGE_SIZE && (
+                      <div className="flex items-center justify-between gap-2 px-1 text-xs text-lx-muted">
+                        <span className="font-mono tabular-nums-safe">
+                          {(safeSubPage - 1) * STD_PAGE_SIZE + 1}–{Math.min(safeSubPage * STD_PAGE_SIZE, filteredSubmissions.length)} / 총 {filteredSubmissions.length}건
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={safeSubPage <= 1}
+                            onClick={() => setSubPage((p) => Math.max(1, p - 1))}
+                            className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                            <span>이전</span>
+                          </button>
+                          <span className="px-2 font-mono text-[11px] tabular-nums-safe">
+                            {safeSubPage} / {totalSubPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safeSubPage >= totalSubPages}
+                            onClick={() => setSubPage((p) => Math.min(totalSubPages, p + 1))}
+                            className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                          >
+                            <span>다음</span>
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </>
                 )}
 
@@ -2621,6 +3324,32 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             await refreshActiveBoard();
           } catch (e) {
             flashNotice(e instanceof Error ? e.message : '삭제에 실패했습니다.');
+          }
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmBulkDelete)}
+        title={confirmBulkDelete?.title || '일괄 삭제'}
+        description={confirmBulkDelete?.description || ''}
+        impactNotes={['삭제된 자료와 원본 파일은 복구할 수 없습니다.']}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setConfirmBulkDelete(null)}
+        onConfirm={async () => {
+          if (!confirmBulkDelete || !activeBoardId) return;
+          const ids = confirmBulkDelete.ids;
+          setConfirmBulkDelete(null);
+          setBusy(true);
+          try {
+            const res = await api.stdBulkDeleteSubmissions(activeBoardId, ids);
+            setSelectedSubIds((prev) => prev.filter((id) => !ids.includes(id)));
+            await refreshActiveBoard();
+            flashNotice(`자료 ${res.deleted}건을 일괄 삭제했습니다.`);
+          } catch (e) {
+            setError(e instanceof Error ? e.message : '일괄 삭제에 실패했습니다.');
+          } finally {
+            setBusy(false);
           }
         }}
       />

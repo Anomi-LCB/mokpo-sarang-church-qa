@@ -487,11 +487,32 @@ class StandardizationStore:
         d = dict(row)
         d["ai_tags"] = json.loads(d.pop("ai_tags_json", "[]") or "[]")
         d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
+        if "extracted_text_len" not in d:
+            d["extracted_text_len"] = int(d.get("char_len") or len(d.get("extracted_text") or ""))
         if d.get("stored_path"):
             d["stored_path"] = resolve_stored_path(d["stored_path"])
         if mask_author and d.get("is_anonymous"):
             d["author_label"] = "익명 교역자"
         return d
+
+    def get_existing_file_hashes(self, board_id: str) -> dict[str, dict[str, str]]:
+        """Fetch active file_hash -> {id, title, file_name} map in 1 query for O(1) bulk duplicate detection."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, title, file_name, file_hash
+                FROM std_submissions
+                WHERE board_id = ? AND status = 'active' AND file_hash != ''
+                ORDER BY created_at ASC
+                """,
+                (board_id,),
+            ).fetchall()
+            out: dict[str, dict[str, str]] = {}
+            for r in rows:
+                fh = str(r["file_hash"] or "").strip()
+                if fh and fh not in out:
+                    out[fh] = {"id": str(r["id"]), "title": str(r["title"]), "file_name": str(r["file_name"])}
+            return out
 
     def find_duplicate_submission(self, board_id: str, file_hash: str) -> dict[str, Any] | None:
         if not file_hash:
@@ -543,19 +564,67 @@ class StandardizationStore:
         board_id: str,
         include_archived: bool = False,
         mask_anonymous: bool = False,
+        lean: bool = False,
     ) -> list[dict[str, Any]]:
+        cols = (
+            """
+            id, board_id, title, notes, author_label, owner_id, is_anonymous,
+            file_name, file_type, stored_path,
+            SUBSTR(extracted_text, 1, 600) AS extracted_text,
+            LENGTH(extracted_text) AS extracted_text_len,
+            char_len, ai_summary, ai_tags_json, ai_cluster_key,
+            source_origin, origin_submission_id, file_hash, file_size, meta_json,
+            status, created_at, updated_at
+            """
+            if lean
+            else "*"
+        )
         with self.connect() as conn:
             if include_archived:
                 rows = conn.execute(
-                    "SELECT * FROM std_submissions WHERE board_id = ? ORDER BY created_at DESC",
+                    f"SELECT {cols} FROM std_submissions WHERE board_id = ? ORDER BY created_at DESC",
                     (board_id,),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM std_submissions WHERE board_id = ? AND status = 'active' ORDER BY created_at DESC",
+                    f"SELECT {cols} FROM std_submissions WHERE board_id = ? AND status = 'active' ORDER BY created_at DESC",
                     (board_id,),
                 ).fetchall()
             return [self._row_to_submission(r, mask_author=mask_anonymous) for r in rows]
+
+    def bulk_delete_submissions(self, board_id: str, sub_ids: list[str]) -> int:
+        clean_ids = list(dict.fromkeys(str(x).strip() for x in (sub_ids or []) if str(x).strip()))
+        if not clean_ids:
+            return 0
+        paths_to_remove: list[str] = []
+        deleted = 0
+        with self.connect() as conn:
+            ph = ",".join("?" for _ in clean_ids)
+            rows = conn.execute(
+                f"SELECT id, stored_path FROM std_submissions WHERE board_id = ? AND id IN ({ph})",
+                [board_id, *clean_ids],
+            ).fetchall()
+            candidate_paths = {str(r["stored_path"] or "").strip() for r in rows if str(r["stored_path"] or "").strip()}
+            cur = conn.execute(
+                f"DELETE FROM std_submissions WHERE board_id = ? AND id IN ({ph})",
+                [board_id, *clean_ids],
+            )
+            deleted = cur.rowcount
+            for sp in candidate_paths:
+                still_ref = conn.execute(
+                    "SELECT 1 FROM std_submissions WHERE stored_path = ? LIMIT 1",
+                    (sp,),
+                ).fetchone()
+                if not still_ref:
+                    paths_to_remove.append(resolve_stored_path(sp))
+        for resolved in paths_to_remove:
+            try:
+                p = Path(resolved)
+                if p.exists() and p.is_file():
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return deleted
 
     def update_submission_ai(
         self,

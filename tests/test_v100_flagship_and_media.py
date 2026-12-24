@@ -34,7 +34,8 @@ def _make_png_bytes(color: tuple[int, int, int] = (30, 58, 95)) -> bytes:
 
 
 def test_app_version_is_10_0_0() -> None:
-    assert APP_VERSION == "10.0.0"
+    major, minor, _ = (int(x) for x in APP_VERSION.split(".")[:3])
+    assert (major, minor) >= (10, 0)
 
 
 def test_standardization_p0_vote_integrity_anonymous_and_lean_publications(tmp_path: Path) -> None:

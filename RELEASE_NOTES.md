@@ -1,3 +1,24 @@
+## LEXIA (렉시아) v10.1.0 — 표준화실 대량 자료 섭렵 & Map-Reduce 편찬
+
+> 수십~300건의 행정 파일, 중첩 PC 폴더, 한글 파일명 `.zip` 압축팩을 표준화실에서 한 번에 수집·중복 제거·검색·재분석·편찬할 수 있도록 확장한 업데이트입니다.
+
+### 주요 변경 사항
+- **대량 업로드 · ZIP 해제 · PC 폴더 통째로 제출 (`core/std_engine.py`, `server/std_routes.py`, `StandardizationWorkspace.tsx`)**:
+  - 단일 요청 최대 **300개 / 총 500MB** 일괄 접수 (`POST /api/std/boards/{board_id}/submissions/bulk`).
+  - UTF-8 / CP949 한글 파일명 `.zip` 자동 해제, Zip-Slip 경로 탈출·압축 폭탄 방어, `__MACOSX`·`~$`·`.DS_Store` 등 임시 파일 자동 제외.
+  - `PC 폴더 통째로 선택` 버튼 및 폴더 드래그 앤 드롭(`webkitGetAsEntry`)으로 하위 폴더 경로(`rel_folder`) 보존.
+  - `초고속 일괄 분류 (권장)` vs `AI 정밀 분석` 모드 전환 및 SHA-256 **중복 파일 자동 건너뛰기**(기본 ON), 백그라운드 작업 실시간 진행률 바.
+- **대규모 제출 목록 브라우저 (`core/std_store.py`, `StandardizationWorkspace.tsx`)**:
+  - `GET /api/std/boards/{id}` 경량 조회(`SUBSTR(extracted_text, 1, 600)` + `extracted_text_len`) 및 `"내용"` 펼침 시 `GET /api/std/submissions/{id}` 온디맨드 전체 본문 로드.
+  - 검색(제목·파일명·폴더·요약·태그), 묶음 필터(건수 표시), 형식 필터(PDF/Word·HWPX/Excel/PPTX/이미지), `중복만 보기`, **30건 페이지네이션**.
+  - 관리자 `전체 선택`, `중복 N건 정리`(최초 원본 보존), `선택 AI 일괄 정밀분석`, `선택 일괄 삭제`(디스크 원본 파일 동시 정리).
+- **Map-Reduce 전수 편찬 & 투표 종합 (`core/std_publisher.py`, `core/std_engine.py`)**:
+  - 기존 `[:8]` / `[:12]` 절단 한계를 제거하여 10건 초과 제출 시 클러스터별 **Map-Reduce 1.5단계**로 전수 종합(`asyncio.Semaphore(3)`).
+  - 상위법규 충돌 감사 최대 **150건**, 오프라인 원고 최대 **40개 묶음**, 대표 투표안 생성 시 중복 제거 후 최대 **30건** 반영 및 전체 출처 ID 기록.
+  - 첨부 이미지 수집 상한 24장으로 확대.
+
+---
+
 ## LEXIA (렉시아) v10.0.0 — 3대 워크스페이스 P0 하드닝 & 강의 비주얼 · 창작 제작실
 
 > 90항목 객관 감사에서 발굴한 핵심 결함(표준화·행정 Q&A·강의 준비실)을 일괄 해결하고, 강의 준비실에 **이미지·카드뉴스·포스터·시각 도해·8종 인포그래픽·확장 콘텐츠 제작실**을 새로 탑재한 메이저 업데이트입니다.

@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,145 @@ from core.std_store import StandardizationStore, get_std_uploads_dir
 from server.cli_providers import load_ai_config, stream_cli_with_failover
 
 IMAGE_EXTENSIONS: set[str] = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
-STD_ALLOWED_EXTENSIONS: set[str] = (SUPPORTED_EXTENSIONS - {".zip"}) | IMAGE_EXTENSIONS | {".pptx"}
+STD_LEAF_EXTENSIONS: set[str] = (SUPPORTED_EXTENSIONS - {".zip"}) | IMAGE_EXTENSIONS | {".pptx"}
+STD_ALLOWED_EXTENSIONS: set[str] = STD_LEAF_EXTENSIONS | {".zip"}
 MAX_STD_FILE_BYTES: int = 30 * 1024 * 1024  # 30 MB per uploaded file
+MAX_STD_BULK_FILES: int = 300
+MAX_STD_BULK_TOTAL_BYTES: int = 500 * 1024 * 1024  # 500 MB per bulk upload batch
+
+_IGNORED_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
+_IGNORED_DIRS = {"__macosx", ".git", ".svn", "node_modules"}
+
+
+def is_ignored_bulk_filename(rel_path: str) -> bool:
+    norm = (rel_path or "").replace("\\", "/").strip("/")
+    if not norm:
+        return True
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return True
+    for part in parts[:-1]:
+        if part.lower() in _IGNORED_DIRS:
+            return True
+    base = parts[-1]
+    base_low = base.lower()
+    if base_low in _IGNORED_NAMES or base.startswith("._") or base.startswith("~$"):
+        return True
+    return False
+
+
+def _decode_zip_member_name(info: zipfile.ZipInfo) -> str:
+    raw_name = info.filename or ""
+    if not (info.flag_bits & 0x800):
+        try:
+            raw_bytes = raw_name.encode("cp437")
+            try:
+                return raw_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                return raw_bytes.decode("cp949", errors="replace")
+        except Exception:
+            return raw_name
+    return raw_name
+
+
+def expand_zip_archive(
+    zip_path: Path,
+    out_dir: Path,
+    max_files: int = MAX_STD_BULK_FILES,
+    max_total_bytes: int = 300 * 1024 * 1024,
+) -> tuple[list[tuple[Path, str, str]], list[dict[str, str]]]:
+    """Safely unpack a .zip archive (with Zip-Slip, Korean CP949/UTF-8, and bomb protection).
+
+    Returns (extracted_items, skipped_items) where extracted_items is list of
+    (extracted_disk_path, orig_file_name, rel_folder).
+    """
+    out_root = out_dir.resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+    extracted: list[tuple[Path, str, str]] = []
+    skipped: list[dict[str, str]] = []
+    total_written = 0
+
+    try:
+        zf = zipfile.ZipFile(str(zip_path), "r")
+    except Exception as exc:
+        skipped.append({"path": zip_path.name, "reason": f"ZIP 압축 해제 실패: {exc}"})
+        return extracted, skipped
+
+    with zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            decoded_name = _decode_zip_member_name(info)
+            norm = decoded_name.replace("\\", "/")
+            if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
+                skipped.append({"path": decoded_name, "reason": "안전하지 않은 절대 경로 차단"})
+                continue
+            raw_parts = [p for p in norm.split("/") if p]
+            if any(p == ".." for p in raw_parts):
+                skipped.append({"path": decoded_name, "reason": "상위 경로 이동(Zip-Slip) 차단"})
+                continue
+            clean_parts = [p.strip() for p in raw_parts if p.strip() and p.strip() != "."]
+            if not clean_parts:
+                continue
+            norm_rel = "/".join(clean_parts)
+            if is_ignored_bulk_filename(norm_rel):
+                skipped.append({"path": norm_rel, "reason": "시스템/임시 파일 자동 제외"})
+                continue
+
+            orig_name = Path(clean_parts[-1]).name
+            ext = Path(orig_name).suffix.lower()
+            if ext not in STD_LEAF_EXTENSIONS:
+                skipped.append({"path": norm_rel, "reason": f"미지원 형식({ext or '없음'})"})
+                continue
+
+            if len(extracted) >= max_files:
+                skipped.append({"path": norm_rel, "reason": f"최대 처리 파일 수({max_files}개) 초과"})
+                continue
+
+            if info.file_size > MAX_STD_FILE_BYTES:
+                skipped.append({"path": norm_rel, "reason": "개별 파일 용량(30MB) 초과"})
+                continue
+
+            rel_folder = "/".join(clean_parts[:-1])
+            safe_name = re.sub(r'[\\/:*?"<>|]+', "_", orig_name)
+            slot_dir = out_root / f"z_{len(extracted):04d}_{uuid.uuid4().hex[:6]}"
+            slot_dir.mkdir(parents=True, exist_ok=True)
+            dest = (slot_dir / safe_name).resolve()
+            if not dest.is_relative_to(out_root):
+                skipped.append({"path": norm_rel, "reason": "경로 탈출 차단"})
+                continue
+
+            member_written = 0
+            aborted_reason = ""
+            try:
+                with zf.open(info, "r") as src_f, dest.open("wb") as dst_f:
+                    while True:
+                        chunk = src_f.read(1024 * 256)
+                        if not chunk:
+                            break
+                        member_written += len(chunk)
+                        total_written += len(chunk)
+                        if member_written > MAX_STD_FILE_BYTES:
+                            aborted_reason = "압축 해제 후 파일 용량(30MB) 초과"
+                            break
+                        if total_written > max_total_bytes:
+                            aborted_reason = "압축 해제 총 용량 한도 초과"
+                            break
+                        dst_f.write(chunk)
+            except Exception as exc:
+                aborted_reason = f"읽기 실패: {exc}"
+
+            if aborted_reason:
+                dest.unlink(missing_ok=True)
+                shutil.rmtree(slot_dir, ignore_errors=True)
+                skipped.append({"path": norm_rel, "reason": aborted_reason})
+                if "총 용량" in aborted_reason:
+                    break
+                continue
+
+            extracted.append((dest, orig_name, rel_folder))
+
+    return extracted, skipped
 
 # Canonical church administrative taxonomy (Mokpo Sarang Church 2025 Bylaws Art. 53)
 CHURCH_ADMIN_TAXONOMY: list[tuple[str, list[str]]] = [
@@ -206,9 +344,11 @@ def _heuristic_analyze(
     notes: str,
     extracted_text: str,
     taxonomy: list[tuple[str, list[str]]] | None = None,
+    rel_folder: str = "",
 ) -> dict[str, Any]:
     """Fast 100% offline-resilient analyzer detecting tags, cluster key, and cross-board routing."""
-    combined = f"{title}\n{notes}\n{extracted_text[:6000]}"
+    folder_hint = (rel_folder or "").replace("\\", "/").strip("/")
+    combined = f"{folder_hint}\n{title}\n{notes}\n{extracted_text[:6000]}"
     compact = re.sub(r"\s+", "", combined).lower()
     active_tax = taxonomy or CHURCH_ADMIN_TAXONOMY
 
@@ -243,6 +383,11 @@ def _heuristic_analyze(
         if re.search(pat, compact):
             cluster_key = label
             break
+    if not cluster_key:
+        if folder_hint:
+            leaf_folder = [p.strip() for p in folder_hint.split("/") if p.strip()][-1]
+            if leaf_folder and len(leaf_folder) >= 2:
+                cluster_key = leaf_folder[:28]
     if not cluster_key:
         clean_t = re.sub(r"\.(pdf|docx|hwpx|xlsx|pptx|txt|md|png|jpe?g|webp|bmp|gif|tiff?)$", "", title, flags=re.I).strip()
         clean_t = re.sub(r"\s*(수정본|최종|안|초안|v?\d+(\.\d+)?|\(\d+\))$", "", clean_t, flags=re.I).strip()
@@ -324,6 +469,7 @@ async def analyze_submission_and_cross_routes(
     board_gid = (board.get("group_id") or "").strip()
     all_boards = [b for b in store.list_boards() if (b.get("group_id") or "").strip() == board_gid]
     active_tax = _get_active_taxonomy(db)
+    rel_folder = str((submission.get("meta") or {}).get("rel_folder") or "")
     heur = _heuristic_analyze(
         board=board,
         all_boards=all_boards,
@@ -331,6 +477,7 @@ async def analyze_submission_and_cross_routes(
         notes=submission["notes"],
         extracted_text=submission["extracted_text"],
         taxonomy=active_tax,
+        rel_folder=rel_folder,
     )
 
     result = heur
@@ -707,8 +854,28 @@ async def generate_voting_proposals_for_board(
                         created.append(refreshed)
             continue
 
+        # Select up to 4 most representative distinct submissions (by text richness & unique hash)
+        ranked_items = sorted(
+            items,
+            key=lambda x: (len((x.get("extracted_text") or "").strip()), len((x.get("notes") or "").strip())),
+            reverse=True,
+        )
+        representatives: list[dict[str, Any]] = []
+        seen_hashes: set[str] = set()
+        for cand in ranked_items:
+            fh = str(cand.get("file_hash") or "").strip()
+            if fh and fh in seen_hashes:
+                continue
+            if fh:
+                seen_hashes.add(fh)
+            representatives.append(cand)
+            if len(representatives) >= 4:
+                break
+        if not representatives:
+            representatives = items[:4]
+
         options: list[dict[str, Any]] = []
-        for idx, s in enumerate(items[:4]):
+        for idx, s in enumerate(representatives):
             lbl = f"{chr(65 + idx)}안"
             excerpt = (s["extracted_text"] or s["notes"] or s["ai_summary"])[:1600]
             options.append(
@@ -725,25 +892,27 @@ async def generate_voting_proposals_for_board(
                 }
             )
 
-        # Synthesize an AI Improved consensus option combining all strengths in this cluster
+        # Synthesize an AI Improved consensus option covering up to 30 submissions in the cluster
         church_name = str(load_church_profile(db).get("church_name") or "교회").strip()
         ai_content = ""
         ai_summary = f"제출된 {len(items)}건의 유사 행정 자료를 비교하고 공통 표준 규격을 선택하는 투표 안건입니다."
+        synth_items = ranked_items[:30]
         if use_ai:
+            per_excerpt_cap = 1400 if len(synth_items) <= 4 else (500 if len(synth_items) <= 12 else 220)
             materials = "\n\n---\n\n".join(
-                f"[자료 {i + 1}: {s['title']}]\n메모: {s['notes'][:600]}\n본문:\n{(s['extracted_text'] or '')[:1400]}"
-                for i, s in enumerate(items[:4])
+                f"[자료 {i + 1}: {s['title']}]\n요약: {s.get('ai_summary', '')[:200]}\n메모: {s['notes'][:250]}\n본문:\n{(s['extracted_text'] or '')[:per_excerpt_cap]}"
+                for i, s in enumerate(synth_items)
             )
             prompt = f"""당신은 {church_name} 행정 규격 표준화 위원회 전문 편집자입니다.
-아래 '{cluster_key}' 주제로 여러 목사님들이 제출한 자료들의 장점만 통합하고, 중복·모호한 표현을 개선한 **'AI 통합 개선안'**을 깔끔한 한국어 마크다운으로 작성하세요.
-(핵심 목적, 표준 항목/절차, 개선된 보완 포인트 3가지를 간결하게 정리, 900자 이내)
+아래 '{cluster_key}' 주제로 여러 목사님들이 제출한 자료 {len(items)}건(대표/핵심 {len(synth_items)}건 수합)의 장점만 통합하고, 중복·모호한 표현을 개선한 **'AI 통합 개선안'**을 깔끔한 한국어 마크다운으로 작성하세요.
+(핵심 목적, 표준 항목/절차, 개선된 보완 포인트 3가지를 간결하게 정리, 950자 이내)
 
 {materials}
 """
             try:
                 chunks: list[str] = []
                 async for _, c in stream_cli_with_failover(
-                    provider_id, prompt, failover_enabled=failover, timeout_sec=50, ai_config=ai_cfg
+                    provider_id, prompt, failover_enabled=failover, timeout_sec=55, ai_config=ai_cfg
                 ):
                     chunks.append(c)
                 ai_content = "".join(chunks).strip()
@@ -751,12 +920,16 @@ async def generate_voting_proposals_for_board(
                 ai_content = ""
 
         if not ai_content:
-            # Clean 100% offline synthesis
-            bullet_lines = "\n".join(f"- **{s['title']}**: {s['ai_summary'] or (s['notes'] or s['extracted_text'])[:140]}" for s in items[:4])
+            # Clean 100% offline synthesis summarizing up to 30 items
+            bullet_lines = "\n".join(
+                f"- **{s['title']}**: {s['ai_summary'] or (s['notes'] or s['extracted_text'])[:120]}"
+                for s in synth_items
+            )
+            extra_note = f"\n- ...외 {len(items) - len(synth_items)}건 포함" if len(items) > len(synth_items) else ""
             ai_content = (
-                f"### {cluster_key} 표준 통합 개선안\n\n"
+                f"### {cluster_key} 표준 통합 개선안 ({len(items)}건 통합)\n\n"
                 f"제출된 {len(items)}건의 원안을 통합하여 항목 체계를 단일화하고 실무 가독성을 높인 안입니다.\n\n"
-                f"#### 반영된 원안 핵심\n{bullet_lines}\n\n"
+                f"#### 반영된 원안 핵심\n{bullet_lines}{extra_note}\n\n"
                 f"#### 표준화 개선 포인트\n"
                 f"1. 중복 기입 항목을 통합하고 필수 기재란과 선택 기재란을 명확히 분리\n"
                 f"2. {church_name} 정관 및 시행세칙 결재 위계(담당자 → 부서장 → 당회장)에 맞춘 서명란 통일\n"
@@ -766,7 +939,7 @@ async def generate_voting_proposals_for_board(
         options.append(
             {
                 "label": "AI 개선안",
-                "title": f"{cluster_key} — AI 통합 표준 개선안",
+                "title": f"{cluster_key} — AI 통합 표준 개선안 ({len(items)}건 통합)",
                 "content_md": ai_content,
                 "source_submission_ids": [s["id"] for s in items],
                 "is_ai_improved": True,

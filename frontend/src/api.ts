@@ -523,6 +523,14 @@ export const api = {
       progress: number;
       message: string;
       error: string;
+      processed?: number;
+      total?: number;
+      succeeded?: number;
+      skipped_duplicates?: number;
+      failed?: number;
+      skipped_count?: number;
+      skipped_items?: Array<{ path: string; reason: string }>;
+      current_file?: string;
       results?: Array<{
         pack_id: string;
         title: string;
@@ -535,7 +543,7 @@ export const api = {
           form_count?: number;
         };
       }>;
-    }>(`/api/jobs/${encodeURIComponent(jobId)}`),
+    }>(`/api/jobs/${encodeURIComponent(jobId)}`, signal ? { signal } : undefined),
 
   getRemotePdfPacks: (notebookId: string, url = '') => {
     const q = new URLSearchParams({ notebook_id: notebookId });
@@ -969,6 +977,32 @@ export const api = {
     }),
   stdDeleteSubmission: (subId: string) =>
     reqJson<{ ok: boolean }>(`/api/std/submissions/${encodeURIComponent(subId)}`, { method: 'DELETE' }),
+  stdGetSubmission: (subId: string) =>
+    reqJson<StdSubmission>(`/api/std/submissions/${encodeURIComponent(subId)}`),
+  stdBulkSubmit: (boardId: string, fd: FormData) =>
+    reqJson<{
+      ok: boolean;
+      job_id: string;
+      queued: number;
+      skipped_count: number;
+      skipped_items: Array<{ path: string; reason: string }>;
+    }>(`/api/std/boards/${encodeURIComponent(boardId)}/submissions/bulk`, {
+      method: 'POST',
+      body: fd,
+    }),
+  stdBulkDeleteSubmissions: (boardId: string, submissionIds: string[]) =>
+    reqJson<{ ok: boolean; deleted: number }>(
+      `/api/std/boards/${encodeURIComponent(boardId)}/submissions/bulk-delete`,
+      { method: 'POST', body: JSON.stringify({ submission_ids: submissionIds }) }
+    ),
+  stdBulkAnalyzeSubmissions: (boardId: string, submissionIds?: string[], useAi = true) =>
+    reqJson<{ ok: boolean; job_id: string; total: number }>(
+      `/api/std/boards/${encodeURIComponent(boardId)}/submissions/bulk-analyze`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ submission_ids: submissionIds ?? [], use_ai: useAi }),
+      }
+    ),
   stdListCrossMemories: (boardId = '', status = '') => {
     const qs = new URLSearchParams();
     if (boardId) qs.set('board_id', boardId);

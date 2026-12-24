@@ -5,7 +5,10 @@ import hashlib
 import json
 import mimetypes
 import re
+import shutil
+import tempfile
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -23,12 +26,17 @@ from core.quality_rubric import evaluate_deliverable_quality
 from core.std_config import load_std_config, reset_std_config, save_std_config
 from core.std_engine import (
     IMAGE_EXTENSIONS,
+    MAX_STD_BULK_FILES,
+    MAX_STD_BULK_TOTAL_BYTES,
     MAX_STD_FILE_BYTES,
     STD_ALLOWED_EXTENSIONS,
+    STD_LEAF_EXTENSIONS,
     analyze_submission_and_cross_routes,
     execute_cross_action_sync,
+    expand_zip_archive,
     extract_submission_file,
     generate_voting_proposals_for_board,
+    is_ignored_bulk_filename,
     rematch_deferred_memories_for_board,
 )
 from core.std_publisher import (
@@ -83,6 +91,22 @@ class SubmissionUpdateReq(BaseModel):
     ai_cluster_key: str | None = Field(default=None, max_length=80)
     reanalyze: bool = False
     use_ai: bool = True
+
+
+class BulkDeleteSubsReq(BaseModel):
+    submission_ids: list[str] = Field(default_factory=list, max_length=500)
+
+
+class BulkAnalyzeSubsReq(BaseModel):
+    submission_ids: list[str] | None = None
+    use_ai: bool = True
+
+
+def _put_app_job(request: Request, job_id: str, job_state: dict[str, Any]) -> None:
+    jobs = request.app.state.jobs
+    jobs[job_id] = job_state
+    while len(jobs) > 100:
+        jobs.popitem(last=False)
 
 
 class CrossMemoryActionReq(BaseModel):
@@ -340,10 +364,21 @@ def get_board_detail(
         if user.role == "admin"
         else {b["id"] for b in store.list_boards(allowed_group_ids=allowed_gids, is_admin=False)}
     )
+    subs_lean = store.list_submissions(board_id, mask_anonymous=mask_sub, lean=True)
+    seen_hashes: set[str] = set()
+    dup_count = 0
+    for s in subs_lean:
+        fh = str(s.get("file_hash") or "").strip()
+        if fh:
+            if fh in seen_hashes:
+                dup_count += 1
+            else:
+                seen_hashes.add(fh)
     return {
         "board": board,
         "can_manage": can_manage,
-        "submissions": store.list_submissions(board_id, mask_anonymous=mask_sub),
+        "submissions": subs_lean,
+        "duplicate_count": dup_count,
         "proposals": store.list_proposals(
             board_id,
             viewer_voter_id=user.owner_id or user.label,
@@ -431,10 +466,15 @@ async def create_submission(
     if file is not None and file.filename:
         orig_name = Path(file.filename).name
         ext = Path(orig_name).suffix.lower()
-        if ext not in STD_ALLOWED_EXTENSIONS:
+        if ext == ".zip":
             raise HTTPException(
                 status_code=400,
-                detail=f"지원하지 않는 파일 형식입니다({orig_name}). 지원 형식: PDF, Word, HWPX, Excel, PPTX, 이미지(PNG·JPG·WEBP 등), TXT, MD",
+                detail="ZIP 압축 파일은 대량 업로드(/submissions/bulk)로 제출해 주세요.",
+            )
+        if ext not in STD_LEAF_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"지원하지 않는 파일 형식입니다({orig_name}). 지원 형식: PDF, Word, HWPX, Excel, PPTX, 이미지(PNG·JPG·WEBP 등), TXT, MD, ZIP",
             )
         safe_name = re.sub(r'[\\/:*?"<>|]+', "_", orig_name)
         dest = get_std_uploads_dir(board_id) / f"{uuid.uuid4().hex[:8]}_{safe_name}"
@@ -516,6 +556,438 @@ async def create_submission(
         "duplicate_of": duplicate_of,
         "analysis": ai_analysis,
     }
+
+
+@router.get("/submissions/{sub_id}")
+def get_submission_detail(
+    sub_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Return full submission record including untruncated extracted_text."""
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    sub = store.get_submission(sub_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="제출 자료를 찾을 수 없습니다.")
+    board = store.get_board(sub["board_id"])
+    if board:
+        _assert_board_access(board, db, user)
+        can_manage = _can_manage_board(board, db, user)
+        if bool(board.get("submission_anonymous")) and not can_manage and sub.get("is_anonymous"):
+            sub["author_label"] = "익명 교역자"
+    return sub
+
+
+@router.post("/boards/{board_id}/submissions/bulk")
+async def create_submissions_bulk(
+    board_id: str,
+    request: Request,
+    files: list[UploadFile] = File(...),
+    relative_paths_json: str = Form("[]"),
+    notes: str = Form(""),
+    ai_mode: str = Form("fast"),
+    skip_duplicates: bool = Form(True),
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Bulk ingest up to 300 files, nested PC folders, and .zip archives in a background job."""
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    board = store.get_board(board_id)
+    if not board:
+        raise HTTPException(status_code=404, detail="모집 게시글을 찾을 수 없습니다.")
+    _assert_board_access(board, db, user)
+
+    if len(files) > MAX_STD_BULK_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"한 번에 최대 {MAX_STD_BULK_FILES}개 파일까지 업로드할 수 있습니다.",
+        )
+
+    try:
+        rel_paths = json.loads(relative_paths_json or "[]")
+        if not isinstance(rel_paths, list):
+            rel_paths = []
+    except json.JSONDecodeError:
+        rel_paths = []
+
+    use_ai_flag = str(ai_mode or "fast").lower().strip() == "ai"
+    tmp_dir = Path(tempfile.mkdtemp(prefix="std_bulk_"))
+    queued: list[tuple[Path, str, str]] = []  # (disk_path, orig_name, rel_folder)
+    skipped: list[dict[str, str]] = []
+    total_uploaded_bytes = 0
+
+    try:
+        for idx, uf in enumerate(files):
+            raw_rel = str(rel_paths[idx]) if idx < len(rel_paths) and rel_paths[idx] else (uf.filename or f"file_{idx}")
+            norm_rel = raw_rel.replace("\\", "/").strip("/")
+            parts = [p.strip() for p in norm_rel.split("/") if p.strip() and p.strip() not in {".", ".."}]
+            if not parts:
+                continue
+            if is_ignored_bulk_filename(norm_rel):
+                skipped.append({"path": norm_rel, "reason": "시스템/임시 파일 자동 제외"})
+                continue
+
+            orig_name = Path(parts[-1]).name
+            rel_folder = "/".join(parts[:-1])
+            ext = Path(orig_name).suffix.lower()
+            if ext not in STD_ALLOWED_EXTENSIONS:
+                skipped.append({"path": norm_rel, "reason": f"미지원 형식({ext or '없음'})"})
+                continue
+
+            safe_name = re.sub(r'[\\/:*?"<>|]+', "_", orig_name)
+            slot_dir = tmp_dir / f"u_{idx:04d}"
+            slot_dir.mkdir(parents=True, exist_ok=True)
+            dest = slot_dir / safe_name
+
+            file_bytes = 0
+            limit_hit = ""
+            with dest.open("wb") as out_f:
+                while True:
+                    chunk = await uf.read(1024 * 256)
+                    if not chunk:
+                        break
+                    file_bytes += len(chunk)
+                    total_uploaded_bytes += len(chunk)
+                    if ext != ".zip" and file_bytes > MAX_STD_FILE_BYTES:
+                        limit_hit = "개별 파일 용량(30MB) 초과"
+                        break
+                    if total_uploaded_bytes > MAX_STD_BULK_TOTAL_BYTES:
+                        limit_hit = "일괄 업로드 총 용량(500MB) 초과"
+                        break
+                    out_f.write(chunk)
+
+            if limit_hit:
+                dest.unlink(missing_ok=True)
+                skipped.append({"path": norm_rel, "reason": limit_hit})
+                if "총 용량" in limit_hit:
+                    break
+                continue
+
+            if ext == ".zip":
+                remaining = max(0, MAX_STD_BULK_FILES - len(queued))
+                if remaining == 0:
+                    skipped.append({"path": norm_rel, "reason": f"최대 처리 파일 수({MAX_STD_BULK_FILES}개) 초과"})
+                    continue
+                zip_out = tmp_dir / f"zout_{idx:04d}"
+                z_items, z_skipped = await asyncio.to_thread(expand_zip_archive, dest, zip_out, remaining)
+                dest.unlink(missing_ok=True)
+                skipped.extend(z_skipped)
+                for zp, zname, zfolder in z_items:
+                    merged_folder = "/".join(x for x in (rel_folder, zfolder) if x)
+                    queued.append((zp, zname, merged_folder))
+            else:
+                if len(queued) >= MAX_STD_BULK_FILES:
+                    dest.unlink(missing_ok=True)
+                    skipped.append({"path": norm_rel, "reason": f"최대 처리 파일 수({MAX_STD_BULK_FILES}개) 초과"})
+                    continue
+                queued.append((dest, orig_name, rel_folder))
+    except Exception as exc:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=f"대량 파일 수신 중 오류: {exc}")
+
+    if not queued:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise HTTPException(
+            status_code=400,
+            detail=f"업로드할 수 있는 지원 파일이 없습니다. (제외/미지원 {len(skipped)}건)",
+        )
+
+    job_id = "stdjob_" + uuid.uuid4().hex[:10]
+    job_state: dict[str, Any] = {
+        "id": job_id,
+        "kind": "std_bulk_upload",
+        "board_id": board_id,
+        "status": "running",
+        "progress": 0,
+        "processed": 0,
+        "total": len(queued),
+        "succeeded": 0,
+        "skipped_duplicates": 0,
+        "failed": 0,
+        "skipped_count": len(skipped),
+        "skipped_items": skipped[:50],
+        "current_file": "",
+        "message": f"대량 자료 {len(queued)}건 추출·분류 준비 중...",
+        "error": "",
+    }
+    _put_app_job(request, job_id, job_state)
+
+    db.log_audit(
+        "std_bulk_upload",
+        user.role,
+        user.label,
+        get_client_ip(request),
+        f"표준화 대량 업로드 시작 ({len(queued)}건, 제외 {len(skipped)}건, 모드={ai_mode})",
+    )
+
+    owner_id = user.owner_id
+    author_label = user.label
+    board_gid = board.get("group_id", "")
+    is_anon = bool(board.get("submission_anonymous"))
+    uploads_dir = get_std_uploads_dir(board_id)
+    shared_notes = notes.strip()
+
+    async def _run_bulk_worker() -> None:
+        try:
+            existing_hashes = store.get_existing_file_hashes(board_id)
+            created_subs: list[dict[str, Any]] = []
+            loop = asyncio.get_running_loop()
+
+            def _hash_and_extract(item: tuple[Path, str, str]) -> dict[str, Any]:
+                src_path, orig_name, rel_folder = item
+                h = hashlib.sha256()
+                size = 0
+                with src_path.open("rb") as rf:
+                    while True:
+                        buf = rf.read(1024 * 256)
+                        if not buf:
+                            break
+                        h.update(buf)
+                        size += len(buf)
+                fh = h.hexdigest()
+                if skip_duplicates and fh in existing_hashes:
+                    return {"duplicate": True, "orig_name": orig_name, "file_hash": fh}
+                text, meta = extract_submission_file(src_path)
+                if rel_folder:
+                    meta["rel_folder"] = rel_folder
+                return {
+                    "duplicate": False,
+                    "src_path": src_path,
+                    "orig_name": orig_name,
+                    "rel_folder": rel_folder,
+                    "file_hash": fh,
+                    "file_size": size,
+                    "text": text,
+                    "meta": meta,
+                }
+
+            sem_ai = asyncio.Semaphore(3)
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                tasks = [loop.run_in_executor(pool, _hash_and_extract, it) for it in queued]
+                for fut in asyncio.as_completed(tasks):
+                    try:
+                        res = await fut
+                    except Exception as exc:
+                        job_state["failed"] += 1
+                        job_state["skipped_items"].append({"path": "추출 오류", "reason": str(exc)[:120]})
+                        job_state["processed"] += 1
+                        job_state["progress"] = int((job_state["processed"] / max(1, job_state["total"])) * 100)
+                        continue
+
+                    orig_name = res["orig_name"]
+                    job_state["current_file"] = orig_name
+
+                    if res["duplicate"]:
+                        job_state["skipped_duplicates"] += 1
+                        job_state["processed"] += 1
+                        job_state["progress"] = int((job_state["processed"] / max(1, job_state["total"])) * 100)
+                        job_state["message"] = f"[{job_state['processed']}/{job_state['total']}] 중복 건너뜀: {orig_name}"
+                        continue
+
+                    fh = res["file_hash"]
+                    if skip_duplicates and fh in existing_hashes:
+                        job_state["skipped_duplicates"] += 1
+                        job_state["processed"] += 1
+                        job_state["progress"] = int((job_state["processed"] / max(1, job_state["total"])) * 100)
+                        continue
+
+                    src_path: Path = res["src_path"]
+                    safe_name = re.sub(r'[\\/:*?"<>|]+', "_", orig_name)
+                    final_dest = uploads_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+                    try:
+                        shutil.move(str(src_path), str(final_dest))
+                    except Exception:
+                        shutil.copy2(str(src_path), str(final_dest))
+
+                    title_stem = Path(orig_name).stem[:120] or orig_name
+                    sub = store.create_submission(
+                        board_id=board_id,
+                        title=title_stem,
+                        notes=shared_notes,
+                        author_label=author_label,
+                        owner_id=owner_id,
+                        is_anonymous=is_anon,
+                        file_name=orig_name,
+                        file_type=Path(orig_name).suffix.lower().lstrip("."),
+                        stored_path=str(final_dest),
+                        extracted_text=res["text"],
+                        file_hash=fh,
+                        file_size=res["file_size"],
+                        meta=res["meta"],
+                    )
+                    existing_hashes[fh] = {"id": sub["id"], "title": sub["title"], "file_name": orig_name}
+                    created_subs.append(sub)
+                    job_state["succeeded"] += 1
+
+                    # Fast heuristic classification runs inline (~1ms); AI mode deferred to parallel batch below
+                    if not use_ai_flag:
+                        await analyze_submission_and_cross_routes(
+                            db=db, store=store, board=board, submission=sub, use_ai=False
+                        )
+
+                    job_state["processed"] += 1
+                    pct_scale = 70 if use_ai_flag else 100
+                    job_state["progress"] = min(99, int((job_state["processed"] / max(1, job_state["total"])) * pct_scale))
+                    job_state["message"] = (
+                        f"[{job_state['processed']}/{job_state['total']}] 추출 완료: {orig_name} "
+                        f"(성공 {job_state['succeeded']} · 중복 {job_state['skipped_duplicates']})"
+                    )
+
+            if use_ai_flag and created_subs:
+                ai_done = 0
+                ai_total = len(created_subs)
+
+                async def _ai_one(sub_item: dict[str, Any]) -> None:
+                    nonlocal ai_done
+                    async with sem_ai:
+                        try:
+                            await analyze_submission_and_cross_routes(
+                                db=db, store=store, board=board, submission=sub_item, use_ai=True
+                            )
+                        except Exception:
+                            pass
+                        finally:
+                            ai_done += 1
+                            job_state["progress"] = min(99, 70 + int((ai_done / max(1, ai_total)) * 29))
+                            job_state["message"] = f"AI 정밀 분류 분석 중 ({ai_done}/{ai_total})..."
+
+                await asyncio.gather(*(_ai_one(s) for s in created_subs))
+
+            job_state["progress"] = 100
+            job_state["status"] = "done"
+            job_state["current_file"] = ""
+            job_state["message"] = (
+                f"대량 업로드 완료: 성공 {job_state['succeeded']}건"
+                + (f", 중복 제외 {job_state['skipped_duplicates']}건" if job_state["skipped_duplicates"] else "")
+                + (f", 실패 {job_state['failed']}건" if job_state["failed"] else "")
+            )
+            _emit_std(request, board_id, group_id=board_gid, actor_label=author_label)
+        except Exception as exc:
+            job_state["status"] = "error"
+            job_state["error"] = str(exc)
+            job_state["message"] = f"대량 업로드 오류: {exc}"
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    asyncio.create_task(_run_bulk_worker())
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "queued": len(queued),
+        "skipped_count": len(skipped),
+        "skipped_items": skipped[:30],
+    }
+
+
+@router.post("/boards/{board_id}/submissions/bulk-delete")
+def bulk_delete_submissions_route(
+    board_id: str,
+    body: BulkDeleteSubsReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    board = store.get_board(board_id)
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    can_manage = _can_manage_board(board, db, user)
+    if not can_manage:
+        # Non-managers can delete only their own submissions
+        for sid in body.submission_ids:
+            s = store.get_submission(sid)
+            if s and s["board_id"] == board_id and s.get("owner_id") != user.owner_id:
+                raise HTTPException(status_code=403, detail="본인 제출 자료, 그룹장 또는 관리자만 일괄 삭제할 수 있습니다.")
+    deleted = store.bulk_delete_submissions(board_id, body.submission_ids)
+    db.log_audit(
+        "std_bulk_delete",
+        user.role,
+        user.label,
+        get_client_ip(request),
+        f"표준화 자료 일괄 삭제 ({deleted}건) — {board['title']}",
+    )
+    _emit_std(request, board_id, group_id=board.get("group_id", ""), actor_label=user.label)
+    return {"ok": True, "deleted": deleted}
+
+
+@router.post("/boards/{board_id}/submissions/bulk-analyze")
+async def bulk_analyze_submissions_route(
+    board_id: str,
+    body: BulkAnalyzeSubsReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    board = store.get_board(board_id)
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    _assert_board_manage(board, db, user)
+
+    all_subs = store.list_submissions(board_id, include_archived=False)
+    if body.submission_ids:
+        id_set = set(body.submission_ids)
+        targets = [s for s in all_subs if s["id"] in id_set]
+    else:
+        targets = all_subs
+
+    if not targets:
+        raise HTTPException(status_code=400, detail="재분석할 제출 자료가 없습니다.")
+
+    job_id = "stdan_" + uuid.uuid4().hex[:10]
+    job_state: dict[str, Any] = {
+        "id": job_id,
+        "kind": "std_bulk_analyze",
+        "board_id": board_id,
+        "status": "running",
+        "progress": 0,
+        "processed": 0,
+        "total": len(targets),
+        "succeeded": 0,
+        "failed": 0,
+        "current_file": "",
+        "message": f"제출 자료 {len(targets)}건 일괄 재분석 시작...",
+        "error": "",
+    }
+    _put_app_job(request, job_id, job_state)
+
+    board_gid = board.get("group_id", "")
+    actor_label = user.label
+
+    async def _run_analyze_worker() -> None:
+        sem = asyncio.Semaphore(3)
+        try:
+            async def _one(sub_item: dict[str, Any]) -> None:
+                async with sem:
+                    job_state["current_file"] = sub_item.get("file_name") or sub_item["title"]
+                    try:
+                        await analyze_submission_and_cross_routes(
+                            db=db, store=store, board=board, submission=sub_item, use_ai=body.use_ai
+                        )
+                        job_state["succeeded"] += 1
+                    except Exception:
+                        job_state["failed"] += 1
+                    finally:
+                        job_state["processed"] += 1
+                        job_state["progress"] = min(99, int((job_state["processed"] / max(1, job_state["total"])) * 100))
+                        job_state["message"] = f"일괄 분석 중 ({job_state['processed']}/{job_state['total']})"
+
+            await asyncio.gather(*(_one(s) for s in targets))
+            job_state["progress"] = 100
+            job_state["status"] = "done"
+            job_state["current_file"] = ""
+            job_state["message"] = f"일괄 재분석 완료: 성공 {job_state['succeeded']}건" + (
+                f", 실패 {job_state['failed']}건" if job_state["failed"] else ""
+            )
+            _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
+        except Exception as exc:
+            job_state["status"] = "error"
+            job_state["error"] = str(exc)
+            job_state["message"] = f"일괄 재분석 오류: {exc}"
+
+    asyncio.create_task(_run_analyze_worker())
+    return {"ok": True, "job_id": job_id, "total": len(targets)}
 
 
 @router.get("/submissions/{sub_id}/file")

@@ -1,8 +1,14 @@
 import type { StdBoardStatus, StdSubmission } from '../../types';
 
 export const STD_ACCEPT_ATTR =
-  '.pdf,.docx,.hwpx,.xlsx,.pptx,.txt,.md,.png,.jpg,.jpeg,.webp,.bmp,.gif,.tif,.tiff';
+  '.pdf,.docx,.hwpx,.xlsx,.pptx,.txt,.md,.png,.jpg,.jpeg,.webp,.bmp,.gif,.tif,.tiff,.zip';
 export const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff']);
+export const STD_MAX_BULK_FILES = 300;
+export const STD_PAGE_SIZE = 30;
+
+export function isZipFile(name?: string): boolean {
+  return (name || '').toLowerCase().endsWith('.zip');
+}
 
 export function isImageSubmission(s: StdSubmission): boolean {
   return Boolean(s.meta?.is_image) || IMAGE_EXTS.has((s.file_type || '').toLowerCase());

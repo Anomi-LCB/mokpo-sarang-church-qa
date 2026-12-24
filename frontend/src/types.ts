@@ -523,6 +523,7 @@ export interface StdSubmissionMeta {
   page_count?: number;
   ocr_pages?: number;
   sheet_count?: number;
+  rel_folder?: string;
 }
 
 export interface StdSubmission {
@@ -537,6 +538,7 @@ export interface StdSubmission {
   file_type: string;
   stored_path: string;
   extracted_text: string;
+  extracted_text_len?: number;
   char_len: number;
   file_hash?: string;
   file_size?: number;
@@ -690,10 +692,28 @@ export interface StdPublication {
   created_at: string;
 }
 
+export interface StdBulkJobStatus {
+  id: string;
+  kind?: string;
+  status: string;
+  progress: number;
+  processed?: number;
+  total?: number;
+  succeeded?: number;
+  skipped_duplicates?: number;
+  failed?: number;
+  skipped_count?: number;
+  skipped_items?: Array<{ path: string; reason: string }>;
+  current_file?: string;
+  message: string;
+  error: string;
+}
+
 export interface StdBoardDetail {
   board: StdBoard;
   can_manage?: boolean;
   submissions: StdSubmission[];
+  duplicate_count?: number;
   proposals: StdProposal[];
   comments: StdComment[];
   memories: StdCrossMemory[];
