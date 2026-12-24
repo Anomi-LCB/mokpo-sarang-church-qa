@@ -109,6 +109,7 @@ export const PageViewerModal: React.FC<Props> = ({
     file_type: string;
     page_count: number;
     is_ocr: boolean;
+    has_original?: boolean;
     text: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -131,7 +132,9 @@ export const PageViewerModal: React.FC<Props> = ({
       .then((res) => {
         if (!active) return;
         setMeta(res);
-        if (res.file_type !== 'pdf') {
+        if (res.has_original === false) {
+          setViewMode(hasHighlight ? 'text' : 'markdown');
+        } else if (res.file_type !== 'pdf') {
           setViewMode('text');
         }
       })
@@ -316,7 +319,7 @@ export const PageViewerModal: React.FC<Props> = ({
           <div className="min-w-[140px] flex-1">
             <h3 className="truncate text-sm font-semibold text-[#18181b]">{meta?.doc_title || '원본 페이지 보기'}</h3>
             <p className="text-[11px] text-[#71717a] tabular-nums-safe">
-              {pageNo} / {pageCount}쪽 {meta?.is_ocr ? '· OCR 추출 페이지' : ''}
+              {pageNo} / {pageCount}쪽 {meta?.is_ocr ? '· OCR 추출 페이지' : ''}{meta?.has_original === false ? ' · 초경량 .md.gz 보관' : ''}
             </p>
           </div>
 
@@ -350,7 +353,7 @@ export const PageViewerModal: React.FC<Props> = ({
               </div>
             )}
             <div className="inline-flex rounded-lg border border-lx-border bg-lx-subtle p-0.5">
-              {meta?.file_type === 'pdf' && (
+              {meta?.file_type === 'pdf' && meta?.has_original !== false && (
                 <button
                   type="button"
                   onClick={() => setViewMode('image')}

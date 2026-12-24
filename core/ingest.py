@@ -536,11 +536,29 @@ def ingest_file(
             "error_msg": "",
         }
         db.upsert_document(doc_record)
+        md_info = None
         try:
+            from core.compact_storage import compact_pdf_file, load_storage_policy
             from core.pdf_markdown import save_document_markdown
 
-            md_info = save_document_markdown(db, doc_id, pages=pages)
+            policy = load_storage_policy(db)
+            if ext == ".pdf" and policy.get("compact_pdf_streams", True):
+                compact_pdf_file(stored_path)
+            md_info = save_document_markdown(
+                db,
+                doc_id,
+                pages=pages,
+                compress=bool(policy.get("compact_markdown_gzip", True)),
+            )
             doc_record["markdown_path"] = md_info["path"]
+            if (
+                policy.get("prune_original_after_index", False)
+                and Path(md_info["path"]).exists()
+                and Path(md_info["path"]).stat().st_size > 0
+            ):
+                stored_path.unlink(missing_ok=True)
+                doc_record["stored_path"] = ""
+                db.upsert_document(doc_record)
         except Exception:
             pass
         doc_record["chunk_count"] = len(chunks)
@@ -683,10 +701,27 @@ def replace_document_file(
     }
     db.upsert_document(updated_record)
     try:
+        from core.compact_storage import compact_pdf_file, load_storage_policy
         from core.pdf_markdown import save_document_markdown
 
-        md_info = save_document_markdown(db, doc_id, pages=pages)
+        policy = load_storage_policy(db)
+        if ext == ".pdf" and policy.get("compact_pdf_streams", True):
+            compact_pdf_file(new_stored_path)
+        md_info = save_document_markdown(
+            db,
+            doc_id,
+            pages=pages,
+            compress=bool(policy.get("compact_markdown_gzip", True)),
+        )
         updated_record["markdown_path"] = md_info["path"]
+        if (
+            policy.get("prune_original_after_index", False)
+            and Path(md_info["path"]).exists()
+            and Path(md_info["path"]).stat().st_size > 0
+        ):
+            new_stored_path.unlink(missing_ok=True)
+            updated_record["stored_path"] = ""
+            db.upsert_document(updated_record)
     except Exception:
         pass
     updated_record["chunk_count"] = len(chunks)

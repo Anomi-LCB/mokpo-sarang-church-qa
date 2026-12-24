@@ -213,6 +213,21 @@ export const LibraryFolderManager: React.FC<Props> = ({
   const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
   const [showMdMenu, setShowMdMenu] = useState<boolean>(false);
   const [mdStatus, setMdStatus] = useState<{ total_docs: number; converted_count: number; total_bytes: number } | null>(null);
+  const [storageAudit, setStorageAudit] = useState<{
+    total_bytes: number;
+    reclaimable_safe_bytes: number;
+    docs_active_bytes: number;
+    db_bytes: number;
+    markdown_bytes: number;
+    markdown_gzip_count: number;
+    markdown_raw_count: number;
+    policy: {
+      compact_markdown_gzip: boolean;
+      compact_pdf_streams: boolean;
+      compact_images_webp: boolean;
+      prune_original_after_index: boolean;
+    };
+  } | null>(null);
   const [mdBusy, setMdBusy] = useState<boolean>(false);
   const externalPdfMdRef = useRef<HTMLInputElement>(null);
   const [openStatusDocId, setOpenStatusDocId] = useState<string | null>(null);
@@ -1687,7 +1702,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                   }}
                 />
                 <IconTipBtn
-                  tip={showMdMenu ? '' : 'Markdown (.md) 자동 변환 · 일괄 내보내기'}
+                  tip={showMdMenu ? '' : 'Markdown (.md.gz) · 초경량 저장 최적화'}
                   active={showMdMenu}
                   onClick={() => {
                     const next = !showMdMenu;
@@ -1704,15 +1719,19 @@ export const LibraryFolderManager: React.FC<Props> = ({
                           })
                         )
                         .catch(() => {});
+                      api
+                        .getStorageAudit()
+                        .then((au) => setStorageAudit(au))
+                        .catch(() => {});
                     }
                   }}
                 >
                   {mdBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileCode2 className="h-3.5 w-3.5" />}
                 </IconTipBtn>
                 {showMdMenu && (
-                  <div className="absolute top-full right-0 z-50 mt-1.5 w-64 rounded-xl border border-lx-border bg-lx-elevated p-2 text-lx-ink shadow-xl">
+                  <div className="absolute top-full right-0 z-50 mt-1.5 w-72 rounded-xl border border-lx-border bg-lx-elevated p-2.5 text-lx-ink shadow-xl">
                     <div className="mb-1.5 flex items-center justify-between border-b border-lx-border px-1.5 pb-1.5">
-                      <span className="text-[11.5px] font-semibold">Markdown (.md) 아카이브</span>
+                      <span className="text-[11.5px] font-semibold">Markdown (.md.gz) · 초경량 저장</span>
                       {mdStatus && (
                         <span className="font-mono text-[10.5px] text-lx-accent tabular-nums-safe">
                           {mdStatus.converted_count}/{mdStatus.total_docs}권
@@ -1721,7 +1740,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                     </div>
                     {mdStatus && (
                       <p className="mb-2 px-1.5 text-[10.5px] leading-snug text-lx-muted">
-                        로컬 markdown/ 자동 저장 · {(mdStatus.total_bytes / 1024).toFixed(1)} KB
+                        로컬 markdown/ 압축 저장 · {(mdStatus.total_bytes / 1024).toFixed(1)} KB
                       </p>
                     )}
                     <div className="space-y-1">
@@ -1733,12 +1752,16 @@ export const LibraryFolderManager: React.FC<Props> = ({
                             setMdBusy(true);
                             try {
                               const r = await api.convertAllNotebookMarkdown(notebookId, { force: false });
-                              const st = await api.getNotebookMarkdownStatus(notebookId);
+                              const [st, au] = await Promise.all([
+                                api.getNotebookMarkdownStatus(notebookId),
+                                api.getStorageAudit(),
+                              ]);
                               setMdStatus({
                                 total_docs: st.total_docs,
                                 converted_count: st.converted_count,
                                 total_bytes: st.total_bytes,
                               });
+                              setStorageAudit(au);
                               flash(
                                 `Markdown 일괄 변환 완료: 신규 ${r.converted}권 · 유지 ${r.skipped}권` +
                                   (r.failed ? ` · 실패 ${r.failed}권` : '')
@@ -1752,7 +1775,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover disabled:opacity-45"
                         >
                           <RefreshCw className={`h-3.5 w-3.5 shrink-0 text-lx-accent ${mdBusy ? 'animate-spin' : ''}`} />
-                          <span>전체 문서 .md 일괄 변환·저장</span>
+                          <span>전체 문서 .md.gz 일괄 변환·압축</span>
                         </button>
                       )}
                       <button
@@ -1780,6 +1803,112 @@ export const LibraryFolderManager: React.FC<Props> = ({
                         <span>외부 PDF → .md 즉시 변환</span>
                       </button>
                     </div>
+
+                    {storageAudit && (
+                      <div className="mt-2 border-t border-lx-border pt-2">
+                        <div className="mb-1 flex items-center justify-between px-1.5 text-[10.5px]">
+                          <span className="font-semibold text-lx-ink-2">저장공간 요약</span>
+                          <span className="font-mono text-lx-muted tabular-nums-safe">
+                            {(storageAudit.total_bytes / (1024 * 1024)).toFixed(1)} MB
+                          </span>
+                        </div>
+                        <p className="mb-2 px-1.5 text-[10px] leading-snug text-lx-muted tabular-nums-safe">
+                          DB {(storageAudit.db_bytes / (1024 * 1024)).toFixed(1)} MB · 서고 {(storageAudit.docs_active_bytes / (1024 * 1024)).toFixed(1)} MB · .md.gz {(storageAudit.markdown_bytes / (1024 * 1024)).toFixed(1)} MB
+                          {storageAudit.reclaimable_safe_bytes > 1024 * 1024 && (
+                            <span className="block font-medium text-lx-accent">
+                              안전 절감 가능 약 {(storageAudit.reclaimable_safe_bytes / (1024 * 1024)).toFixed(1)} MB
+                            </span>
+                          )}
+                        </p>
+                        {isAdmin && (
+                          <div className="space-y-1.5 px-1.5">
+                            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-lx-ink-2">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  storageAudit.policy.compact_markdown_gzip &&
+                                  storageAudit.policy.compact_pdf_streams &&
+                                  storageAudit.policy.compact_images_webp
+                                }
+                                onChange={async (e) => {
+                                  const on = e.target.checked;
+                                  try {
+                                    const res = await api.updateStoragePolicy({
+                                      compact_markdown_gzip: on,
+                                      compact_pdf_streams: on,
+                                      compact_images_webp: on,
+                                    });
+                                    setStorageAudit((prev) => (prev ? { ...prev, policy: res.policy } : prev));
+                                    flash(on ? '자동 초경량화(압축·WebP·.md.gz)를 켰습니다.' : '자동 초경량화를 껐습니다.');
+                                  } catch (ex) {
+                                    setErr(ex instanceof Error ? ex.message : '설정 변경 실패');
+                                  }
+                                }}
+                                className="h-3.5 w-3.5 accent-[var(--lx-accent)]"
+                              />
+                              <span>입수 시 자동 초경량화 (.md.gz·WebP·PDF)</span>
+                            </label>
+                            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-lx-ink-2">
+                              <input
+                                type="checkbox"
+                                checked={storageAudit.policy.prune_original_after_index}
+                                onChange={async (e) => {
+                                  const on = e.target.checked;
+                                  try {
+                                    const res = await api.updateStoragePolicy({
+                                      prune_original_after_index: on,
+                                    });
+                                    setStorageAudit((prev) => (prev ? { ...prev, policy: res.policy } : prev));
+                                    flash(
+                                      on
+                                        ? '새 자료 색인 후 원본을 비우고 .md.gz만 보관합니다.'
+                                        : '새 자료의 원본 파일을 계속 보관합니다.'
+                                    );
+                                  } catch (ex) {
+                                    setErr(ex instanceof Error ? ex.message : '설정 변경 실패');
+                                  }
+                                }}
+                                className="h-3.5 w-3.5 accent-[var(--lx-accent)]"
+                              />
+                              <span>색인 후 원본 비우기 (.md.gz만 보관)</span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={mdBusy}
+                              onClick={async () => {
+                                setMdBusy(true);
+                                try {
+                                  const res = await api.optimizeStorage({
+                                    compact_pdfs: false,
+                                    clean_exports_days: 7,
+                                    compact_db: true,
+                                  });
+                                  const au = await api.getStorageAudit();
+                                  setStorageAudit(au);
+                                  const st = await api.getNotebookMarkdownStatus(notebookId);
+                                  setMdStatus({
+                                    total_docs: st.total_docs,
+                                    converted_count: st.converted_count,
+                                    total_bytes: st.total_bytes,
+                                  });
+                                  flash(
+                                    `안전 최적화 완료: ${(res.saved_bytes / (1024 * 1024)).toFixed(2)} MB 절감`
+                                  );
+                                } catch (ex) {
+                                  setErr(ex instanceof Error ? ex.message : '저장공간 최적화 실패');
+                                } finally {
+                                  setMdBusy(false);
+                                }
+                              }}
+                              className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg bg-lx-accent px-2.5 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink transition hover:opacity-90 disabled:opacity-45"
+                            >
+                              {mdBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                              <span>안전 일괄 최적화 실행</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

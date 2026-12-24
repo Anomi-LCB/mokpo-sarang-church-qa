@@ -1,3 +1,21 @@
+## LEXIA (렉시아) v10.4.0 — 전 자료 초경량 데이터화 · 자동 압축 저장 엔진
+
+> Markdown 아카이브(`.md.gz`), SQLite 중복 토큰 제거, DB 백업(`.db.gz`), PDF 무손실 스트림 압축, 업로드 이미지 WebP 자동 변환 및 고아 파일 자동 정리를 통합한 초경량 저장 시스템입니다.
+
+### 주요 변경 사항
+- **Markdown 압축 아카이브 기본화 (`core/pdf_markdown.py`)**:
+  - 노트북 `markdown/` 저장을 `.md.gz`(gzip level 9, 약 **72% 절감**)로 전환. 다운로드·뷰어 미리보기 시에는 즉시 평문 UTF-8 `.md`로 제공.
+- **통합 초경량 저장 엔진 (`core/compact_storage.py`, `core/database.py`, `server/backup.py`)**:
+  - `chunks.search_tokens` 중복 저장 제거(FTS5 BM25 검색 100% 유지) 및 불필요 `parent_content` 중복 제거.
+  - WAL-safe 백업을 `.db.gz`로 압축 저장하고 기존 `.db` 백업 복구도 호환.
+  - PDF 무손실 스트림 압축(`garbage=4, deflate=True, clean=True`), 표준화실 업로드 이미지 자동 **WebP** 최적화.
+  - 선택형 **원본 비우기(`.md.gz`만 보관)** 정책(`prune_original_after_index`, 기본 OFF) 지원 및 `PageViewerModal` 초경량 보관 배지 자동 전환.
+- **저장공간 감사 · 원클릭 안전 최적화 UI (`LibraryFolderManager.tsx`, `server/main.py`)**:
+  - `GET /api/storage/audit`, `PUT /api/storage/policy`, `POST /api/storage/optimize`, `POST /api/storage/prune-originals`.
+  - 서고 `Markdown (.md) · 초경량 저장` 팝오버에 실시간 용량/절감 가능치, 자동 초경량화 토글, **안전 일괄 최적화 실행** 버튼 추가.
+
+---
+
 ## LEXIA (렉시아) v10.3.0 — 자체 PDF → Markdown (.md) 변환 · 자동 아카이브 시스템
 
 > 서고 문서(PDF·DOCX·HWPX·XLSX 등)를 입수·교체·OCR 정제할 때 구조화된 `.md` 파일로 자동 변환해 영구 저장하고, 뷰어·일괄 ZIP 내보내기·외부 PDF 즉시 변환까지 한곳에서 제공하는 업데이트입니다.

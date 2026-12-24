@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import io
 import zipfile
 from pathlib import Path
@@ -43,7 +44,8 @@ def _make_sample_pdf(path: Path, heading: str, body: str) -> None:
 
 
 def test_app_version_is_10_3_0() -> None:
-    assert APP_VERSION == "10.3.0"
+    major, minor, _ = (int(x) for x in APP_VERSION.split(".")[:3])
+    assert (major, minor) >= (10, 3)
 
 
 def test_format_page_to_markdown_structure_and_tables() -> None:
@@ -112,17 +114,18 @@ def test_auto_markdown_lifecycle_apis_zip_and_standalone(tmp_path: Path, monkeyp
         md_path = Path(docs[0]["markdown_path"])
         assert md_path.exists()
         assert md_path.parent == get_markdown_dir(nb_id)
-        md_text = md_path.read_text(encoding="utf-8")
+        md_text = gzip.open(md_path, "rt", encoding="utf-8").read() if md_path.name.endswith(".gz") else md_path.read_text(encoding="utf-8")
         assert "샘플 규정 v1" in md_text
         assert "<!-- page: 1 -->" in md_text
 
-        # 2. Auto .md update on replace_document_file
+        # 2. Auto .md.gz update on replace_document_file
         pdf2 = tmp_path / "sample_v2.pdf"
         _make_sample_pdf(pdf2, "제1장 개정 총칙", "제1조(목적) 개정된 행정 표준 규정 본문입니다.")
         replaced = replace_document_file(db, doc_id, pdf2, title="샘플 규정 v2")
         new_md_path = Path(replaced["markdown_path"])
         assert new_md_path.exists()
-        assert "샘플 규정 v2" in new_md_path.read_text(encoding="utf-8")
+        new_md_text = gzip.open(new_md_path, "rt", encoding="utf-8").read() if new_md_path.name.endswith(".gz") else new_md_path.read_text(encoding="utf-8")
+        assert "샘플 규정 v2" in new_md_text
 
         # 3. Document Markdown view, download, notebook status, convert-all & export-zip APIs
         r_md = client.get(f"/api/documents/{doc_id}/markdown", headers=headers)

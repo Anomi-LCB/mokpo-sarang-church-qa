@@ -521,6 +521,31 @@ async def create_submission(
                 detail=f"첨부 파일을 해석할 수 없습니다({orig_name}): {exc}",
             )
 
+        # Auto-compact heavy uploaded images to crisp WebP when enabled
+        if ext in IMAGE_EXTENSIONS:
+            try:
+                from core.compact_storage import load_storage_policy, optimize_image_file_to_webp
+
+                if load_storage_policy(db).get("compact_images_webp", True):
+                    opt_path, _b, opt_after = await asyncio.to_thread(optimize_image_file_to_webp, dest)
+                    if opt_path != dest or opt_after < file_size:
+                        dest = opt_path
+                        stored_path = str(opt_path)
+                        file_type = opt_path.suffix.lstrip(".").lower()
+                        file_size = opt_after
+            except Exception:
+                pass
+        elif ext == ".pdf":
+            try:
+                from core.compact_storage import compact_pdf_file, load_storage_policy
+
+                if load_storage_policy(db).get("compact_pdf_streams", True):
+                    _b, opt_after = await asyncio.to_thread(compact_pdf_file, dest)
+                    if opt_after > 0:
+                        file_size = opt_after
+            except Exception:
+                pass
+
     final_title = title.strip() or (Path(file_name).stem if file_name else "") or notes.strip()[:40]
     if not final_title:
         raise HTTPException(status_code=400, detail="파일을 첨부하거나 제출 제목/내용을 입력해 주세요.")
@@ -868,6 +893,31 @@ async def create_submissions_bulk(
                     except Exception:
                         shutil.copy2(str(src_path), str(final_dest))
 
+                    final_ext = final_dest.suffix.lower()
+                    final_size = res["file_size"]
+                    if final_ext in IMAGE_EXTENSIONS:
+                        try:
+                            from core.compact_storage import load_storage_policy, optimize_image_file_to_webp
+
+                            if load_storage_policy(db).get("compact_images_webp", True):
+                                opt_path, _b, opt_after = await asyncio.to_thread(optimize_image_file_to_webp, final_dest)
+                                if opt_path != final_dest or opt_after < final_size:
+                                    final_dest = opt_path
+                                    final_ext = opt_path.suffix.lower()
+                                    final_size = opt_after
+                        except Exception:
+                            pass
+                    elif final_ext == ".pdf":
+                        try:
+                            from core.compact_storage import compact_pdf_file, load_storage_policy
+
+                            if load_storage_policy(db).get("compact_pdf_streams", True):
+                                _b, opt_after = await asyncio.to_thread(compact_pdf_file, final_dest)
+                                if opt_after > 0:
+                                    final_size = opt_after
+                        except Exception:
+                            pass
+
                     title_stem = Path(orig_name).stem[:120] or orig_name
                     sub = store.create_submission(
                         board_id=board_id,
@@ -877,11 +927,11 @@ async def create_submissions_bulk(
                         owner_id=owner_id,
                         is_anonymous=is_anon,
                         file_name=orig_name,
-                        file_type=Path(orig_name).suffix.lower().lstrip("."),
+                        file_type=final_ext.lstrip("."),
                         stored_path=str(final_dest),
                         extracted_text=res["text"],
                         file_hash=fh,
-                        file_size=res["file_size"],
+                        file_size=final_size,
                         meta=res["meta"],
                     )
                     existing_hashes[fh] = {"id": sub["id"], "title": sub["title"], "file_name": orig_name}

@@ -1,6 +1,7 @@
 """LEXIA Native PDF -> Markdown (.md) conversion & persistent archive engine."""
 from __future__ import annotations
 
+import gzip
 import io
 import os
 import re
@@ -209,47 +210,74 @@ def build_document_markdown(
     return "\n\n".join(parts).strip() + "\n"
 
 
+def _read_markdown_file(path: Path) -> str:
+    if path.name.endswith(".gz"):
+        with gzip.open(path, "rt", encoding="utf-8") as gf:
+            return gf.read()
+    return path.read_text(encoding="utf-8")
+
+
 def get_document_markdown_path(doc: dict[str, Any]) -> Path | None:
     nb_id = str(doc.get("notebook_id") or "").strip()
     doc_id = str(doc.get("id") or "").strip()
     if not nb_id or not doc_id:
         return None
     md_dir = get_markdown_dir(nb_id)
-    matches = sorted(
+    gz_matches = sorted(
+        (p for p in md_dir.glob(f"{doc_id}_*.md.gz") if p.is_file()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if gz_matches:
+        return gz_matches[0]
+    raw_matches = sorted(
         (p for p in md_dir.glob(f"{doc_id}_*.md") if p.is_file()),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
-    return matches[0] if matches else None
+    return raw_matches[0] if raw_matches else None
 
 
 def save_document_markdown(
     db: Database,
     doc_id: str,
     pages: list[dict[str, Any]] | None = None,
+    compress: bool | None = None,
 ) -> dict[str, Any]:
     doc = db.get_document(doc_id)
     if not doc:
         raise ValueError(f"문서를 찾을 수 없습니다: {doc_id}")
+    if compress is None:
+        try:
+            from core.compact_storage import load_storage_policy
+
+            compress = bool(load_storage_policy(db).get("compact_markdown_gzip", True))
+        except Exception:
+            compress = True
+
     page_rows = pages if pages is not None else db.get_document_pages(doc_id)
     md_text = build_document_markdown(doc, page_rows, include_toc=True)
+    raw_bytes = md_text.encode("utf-8")
 
     md_dir = get_markdown_dir(doc["notebook_id"])
-    target = md_dir / f"{doc['id']}_{_safe_md_stem(doc['title'])}.md"
+    ext = ".md.gz" if compress else ".md"
+    target = md_dir / f"{doc['id']}_{_safe_md_stem(doc['title'])}{ext}"
 
-    # Clean stale renamed .md files for the same doc_id
-    for old in md_dir.glob(f"{doc['id']}_*.md"):
-        if old.resolve() != target.resolve():
-            try:
-                old.unlink(missing_ok=True)
-            except OSError:
-                pass
+    # Clean stale renamed or legacy-format .md / .md.gz files for the same doc_id
+    for pattern in (f"{doc['id']}_*.md", f"{doc['id']}_*.md.gz"):
+        for old in md_dir.glob(pattern):
+            if old.resolve() != target.resolve():
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
-    # Atomic UTF-8 write
-    fd, tmp_name = tempfile.mkstemp(prefix=".md_tmp_", suffix=".md", dir=str(md_dir))
+    # Atomic write
+    fd, tmp_name = tempfile.mkstemp(prefix=".md_tmp_", suffix=ext, dir=str(md_dir))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(md_text)
+        payload = gzip.compress(raw_bytes, compresslevel=9) if compress else raw_bytes
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
         os.replace(tmp_name, str(target))
     except Exception:
         try:
@@ -265,6 +293,8 @@ def save_document_markdown(
         "file_name": target.name,
         "path": str(target),
         "size_bytes": st.st_size,
+        "raw_bytes": len(raw_bytes),
+        "compressed": bool(compress),
         "char_count": len(md_text),
         "page_count": len(page_rows),
         "updated_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).astimezone().isoformat(timespec="seconds"),
@@ -283,7 +313,7 @@ def ensure_document_markdown(
     if not refresh:
         existing = get_document_markdown_path(doc)
         if existing is not None and existing.exists() and existing.stat().st_size > 0:
-            content = existing.read_text(encoding="utf-8")
+            content = _read_markdown_file(existing)
             st = existing.stat()
             return {
                 "doc_id": doc["id"],
@@ -291,6 +321,8 @@ def ensure_document_markdown(
                 "file_name": existing.name,
                 "path": str(existing),
                 "size_bytes": st.st_size,
+                "raw_bytes": len(content.encode("utf-8")),
+                "compressed": existing.name.endswith(".gz"),
                 "char_count": len(content),
                 "page_count": int(doc.get("page_count") or 0),
                 "updated_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).astimezone().isoformat(timespec="seconds"),
@@ -298,7 +330,7 @@ def ensure_document_markdown(
             }
 
     info = save_document_markdown(db, doc_id)
-    content = Path(info["path"]).read_text(encoding="utf-8")
+    content = _read_markdown_file(Path(info["path"]))
     return {**info, "content": content}
 
 
@@ -307,12 +339,13 @@ def delete_document_markdown(notebook_id: str, doc_id: str) -> int:
         return 0
     md_dir = get_markdown_dir(notebook_id)
     deleted = 0
-    for p in md_dir.glob(f"{doc_id}_*.md"):
-        try:
-            p.unlink(missing_ok=True)
-            deleted += 1
-        except OSError:
-            pass
+    for pattern in (f"{doc_id}_*.md", f"{doc_id}_*.md.gz"):
+        for p in md_dir.glob(pattern):
+            try:
+                p.unlink(missing_ok=True)
+                deleted += 1
+            except OSError:
+                pass
     return deleted
 
 
@@ -366,7 +399,7 @@ def sync_notebook_markdowns(
     for d in docs:
         try:
             existing = get_document_markdown_path(d)
-            if not force and existing is not None and existing.exists() and existing.stat().st_size > 0:
+            if not force and existing is not None and existing.exists() and existing.stat().st_size > 0 and existing.name.endswith(".gz"):
                 skipped += 1
                 st = existing.stat()
                 files.append(
@@ -379,7 +412,7 @@ def sync_notebook_markdowns(
                     }
                 )
                 continue
-            info = save_document_markdown(db, d["id"])
+            info = save_document_markdown(db, d["id"], compress=True)
             converted += 1
             files.append(
                 {

@@ -582,6 +582,13 @@ def import_decrypted_pack_into_db(
         old_to_new_chunk_id: dict[int, int] = {}
         fts_rows: list[tuple[Any, ...]] = []
         for ch in chunks:
+            tok_val = str(ch.get("search_tokens") or "")
+            if not tok_val:
+                from core.database import build_search_tokens
+
+                tok_val = build_search_tokens(
+                    f"{ch.get('context_header') or ''} {ch.get('heading') or ''} {ch.get('section_path') or ''} {ch.get('content') or ''}"
+                )
             cur = conn.execute(
                 """
                 INSERT INTO chunks (
@@ -598,7 +605,7 @@ def import_decrypted_pack_into_db(
                     str(ch.get("heading") or ""),
                     str(ch.get("section_path") or ""),
                     str(ch.get("content") or ""),
-                    str(ch.get("search_tokens") or ""),
+                    "",
                     int(ch.get("char_len") or len(str(ch.get("content") or ""))),
                     str(ch.get("parent_key") or ""),
                     str(ch.get("context_header") or ""),
@@ -612,7 +619,7 @@ def import_decrypted_pack_into_db(
                 (
                     str(ch.get("content") or ""),
                     str(ch.get("heading") or ""),
-                    str(ch.get("search_tokens") or ""),
+                    tok_val,
                     doc_id,
                     notebook_id,
                     new_cid,

@@ -17,7 +17,7 @@ from urllib.parse import quote, urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.gzip import GZipMiddleware
@@ -33,6 +33,7 @@ from core.config import (
     get_downloads_dir,
     get_exports_dir,
     get_resource_dir,
+    resolve_stored_path,
 )
 from core.answer_cache import TwoLayerAnswerCache
 from core.church_profile import load_church_profile
@@ -207,6 +208,24 @@ class OllamaModelReq(BaseModel):
 class MarkdownConvertAllReq(BaseModel):
     doc_ids: list[str] = Field(default_factory=list)
     force: bool = False
+
+
+class StoragePolicyReq(BaseModel):
+    compact_markdown_gzip: bool | None = None
+    compact_pdf_streams: bool | None = None
+    compact_images_webp: bool | None = None
+    prune_original_after_index: bool | None = None
+
+
+class StorageOptimizeReq(BaseModel):
+    compact_pdfs: bool = False
+    clean_exports_days: int = 7
+    compact_db: bool = True
+
+
+class StoragePruneOriginalsReq(BaseModel):
+    notebook_id: str = ""
+    doc_ids: list[str] = Field(default_factory=list)
 
 
 class UpdateSettingsReq(BaseModel):
@@ -1065,6 +1084,8 @@ def create_app(
         doc = db.get_document(doc_id)
         if not page or not doc:
             raise HTTPException(status_code=404, detail="페이지를 찾을 수 없습니다.")
+        raw_sp = str(doc.get("stored_path") or "").strip()
+        has_original = bool(raw_sp and Path(resolve_stored_path(raw_sp, doc.get("notebook_id"))).exists())
         return {
             "doc_id": doc_id,
             "doc_title": doc["title"],
@@ -1072,6 +1093,7 @@ def create_app(
             "page_count": doc["page_count"],
             "page_no": page_no,
             "is_ocr": bool(page["is_ocr"]),
+            "has_original": has_original,
             "text": page["text"],
         }
 
@@ -1097,7 +1119,7 @@ def create_app(
         request: Request,
         refresh: int = 0,
         _: AuthUser = Depends(require_user),
-    ) -> FileResponse:
+    ) -> Response:
         from urllib.parse import quote
         from core.pdf_markdown import _safe_md_stem, ensure_document_markdown
 
@@ -1107,11 +1129,101 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         dl_name = f"{_safe_md_stem(info['title'])}.md"
-        return FileResponse(
-            path=info["path"],
+        return Response(
+            content=info["content"].encode("utf-8"),
             media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(dl_name)}"},
         )
+
+    # ---- Ultra-Compact Storage Audit, Policy & Optimizer ----
+    @app.get("/api/storage/audit")
+    async def get_storage_audit_route(
+        request: Request,
+        _: AuthUser = Depends(require_user),
+    ) -> dict[str, Any]:
+        from core.compact_storage import get_storage_audit
+
+        return await asyncio.to_thread(get_storage_audit, request.app.state.db)
+
+    @app.put("/api/storage/policy")
+    def update_storage_policy_route(
+        body: StoragePolicyReq,
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.compact_storage import save_storage_policy
+
+        db: Database = request.app.state.db
+        policy = save_storage_policy(db, body.model_dump(exclude_none=True))
+        db.log_audit("storage_policy", user.role, user.label, get_client_ip(request), f"저장공간 정책 변경: {policy}")
+        return {"ok": True, "policy": policy}
+
+    @app.post("/api/storage/optimize")
+    async def optimize_storage_route(
+        body: StorageOptimizeReq,
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.compact_storage import optimize_storage
+
+        db: Database = request.app.state.db
+        res = await asyncio.to_thread(
+            optimize_storage,
+            db,
+            body.compact_pdfs,
+            body.clean_exports_days,
+            body.compact_db,
+        )
+        saved_mb = round(res["saved_bytes"] / (1024 * 1024), 2)
+        db.log_audit("storage_optimize", user.role, user.label, get_client_ip(request), f"안전 저장공간 최적화: {saved_mb}MB 절감")
+        return res
+
+    @app.post("/api/storage/prune-originals")
+    async def prune_originals_route(
+        body: StoragePruneOriginalsReq,
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.compact_storage import get_storage_audit, prune_document_original_to_markdown_only
+
+        auth: PinAuthManager = request.app.state.auth
+        auth.verify_admin_pin(request.headers.get("X-Admin-Pin"), get_client_ip(request), user.label)
+        db: Database = request.app.state.db
+        create_backup(db.db_path, reason="pre_prune_orig")
+
+        target_ids: list[str] = list(body.doc_ids or [])
+        if not target_ids and body.notebook_id:
+            target_ids = [
+                d["id"]
+                for d in db.list_documents(body.notebook_id)
+                if d.get("status") == "ready" and str(d.get("stored_path") or "").strip()
+            ]
+        pruned_count = 0
+        reclaimed = 0
+        errors: list[str] = []
+        for did in target_ids:
+            try:
+                r = await asyncio.to_thread(prune_document_original_to_markdown_only, db, did)
+                if r["reclaimed_bytes"] > 0:
+                    pruned_count += 1
+                    reclaimed += r["reclaimed_bytes"]
+            except Exception as exc:
+                errors.append(str(exc))
+
+        db.log_audit(
+            "storage_prune_originals",
+            user.role,
+            user.label,
+            get_client_ip(request),
+            f"원본 비우기(.md.gz 유지): {pruned_count}권, {round(reclaimed / (1024 * 1024), 2)}MB 회수",
+        )
+        return {
+            "ok": True,
+            "pruned_count": pruned_count,
+            "reclaimed_bytes": reclaimed,
+            "errors": errors,
+            "audit": await asyncio.to_thread(get_storage_audit, db),
+        }
 
     @app.get("/api/notebooks/{notebook_id}/markdown/status")
     def get_notebook_markdown_status_route(

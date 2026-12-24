@@ -307,6 +307,6 @@ def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
             assert r_apply.status_code == 200
             ap = r_apply.json()
             assert ap["ok"] is True
-            assert ap["backup"]["name"].endswith(".db")
+            assert ap["backup"]["name"].endswith((".db", ".db.gz"))
     finally:
         srv.shutdown()

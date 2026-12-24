@@ -606,6 +606,68 @@ export const api = {
       markdown: string;
     }>('/api/tools/pdf-to-markdown', { method: 'POST', body: fd });
   },
+  getStorageAudit: () =>
+    reqJson<{
+      db_bytes: number;
+      db_freelist_bytes: number;
+      db_redundant_bytes: number;
+      docs_active_bytes: number;
+      docs_active_count: number;
+      docs_pruned_count: number;
+      docs_orphan_bytes: number;
+      docs_orphan_count: number;
+      markdown_bytes: number;
+      markdown_gzip_count: number;
+      markdown_raw_count: number;
+      std_active_bytes: number;
+      std_orphan_bytes: number;
+      std_orphan_dirs: number;
+      exports_bytes: number;
+      backups_bytes: number;
+      total_bytes: number;
+      reclaimable_safe_bytes: number;
+      reclaimable_prune_originals_bytes: number;
+      policy: {
+        compact_markdown_gzip: boolean;
+        compact_pdf_streams: boolean;
+        compact_images_webp: boolean;
+        prune_original_after_index: boolean;
+      };
+    }>('/api/storage/audit'),
+  updateStoragePolicy: (patch: {
+    compact_markdown_gzip?: boolean;
+    compact_pdf_streams?: boolean;
+    compact_images_webp?: boolean;
+    prune_original_after_index?: boolean;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      policy: {
+        compact_markdown_gzip: boolean;
+        compact_pdf_streams: boolean;
+        compact_images_webp: boolean;
+        prune_original_after_index: boolean;
+      };
+    }>('/api/storage/policy', { method: 'PUT', body: JSON.stringify(patch) }),
+  optimizeStorage: (opts: { compact_pdfs?: boolean; clean_exports_days?: number; compact_db?: boolean } = {}) =>
+    reqJson<{
+      before_bytes: number;
+      after_bytes: number;
+      saved_bytes: number;
+      details: Record<string, number>;
+      audit: {
+        total_bytes: number;
+        reclaimable_safe_bytes: number;
+        markdown_gzip_count: number;
+        markdown_raw_count: number;
+        policy: {
+          compact_markdown_gzip: boolean;
+          compact_pdf_streams: boolean;
+          compact_images_webp: boolean;
+          prune_original_after_index: boolean;
+        };
+      };
+    }>('/api/storage/optimize', { method: 'POST', body: JSON.stringify(opts) }),
 
   getRemotePdfPacks: (notebookId: string, url = '') => {
     const q = new URLSearchParams({ notebook_id: notebookId });
@@ -673,6 +735,7 @@ export const api = {
       page_count: number;
       page_no: number;
       is_ocr: boolean;
+      has_original?: boolean;
       text: string;
     }>(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}/text`),
 

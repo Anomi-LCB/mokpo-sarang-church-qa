@@ -776,7 +776,13 @@ class Database:
                 sec_path = ch.get("section_path", "") or ""
                 content = ch["content"]
                 parent_key = ch.get("parent_key", "") or ""
-                parent_content = ch.get("parent_content", "") or ""
+                raw_parent = ch.get("parent_content", "") or ""
+                # Only persist parent_content when it adds real article context (avoids duplicating content verbatim)
+                parent_content = (
+                    raw_parent
+                    if (len(raw_parent) > len(content) + 60 and len(raw_parent) <= 4000)
+                    else ""
+                )
                 chunk_type = ch.get("chunk_type", "clause") or "clause"
 
                 tok = build_search_tokens(f"{ctx_hdr} {heading} {sec_path} {content}")
@@ -796,7 +802,7 @@ class Database:
                         heading,
                         sec_path,
                         content,
-                        tok,
+                        "",  # Full search tokens live exclusively in chunks_fts (eliminates ~20MB duplicate text)
                         len(content),
                         parent_key,
                         ctx_hdr,
