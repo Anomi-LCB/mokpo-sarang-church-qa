@@ -44,6 +44,7 @@ from core.lecture_media import (
     CREATIVE_ADDONS,
     VISUAL_PRESETS,
     VISUAL_STYLES,
+    batch_generate_block_visuals,
     delete_visual_asset,
     generate_creative_addon,
     generate_visual_asset,
@@ -252,6 +253,13 @@ class VisualAssetGenReq(BaseModel):
     custom_body: str = Field(default="", max_length=1500)
     custom_prompt: str = Field(default="", max_length=500)
     use_ai: bool = True
+
+
+class BatchVisualAssetGenReq(BaseModel):
+    style_id: str = Field(default="swiss_line")
+    use_ai: bool = True
+    max_blocks: int = Field(default=5, ge=1, le=8)
+    overwrite: bool = False
 
 
 class CreativeAddonReq(BaseModel):
@@ -1020,6 +1028,34 @@ async def generate_plan_asset_route(
     )
     _broadcast(request, "plan_updated", plan_id)
     return {"ok": True, "asset": asset}
+
+
+@router.post("/plans/{plan_id}/assets/batch-generate")
+async def batch_generate_plan_assets_route(
+    plan_id: str,
+    req: BatchVisualAssetGenReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    plan = _require_plan_write(plan_id, store, user)
+    res = await batch_generate_block_visuals(
+        db=db,
+        store=store,
+        plan=plan,
+        style_id=req.style_id,
+        use_ai=req.use_ai,
+        max_blocks=req.max_blocks,
+        overwrite=req.overwrite,
+    )
+    _broadcast(request, "plan_updated", plan_id)
+    return {
+        "ok": True,
+        "created_count": res["created_count"],
+        "attached_block_ids": res["attached_block_ids"],
+        "assets": res["assets"],
+        "plan": _sanitize_write_response(res["plan"], user),
+    }
 
 
 @router.post("/plans/{plan_id}/assets/upload")

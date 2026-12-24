@@ -645,6 +645,86 @@ async def generate_visual_asset(
     return asset
 
 
+BLOCK_PRESET_MAP: dict[str, str] = {
+    "opening": "cover_banner",
+    "hook": "cover_banner",
+    "scripture": "scripture_card",
+    "meditation": "scripture_card",
+    "quote": "key_quote_card",
+    "illustration": "key_quote_card",
+    "application": "weekly_challenge",
+    "closing": "weekly_challenge",
+    "discussion": "weekly_challenge",
+}
+
+
+async def batch_generate_block_visuals(
+    db: Database,
+    store: LectureStore,
+    plan: dict[str, Any],
+    style_id: str = "swiss_line",
+    use_ai: bool = True,
+    max_blocks: int = 5,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Generate tailored visual assets for up to `max_blocks` key non-private blocks and attach them cleanly."""
+    limit = max(1, min(8, int(max_blocks or 5)))
+    blocks = normalize_blocks(plan.get("blocks") or [])
+    eligible_indices: list[int] = []
+    for idx, b in enumerate(blocks):
+        if b.get("type") == "private_note" or b.get("private"):
+            continue
+        if not overwrite and str(b.get("image_asset_id") or "").strip():
+            continue
+        eligible_indices.append(idx)
+        if len(eligible_indices) >= limit:
+            break
+
+    current_assets = list(plan.get("visual_assets") or [])
+    created_assets: list[dict[str, Any]] = []
+    attached_block_ids: list[str] = []
+
+    for idx in eligible_indices:
+        blk = blocks[idx]
+        preset_id = BLOCK_PRESET_MAP.get(str(blk.get("type") or ""), "diagram_visual")
+        blk_title = str(blk.get("title") or plan.get("title") or "").strip()[:100]
+        blk_sub = BLOCK_TYPE_LABELS.get(str(blk.get("type") or ""), "")
+        blk_body = str(blk.get("quote") or blk.get("body") or "").strip()[:320]
+
+        working_plan = {**plan, "visual_assets": current_assets}
+        asset = await generate_visual_asset(
+            db=db,
+            store=store,
+            plan=working_plan,
+            preset_id=preset_id,
+            style_id=style_id,
+            custom_title=blk_title,
+            custom_subtitle=blk_sub,
+            custom_body=blk_body,
+            custom_prompt="",
+            use_ai=use_ai,
+        )
+        current_assets.insert(0, asset)
+        created_assets.append(asset)
+        blk["image_asset_id"] = asset["id"]
+        blk["image_url"] = asset["url"]
+        blk["image_caption"] = asset["title"]
+        attached_block_ids.append(str(blk.get("id") or ""))
+
+    final_assets = current_assets[:40]
+    refreshed = store.update_plan(plan["id"], {"blocks": blocks, "visual_assets": final_assets}) or {
+        **plan,
+        "blocks": blocks,
+        "visual_assets": final_assets,
+    }
+    return {
+        "created_count": len(created_assets),
+        "attached_block_ids": attached_block_ids,
+        "assets": final_assets,
+        "plan": refreshed,
+    }
+
+
 def save_uploaded_visual_asset(
     store: LectureStore,
     plan: dict[str, Any],

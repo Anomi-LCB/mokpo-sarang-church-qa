@@ -11,6 +11,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from core.config import APP_VERSION
 from server.ai_secrets import decrypt_secret, encrypt_secret, mask_secret
 from server.main import create_app
 from server.updater import is_newer_version, parse_version, validate_and_extract_patch_zip
@@ -188,12 +189,15 @@ def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
     assert is_newer_version("2.4.0", "2.4.0") is False
     assert is_newer_version("2.3.9", "2.4.0") is False
 
+    next_ver = f"{int(APP_VERSION.split('.')[0]) + 1}.0.0"
+    patch_zip_name = f"patch-v{next_ver}.zip"
+
     # Build a valid lean Windows update patch ZIP (no data/ folder)
     valid_zip = _make_patch_zip_bytes(
         {
-            "update-manifest.json": json.dumps({"version": "9.9.9"}).encode("utf-8"),
+            "update-manifest.json": json.dumps({"version": next_ver}).encode("utf-8"),
             "목포사랑의교회 행정Q&A.exe": b"MZ_FAKE_EXE_FOR_TEST",
-            "_internal/app_marker.txt": b"v9.9.9",
+            "_internal/app_marker.txt": f"v{next_ver}".encode("utf-8"),
         }
     )
     good_sha = hashlib.sha256(valid_zip).hexdigest()
@@ -208,13 +212,13 @@ def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
 
     manifest_good = json.dumps(
         {
-            "version": "9.9.9",
+            "version": next_ver,
             "published_at": "2026-11-26T13:00:00+09:00",
-            "title": "목포사랑의교회 행정Q&A v9.9.9",
+            "title": f"목포사랑의교회 행정Q&A v{next_ver}",
             "notes_md": "### 주요 업데이트\n- CLI/API 선택 지원\n- 안전 자동 업데이트",
             "assets": {
                 "win_patch_zip": {
-                    "name": "patch-v9.9.9.zip",
+                    "name": patch_zip_name,
                     "url": "",  # filled once port is bound
                     "sha256": good_sha,
                     "size_bytes": len(valid_zip),
@@ -225,11 +229,11 @@ def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
     )
 
     routes: dict[str, tuple[int, str, bytes]] = {
-        "/patch-v9.9.9.zip": (200, "application/zip", valid_zip),
+        f"/{patch_zip_name}": (200, "application/zip", valid_zip),
     }
     srv, base_url = _start_mock_http_server(routes)
     manifest_obj = json.loads(manifest_good)
-    manifest_obj["assets"]["win_patch_zip"]["url"] = f"{base_url}/patch-v9.9.9.zip"
+    manifest_obj["assets"]["win_patch_zip"]["url"] = f"{base_url}/{patch_zip_name}"
     routes["/manifest.json"] = (200, "application/json", json.dumps(manifest_obj, ensure_ascii=False).encode("utf-8"))
 
     bad_manifest = json.loads(json.dumps(manifest_obj))
@@ -255,11 +259,11 @@ def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
             assert chk["ok"] is True
             assert chk["update_available"] is True
             assert chk["should_notify"] is True
-            assert chk["latest"]["version"] == "9.9.9"
+            assert chk["latest"]["version"] == next_ver
             assert "CLI/API 선택 지원" in chk["latest"]["notes_md"]
 
             # 2. User skips this version -> should_notify becomes False
-            r_skip = client.post("/api/updates/skip", json={"version": "9.9.9"})
+            r_skip = client.post("/api/updates/skip", json={"version": next_ver})
             assert r_skip.status_code == 200
             chk2 = client.get("/api/updates/check").json()
             assert chk2["update_available"] is True

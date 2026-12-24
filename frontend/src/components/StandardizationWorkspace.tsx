@@ -177,6 +177,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const [fullTextBySubId, setFullTextBySubId] = useState<Record<string, string>>({});
   const [loadingSubTextId, setLoadingSubTextId] = useState('');
   const [subSearch, setSubSearch] = useState('');
+  const [subFolderFilter, setSubFolderFilter] = useState('all');
+  const [showFolderTree, setShowFolderTree] = useState(false);
   const [subClusterFilter, setSubClusterFilter] = useState('all');
   const [subTypeFilter, setSubTypeFilter] = useState('all');
   const [subDupOnly, setSubDupOnly] = useState(false);
@@ -351,6 +353,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     setSelectedSubIds([]);
     setSubPage(1);
     setSubSearch('');
+    setSubFolderFilter('all');
     setSubClusterFilter('all');
     setSubTypeFilter('all');
     setSubDupOnly(false);
@@ -416,7 +419,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
   useEffect(() => {
     setSubPage(1);
-  }, [subSearch, subClusterFilter, subTypeFilter, subDupOnly, activeBoardId]);
+  }, [subSearch, subFolderFilter, subClusterFilter, subTypeFilter, subDupOnly, activeBoardId]);
 
   const getQueuedRelPath = (f: File): string => {
     const stored = queuedRelPathsRef.current.get(f);
@@ -457,6 +460,12 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             stopBulkPoll();
             await refreshActiveBoard(initialBoardId);
             flashNotice(j.message || '대량 처리가 완료되었습니다.');
+            return;
+          }
+          if (j.status === 'cancelled') {
+            stopBulkPoll();
+            await refreshActiveBoard(initialBoardId);
+            flashNotice(j.message || '작업이 취소되었습니다.');
             return;
           }
           if (j.status === 'error') {
@@ -739,10 +748,49 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   }, [detail?.submissions]);
 
+  const folderSummary = useMemo(() => {
+    const subs = detail?.submissions || [];
+    const hasAnyFolder = subs.some((s) => Boolean((s.meta?.rel_folder || '').trim()));
+    if (!hasAnyFolder) return [] as Array<{ path: string; label: string; count: number; depth: number }>;
+    const counts = new Map<string, number>();
+    let rootCount = 0;
+    for (const s of subs) {
+      const rf = (s.meta?.rel_folder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
+      if (!rf) {
+        rootCount += 1;
+        continue;
+      }
+      const parts = rf.split('/').filter(Boolean);
+      let acc = '';
+      for (const p of parts) {
+        acc = acc ? `${acc}/${p}` : p;
+        counts.set(acc, (counts.get(acc) || 0) + 1);
+      }
+    }
+    const items = Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0], 'ko'))
+      .map(([path, count]) => {
+        const parts = path.split('/');
+        return { path, label: parts[parts.length - 1], count, depth: Math.max(0, parts.length - 1) };
+      });
+    if (rootCount > 0) {
+      items.unshift({ path: '__root__', label: '최상위 (폴더 없음)', count: rootCount, depth: 0 });
+    }
+    return items;
+  }, [detail?.submissions]);
+
   const filteredSubmissions = useMemo(() => {
     const q = subSearch.trim().toLowerCase();
     return (detail?.submissions || []).filter((s) => {
       if (subDupOnly && !duplicateMeta.allDupGroupIds.has(s.id)) return false;
+      if (subFolderFilter !== 'all') {
+        const rf = (s.meta?.rel_folder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
+        if (subFolderFilter === '__root__') {
+          if (rf) return false;
+        } else if (rf !== subFolderFilter && !rf.startsWith(`${subFolderFilter}/`)) {
+          return false;
+        }
+      }
       if (subClusterFilter !== 'all') {
         const ck = (s.ai_cluster_key || '').trim() || '미분류';
         if (ck !== subClusterFilter) return false;
@@ -771,7 +819,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
       }
       return true;
     });
-  }, [detail?.submissions, subSearch, subClusterFilter, subTypeFilter, subDupOnly, duplicateMeta]);
+  }, [detail?.submissions, subSearch, subFolderFilter, subClusterFilter, subTypeFilter, subDupOnly, duplicateMeta]);
 
   const totalSubPages = Math.max(1, Math.ceil(filteredSubmissions.length / STD_PAGE_SIZE));
   const safeSubPage = Math.min(subPage, totalSubPages);
@@ -1877,7 +1925,15 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             <span className="font-mono text-xs font-semibold text-lx-accent tabular-nums-safe">
                               {bulkJob.progress}%
                             </span>
-                            {bulkJob.status !== 'running' && (
+                            {bulkJob.status === 'running' ? (
+                              <button
+                                type="button"
+                                onClick={() => void api.cancelJob(bulkJob.id).catch(() => {})}
+                                className="chip-nowrap rounded-md border border-lx-border bg-lx-subtle px-2 py-0.5 text-[11px] font-medium text-lx-ink hover:bg-lx-hover"
+                              >
+                                작업 취소
+                              </button>
+                            ) : (
                               <button
                                 type="button"
                                 onClick={() => setBulkJob(null)}
@@ -1942,8 +1998,9 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       </div>
                     )}
 
-                    {/* Scalable Submissions Browser: Search / Cluster / Type / Dedup / Select-All */}
+                    {/* Scalable Submissions Browser: Search / Folder Tree / Cluster / Type / Dedup / Select-All */}
                     {detail.submissions.length > 0 && (
+                      <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lx-border bg-lx-surface px-3 py-2">
                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                           <div className="relative min-w-[180px] flex-1 sm:max-w-[260px]">
@@ -1956,6 +2013,21 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               className="w-full rounded-md border border-lx-border bg-lx-subtle py-1.5 pl-8 pr-2.5 text-xs text-lx-ink outline-none focus:border-lx-accent"
                             />
                           </div>
+                          {folderSummary.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowFolderTree((v) => !v)}
+                              className={`chip-nowrap inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition ${
+                                showFolderTree || subFolderFilter !== 'all'
+                                  ? 'border-lx-accent-border bg-lx-accent-soft text-lx-accent'
+                                  : 'border-lx-border bg-lx-subtle text-lx-ink hover:bg-lx-hover'
+                              }`}
+                            >
+                              <Folder className="h-3.5 w-3.5" />
+                              <span>폴더 트리</span>
+                              <span className="font-mono text-[10.5px] opacity-80">({folderSummary.length})</span>
+                            </button>
+                          )}
                           <select
                             value={subClusterFilter}
                             onChange={(e) => setSubClusterFilter(e.target.value)}
@@ -2031,6 +2103,40 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             </button>
                           )}
                         </div>
+                      </div>
+                      {showFolderTree && folderSummary.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 rounded-xl border border-lx-border bg-lx-surface p-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setSubFolderFilter('all')}
+                            className={`chip-nowrap inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                              subFolderFilter === 'all'
+                                ? 'border-lx-accent-border bg-lx-accent-soft text-lx-accent'
+                                : 'border-lx-border bg-lx-subtle text-lx-ink hover:bg-lx-hover'
+                            }`}
+                          >
+                            <span>전체 폴더</span>
+                            <span className="font-mono text-[10.5px] opacity-80">{detail.submissions.length}</span>
+                          </button>
+                          {folderSummary.map((f) => (
+                            <button
+                              key={f.path}
+                              type="button"
+                              onClick={() => setSubFolderFilter(f.path)}
+                              style={{ paddingLeft: `${10 + f.depth * 10}px` }}
+                              className={`chip-nowrap inline-flex items-center gap-1.5 rounded-md border pr-2.5 py-1 text-[11.5px] font-medium transition ${
+                                subFolderFilter === f.path
+                                  ? 'border-lx-accent-border bg-lx-accent-soft text-lx-accent'
+                                  : 'border-lx-border bg-lx-subtle text-lx-ink-2 hover:bg-lx-hover'
+                              }`}
+                            >
+                              <Folder className="h-3 w-3 shrink-0 opacity-75" />
+                              <span>{f.label}</span>
+                              <span className="font-mono text-[10.5px] opacity-75">{f.count}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       </div>
                     )}
 

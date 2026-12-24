@@ -848,6 +848,21 @@ def create_app(
             raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
         return job
 
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str, request: Request, _: AuthUser = Depends(require_user)) -> dict[str, Any]:
+        job = request.app.state.jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+        if job.get("status") == "running":
+            job["cancel_requested"] = True
+            job["message"] = "취소 요청 처리 중..."
+        return {
+            "ok": True,
+            "id": job_id,
+            "status": job.get("status"),
+            "cancel_requested": bool(job.get("cancel_requested")),
+        }
+
     @app.put("/api/documents/{doc_id}")
     def update_document_meta(
         doc_id: str,

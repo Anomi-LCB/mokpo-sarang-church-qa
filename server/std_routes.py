@@ -766,6 +766,8 @@ async def create_submissions_bulk(
             with ThreadPoolExecutor(max_workers=3) as pool:
                 tasks = [loop.run_in_executor(pool, _hash_and_extract, it) for it in queued]
                 for fut in asyncio.as_completed(tasks):
+                    if job_state.get("cancel_requested"):
+                        break
                     try:
                         res = await fut
                     except Exception as exc:
@@ -774,6 +776,9 @@ async def create_submissions_bulk(
                         job_state["processed"] += 1
                         job_state["progress"] = int((job_state["processed"] / max(1, job_state["total"])) * 100)
                         continue
+
+                    if job_state.get("cancel_requested"):
+                        break
 
                     orig_name = res["orig_name"]
                     job_state["current_file"] = orig_name
@@ -834,13 +839,17 @@ async def create_submissions_bulk(
                         f"(성공 {job_state['succeeded']} · 중복 {job_state['skipped_duplicates']})"
                     )
 
-            if use_ai_flag and created_subs:
+            if use_ai_flag and created_subs and not job_state.get("cancel_requested"):
                 ai_done = 0
                 ai_total = len(created_subs)
 
                 async def _ai_one(sub_item: dict[str, Any]) -> None:
                     nonlocal ai_done
+                    if job_state.get("cancel_requested"):
+                        return
                     async with sem_ai:
+                        if job_state.get("cancel_requested"):
+                            return
                         try:
                             await analyze_submission_and_cross_routes(
                                 db=db, store=store, board=board, submission=sub_item, use_ai=True
@@ -853,6 +862,13 @@ async def create_submissions_bulk(
                             job_state["message"] = f"AI 정밀 분류 분석 중 ({ai_done}/{ai_total})..."
 
                 await asyncio.gather(*(_ai_one(s) for s in created_subs))
+
+            if job_state.get("cancel_requested"):
+                job_state["status"] = "cancelled"
+                job_state["current_file"] = ""
+                job_state["message"] = f"대량 업로드 취소됨 (이미 저장된 {job_state['succeeded']}건은 유지됨)"
+                _emit_std(request, board_id, group_id=board_gid, actor_label=author_label)
+                return
 
             job_state["progress"] = 100
             job_state["status"] = "done"
@@ -959,7 +975,11 @@ async def bulk_analyze_submissions_route(
         sem = asyncio.Semaphore(3)
         try:
             async def _one(sub_item: dict[str, Any]) -> None:
+                if job_state.get("cancel_requested"):
+                    return
                 async with sem:
+                    if job_state.get("cancel_requested"):
+                        return
                     job_state["current_file"] = sub_item.get("file_name") or sub_item["title"]
                     try:
                         await analyze_submission_and_cross_routes(
@@ -974,6 +994,12 @@ async def bulk_analyze_submissions_route(
                         job_state["message"] = f"일괄 분석 중 ({job_state['processed']}/{job_state['total']})"
 
             await asyncio.gather(*(_one(s) for s in targets))
+            if job_state.get("cancel_requested"):
+                job_state["status"] = "cancelled"
+                job_state["current_file"] = ""
+                job_state["message"] = f"일괄 재분석 취소됨 ({job_state['succeeded']}건 완료)"
+                _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
+                return
             job_state["progress"] = 100
             job_state["status"] = "done"
             job_state["current_file"] = ""

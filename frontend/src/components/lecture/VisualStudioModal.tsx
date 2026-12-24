@@ -3,6 +3,7 @@ import {
   Check,
   Download,
   Image as ImageIcon,
+  Layers,
   LayoutGrid,
   Loader2,
   Plus,
@@ -83,6 +84,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
   const [customPrompt, setCustomPrompt] = useState('');
   const [useAi, setUseAi] = useState(true);
   const [busyGen, setBusyGen] = useState(false);
+  const [busyBatch, setBusyBatch] = useState(false);
   const [busyUpload, setBusyUpload] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LectureVisualAsset | null>(null);
 
@@ -188,6 +190,31 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
       onToast(e instanceof Error ? e.message : '이미지 생성에 실패했습니다.');
     } finally {
       setBusyGen(false);
+    }
+  };
+
+  const handleBatchGenerate = async () => {
+    if (!plan || !canEdit || busyBatch || busyGen) return;
+    setBusyBatch(true);
+    try {
+      const res = await api.lectureBatchGenerateAssets(plan.id, {
+        style_id: styleId,
+        use_ai: useAi,
+        max_blocks: 5,
+        overwrite: false,
+      });
+      setAssets(res.assets);
+      onAssetsUpdated(res.assets);
+      onPlanUpdated(res.plan);
+      onToast(
+        res.created_count > 0
+          ? `${res.created_count}개 핵심 블록에 맞춤 이미지를 생성·배치했습니다.`
+          : '이미 모든 핵심 블록에 이미지가 연결되어 있습니다.'
+      );
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : '일괄 이미지 생성에 실패했습니다.');
+    } finally {
+      setBusyBatch(false);
     }
   };
 
@@ -434,6 +461,15 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                   >
                     {busyUpload ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
                     <span>직접 업로드</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit || busyBatch || busyGen}
+                    onClick={() => void handleBatchGenerate()}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--lx-accent-border)] bg-lx-accent-soft px-3.5 py-2 text-[12px] font-semibold text-lx-accent transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {busyBatch ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
+                    <span>{busyBatch ? '핵심 블록 일괄 생성 중…' : '핵심 블록 일괄 생성 (최대 5장)'}</span>
                   </button>
                 </div>
               </div>

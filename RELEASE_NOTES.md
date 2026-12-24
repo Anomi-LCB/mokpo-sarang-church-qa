@@ -1,3 +1,19 @@
+## LEXIA (렉시아) v10.2.0 — 릴리스 CI 복구 · 표준화 폴더 트리/작업 취소 · 강의 블록 일괄 비주얼 생성
+
+> `v10.0`~`v10.1` GitHub Actions 자동 배포 실패 원인을 해결하고, 표준화실 대량 작업 제어(취소·폴더 트리)와 강의 준비실 **핵심 블록 일괄 이미지 생성**, 전 포맷(PDF·DOCX·HWPX·PPTX) 실사 무결성 검증을 추가한 업데이트입니다.
+
+### 주요 변경 사항
+- **GitHub Release CI 자동 빌드 복구 (`tests/test_ai_and_updater.py`)**:
+  - 모의 최신 버전 `"9.9.9"` 고정으로 인해 `v10.0+` 태그 배포가 중단되던 문제를 `APP_VERSION` 기반 동적 차기 버전(`major+1.0.0`)으로 해결.
+- **표준화실 v10.2 (`server/main.py`, `server/std_routes.py`, `StandardizationWorkspace.tsx`)**:
+  - 백그라운드 대량 업로드·일괄 재분석 **실시간 작업 취소**(`POST /api/jobs/{job_id}/cancel`) 지원 — 이미 저장된 항목은 안전하게 유지되며 즉시 상태 갱신.
+  - 중첩 폴더 경로(`rel_folder`) 기반 **폴더 트리 필터 UI** 추가(부모 폴더 클릭 시 하위 폴더 전체 포함, 최상위 미분류 항목 구분).
+  - PDF·DOCX·HWPX 공식 편찬 출력물 무결성 자동 검증 테스트 추가.
+- **강의 준비실 비주얼 스튜디오 v10.2 (`core/lecture_media.py`, `server/lecture_routes.py`, `VisualStudioModal.tsx`)**:
+  - **핵심 블록 일괄 생성 (최대 5장)** (`POST /api/lecture/plans/{plan_id}/assets/batch-generate`): 도입(표지)·말씀(묵상카드)·인용(인용카드)·적용/토론(실천카드)·본론(시각도해)에 맞춰 이미지를 생성·배치하고, PPTX·DOCX·HTML 내보내기에 자동 포함.
+
+---
+
 ## LEXIA (렉시아) v10.1.0 — 표준화실 대량 자료 섭렵 & Map-Reduce 편찬
 
 > 수십~300건의 행정 파일, 중첩 PC 폴더, 한글 파일명 `.zip` 압축팩을 표준화실에서 한 번에 수집·중복 제거·검색·재분석·편찬할 수 있도록 확장한 업데이트입니다.

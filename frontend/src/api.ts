@@ -544,6 +544,11 @@ export const api = {
         };
       }>;
     }>(`/api/jobs/${encodeURIComponent(jobId)}`, signal ? { signal } : undefined),
+  cancelJob: (jobId: string) =>
+    reqJson<{ ok: boolean; id: string; status: string; cancel_requested: boolean }>(
+      `/api/jobs/${encodeURIComponent(jobId)}/cancel`,
+      { method: 'POST' }
+    ),
 
   getRemotePdfPacks: (notebookId: string, url = '') => {
     const q = new URLSearchParams({ notebook_id: notebookId });
@@ -1401,6 +1406,20 @@ export const api = {
       `/api/lecture/plans/${encodeURIComponent(planId)}/assets/generate`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+  lectureBatchGenerateAssets: (
+    planId: string,
+    payload: { style_id?: string; use_ai?: boolean; max_blocks?: number; overwrite?: boolean }
+  ) =>
+    reqJson<{
+      ok: boolean;
+      created_count: number;
+      attached_block_ids: string[];
+      assets: import('./types').LectureVisualAsset[];
+      plan: import('./types').LecturePlan;
+    }>(`/api/lecture/plans/${encodeURIComponent(planId)}/assets/batch-generate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   lectureUploadAsset: (planId: string, file: File, caption = '') => {
     const fd = new FormData();
     fd.append('file', file);
