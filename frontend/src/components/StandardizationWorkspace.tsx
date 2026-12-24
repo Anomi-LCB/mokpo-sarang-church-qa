@@ -152,6 +152,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const folderRef = useRef<HTMLInputElement>(null);
   const queuedRelPathsRef = useRef<WeakMap<File, string>>(new WeakMap());
   const bulkPollTimerRef = useRef<number | null>(null);
+  const deletedBoardIdsRef = useRef<Set<string>>(new Set());
   const [subTitle, setSubTitle] = useState('');
   const [subNotes, setSubNotes] = useState('');
   const [subFiles, setSubFiles] = useState<File[]>([]);
@@ -262,18 +263,21 @@ export const StandardizationWorkspace: React.FC<Props> = ({
       if (cfg) {
         setStdConfig(cfg);
       }
-      setBoards(list);
+      const visibleList = list.filter((b) => !deletedBoardIdsRef.current.has(b.id));
+      setBoards(visibleList);
       setGlobalMemories(mems);
       const target =
-        selectId && list.some((b) => b.id === selectId)
+        selectId && visibleList.some((b) => b.id === selectId)
           ? selectId
-          : list.some((b) => b.id === activeBoardId)
+          : activeBoardId && !deletedBoardIdsRef.current.has(activeBoardId) && visibleList.some((b) => b.id === activeBoardId)
             ? activeBoardId
-            : list[0]?.id || '';
+            : visibleList[0]?.id || '';
       setActiveBoardId(target);
       if (target) {
         const d = await api.stdGetBoard(target);
-        setDetail(d);
+        if (!deletedBoardIdsRef.current.has(target)) {
+          setDetail(d);
+        }
       } else {
         setDetail(null);
       }
@@ -286,19 +290,27 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
   const refreshActiveBoard = useCallback(async (bid = activeBoardId) => {
     if (!bid) return;
+    if (deletedBoardIdsRef.current.has(bid)) {
+      await loadBoards();
+      return;
+    }
     try {
       const [d, list, mems] = await Promise.all([
         api.stdGetBoard(bid),
         api.stdListBoards(),
         api.stdListCrossMemories('', 'pending'),
       ]);
+      if (deletedBoardIdsRef.current.has(bid)) {
+        await loadBoards();
+        return;
+      }
       setDetail(d);
-      setBoards(list);
+      setBoards(list.filter((b) => !deletedBoardIdsRef.current.has(b.id)));
       setGlobalMemories(mems);
     } catch {
       // ignore
     }
-  }, [activeBoardId]);
+  }, [activeBoardId, loadBoards]);
 
   useEffect(() => {
     void loadBoards(initialBoardId || undefined);
@@ -312,7 +324,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
   useEffect(() => {
     if (refreshTick > 0) {
-      if (activeBoardId) {
+      if (activeBoardId && !deletedBoardIdsRef.current.has(activeBoardId)) {
         void refreshActiveBoard(activeBoardId);
       } else {
         void loadBoards();
@@ -3299,10 +3311,18 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           if (!confirmDeleteBoard) return;
           const id = confirmDeleteBoard.id;
           setConfirmDeleteBoard(null);
+          deletedBoardIdsRef.current.add(id);
+          if (id === activeBoardId) {
+            setActiveBoardId('');
+            setDetail(null);
+            setSelectedSubIds([]);
+          }
           try {
             await api.stdDeleteBoard(id);
             await loadBoards();
           } catch (e) {
+            deletedBoardIdsRef.current.delete(id);
+            await loadBoards();
             flashNotice(e instanceof Error ? e.message : '삭제에 실패했습니다.');
           }
         }}

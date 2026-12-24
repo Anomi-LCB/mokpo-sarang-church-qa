@@ -253,3 +253,289 @@ def test_map_reduce_compilation_and_voting_cover_all_clusters(tmp_path: Path) ->
         last = events[-1]
         assert last.get("event") == "draft", events
         assert last.get("manuscript", {}).get("chapters"), last
+
+
+# ---------------------------------------------------------------------------
+# Real Multi-Format Binary Fixture Builders (PDF/DOCX/HWPX/XLSX/PPTX/PNG)
+# ---------------------------------------------------------------------------
+def _make_pdf_bytes(title: str, body: str) -> bytes:
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    try:
+        page.insert_text((72, 72), title, fontsize=14, fontname="korea")
+        page.insert_text((72, 110), body, fontsize=11, fontname="korea")
+    except Exception:
+        page.insert_text((72, 72), title.encode("ascii", "ignore").decode() or "PDF Document", fontsize=14)
+        page.insert_text((72, 110), body.encode("ascii", "ignore").decode() or "Standardization body", fontsize=11)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _make_docx_bytes(title: str, body: str) -> bytes:
+    from docx import Document
+
+    doc = Document()
+    doc.add_heading(title, level=1)
+    doc.add_paragraph(body)
+    tbl = doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "구분"
+    tbl.cell(0, 1).text = "기준"
+    tbl.cell(1, 0).text = "결재"
+    tbl.cell(1, 1).text = "담당 → 부장 → 당회장"
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def _make_hwpx_bytes(title: str, body: str) -> bytes:
+    from xml.sax.saxutils import escape
+
+    section_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" '
+        'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">'
+        f'<hp:p><hp:run><hp:t>{escape(title)}</hp:t></hp:run></hp:p>'
+        f'<hp:p><hp:run><hp:t>{escape(body)}</hp:t></hp:run></hp:p>'
+        '</hs:sec>'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("mimetype", "application/hwp+zip")
+        zf.writestr("Contents/section0.xml", section_xml.encode("utf-8"))
+    return buf.getvalue()
+
+
+def _make_xlsx_bytes(title: str, row_note: str) -> bytes:
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws1 = wb.active
+    ws1.title = "지출기준"
+    ws1.append(["항목", "설명", "비고"])
+    ws1.append([title, row_note, "결재 필수"])
+    ws2 = wb.create_sheet("결재선")
+    ws2.append(["단계", "담당"])
+    ws2.append(["1단계", "부서 총무"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _make_pptx_bytes(title: str, body: str) -> bytes:
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    prs = Presentation()
+    s1 = prs.slides.add_slide(prs.slide_layouts[1])
+    s1.shapes.title.text = title
+    s1.placeholders[1].text = body
+    s2 = prs.slides.add_slide(prs.slide_layouts[5])
+    s2.shapes.title.text = f"{title} 요약표"
+    tshape = s2.shapes.add_table(2, 2, Inches(1), Inches(1.5), Inches(6), Inches(1.5))
+    tshape.table.cell(0, 0).text = "항목"
+    tshape.table.cell(0, 1).text = "기준"
+    tshape.table.cell(1, 0).text = "보관"
+    tshape.table.cell(1, 1).text = "영수증 5년"
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def _make_png_bytes(idx: int) -> bytes:
+    from PIL import Image, ImageDraw
+
+    color = ((idx * 47) % 255, (idx * 83 + 40) % 255, (idx * 131 + 80) % 255)
+    im = Image.new("RGB", (320, 200), color)
+    draw = ImageDraw.Draw(im)
+    draw.rectangle([20 + (idx * 9) % 100, 30, 240, 150], outline=(255, 255, 255), width=4)
+    draw.text((30, 80), f"STD FORM #{idx}", fill=(255, 255, 255))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_real_multiformat_bulk_stress_and_compile(tmp_path: Path) -> None:
+    db_file = tmp_path / "std_multiformat.db"
+    app = create_app(db_path=db_file)
+    with TestClient(app) as client:
+        admin_h = _login(client, "0000", "관리자", "adm_mf")
+        b = client.post(
+            "/api/std/boards",
+            headers=admin_h,
+            json={
+                "title": "전 형식 실전 대량 수합 검증",
+                "category": "재정부",
+                "work_type": "규정·서식 표준화",
+                "description": "PDF·DOCX·HWPX·XLSX·PPTX·PNG·TXT·MD + 중첩 ZIP",
+            },
+        )
+        assert b.status_code == 200, b.text
+        bid = b.json()["id"]
+
+        files_payload: list[tuple[str, tuple[str, bytes, str]]] = []
+        rel_paths: list[str] = []
+
+        # 5 PDF
+        saved_pdf_dup: bytes = b""
+        for i in range(5):
+            data = _make_pdf_bytes(f"PDF 규정 {i + 1}", f"재정부 지출 결의서 PDF 기준 제{i + 1}항 영수증 첨부")
+            if i == 0:
+                saved_pdf_dup = data
+            files_payload.append(("files", (f"지출규정_{i + 1}.pdf", data, "application/pdf")))
+            rel_paths.append(f"재정부/PDF자료/지출규정_{i + 1}.pdf")
+
+        # 5 DOCX
+        saved_docx_dup: bytes = b""
+        for i in range(5):
+            data = _make_docx_bytes(f"DOCX 매뉴얼 {i + 1}", f"부서 업무 매뉴얼 및 결재 절차 표준 {i + 1}안입니다.")
+            if i == 0:
+                saved_docx_dup = data
+            files_payload.append(
+                ("files", (f"매뉴얼_{i + 1}.docx", data, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+            )
+            rel_paths.append(f"교육선교부/DOCX자료/매뉴얼_{i + 1}.docx")
+
+        # 5 HWPX
+        for i in range(5):
+            data = _make_hwpx_bytes(f"한글양식 {i + 1}", f"차량 운행 및 대관 시설 신청서 제{i + 1}호 기준입니다.")
+            files_payload.append(("files", (f"차량신청_{i + 1}.hwpx", data, "application/zip")))
+            rel_paths.append(f"차량관리부/HWPX양식/차량신청_{i + 1}.hwpx")
+
+        # 5 XLSX
+        for i in range(5):
+            data = _make_xlsx_bytes(f"예산집행 {i + 1}", f"선교 후원 및 구제 장학 예산 표 {i + 1}")
+            files_payload.append(
+                ("files", (f"예산표_{i + 1}.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            )
+            rel_paths.append(f"재정부/엑셀표/예산표_{i + 1}.xlsx")
+
+        # 5 PPTX
+        for i in range(5):
+            data = _make_pptx_bytes(f"교육안내 {i + 1}", f"수련회 교사 교육 및 부서보고 발표자료 {i + 1}")
+            files_payload.append(
+                ("files", (f"교육발표_{i + 1}.pptx", data, "application/vnd.openxmlformats-officedocument.presentationml.presentation"))
+            )
+            rel_paths.append(f"교육선교부/PPT자료/교육발표_{i + 1}.pptx")
+
+        # 4 PNG
+        for i in range(4):
+            data = _make_png_bytes(i + 1)
+            files_payload.append(("files", (f"양식사진_{i + 1}.png", data, "image/png")))
+            rel_paths.append(f"현장사진/양식사진_{i + 1}.png")
+
+        # 5 TXT/MD
+        for i in range(5):
+            ext = "md" if i % 2 == 0 else "txt"
+            data = f"학습 세례 입교 절차 메모 #{i + 1}\n제출 기한 및 당회 면접 기준 정리.".encode("utf-8")
+            files_payload.append(("files", (f"세례메모_{i + 1}.{ext}", data, "text/plain")))
+            rel_paths.append(f"교구/메모/세례메모_{i + 1}.{ext}")
+
+        # 2 nested Korean ZIP archives (6 unique files + 2 duplicates + 2 system junk)
+        zip1_buf = io.BytesIO()
+        with zipfile.ZipFile(zip1_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("압축폴더1/추가PDF.pdf", _make_pdf_bytes("ZIP PDF", "추가 지출 규정 PDF"))
+            zf.writestr("압축폴더1/추가DOCX.docx", _make_docx_bytes("ZIP DOCX", "추가 부서 보고서 DOCX"))
+            zf.writestr("압축폴더1/추가HWPX.hwpx", _make_hwpx_bytes("ZIP HWPX", "추가 장례 예배 의전 한글 문서"))
+            zf.writestr("압축폴더1/중복PDF.pdf", saved_pdf_dup)
+            zf.writestr("__MACOSX/._junk.pdf", b"mac junk")
+        files_payload.append(("files", ("모음팩1.zip", zip1_buf.getvalue(), "application/zip")))
+        rel_paths.append("ZIP모음/모음팩1.zip")
+
+        zip2_buf = io.BytesIO()
+        with zipfile.ZipFile(zip2_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("압축폴더2/추가XLSX.xlsx", _make_xlsx_bytes("ZIP XLSX", "압축 내 예산 표"))
+            zf.writestr("압축폴더2/추가PPTX.pptx", _make_pptx_bytes("ZIP PPTX", "압축 내 발표 슬라이드"))
+            zf.writestr("압축폴더2/추가PNG.png", _make_png_bytes(99))
+            zf.writestr("압축폴더2/중복DOCX.docx", saved_docx_dup)
+            zf.writestr("압축폴더2/~$temp.docx", b"temp junk")
+        files_payload.append(("files", ("모음팩2.zip", zip2_buf.getvalue(), "application/zip")))
+        rel_paths.append("ZIP모음/모음팩2.zip")
+
+        # Expected unique = 5+5+5+5+5+4+5 + 6 = 40
+        r_bulk = client.post(
+            f"/api/std/boards/{bid}/submissions/bulk",
+            headers=admin_h,
+            data={
+                "relative_paths_json": json.dumps(rel_paths, ensure_ascii=False),
+                "notes": "40건 전 형식 스트레스 테스트",
+                "ai_mode": "fast",
+                "skip_duplicates": "true",
+            },
+            files=files_payload,
+        )
+        assert r_bulk.status_code == 200, r_bulk.text
+        job = _wait_job(client, admin_h, r_bulk.json()["job_id"], timeout_s=60.0)
+        assert job["status"] == "done", job
+        assert job["failed"] == 0, job
+        assert job["succeeded"] == 40, job
+        assert job["skipped_duplicates"] == 2, job
+        assert job["skipped_count"] >= 2, job
+
+        r_detail = client.get(f"/api/std/boards/{bid}", headers=admin_h)
+        assert r_detail.status_code == 200, r_detail.text
+        subs = r_detail.json()["submissions"]
+        assert len(subs) == 40
+
+        # Check format-specific metadata
+        by_ext: dict[str, list[dict]] = {}
+        for s in subs:
+            by_ext.setdefault((s.get("file_type") or "").lower(), []).append(s)
+
+        assert len(by_ext["pdf"]) == 6
+        assert all((s.get("meta") or {}).get("page_count", 0) >= 1 for s in by_ext["pdf"])
+        assert len(by_ext["xlsx"]) == 6
+        assert all((s.get("meta") or {}).get("sheet_count") == 2 for s in by_ext["xlsx"])
+        assert len(by_ext["pptx"]) == 6
+        assert all(
+            (s.get("meta") or {}).get("slide_count") == 2 and (s.get("meta") or {}).get("table_count", 0) >= 1
+            for s in by_ext["pptx"]
+        )
+        assert len(by_ext["png"]) == 5
+        assert all((s.get("meta") or {}).get("is_image") is True for s in by_ext["png"])
+        assert len(by_ext["hwpx"]) == 6
+        assert all("기준" in (s.get("extracted_text") or "") or "의전" in (s.get("extracted_text") or "") for s in by_ext["hwpx"])
+        assert len(by_ext["docx"]) == 6
+        assert all("매뉴얼" in (s.get("extracted_text") or "") or "보고서" in (s.get("extracted_text") or "") for s in by_ext["docx"])
+        zip_member = next(s for s in subs if s["file_name"] == "추가PDF.pdf")
+        assert "압축폴더1" in (zip_member.get("meta") or {}).get("rel_folder", "")
+
+        # Verify voting synthesis + Map-Reduce draft stream over all 40 real files
+        db = app.state.db
+        store = StandardizationStore(db_file)
+        board = store.get_board(bid)
+        assert board is not None
+        props = asyncio.run(generate_voting_proposals_for_board(db, store, board, use_ai=False))
+        assert len(props) >= 1
+
+        async def _offline_cli(*_args, **_kwargs):
+            if False:
+                yield ("", "")
+            raise RuntimeError("offline")
+
+        async def _collect_stream() -> list[dict]:
+            evs = []
+            with patch("core.std_publisher.stream_cli_with_failover", side_effect=_offline_cli):
+                async for ev in generate_committee_draft_stream(db, store, board):
+                    evs.append(ev)
+            return evs
+
+        evs = asyncio.run(_collect_stream())
+        assert any(ev.get("event") == "stage" and "맵-리듀스" in str(ev.get("role", "")) for ev in evs)
+        assert evs[-1].get("event") == "draft"
+        assert evs[-1].get("manuscript", {}).get("chapters")
+
+        # Verify bulk-delete cleans DB + disk files
+        del_targets = subs[:5]
+        del_paths = [Path(s["stored_path"]) for s in del_targets if s.get("stored_path")]
+        r_del = client.post(
+            f"/api/std/boards/{bid}/submissions/bulk-delete",
+            headers=admin_h,
+            json={"submission_ids": [s["id"] for s in del_targets]},
+        )
+        assert r_del.status_code == 200 and r_del.json()["deleted"] == 5
+        for p in del_paths:
+            assert not p.exists()
+        assert len(client.get(f"/api/std/boards/{bid}", headers=admin_h).json()["submissions"]) == 35
