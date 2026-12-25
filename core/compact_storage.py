@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from core.config import get_data_dir, get_exports_dir, get_notebooks_dir, resolve_stored_path
-from core.database import Database
+from core.database import (
+    Database,
+    is_chunks_fts_contentless,
+    migrate_chunks_fts_to_contentless,
+    supports_contentless_fts5,
+)
 
 STORAGE_POLICY_KEY = "storage_policy"
 
@@ -213,11 +218,23 @@ def get_storage_audit(db: Database) -> dict[str, Any]:
 
     db_freelist_bytes = 0
     db_redundant_bytes = 0
+    fts_contentless = False
+    fts_redundant_bytes = 0
     try:
         with db.connect() as conn:
             fc = int(conn.execute("PRAGMA freelist_count").fetchone()[0] or 0)
             ps = int(conn.execute("PRAGMA page_size").fetchone()[0] or 4096)
             db_freelist_bytes = fc * ps
+            fts_contentless = is_chunks_fts_contentless(conn)
+            if not fts_contentless and supports_contentless_fts5():
+                try:
+                    row_fts = conn.execute(
+                        "SELECT COALESCE(SUM(LENGTH(CAST(c0 AS BLOB)) + LENGTH(CAST(c1 AS BLOB)) + LENGTH(CAST(c2 AS BLOB))), 0) "
+                        "FROM chunks_fts_content"
+                    ).fetchone()
+                    fts_redundant_bytes = int(row_fts[0] if row_fts else 0)
+                except sqlite3.Error:
+                    fts_redundant_bytes = 0
             row_tok = conn.execute(
                 "SELECT COALESCE(SUM(LENGTH(CAST(search_tokens AS BLOB))), 0) FROM chunks WHERE search_tokens != ''"
             ).fetchone()
@@ -237,7 +254,12 @@ def get_storage_audit(db: Database) -> dict[str, Any]:
                 ")"
             ).fetchone()
             dup_par_waste = max(0, int((row_dup_par_tot[0] if row_dup_par_tot else 0) - (row_dup_par_uniq[0] if row_dup_par_uniq else 0)))
-            db_redundant_bytes = int((row_tok[0] if row_tok else 0) + (row_par[0] if row_par else 0) + dup_par_waste)
+            db_redundant_bytes = int(
+                (row_tok[0] if row_tok else 0)
+                + (row_par[0] if row_par else 0)
+                + dup_par_waste
+                + fts_redundant_bytes
+            )
     except Exception:
         pass
 
@@ -298,6 +320,9 @@ def get_storage_audit(db: Database) -> dict[str, Any]:
     exports_bytes = _dir_size_bytes(get_exports_dir())
     backups_dir = data_dir / "backups"
     backups_bytes = _dir_size_bytes(backups_dir)
+    # Read-only informational sizes (never auto-deleted)
+    packs_bytes = _dir_size_bytes(data_dir / "packs")
+    releases_bytes = _dir_size_bytes(data_dir / "releases")
     raw_backup_bytes = 0
     if backups_dir.exists():
         for f in backups_dir.glob("backup_*.db"):
@@ -327,6 +352,8 @@ def get_storage_audit(db: Database) -> dict[str, Any]:
         "db_bytes": db_bytes,
         "db_freelist_bytes": db_freelist_bytes,
         "db_redundant_bytes": db_redundant_bytes,
+        "fts_contentless": fts_contentless,
+        "fts_redundant_bytes": fts_redundant_bytes,
         "docs_active_bytes": docs_active_bytes,
         "docs_active_count": docs_active_count,
         "docs_pruned_count": docs_pruned_count,
@@ -340,6 +367,8 @@ def get_storage_audit(db: Database) -> dict[str, Any]:
         "std_orphan_dirs": len(orphan_std_dirs),
         "exports_bytes": exports_bytes,
         "backups_bytes": backups_bytes,
+        "packs_bytes": packs_bytes,
+        "releases_bytes": releases_bytes,
         "total_bytes": total_bytes,
         "reclaimable_safe_bytes": reclaimable_safe_bytes,
         "reclaimable_prune_originals_bytes": docs_active_bytes,
@@ -369,6 +398,8 @@ def optimize_storage(
         "pdf_bytes_saved": 0,
         "db_rows_deduped": 0,
         "db_parents_normalized": 0,
+        "fts_migrated_contentless": False,
+        "fts_migrated_chunks": 0,
     }
 
     # 1. Remove orphaned files inside notebooks/*/docs/
@@ -505,6 +536,10 @@ def optimize_storage(
                 )
                 details["db_rows_deduped"] = max(0, c1.rowcount) + max(0, c2.rowcount)
                 details["db_parents_normalized"] = max(0, c3.rowcount)
+                if supports_contentless_fts5() and not is_chunks_fts_contentless(conn):
+                    migrated = migrate_chunks_fts_to_contentless(conn)
+                    details["fts_migrated_contentless"] = True
+                    details["fts_migrated_chunks"] = migrated
                 conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')")
         except Exception:
             pass

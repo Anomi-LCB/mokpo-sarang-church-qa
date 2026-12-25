@@ -530,8 +530,11 @@ def import_decrypted_pack_into_db(
     now = datetime.now(timezone.utc).isoformat()
 
     with db.connect() as conn:
-        # Cleanly replace any prior copy of this same document ID
-        conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
+        from core.database import fts_delete_by_doc, is_chunks_fts_contentless
+
+        contentless = is_chunks_fts_contentless(conn)
+        # Cleanly replace any prior copy of this same document ID (FTS MUST delete before chunks!)
+        fts_delete_by_doc(conn, doc_id)
         conn.execute("DELETE FROM chunk_refs WHERE doc_id = ?", (doc_id,))
         conn.execute("DELETE FROM chunk_parents WHERE doc_id = ?", (doc_id,))
         conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
@@ -630,16 +633,27 @@ def import_decrypted_pack_into_db(
             )
             new_cid = int(cur.lastrowid or 0)
             old_to_new_chunk_id[int(ch["id"])] = new_cid
-            fts_rows.append(
-                (
-                    str(ch.get("content") or ""),
-                    str(ch.get("heading") or ""),
-                    tok_val,
-                    doc_id,
-                    notebook_id,
-                    new_cid,
+            if contentless:
+                fts_rows.append(
+                    (
+                        new_cid,
+                        str(ch.get("content") or ""),
+                        str(ch.get("heading") or ""),
+                        tok_val,
+                    )
                 )
-            )
+            else:
+                fts_rows.append(
+                    (
+                        new_cid,
+                        str(ch.get("content") or ""),
+                        str(ch.get("heading") or ""),
+                        tok_val,
+                        doc_id,
+                        notebook_id,
+                        new_cid,
+                    )
+                )
 
         if parent_map:
             conn.executemany(
@@ -648,10 +662,16 @@ def import_decrypted_pack_into_db(
             )
 
         if fts_rows:
-            conn.executemany(
-                "INSERT INTO chunks_fts (content, heading, search_tokens, doc_id, notebook_id, chunk_id) VALUES (?, ?, ?, ?, ?, ?)",
-                fts_rows,
-            )
+            if contentless:
+                conn.executemany(
+                    "INSERT INTO chunks_fts (rowid, content, heading, search_tokens) VALUES (?, ?, ?, ?)",
+                    fts_rows,
+                )
+            else:
+                conn.executemany(
+                    "INSERT INTO chunks_fts (rowid, content, heading, search_tokens, doc_id, notebook_id, chunk_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    fts_rows,
+                )
 
         if refs:
             mapped_refs = [

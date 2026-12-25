@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from core.database import Database
+from core.database import Database, fts_join_column
 from core.korean_nlp import (
     STOPWORDS,
     _KOR_PARTICLES,
@@ -143,6 +143,7 @@ def _lexical_candidates_for_subquery(
     placeholders = ",".join("?" for _ in allowed_doc_ids)
 
     with db.connect() as conn:
+        join_col = fts_join_column(conn)
         # Stage 1: High-precision weighted BM25 over clause refs, morphemes, and synonyms
         if primary_terms:
             match_expr = " OR ".join(dict.fromkeys(primary_terms))
@@ -153,7 +154,7 @@ def _lexical_candidates_for_subquery(
                        c.chunk_type,
                        bm25(chunks_fts, 1.0, 2.5, 1.5) AS raw_bm25
                 FROM chunks_fts
-                JOIN chunks c ON c.id = chunks_fts.chunk_id
+                JOIN chunks c ON c.id = chunks_fts.{join_col}
                 LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
                 WHERE chunks_fts MATCH ?
                   AND c.notebook_id = ?
@@ -175,7 +176,7 @@ def _lexical_candidates_for_subquery(
                        c.chunk_type,
                        bm25(chunks_fts, 1.0, 2.5, 1.5) AS raw_bm25
                 FROM chunks_fts
-                JOIN chunks c ON c.id = chunks_fts.chunk_id
+                JOIN chunks c ON c.id = chunks_fts.{join_col}
                 LEFT JOIN chunk_parents cp ON cp.doc_id = c.doc_id AND cp.parent_key = c.parent_key
                 WHERE chunks_fts MATCH ?
                   AND c.notebook_id = ?

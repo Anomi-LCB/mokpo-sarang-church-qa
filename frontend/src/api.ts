@@ -611,6 +611,8 @@ export const api = {
       db_bytes: number;
       db_freelist_bytes: number;
       db_redundant_bytes: number;
+      fts_contentless?: boolean;
+      fts_redundant_bytes?: number;
       docs_active_bytes: number;
       docs_active_count: number;
       docs_pruned_count: number;
@@ -624,6 +626,8 @@ export const api = {
       std_orphan_dirs: number;
       exports_bytes: number;
       backups_bytes: number;
+      packs_bytes?: number;
+      releases_bytes?: number;
       total_bytes: number;
       reclaimable_safe_bytes: number;
       reclaimable_prune_originals_bytes: number;
@@ -654,10 +658,12 @@ export const api = {
       before_bytes: number;
       after_bytes: number;
       saved_bytes: number;
-      details: Record<string, number>;
+      details: Record<string, number | boolean>;
       audit: {
         total_bytes: number;
         reclaimable_safe_bytes: number;
+        fts_contentless?: boolean;
+        fts_redundant_bytes?: number;
         markdown_gzip_count: number;
         markdown_raw_count: number;
         policy: {

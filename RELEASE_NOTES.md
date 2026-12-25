@@ -1,3 +1,16 @@
+## LEXIA (렉시아) v10.6.0 — Contentless FTS5 초경량 색인(-30 MB+ DB) & 관리자 저장공간 대시보드
+
+> FTS5 전문 검색 색인의 중복 본문 사본(`chunks_fts_content`, 약 **30 MB**)을 `content='', contentless_delete=1` 구조로 완전 제거해 DB 용량을 절반 이하로 경량화하고, 관리자 설정 화면에 **저장공간 · 초경량 데이터화 대시보드**를 추가했습니다.
+
+### 주요 변경 사항
+- **Contentless FTS5 전환 (`core/database.py`, `core/retriever.py`, `core/lecture_studio.py`, `core/ocr_cleaner.py`, `core/library_folders.py`, `server/pdf_packs.py`, `core/compact_storage.py`)**:
+  - SQLite `>= 3.43` 환경에서 신규 생성 및 `optimize_storage(..., compact_db=True)` 실행 시 자동으로 `content='', contentless_delete=1`로 무손실 전환(하위 버전 자동 호환 유지).
+  - BM25 가중치 검색·삭제·OCR 정리·폴더 재귀 삭제·PDF 팩 복원 모두 `rowid == chunks.id` 정렬로 100% 동일 동작 보장.
+- **관리자 저장공간 · 초경량 데이터화 대시보드 (`AdminNotebooksTab.tsx`, `frontend/src/api.ts`)**:
+  - `노트북·백업` 탭 상단에 `SQLite DB`, `서고 원본`, `Markdown (.md.gz)`, `자동 백업·기타`, 참고용 `배포 팩·설치본 캐시` 실시간 비중 그래프와 `Contentless FTS5 활성` 상태 배지, 저장 정책 토글, 원클릭 **`안전 일괄 최적화`** · **`기존 PDF 무손실 압축`** 버튼 추가.
+
+---
+
 ## LEXIA (렉시아) v10.5.0 — `chunk_parents` 정규화 중복 제거(-31 MB) & PDF 무손실 압축·원본 비우기 UI
 
 > SQLite 내부에서 형제 청크마다 반복 저장되던 상위 조문(`parent_content`)을 전용 `chunk_parents` 테이블로 정규화해 DB 용량을 추가 대폭 절감하고, 서고에서 **기존 PDF 무손실 압축** 및 **PIN 보호 원본 비우기(`.md.gz`만 보관)**를 직접 실행할 수 있도록 완성한 업데이트입니다.

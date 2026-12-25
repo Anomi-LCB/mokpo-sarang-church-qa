@@ -161,7 +161,13 @@ def test_compact_md_gz_dedup_optimize_and_prune_original(tmp_path: Path, monkeyp
         with db.connect() as conn:
             non_empty_tok = conn.execute("SELECT COUNT(*) FROM chunks WHERE search_tokens != ''").fetchone()[0]
             assert non_empty_tok == 0
-            fts_hits = conn.execute("SELECT COUNT(*) FROM chunks_fts WHERE doc_id = ?", (doc_id,)).fetchone()[0]
+            from core.database import fts_join_column
+
+            jcol = fts_join_column(conn)
+            fts_hits = conn.execute(
+                f"SELECT COUNT(*) FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.{jcol} WHERE c.doc_id = ?",
+                (doc_id,),
+            ).fetchone()[0]
             assert fts_hits >= 1
 
         # Verify policy toggle API works

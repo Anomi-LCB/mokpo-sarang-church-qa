@@ -224,10 +224,22 @@ def test_admin_qa_p0_forms_hwpx_report_tables_ocr_and_folder_pin(tmp_path: Path)
         rep = clean_document_ocr_in_db(db, doc_id)
         assert rep["pages_fixed"] >= 0
         with db.connect() as conn:
-            fts_rows = conn.execute("SELECT content, heading FROM chunks_fts WHERE doc_id = ?", (doc_id,)).fetchall()
+            from core.database import fts_join_column
+
+            jcol = fts_join_column(conn)
+            fts_rows = conn.execute(
+                f"SELECT c.content, c.heading, c.context_header, c.section_path FROM chunks_fts "
+                f"JOIN chunks c ON c.id = chunks_fts.{jcol} WHERE c.doc_id = ?",
+                (doc_id,),
+            ).fetchall()
             assert fts_rows
             if rep["chunks_fixed"] > 0:
-                assert "제1장 총칙" in fts_rows[0]["content"] or "제1장 총칙" in fts_rows[0]["heading"]
+                hit = conn.execute(
+                    f"SELECT c.id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.{jcol} "
+                    f"WHERE c.doc_id = ? AND chunks_fts MATCH ?",
+                    (doc_id, "총칙"),
+                ).fetchall()
+                assert hit
 
         # Report DOCX parses Markdown tables & blockquotes & caveat box
         rep_docx = export_qa_report_docx(

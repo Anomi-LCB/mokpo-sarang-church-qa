@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from core.database import Database, build_search_tokens
+from core.database import Database, build_search_tokens, fts_delete_by_chunk, fts_insert_chunk
 
 # Curated high-confidence OCR fix dictionary specifically observed in Korean church scanned PDFs
 _EXACT_OCR_REPLACEMENTS: list[tuple[str, str]] = [
@@ -144,14 +144,11 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
                     SET heading = ?, section_path = ?, context_header = ?, content = ?, parent_content = ?, search_tokens = ?, char_len = ?
                     WHERE id = ?
                     """,
-                    (c_head, c_sec, c_ctx, c_body, c_par, new_tokens, len(c_body), r["id"]),
+                    (c_head, c_sec, c_ctx, c_body, c_par, "", len(c_body), r["id"]),
                 )
                 # Keep FTS5 index synchronized preserving context_header & section_path
-                conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (r["id"],))
-                conn.execute(
-                    "INSERT INTO chunks_fts(content, heading, search_tokens, doc_id, notebook_id, chunk_id) VALUES (?, ?, ?, ?, ?, ?)",
-                    (fts_content, fts_heading, new_tokens, doc_id, notebook_id, r["id"]),
-                )
+                fts_delete_by_chunk(conn, int(r["id"]))
+                fts_insert_chunk(conn, int(r["id"]), fts_content, fts_heading, new_tokens, doc_id, notebook_id)
                 # Rebuild legal cross-references for cleaned chunk
                 conn.execute("DELETE FROM chunk_refs WHERE source_chunk_id = ?", (r["id"],))
                 for ref in extract_legal_references(c_body, self_article=c_head):

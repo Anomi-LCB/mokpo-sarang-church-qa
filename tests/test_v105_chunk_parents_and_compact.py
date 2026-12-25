@@ -23,8 +23,9 @@ def _login(client: TestClient, pin: str, label: str, cid: str) -> dict[str, str]
     return {"Authorization": f"Bearer {r.json()['token']}"}
 
 
-def test_app_version_is_10_5_0() -> None:
-    assert APP_VERSION == "10.5.0"
+def test_app_version_is_at_least_10_5_0() -> None:
+    parts = tuple(int(x) for x in APP_VERSION.split(".")[:2])
+    assert parts >= (10, 5)
 
 
 def test_chunk_parents_normalization_preserves_retrieval(tmp_path: Path, monkeypatch) -> None:

@@ -347,8 +347,12 @@ def test_clean_document_ocr_refreshes_fts5(tmp_path: Path):
     assert res["chunks_fixed"] >= 1
 
     with db.connect() as conn:
+        from core.database import fts_join_column
+
+        jcol = fts_join_column(conn)
         fts_rows = conn.execute(
-            "SELECT chunk_id, content FROM chunks_fts WHERE doc_id = ? AND chunks_fts MATCH ?",
+            f"SELECT c.id AS chunk_id, c.content FROM chunks_fts "
+            f"JOIN chunks c ON c.id = chunks_fts.{jcol} WHERE c.doc_id = ? AND chunks_fts MATCH ?",
             (doc_id, "고유검색어알파"),
         ).fetchall()
         assert len(fts_rows) == 1

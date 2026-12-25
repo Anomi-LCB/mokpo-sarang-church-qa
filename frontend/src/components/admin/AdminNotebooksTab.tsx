@@ -1,7 +1,22 @@
-import React from 'react';
-import { Download, HardDrive, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { triggerTicketDownload } from '../../api';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Database,
+  Download,
+  HardDrive,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { api, triggerTicketDownload } from '../../api';
 import type { BackupItem, Notebook } from '../../types';
+
+type StorageAuditData = Awaited<ReturnType<typeof api.getStorageAudit>>;
+
+const fmtMb = (bytes?: number) => `${((bytes || 0) / 1024 / 1024).toFixed(2)} MB`;
 
 interface AdminNotebooksTabProps {
   activeNotebook: Notebook | null;
@@ -42,6 +57,82 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
   handleCreateBackup,
   handleRestoreBackup,
 }) => {
+  const [audit, setAudit] = useState<StorageAuditData | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [storageMsg, setStorageMsg] = useState('');
+
+  const loadAudit = useCallback(async () => {
+    try {
+      const data = await api.getStorageAudit();
+      setAudit(data);
+    } catch {
+      /* ignore transient fetch errors inside modal */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAudit();
+  }, [loadAudit]);
+
+  const handleTogglePolicy = async (
+    key: 'compact_markdown_gzip' | 'compact_pdf_streams' | 'compact_images_webp',
+    value: boolean
+  ) => {
+    if (!audit) return;
+    setStorageBusy(true);
+    setStorageMsg('');
+    try {
+      const res = await api.updateStoragePolicy({ [key]: value });
+      setAudit({ ...audit, policy: res.policy });
+      setStorageMsg('저장 정책이 적용되었습니다.');
+    } catch (err) {
+      setStorageMsg(err instanceof Error ? err.message : '정책 저장 실패');
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+
+  const handleOptimize = async (compactPdfs: boolean) => {
+    setStorageBusy(true);
+    setStorageMsg('');
+    try {
+      const res = await api.optimizeStorage({
+        compact_pdfs: compactPdfs,
+        compact_db: !compactPdfs,
+        clean_exports_days: 7,
+      });
+      await loadAudit();
+      const savedMb = (res.saved_bytes / 1024 / 1024).toFixed(2);
+      const beforeMb = (res.before_bytes / 1024 / 1024).toFixed(2);
+      const afterMb = (res.after_bytes / 1024 / 1024).toFixed(2);
+      const pdfSaved = Number(res.details?.pdf_bytes_saved || 0);
+      const pdfCount = Number(res.details?.pdfs_compacted || 0);
+      const ftsMigrated = Boolean(res.details?.fts_migrated_contentless);
+      if (compactPdfs) {
+        setStorageMsg(
+          pdfCount > 0
+            ? `무손실 PDF 압축 완료: ${pdfCount}건 최적화, ${(pdfSaved / 1024 / 1024).toFixed(2)} MB 절감 (${beforeMb} → ${afterMb} MB)`
+            : '모든 PDF가 이미 최적 상태입니다. (0.00 MB 변동)'
+        );
+      } else {
+        setStorageMsg(
+          `안전 최적화 완료: ${beforeMb} → ${afterMb} MB (${savedMb} MB 절감${ftsMigrated ? ', Contentless FTS5 전환됨' : ''})`
+        );
+      }
+    } catch (err) {
+      setStorageMsg(err instanceof Error ? err.message : '최적화 실행 실패');
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+
+  const totalBarBase = Math.max(1, audit?.total_bytes || 1);
+  const segDocs = Math.max(0, ((audit?.docs_active_bytes || 0) / totalBarBase) * 100);
+  const segDb = Math.max(0, ((audit?.db_bytes || 0) / totalBarBase) * 100);
+  const segMd = Math.max(0, ((audit?.markdown_bytes || 0) / totalBarBase) * 100);
+  const segOther = Math.max(0, 100 - segDocs - segDb - segMd);
+  const dbReclaimBytes = (audit?.db_redundant_bytes || 0) + (audit?.db_freelist_bytes || 0);
+
   return (
     <div className="space-y-5">
       {/* Active Notebook Rules */}
@@ -122,6 +213,161 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
               </div>
             ))}
           </div>
+        )}
+      </div>
+
+      {/* Storage & Ultra-Compact Datafication Dashboard */}
+      <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#191919]">
+            <Database className="h-4 w-4 text-[#0f4c81]" />
+            <span>저장공간 · 초경량 데이터화</span>
+            {audit && (
+              <span
+                className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  audit.fts_contentless
+                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70'
+                    : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80'
+                }`}
+              >
+                <CheckCircle2 className="h-3 w-3" />
+                {audit.fts_contentless ? 'Contentless FTS5 활성' : 'FTS5 경량화 가능'}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {audit && (
+              <span className="text-[11px] font-semibold tabular-nums text-[#191919]">
+                총 {fmtMb(audit.total_bytes)}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={storageBusy}
+              onClick={() => void loadAudit()}
+              title="저장공간 현황 새로고침"
+              className="rounded-md p-1 text-[#787774] hover:bg-[#f7f6f3] hover:text-[#191919] disabled:opacity-45"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${storageBusy ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {audit && (
+          <>
+            {/* Proportional Breakdown Bar */}
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#f1f0ec]">
+              <div className="h-full bg-[#0f4c81]" style={{ width: `${segDocs}%` }} title={`서고 원본 ${fmtMb(audit.docs_active_bytes)}`} />
+              <div className="h-full bg-[#2e7d6f]" style={{ width: `${segDb}%` }} title={`SQLite DB ${fmtMb(audit.db_bytes)}`} />
+              <div className="h-full bg-[#7c6a9c]" style={{ width: `${segMd}%` }} title={`Markdown(.md.gz) ${fmtMb(audit.markdown_bytes)}`} />
+              <div className="h-full bg-[#c9c7c1]" style={{ width: `${segOther}%` }} title="백업·표준화·내보내기" />
+            </div>
+
+            {/* Compact 2-column Breakdown Grid */}
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded-lg bg-[#f7f6f3] px-3 py-2">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[#6e6e73]">SQLite DB</span>
+                  {dbReclaimBytes > 1024 * 1024 && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800">
+                      -{fmtMb(dbReclaimBytes)} 가능
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 font-semibold tabular-nums text-[#191919]">{fmtMb(audit.db_bytes)}</p>
+              </div>
+              <div className="rounded-lg bg-[#f7f6f3] px-3 py-2">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[#6e6e73]">서고 원본</span>
+                  <span className="text-[10px] text-[#787774]">
+                    {audit.docs_active_count}권{audit.docs_pruned_count > 0 ? ` · ${audit.docs_pruned_count}권 .md전용` : ''}
+                  </span>
+                </div>
+                <p className="mt-0.5 font-semibold tabular-nums text-[#191919]">{fmtMb(audit.docs_active_bytes)}</p>
+              </div>
+              <div className="rounded-lg bg-[#f7f6f3] px-3 py-2">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[#6e6e73]">Markdown (.md.gz)</span>
+                  <span className="text-[10px] text-[#787774]">{audit.markdown_gzip_count}건 압축</span>
+                </div>
+                <p className="mt-0.5 font-semibold tabular-nums text-[#191919]">{fmtMb(audit.markdown_bytes)}</p>
+              </div>
+              <div className="rounded-lg bg-[#f7f6f3] px-3 py-2">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[#6e6e73]">자동 백업 · 기타</span>
+                  <span className="text-[10px] text-[#787774]">표준화·내보내기 포함</span>
+                </div>
+                <p className="mt-0.5 font-semibold tabular-nums text-[#191919]">
+                  {fmtMb(audit.backups_bytes + audit.std_active_bytes + audit.exports_bytes)}
+                </p>
+              </div>
+            </div>
+
+            {((audit.packs_bytes || 0) > 0 || (audit.releases_bytes || 0) > 0) && (
+              <p className="text-[10.5px] text-[#787774]">
+                참고(자동 삭제 제외): 배포 팩 {fmtMb(audit.packs_bytes)} · 설치본 캐시 {fmtMb(audit.releases_bytes)}
+              </p>
+            )}
+
+            {/* Policy Toggles */}
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-black/[0.06] pt-2.5 text-[11px] text-[#37352f]">
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={audit.policy.compact_markdown_gzip}
+                  disabled={storageBusy}
+                  onChange={(e) => void handleTogglePolicy('compact_markdown_gzip', e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#0f4c81]"
+                />
+                <span>Markdown .md.gz 압축</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={audit.policy.compact_pdf_streams}
+                  disabled={storageBusy}
+                  onChange={(e) => void handleTogglePolicy('compact_pdf_streams', e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#0f4c81]"
+                />
+                <span>PDF 무손실 스트림 최적화</span>
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={audit.policy.compact_images_webp}
+                  disabled={storageBusy}
+                  onChange={(e) => void handleTogglePolicy('compact_images_webp', e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#0f4c81]"
+                />
+                <span>이미지 자동 WebP</span>
+              </label>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={storageBusy || busyAction}
+                onClick={() => void handleOptimize(false)}
+                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-45"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>안전 일괄 최적화</span>
+              </button>
+              <button
+                type="button"
+                disabled={storageBusy || busyAction}
+                onClick={() => void handleOptimize(true)}
+                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-[#191919] ring-1 ring-black/[0.12] hover:bg-[#f7f6f3] disabled:opacity-45"
+              >
+                <HardDrive className="h-3.5 w-3.5" />
+                <span>기존 PDF 무손실 압축</span>
+              </button>
+              {storageMsg && (
+                <span className="text-[11px] font-medium text-[#0f4c81]">{storageMsg}</span>
+              )}
+            </div>
+          </>
         )}
       </div>
 

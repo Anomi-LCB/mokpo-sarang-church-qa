@@ -41,6 +41,146 @@ def build_search_tokens(text: str) -> str:
     return build_search_tokens_v4(text)
 
 
+def supports_contentless_fts5() -> bool:
+    """Return True when the bundled SQLite supports contentless_delete=1 (SQLite >= 3.43.0)."""
+    return sqlite3.sqlite_version_info >= (3, 43, 0)
+
+
+def is_chunks_fts_contentless(conn: sqlite3.Connection) -> bool:
+    """Detect whether chunks_fts is configured as a contentless FTS5 virtual table."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='chunks_fts'"
+    ).fetchone()
+    if not row or not row[0]:
+        return False
+    sql_norm = re.sub(r"\s+", "", str(row[0]).lower())
+    return "content=''" in sql_norm or 'content=""' in sql_norm
+
+
+def fts_join_column(conn: sqlite3.Connection) -> str:
+    """Return the join column on chunks_fts matching chunks.id (rowid for contentless, chunk_id for legacy)."""
+    return "rowid" if is_chunks_fts_contentless(conn) else "chunk_id"
+
+
+def fts_insert_chunk(
+    conn: sqlite3.Connection,
+    chunk_id: int,
+    content: str,
+    heading: str,
+    search_tokens: str,
+    doc_id: str,
+    notebook_id: str,
+) -> None:
+    """Insert a chunk into chunks_fts aligned by rowid == chunk_id."""
+    if is_chunks_fts_contentless(conn):
+        conn.execute(
+            "INSERT INTO chunks_fts(rowid, content, heading, search_tokens) VALUES (?, ?, ?, ?)",
+            (chunk_id, content, heading, search_tokens),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO chunks_fts(rowid, content, heading, search_tokens, doc_id, notebook_id, chunk_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (chunk_id, content, heading, search_tokens, doc_id, notebook_id, chunk_id),
+        )
+
+
+def fts_delete_by_doc(conn: sqlite3.Connection, doc_id: str) -> None:
+    """Delete all FTS entries for a document. MUST be called before deleting rows from chunks."""
+    if is_chunks_fts_contentless(conn):
+        conn.execute(
+            "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE doc_id = ?)",
+            (doc_id,),
+        )
+    else:
+        conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
+
+
+def fts_delete_by_notebook(conn: sqlite3.Connection, notebook_id: str) -> None:
+    """Delete all FTS entries for a notebook. MUST be called before deleting rows from notebooks/chunks."""
+    if is_chunks_fts_contentless(conn):
+        conn.execute(
+            "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE notebook_id = ?)",
+            (notebook_id,),
+        )
+    else:
+        conn.execute("DELETE FROM chunks_fts WHERE notebook_id = ?", (notebook_id,))
+
+
+def fts_delete_by_chunk(conn: sqlite3.Connection, chunk_id: int) -> None:
+    """Delete a single chunk entry from chunks_fts."""
+    if is_chunks_fts_contentless(conn):
+        conn.execute("DELETE FROM chunks_fts WHERE rowid = ?", (chunk_id,))
+    else:
+        conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk_id,))
+
+
+def migrate_chunks_fts_to_contentless(conn: sqlite3.Connection) -> int:
+    """Losslessly migrate a legacy chunks_fts table to content='', contentless_delete=1."""
+    if not supports_contentless_fts5() or is_chunks_fts_contentless(conn):
+        return 0
+
+    existing: dict[int, tuple[str, str, str]] = {}
+    has_fts = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks_fts'"
+    ).fetchone()
+    if has_fts:
+        try:
+            for r in conn.execute(
+                """
+                SELECT c.id, f.content, f.heading, f.search_tokens
+                FROM chunks_fts f
+                JOIN chunks c ON c.id = f.chunk_id
+                """
+            ).fetchall():
+                tok = str(r[3] or "")
+                if tok:
+                    existing[int(r[0])] = (str(r[1] or ""), str(r[2] or ""), tok)
+        except sqlite3.Error as exc:
+            logger.debug("Legacy chunks_fts read fallback to rebuild from chunks: %s", exc)
+
+    rows_to_insert: list[tuple[int, str, str, str]] = []
+    chunk_rows = conn.execute(
+        "SELECT id, content, heading, section_path, context_header, search_tokens FROM chunks ORDER BY id"
+    ).fetchall()
+    for r in chunk_rows:
+        cid = int(r[0])
+        if cid in existing:
+            fc, fh, ft = existing[cid]
+            rows_to_insert.append((cid, fc, fh, ft))
+        else:
+            content = str(r[1] or "")
+            heading = str(r[2] or "")
+            sec_path = str(r[3] or "")
+            ctx_hdr = str(r[4] or "")
+            stored_tok = str(r[5] or "")
+            fts_content = f"{ctx_hdr}\n{content}".strip() if ctx_hdr else content
+            fts_heading = f"{heading} {sec_path}".strip()
+            tok = stored_tok or build_search_tokens(f"{ctx_hdr} {heading} {sec_path} {content}")
+            rows_to_insert.append((cid, fts_content, fts_heading, tok))
+
+    conn.execute("DROP TABLE IF EXISTS chunks_fts")
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE chunks_fts USING fts5(
+            content,
+            heading,
+            search_tokens,
+            content='',
+            contentless_delete=1,
+            tokenize='unicode61'
+        )
+        """
+    )
+    batch_size = 1000
+    for i in range(0, len(rows_to_insert), batch_size):
+        conn.executemany(
+            "INSERT INTO chunks_fts(rowid, content, heading, search_tokens) VALUES (?, ?, ?, ?)",
+            rows_to_insert[i : i + batch_size],
+        )
+    return len(rows_to_insert)
+
+
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -159,16 +299,6 @@ CREATE TABLE IF NOT EXISTS chunk_embeddings (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_model ON chunk_embeddings(model_id);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-    content,
-    heading,
-    search_tokens,
-    doc_id UNINDEXED,
-    notebook_id UNINDEXED,
-    chunk_id UNINDEXED,
-    tokenize='unicode61'
-);
 
 CREATE TABLE IF NOT EXISTS forms_catalog (
     id TEXT PRIMARY KEY,
@@ -451,9 +581,45 @@ class Database:
                 logger.debug("SQLite rollback failed: %s", rb_exc)
             raise
 
+    @staticmethod
+    def _ensure_chunks_fts(conn: sqlite3.Connection) -> None:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks_fts'"
+        ).fetchone()
+        if exists:
+            return
+        if supports_contentless_fts5():
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+                    content,
+                    heading,
+                    search_tokens,
+                    content='',
+                    contentless_delete=1,
+                    tokenize='unicode61'
+                )
+                """
+            )
+        else:
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+                    content,
+                    heading,
+                    search_tokens,
+                    doc_id UNINDEXED,
+                    notebook_id UNINDEXED,
+                    chunk_id UNINDEXED,
+                    tokenize='unicode61'
+                )
+                """
+            )
+
     def _init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            self._ensure_chunks_fts(conn)
             # Safe idempotent column migrations for pre-existing DBs
             doc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
             if "is_pinned_default" not in doc_cols:
@@ -622,7 +788,7 @@ class Database:
 
     def delete_notebook(self, notebook_id: str) -> bool:
         with self.connect() as conn:
-            conn.execute("DELETE FROM chunks_fts WHERE notebook_id = ?", (notebook_id,))
+            fts_delete_by_notebook(conn, notebook_id)
             cur = conn.execute("DELETE FROM notebooks WHERE id = ?", (notebook_id,))
             return cur.rowcount > 0
 
@@ -753,7 +919,7 @@ class Database:
 
     def delete_document(self, doc_id: str) -> bool:
         with self.connect() as conn:
-            conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
+            fts_delete_by_doc(conn, doc_id)
             cur = conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
             return cur.rowcount > 0
 
@@ -765,11 +931,11 @@ class Database:
         chunks: list[dict[str, Any]],
     ) -> None:
         with self.connect() as conn:
+            fts_delete_by_doc(conn, doc_id)
             conn.execute("DELETE FROM pages WHERE doc_id = ?", (doc_id,))
             conn.execute("DELETE FROM chunk_refs WHERE doc_id = ?", (doc_id,))
             conn.execute("DELETE FROM chunk_parents WHERE doc_id = ?", (doc_id,))
             conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
-            conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
 
             conn.executemany(
                 """
@@ -838,19 +1004,16 @@ class Database:
                     ),
                 )
                 chunk_id = cur.lastrowid
-                conn.execute(
-                    """
-                    INSERT INTO chunks_fts(content, heading, search_tokens, doc_id, notebook_id, chunk_id)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        f"{ctx_hdr}\n{content}".strip() if ctx_hdr else content,
-                        f"{heading} {sec_path}".strip(),
-                        tok,
-                        doc_id,
-                        notebook_id,
-                        chunk_id,
-                    ),
+                fts_content = f"{ctx_hdr}\n{content}".strip() if ctx_hdr else content
+                fts_heading = f"{heading} {sec_path}".strip()
+                fts_insert_chunk(
+                    conn,
+                    int(chunk_id),
+                    fts_content,
+                    fts_heading,
+                    tok,
+                    doc_id,
+                    notebook_id,
                 )
                 # Populate Legal Cross-Reference Graph edges
                 self_art_m = re.search(r"제\s*\d+\s*조(?:\s*의\s*\d+)?", heading)

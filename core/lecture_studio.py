@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from core.database import Database
+from core.database import Database, fts_join_column
 from core.lecture_book import (
     _get_doc_pages,
     _pack_pages_text,
@@ -172,6 +172,7 @@ def cross_search_books(
     fts_tokens = [t for t in fts_tokens if t]
     candidate_pages: list[dict[str, Any]] = []
     with db.connect() as conn:
+        join_col = fts_join_column(conn)
         if fts_tokens:
             match_expr = " OR ".join(dict.fromkeys(f'"{t}"*' for t in fts_tokens))
             try:
@@ -179,7 +180,7 @@ def cross_search_books(
                     f"""
                     SELECT c.doc_id, c.page_start AS page_no, c.content AS text
                     FROM chunks_fts
-                    JOIN chunks c ON c.id = chunks_fts.chunk_id
+                    JOIN chunks c ON c.id = chunks_fts.{join_col}
                     WHERE chunks_fts MATCH ? AND c.doc_id IN ({placeholders})
                     ORDER BY bm25(chunks_fts, 1.0, 2.5, 1.5) ASC
                     LIMIT 60

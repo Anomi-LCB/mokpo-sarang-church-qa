@@ -4,7 +4,7 @@ import uuid
 from collections import defaultdict, deque
 from typing import Any
 
-from core.database import Database, now_iso
+from core.database import Database, fts_delete_by_doc, now_iso
 
 
 def _norm_str(val: str | None) -> str:
@@ -425,7 +425,7 @@ def delete_folder(
                 sp = str(r["stored_path"] or "").strip()
                 if sp:
                     deleted_paths.append(sp)
-                conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (did,))
+                fts_delete_by_doc(conn, did)
                 conn.execute("DELETE FROM documents WHERE id = ?", (did,))
                 deleted_docs += 1
             conn.execute(
