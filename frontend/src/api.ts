@@ -187,7 +187,13 @@ export async function triggerTicketDownload(path: string, fallbackName = 'docume
       await deliverBlobOnDevice(cached.blob, cached.filename);
       return;
     }
-    window.alert('오프라인 상태이며 이 서식 PDF가 아직 기기에 저장되지 않았습니다. 온라인 연결 시 [설정 → 오프라인 서식 저장]을 눌러두면 오프라인에서도 열 수 있습니다.');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('lexia:notice', {
+          detail: '오프라인 상태이며 이 서식 PDF가 아직 기기에 저장되지 않았습니다. 온라인 연결 시 [설정 → 오프라인 서식 저장]을 눌러두면 오프라인에서도 열 수 있습니다.',
+        })
+      );
+    }
     return;
   }
 

@@ -156,6 +156,11 @@ def get_kiwi() -> Any:
                     kw.add_user_word(w, "NNP", 10.0)
                 except Exception:
                     pass
+            try:
+                # Pre-warm lazy C++ trie/model load (~700ms one-time cost vs 0.5ms warm)
+                kw.tokenize("장로 자격")
+            except Exception:
+                pass
             _KIWI_INSTANCE = kw
         except Exception:
             _KIWI_INSTANCE = None

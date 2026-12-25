@@ -343,6 +343,10 @@ def create_app(
         app.state.jobs = OrderedDict()
         app.state.offline_bundle_cache = OrderedDict()
         app.state.answer_cache = TwoLayerAnswerCache()
+        # Pre-warm Kiwi Korean tokenizer in background so first instant search skips ~1.4s cold start
+        import threading
+        from core.korean_nlp import get_kiwi
+        threading.Thread(target=get_kiwi, name="lexia-kiwi-warmup", daemon=True).start()
         try:
             yield
         finally:

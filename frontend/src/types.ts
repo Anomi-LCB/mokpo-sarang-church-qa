@@ -134,6 +134,7 @@ export interface VerificationResult {
 
 export interface RetrievalEngineMeta {
   elapsed_ms?: number;
+  confidence?: number;
   used_neural_dense?: boolean;
   used_reranker?: boolean;
   xref_hops?: number;

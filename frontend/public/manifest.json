@@ -4,8 +4,8 @@
   "description": "말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f7f6f3",
-  "theme_color": "#191919",
+  "background_color": "#eceeeb",
+  "theme_color": "#134b7a",
   "lang": "ko",
   "icons": [
     {

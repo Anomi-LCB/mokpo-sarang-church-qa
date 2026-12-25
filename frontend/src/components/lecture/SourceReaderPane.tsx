@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, Image as ImageIcon, Loader2, Plus } from 'lucide-react';
 import { api } from '../../api';
 import type { LectureBoundDoc, LecturePageContent, LecturePageParagraph } from '../../types';
+import { reflowKoreanPdfText } from '../ui/LxPrimitives';
 
 interface SourceReaderPaneProps {
   boundDocs: LectureBoundDoc[];
@@ -238,7 +239,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
             <Loader2 className="h-4 w-4 animate-spin" /> 원문 불러오는 중...
           </div>
         ) : err ? (
-          <div className="rounded-[8px] border border-[#fecdd3] bg-[#fff1f2] p-3 text-[12px] text-[#b42318]">
+          <div className="rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg p-3 text-[12px] text-lx-danger-ink">
             {err}
           </div>
         ) : (
@@ -279,16 +280,16 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <p className="font-serif text-[14px] leading-[1.82] text-lx-ink-2">
-                          {para.text}
+                        <p className="font-serif text-[14px] leading-[1.86] text-lx-ink-2">
+                          {reflowKoreanPdfText(para.text)}
                         </p>
                       )}
                       <div
                         className={`mt-1.5 flex items-center justify-between transition ${
-                          isPulsed ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                          isPulsed ? 'opacity-100' : 'mac-hover-reveal'
                         }`}
                       >
-                        <span className="text-[10.5px] text-[#9b9a97]">
+                        <span className="font-mono text-[11px] text-lx-muted">
                           [{activeBookTitle} p.{para.page}]
                         </span>
                         <button

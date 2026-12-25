@@ -258,7 +258,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
             onToggleDoc(doc.id);
           }
         }}
-        className={`group relative flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1.5 transition outline-none focus-visible:ring-1 focus-visible:ring-[#191919]/40 ${
+        className={`group relative flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1.5 transition outline-none focus-visible:ring-1 focus-visible:ring-lx-accent ${
           selected
             ? 'text-[#191919] hover:bg-black/[0.045]'
             : 'text-[#787774] opacity-65 hover:bg-black/[0.04] hover:opacity-100'

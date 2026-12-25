@@ -558,12 +558,6 @@ class Database:
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None:
-            try:
-                conn.execute("SELECT 1")
-            except sqlite3.Error:
-                conn = None
-                self._local.conn = None
         if conn is None:
             conn = self._open_conn()
             self._local.conn = conn
@@ -573,6 +567,9 @@ class Database:
             yield conn
             if conn.in_transaction:
                 conn.commit()
+        except sqlite3.ProgrammingError:
+            self._local.conn = None
+            raise
         except Exception:
             try:
                 if conn.in_transaction:
@@ -1295,7 +1292,13 @@ class Database:
             )
             return len(forms)
 
-    def list_forms(self, notebook_id: str, query: str = "", doc_ids: list[str] | None = None) -> list[dict[str, Any]]:
+    def list_forms(
+        self,
+        notebook_id: str,
+        query: str = "",
+        doc_ids: list[str] | None = None,
+        include_paths: bool = True,
+    ) -> list[dict[str, Any]]:
         with self.connect() as conn:
             sql = """
                 SELECT f.*, d.title AS doc_title, d.file_type AS doc_file_type, d.stored_path AS doc_path
@@ -1318,7 +1321,8 @@ class Database:
             for r in rows:
                 d = dict(r)
                 d["fields"] = json.loads(d.pop("fields_json", "[]") or "[]")
-                d["doc_path"] = resolve_stored_path(d.get("doc_path", ""), d.get("notebook_id"))
+                if include_paths:
+                    d["doc_path"] = resolve_stored_path(d.get("doc_path", ""), d.get("notebook_id"))
                 out.append(d)
             return out
 

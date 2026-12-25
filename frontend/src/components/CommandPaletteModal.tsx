@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { ChatSession, DocumentItem, FormItem, QuickSearchResult, StdBoard } from '../types';
+import { LxEmptyState, LxSkeleton } from './ui/LxPrimitives';
 
 export type CommandQuickAction =
   | 'new_chat'
@@ -31,6 +32,7 @@ export type CommandQuickAction =
 
 interface Props {
   notebookId: string;
+  isDark?: boolean;
   onSelectDocument: (doc: DocumentItem) => void;
   onSelectForm: (form: FormItem) => void;
   onSelectSession: (session: ChatSession) => void;
@@ -47,6 +49,7 @@ type FlatItem =
 
 export const CommandPaletteModal: React.FC<Props> = ({
   notebookId,
+  isDark = false,
   onSelectDocument,
   onSelectForm,
   onSelectSession,
@@ -194,10 +197,10 @@ export const CommandPaletteModal: React.FC<Props> = ({
               { id: 'groups', label: '그룹 · 초대', icon: Users },
               { id: 'std', label: '표준화실', icon: FolderKanban },
               { id: 'lecture', label: '강의 준비실', icon: GraduationCap },
-              { id: 'admin_os', label: '행정 OS', icon: Shield },
-              document.documentElement.classList.contains('dark')
-                ? { id: 'toggle_dark', label: '라이트 모드', icon: Sun }
-                : { id: 'toggle_dark', label: '다크 모드', icon: Moon },
+              {id: 'admin_os', label: '행정 OS', icon: Shield},
+              isDark
+                ? {id: 'toggle_dark', label: '라이트 모드', icon: Sun}
+                : {id: 'toggle_dark', label: '다크 모드', icon: Moon},
               { id: 'settings', label: '환경 설정', icon: Settings },
             ] as Array<{ id: CommandQuickAction; label: string; icon: React.ComponentType<{ className?: string }> }>
           ).map(({ id, label, icon: Icon }) => (
@@ -223,9 +226,18 @@ export const CommandPaletteModal: React.FC<Props> = ({
               {error}
             </div>
           ) : !res ? (
-            <div className="py-8 text-center text-xs text-[#8a8a8e]">검색 준비 중...</div>
+            <div className="space-y-2.5 p-2" aria-label="검색 준비 중">
+              <LxSkeleton className="h-9 w-full rounded-lg" />
+              <LxSkeleton className="h-9 w-5/6 rounded-lg" />
+              <LxSkeleton className="h-9 w-4/5 rounded-lg" />
+            </div>
           ) : !hasAny ? (
-            <div className="py-10 text-center text-xs text-[#8a8a8e]">일치하는 문서·서식·대화·과제가 없습니다.</div>
+            <LxEmptyState
+              compact
+              icon={Search}
+              title="일치하는 항목이 없습니다"
+              hint="문서 제목, 서식명, 대화 키워드로 다시 검색해 보세요."
+            />
           ) : (
             <>
               {res.documents.length > 0 && (

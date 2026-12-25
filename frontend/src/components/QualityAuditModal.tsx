@@ -60,16 +60,16 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="전문가 품질 점검 결과"
-        className="modal-enter flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#e6e3dc] bg-white shadow-2xl dark:border-[#333330] dark:bg-[#1d1d22]"
+        className="modal-enter flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[#e6e3dc] bg-[#fafaf9] px-5 py-3.5 dark:border-[#333330] dark:bg-[#23232a]">
+        <div className="flex shrink-0 items-center justify-between border-b border-lx-border bg-lx-rail px-5 py-3.5">
           <div className="min-w-0">
-            <h3 className="truncate text-[14px] font-bold text-[#18181b] dark:text-[#f0f0ee]">
+            <h3 className="truncate text-[14px] font-bold text-lx-ink">
               {title} · {report.criteria_count}항목 품질 점검
             </h3>
-            <p className="mt-0.5 text-[11.5px] text-[#71717a] dark:text-[#9b9a97]">
+            <p className="mt-0.5 text-[11.5px] text-lx-muted">
               {report.source_label
                 ? report.source_label
                 : '탈-AI 문체 · 근거 검증 · 편집 조판 · 형식 규격 종합 채점'}
@@ -79,7 +79,7 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-md p-1.5 text-[#71717a] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+            className="rounded-md p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
           >
             <X className="h-4 w-4" />
           </button>
@@ -88,23 +88,23 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
         {/* Body */}
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
           {/* Overall Score Strip */}
-          <div className="flex items-center justify-between gap-4 border-b border-[#e6e3dc] pb-4 dark:border-[#333330]">
+          <div className="flex items-center justify-between gap-4 border-b border-lx-border pb-4">
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#787774]">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-lx-muted">
                 종합 전문가 평균
               </div>
               <div className="mt-0.5 flex items-baseline gap-1.5">
-                <span className="tabular-nums-safe text-[34px] font-bold tracking-tight text-[#18181b] dark:text-[#f0f0ee]">
+                <span className="tabular-nums-safe font-serif text-[34px] font-bold tracking-tight text-lx-ink">
                   {report.overall_score.toFixed(1)}
                 </span>
-                <span className="text-[13px] font-medium text-[#787774]">/ 100</span>
+                <span className="text-[13px] font-medium text-lx-muted">/ 100</span>
               </div>
             </div>
             <div
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${
                 passed
-                  ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/60'
-                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60'
+                  ? 'bg-lx-positive-bg text-lx-positive-ink ring-1 ring-lx-positive-ink/25'
+                  : 'bg-lx-warn-bg text-lx-warn-ink ring-1 ring-lx-warn-ink/25'
               }`}
             >
               {passed ? (

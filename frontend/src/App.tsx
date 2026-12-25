@@ -415,6 +415,15 @@ export function App() {
     }, 4200);
   }, []);
 
+  useEffect(() => {
+    const onNotice = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail) flashGlobalNotice(String(detail));
+    };
+    window.addEventListener('lexia:notice', onNotice);
+    return () => window.removeEventListener('lexia:notice', onNotice);
+  }, [flashGlobalNotice]);
+
   const loadGroups = useCallback(async () => {
     try {
       const res = await api.listGroups();
@@ -1108,11 +1117,14 @@ export function App() {
             } else if (evName === 'status') {
               updateAi({ statusText: payload.message });
             } else if (evName === 'evidence') {
+              const mergedEngine = payload.engine || typeof payload.confidence === 'number'
+                ? { ...(payload.engine || {}), confidence: typeof payload.confidence === 'number' ? payload.confidence : payload.engine?.confidence }
+                : undefined;
               updateAi({
                 hasEvidence: payload.has_evidence,
                 citations: payload.citations || [],
                 forms: payload.forms || [],
-                engineMeta: payload.engine || undefined,
+                engineMeta: mergedEngine,
               });
             } else if (evName === 'delta') {
               appendAiText(payload.text || '');
@@ -1249,8 +1261,14 @@ export function App() {
 
   if (auth === null) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#f7f7f5] text-sm text-[#71717a]">
-        연결 확인 중...
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-lx-canvas px-4">
+        <LexiaLogo variant="hero" showKorean />
+        <div className="h-[2px] w-36 overflow-hidden rounded-full bg-lx-border">
+          <div className="lx-skeleton h-full w-full rounded-full bg-lx-accent/70" />
+        </div>
+        <span className="font-mono text-[11px] tracking-[0.08em] text-lx-muted">
+          ARCHIVE INITIALIZING
+        </span>
       </div>
     );
   }
@@ -1662,8 +1680,10 @@ export function App() {
       {workspace === 'std' ? (
         <Suspense
           fallback={
-            <div className="flex flex-1 items-center justify-center bg-white text-xs text-[#71717a]">
-              행정 표준화실 불러오는 중...
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-lx-surface px-6">
+              <div className="lx-skeleton h-4 w-48" />
+              <div className="lx-skeleton h-3 w-72" />
+              <span className="mt-1 text-[11.5px] text-lx-muted">행정 표준화실 준비 중...</span>
             </div>
           }
         >
@@ -1682,8 +1702,10 @@ export function App() {
       ) : workspace === 'lecture' ? (
         <Suspense
           fallback={
-            <div className="flex flex-1 items-center justify-center bg-white text-xs text-[#71717a]">
-              강의 준비실 불러오는 중...
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-lx-surface px-6">
+              <div className="lx-skeleton h-4 w-48" />
+              <div className="lx-skeleton h-3 w-72" />
+              <span className="mt-1 text-[11.5px] text-lx-muted">강의 준비실 준비 중...</span>
             </div>
           }
         >
@@ -1852,7 +1874,7 @@ export function App() {
       <nav
         className={`safe-bottom relative z-10 grid min-h-14 shrink-0 ${
           disableFormsPanel ? 'grid-cols-2' : 'grid-cols-3'
-        } border-t border-black/[0.075] bg-white lg:hidden`}
+        } border-t border-lx-border bg-lx-rail lg:hidden`}
       >
         <button
           type="button"
@@ -1860,11 +1882,12 @@ export function App() {
             setMobileDrawer('none');
             setMobileTab('chat');
           }}
-          className={`chip-nowrap flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold ${
-            mobileTab === 'chat' ? 'text-[#18181b]' : 'text-[#8a8a8e]'
+          className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold transition ${
+            mobileTab === 'chat' ? 'text-lx-accent' : 'text-lx-muted'
           }`}
         >
-          <MessageSquareText className="h-5 w-5" strokeWidth={1.85} />
+          {mobileTab === 'chat' && <span aria-hidden="true" className="absolute top-0 inset-x-6 h-[2px] rounded-full bg-lx-accent" />}
+          <MessageSquareText className="h-5 w-5" strokeWidth={1.75} />
           <span>질문</span>
         </button>
         <button
@@ -1873,11 +1896,12 @@ export function App() {
             setMobileDrawer('none');
             setMobileTab('sources');
           }}
-          className={`chip-nowrap flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold ${
-            mobileTab === 'sources' ? 'text-[#18181b]' : 'text-[#8a8a8e]'
+          className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold transition ${
+            mobileTab === 'sources' ? 'text-lx-accent' : 'text-lx-muted'
           }`}
         >
-          <FolderOpen className="h-5 w-5" strokeWidth={1.85} />
+          {mobileTab === 'sources' && <span aria-hidden="true" className="absolute top-0 inset-x-6 h-[2px] rounded-full bg-lx-accent" />}
+          <FolderOpen className="h-5 w-5" strokeWidth={1.75} />
           <span>자료·대화</span>
         </button>
         {!disableFormsPanel && (
@@ -1887,11 +1911,12 @@ export function App() {
               setMobileDrawer('none');
               setMobileTab('forms');
             }}
-            className={`chip-nowrap flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold ${
-              mobileTab === 'forms' ? 'text-[#18181b]' : 'text-[#8a8a8e]'
+            className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold transition ${
+              mobileTab === 'forms' ? 'text-lx-accent' : 'text-lx-muted'
             }`}
           >
-            <FileStack className="h-5 w-5" strokeWidth={1.85} />
+            {mobileTab === 'forms' && <span aria-hidden="true" className="absolute top-0 inset-x-6 h-[2px] rounded-full bg-lx-accent" />}
+            <FileStack className="h-5 w-5" strokeWidth={1.75} />
             <span>서식함</span>
           </button>
         )}
@@ -1959,6 +1984,7 @@ export function App() {
         {showCommandPalette && (
           <CommandPaletteModal
             notebookId={activeNbId}
+            isDark={isDark}
             onSelectDocument={(doc) => {
               if (!shelfDocIds.has(doc.id)) {
                 handleToggleShelfLoad(doc.id);

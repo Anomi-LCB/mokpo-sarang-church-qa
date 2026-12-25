@@ -115,13 +115,20 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
             >
               {sm.label}
             </button>
-            <div className="flex items-center gap-2 text-[11.5px] text-[#787774]">
-              <span>
-                배정 <strong className="text-[#191919] dark:text-[#ecebe6]">{totalMin}분</strong> / 목표 {targetMinutes}분
+            <div className="flex items-center gap-2 text-[11.5px] text-lx-muted">
+              <span className="tabular-nums-safe">
+                배정 <strong className={totalMin > targetMinutes ? 'text-lx-danger-ink' : 'text-lx-ink'}>{totalMin}분</strong> / 목표 {targetMinutes}분
               </span>
-              <span className="inline-block h-1.5 w-20 overflow-hidden rounded-full bg-[#f2f3f0] dark:bg-[#2d2d29]">
+              {totalMin > targetMinutes && (
+                <span className="chip-nowrap rounded-full bg-lx-danger-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-lx-danger-ink tabular-nums-safe">
+                  +{totalMin - targetMinutes}분 초과
+                </span>
+              )}
+              <span className="inline-block h-1.5 w-20 overflow-hidden rounded-full bg-lx-pill">
                 <span
-                  className="block h-full rounded-full bg-[#134b7a] transition-all"
+                  className={`block h-full rounded-full transition-[width] duration-200 ${
+                    totalMin > targetMinutes ? 'bg-lx-danger-ink' : totalMin >= targetMinutes * 0.9 ? 'bg-lx-positive-ink' : 'bg-lx-accent'
+                  }`}
                   style={{ width: `${pct}%` }}
                 />
               </span>
@@ -175,15 +182,15 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                   setOverIdx(null);
                 }}
                 onClick={() => onFocusBlock(blk.id)}
-                className={`group relative rounded-[10px] border py-3 pl-8 pr-3.5 transition ${
+                className={`group relative rounded-xl border-l-2 py-3 pl-8 pr-3.5 transition ${
                   isPrivate
-                    ? 'border-[#f5d08a] bg-[#fffbeb]/70 dark:border-[#6e521d] dark:bg-[#2a2212]'
+                    ? 'border-l-lx-scripture-rule border border-lx-scripture-rule/30 bg-lx-scripture-bg'
                     : isFocused
-                      ? 'border-[#c5d8ea] bg-white shadow-sm dark:border-[#34495e] dark:bg-[#1b222c]'
-                      : 'border-transparent bg-white hover:border-[#dfe2dd] hover:bg-[#faf9f6] dark:bg-[#161b23] dark:hover:border-[#333330]'
-                } ${overIdx === i && dragIdx !== null && dragIdx !== i ? 'ring-2 ring-[#134b7a]/40' : ''}`}
+                      ? 'border-l-lx-accent border border-lx-border-strong bg-lx-elevated shadow-[var(--lx-shadow-xs)]'
+                      : 'border-l-transparent border-y border-y-transparent border-r border-r-transparent bg-lx-surface hover:border-y-lx-border hover:bg-lx-hover/40'
+                } ${overIdx === i && dragIdx !== null && dragIdx !== i ? 'ring-2 ring-lx-accent/40' : ''}`}
               >
-                {/* 6-dot Drag Handle (hover-only; draggable isolated here so text selection inside inputs works) */}
+                {/* 6-dot Drag Handle (touch-safe via mac-hover-reveal; draggable isolated so text selection works) */}
                 <span
                   draggable
                   onDragStart={(e) => {
@@ -204,8 +211,8 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                     setOverIdx(null);
                   }}
                   onClick={(e) => e.stopPropagation()}
-                  className={`absolute left-1.5 top-3.5 cursor-grab text-[#9b9a97] transition active:cursor-grabbing ${
-                    isFocused ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                  className={`absolute left-1.5 top-3.5 cursor-grab text-lx-faint transition active:cursor-grabbing ${
+                    isFocused ? 'opacity-100' : 'mac-hover-reveal'
                   }`}
                   title="드래그하여 순서 이동"
                   aria-label="드래그하여 순서 이동"
@@ -223,10 +230,10 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                         onUpdateBlock(blk.id, { type: nt, private: nt === 'private_note' });
                       }}
                       onClick={(e) => e.stopPropagation()}
-                      className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold outline-none ${
+                      className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold outline-none ${
                         isPrivate
-                          ? 'border-[#f59e0b] bg-[#fef3c7] text-[#92400e]'
-                          : 'border-[#dfe2dd] bg-[#f2f3f0] text-[#5c5a55] dark:border-white/12 dark:bg-[#1c232d] dark:text-[#c7c5bf]'
+                          ? 'border-lx-scripture-rule/50 bg-lx-scripture-bg text-lx-scripture-ink'
+                          : 'border-lx-border bg-lx-rail text-lx-ink-2'
                       }`}
                     >
                       {BLOCK_TYPE_ORDER.map((bt) => (
@@ -235,29 +242,32 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="number"
-                      min={0}
-                      max={180}
-                      value={blk.minutes}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => onUpdateBlock(blk.id, { minutes: Math.max(0, Number(e.target.value) || 0) })}
-                      className="w-10 rounded bg-transparent text-center text-[11px] tabular-nums text-[#787774] outline-none hover:bg-[#f2f3f0] focus:bg-[#f2f3f0] dark:hover:bg-white/6"
-                    />
-                    <span className="text-[10.5px] text-[#9b9a97]">분</span>
-                    <span className="text-[10px] text-[#9b9a97]">· {ORIGIN_LABEL[blk.origin] || '편집'}</span>
+                    <span className="inline-flex items-center rounded-md bg-lx-rail px-1 py-0.5">
+                      <input
+                        type="number"
+                        min={0}
+                        max={180}
+                        value={blk.minutes}
+                        aria-label="블록 배정 시간(분)"
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => onUpdateBlock(blk.id, { minutes: Math.max(0, Number(e.target.value) || 0) })}
+                        className="w-8 bg-transparent text-right font-mono text-[11px] font-semibold tabular-nums-safe text-lx-ink-2 outline-none"
+                      />
+                      <span className="pr-0.5 text-[11px] text-lx-muted">분</span>
+                    </span>
+                    <span className="text-[11px] text-lx-faint">· {ORIGIN_LABEL[blk.origin] || '편집'}</span>
                     {isPrivate && (
-                      <span className="inline-flex items-center gap-0.5 rounded bg-[#fef3c7] px-1.5 py-0.5 text-[10px] font-bold text-[#92400e]">
+                      <span className="inline-flex items-center gap-0.5 rounded bg-lx-warn-bg px-1.5 py-0.5 text-[11px] font-semibold text-lx-warn-ink">
                         <Lock className="h-2.5 w-2.5" /> 학습지·PPT·공유 제외
                       </span>
                     )}
                   </div>
 
-                  {/* Hover-only Row Actions */}
+                  {/* Hover-only Row Actions (always accessible on touch via mac-hover-reveal) */}
                   <div
                     onClick={(e) => e.stopPropagation()}
                     className={`flex items-center gap-1 transition ${
-                      isFocused || openAiId === blk.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      isFocused || openAiId === blk.id ? 'opacity-100' : 'mac-hover-reveal'
                     }`}
                   >
                     <button

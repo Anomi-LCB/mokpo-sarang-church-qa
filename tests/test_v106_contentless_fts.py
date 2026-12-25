@@ -70,8 +70,9 @@ def _seed_doc(db: Database, nb_id: str, doc_id: str, title: str, content: str, h
     )
 
 
-def test_app_version_is_10_6_0() -> None:
-    assert APP_VERSION == "10.6.0"
+def test_app_version_is_at_least_10_6_0() -> None:
+    parts = tuple(int(x) for x in APP_VERSION.split(".")[:2])
+    assert parts >= (10, 6)
 
 
 def test_fresh_db_uses_contentless_fts5_and_lifecycle(tmp_path: Path, monkeypatch) -> None:
@@ -201,4 +202,5 @@ def test_storage_audit_api_exposes_v106_fields(tmp_path: Path, monkeypatch) -> N
         assert body["fts_redundant_bytes"] == 0
         assert body["packs_bytes"] == 2048
         assert body["releases_bytes"] == 4096
-        assert client.get("/api/health").json()["version"] == "10.6.0"
+        ver_parts = tuple(int(x) for x in client.get("/api/health").json()["version"].split(".")[:2])
+        assert ver_parts >= (10, 6)

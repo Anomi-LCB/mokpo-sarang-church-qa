@@ -469,6 +469,36 @@ interface DiffModalProps {
   onClose: () => void;
 }
 
+function renderInlineWordDiff(beforeText: string, afterText: string): {
+  beforeNodes: React.ReactNode;
+  afterNodes: React.ReactNode;
+} {
+  const bTokens = (beforeText || '').split(/(\s+)/);
+  const aTokens = (afterText || '').split(/(\s+)/);
+  const bSet = new Set(bTokens.filter((t) => t.trim()));
+  const aSet = new Set(aTokens.filter((t) => t.trim()));
+  return {
+    beforeNodes: bTokens.map((tok, i) =>
+      tok.trim() && !aSet.has(tok) ? (
+        <del key={i} className="rounded-[2px] bg-lx-danger-bg px-0.5 text-lx-danger-ink line-through decoration-lx-danger-ink/70">
+          {tok}
+        </del>
+      ) : (
+        <React.Fragment key={i}>{tok}</React.Fragment>
+      )
+    ),
+    afterNodes: aTokens.map((tok, i) =>
+      tok.trim() && !bSet.has(tok) ? (
+        <ins key={i} className="rounded-[2px] bg-lx-positive-bg px-0.5 font-medium text-lx-positive-ink no-underline">
+          {tok}
+        </ins>
+      ) : (
+        <React.Fragment key={i}>{tok}</React.Fragment>
+      )
+    ),
+  };
+}
+
 export const StdDiffModal: React.FC<DiffModalProps> = ({ title, diffReport, onClose }) => {
   const rows = diffReport.rows || [];
   return (
@@ -477,88 +507,103 @@ export const StdDiffModal: React.FC<DiffModalProps> = ({ title, diffReport, onCl
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`신·구조문 대조표 ${title}`}
         data-modal="std-diff"
-        className="flex h-[min(86dvh,760px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        className="flex h-[min(86dvh,760px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-5 py-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <FileDiff className="h-4 w-4 shrink-0 text-[#0f4c81]" />
-              <h3 className="truncate text-sm font-semibold text-[#18181b]">
+              <FileDiff className="h-4 w-4 shrink-0 text-lx-accent" />
+              <h3 className="truncate text-sm font-semibold text-lx-ink">
                 신·구조문 대조표 · {title}
               </h3>
             </div>
-            <p className="mt-0.5 text-[11px] text-[#71717a]">
+            <p className="mt-0.5 font-mono text-[11px] text-lx-muted tabular-nums-safe">
               {diffReport.prev_version || '이전 판본'} → {diffReport.curr_version || '현재 판본'} · 신설 {diffReport.added_count || 0}건 · 개정 {diffReport.modified_count || 0}건 · 삭제 {diffReport.removed_count || 0}건 · 현행 유지 {diffReport.unchanged_count || 0}건
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="닫기"
-            className="rounded-lg p-1.5 text-[#71717a] hover:bg-black/[0.06]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="chip-nowrap rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11px] font-semibold text-lx-ink transition hover:bg-lx-hover"
+            >
+              인쇄
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="닫기"
+              className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="settings-scroll flex-1 overflow-y-auto p-5">
           {rows.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-[#71717a]">
-              <CheckCircle2 className="h-6 w-6 text-emerald-600" />
+            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-lx-border-strong p-10 text-center text-xs text-lx-muted">
+              <CheckCircle2 className="h-6 w-6 text-lx-positive-ink" />
               <span>이전 판본과 비교하여 변경된 조항이 없습니다.</span>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-black/[0.08]">
+            <div className="overflow-x-auto rounded-xl border border-lx-border">
               <table className="w-full border-collapse text-xs">
                 <thead>
-                  <tr className="bg-[#f4f4f2] text-left text-[#18181b]">
-                    <th className="w-[18%] border-b border-black/[0.08] px-3 py-2.5 font-semibold">조항 / 구분</th>
-                    <th className="w-[41%] border-b border-l border-black/[0.08] px-3 py-2.5 font-semibold">
+                  <tr className="bg-lx-rail text-left text-lx-ink">
+                    <th className="w-[18%] border-b border-lx-border px-3 py-2.5 font-semibold">조항 / 구분</th>
+                    <th className="w-[41%] border-b border-l border-lx-border px-3 py-2.5 font-semibold">
                       현행 ({diffReport.prev_version || '이전'})
                     </th>
-                    <th className="w-[41%] border-b border-l border-black/[0.08] px-3 py-2.5 font-semibold">
+                    <th className="w-[41%] border-b border-l border-lx-border px-3 py-2.5 font-semibold">
                       개정안 ({diffReport.curr_version || '신규'})
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-black/[0.07]">
-                  {rows.map((r, idx) => (
-                    <tr key={idx} className="align-top">
-                      <td className="px-3 py-2.5 font-semibold text-[#18181b]">
-                        <div>{r.article}</div>
-                        <span
-                          className={`chip-nowrap mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                            r.status === '신설'
-                              ? 'bg-emerald-50 text-emerald-800'
-                              : r.status === '삭제'
-                                ? 'bg-red-50 text-red-700'
-                                : 'bg-amber-50 text-amber-800'
-                          }`}
-                        >
-                          {r.status}
-                        </span>
-                      </td>
-                      <td className="border-l border-black/[0.07] px-3 py-2.5 whitespace-pre-wrap text-[#52525b]">
-                        {r.before}
-                      </td>
-                      <td className="border-l border-black/[0.07] bg-[#fafaf9] px-3 py-2.5 whitespace-pre-wrap text-[#18181b]">
-                        {r.after}
-                      </td>
-                    </tr>
-                  ))}
+                <tbody className="divide-y divide-lx-border">
+                  {rows.map((r, idx) => {
+                    const diff = renderInlineWordDiff(r.before || '', r.after || '');
+                    return (
+                      <tr key={idx} className="align-top">
+                        <td className="px-3 py-2.5 font-semibold text-lx-ink">
+                          <div>{r.article}</div>
+                          <span
+                            className={`chip-nowrap mt-1 inline-block rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                              r.status === '신설'
+                                ? 'bg-lx-positive-bg text-lx-positive-ink'
+                                : r.status === '삭제'
+                                  ? 'bg-lx-danger-bg text-lx-danger-ink'
+                                  : 'bg-lx-warn-bg text-lx-warn-ink'
+                            }`}
+                          >
+                            {r.status}
+                          </span>
+                        </td>
+                        <td className="border-l border-lx-border px-3 py-2.5 leading-relaxed whitespace-pre-wrap text-lx-ink-2">
+                          {r.status === '신설' ? r.before : diff.beforeNodes}
+                        </td>
+                        <td className="border-l border-lx-border bg-lx-rail/40 px-3 py-2.5 leading-relaxed whitespace-pre-wrap text-lx-ink">
+                          {r.status === '삭제' ? r.after : diff.afterNodes}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </div>
 
-        <div className="flex justify-end border-t border-black/[0.08] bg-[#fafaf9] px-5 py-3">
+        <div className="flex justify-end border-t border-lx-border bg-lx-rail px-5 py-3">
           <button
             type="button"
             onClick={onClose}
-            className="chip-nowrap rounded-lg bg-[#18181b] px-4 py-1.5 text-xs font-semibold text-white"
+            className="chip-nowrap rounded-lg bg-lx-ink px-4 py-1.5 text-xs font-semibold text-lx-surface"
           >
             닫기
           </button>

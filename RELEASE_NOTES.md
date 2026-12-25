@@ -1,3 +1,23 @@
+## LEXIA (렉시아) v11.0.0 — 10대 시제품 벤치마크 대규모 품질·성능 업그레이드
+
+> Notion · Linear · NotebookLM · Perplexity · Claude · Craft · Raycast · Figma/Pitch · Obsidian · Logos 10대 레퍼런스 대비 실측 결함을 뿌리부터 개선해 검색 속도, 에디토리얼 가독성, 다크모드 일관성, 마이크로 그래픽, 접근성을 플래그십 수준으로 끌어올린 메이저 릴리스입니다.
+
+### 주요 변경 사항
+- **초고속 검색 엔진 (초기 지연 `~1,419ms` → 프리워밍·캐시로 대폭 단축)**:
+  - 서버 기동 시 백그라운드 스레드 Kiwi 형태소 분석기 + 더미 토크나이저 프리워밍 (`core/korean_nlp.py`, `server/main.py`).
+  - `list_forms(..., include_paths=False)`로 검색당 207회 `nt.stat` 제거, `_WS_RE` 사전 컴파일, 인접 청크 배치 `WHERE id IN (...)`, 불필요 `SELECT 1` 제거 (`core/database.py`, `core/retriever.py`).
+  - `corpus_fp` 자동 무효화 인메모리 LRU 검색 캐시(128건) 추가.
+- **`행정 Q&A` · `서고` · 공통 디자인 시스템**:
+  - 즉시 원문 검색 결과 **한글 PDF 줄바꿈 자동 리플로우 카드** + 키워드 `<mark>` 강조 + `p.X` 폴리오 버튼 (`LxPrimitives.tsx`, `ChatPanel.tsx`).
+  - SSE `confidence` 값을 연결한 **신뢰도 게이지 바**, 중첩 박스 제거(헤어라인 구분선), 답변 하단 **후속 질문 칩**, 컴포저 상단 부드러운 페이드(`.lx-bottom-fade`), `<LxSkeleton />` 쉬머 로더, `<LexiaLogo />` 부팅 스플래시.
+  - `SourcesPanel`/`FormsVault` 단일 행 `.scroll-fade-r`, 고대비 부제, `LibraryFolderManager` `useDeferredValue(query)`, `CommandPaletteModal` 반응형 다크 상태, `api.ts` `window.alert` 제거.
+  - `index.css` 중복 `@keyframes lxCitationPulse` 버그 수정, 다크 `.settings-scroll` 트랙 교정, 220개 미매핑 hex·호버 브리지 보강, `prefers-reduced-motion` 완전 대응, 논블로킹 폰트 로딩, `manifest.json` 색상 동기화.
+- **`표준화실` · `강의 준비실` · 접근성**:
+  - 표준화실 빈 화면 **4단계 아키텍처 워크플로 그래픽**, `StdDiffModal` **단어 단위 인라인 diff(`<ins>`/`<del>`) + 인쇄 버튼**, 서브탭 `.scroll-fade-r`.
+  - 강의 준비실 **목표 시간 초과(`+N분 초과`) 위험 배지·진행 바**, `SourceReaderPane` 한글 문단 리플로우, `BlockEditorPane` 헤어라인 블록·포커스 좌측 악센트 바·`.mac-hover-reveal`, `QualityAuditModal` 단일 `lx-*` 다크 토큰 통일, `AdminModal` `aria-label` 및 `.scroll-fade-r`.
+
+---
+
 ## LEXIA (렉시아) v10.6.0 — Contentless FTS5 초경량 색인(-30 MB+ DB) & 관리자 저장공간 대시보드
 
 > FTS5 전문 검색 색인의 중복 본문 사본(`chunks_fts_content`, 약 **30 MB**)을 `content='', contentless_delete=1` 구조로 완전 제거해 DB 용량을 절반 이하로 경량화하고, 관리자 설정 화면에 **저장공간 · 초경량 데이터화 대시보드**를 추가했습니다.

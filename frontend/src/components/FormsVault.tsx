@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { triggerTicketDownload } from '../api';
 import type { FormItem } from '../types';
+import { LxEmptyState } from './ui/LxPrimitives';
 
 interface Props {
   forms: FormItem[];
@@ -63,7 +64,7 @@ const FormRow = memo<{
           </div>
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-[12.5px] font-medium text-lx-ink">{f.title}</h3>
-            <p className="mt-0.5 truncate font-mono text-[10.5px] text-lx-faint">
+            <p className="mt-0.5 truncate font-mono text-[11px] text-lx-muted">
               {f.doc_title} · p.{f.page_start}
             </p>
           </div>
@@ -231,7 +232,7 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
           />
         </div>
 
-        <div className="flex flex-wrap gap-1">
+        <div className="scroll-fade-r flex gap-1 overflow-x-auto pb-0.5">
           {categories.map((cat) => (
             <button
               key={cat}
@@ -255,7 +256,12 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
       {/* Calm hairline list with inline expandable drawer */}
       <div className="flex-1 space-y-1 overflow-y-auto px-2 py-2">
         {filtered.length === 0 ? (
-          <div className="p-8 text-center text-xs text-[#8a8a8e]">검색 결과와 일치하는 서식이 없습니다.</div>
+          <LxEmptyState
+            compact
+            icon={FileText}
+            title="일치하는 서식이 없습니다"
+            hint="다른 키워드나 전체 분류로 다시 확인해 보세요."
+          />
         ) : (
           filtered.map((f) => (
             <FormRow

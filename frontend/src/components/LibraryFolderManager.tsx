@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
   ArrowDown,
@@ -282,6 +282,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
 
   // Filtering, sorting, multi-select, DnD state
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [category, setCategory] = useState('전체');
   const [sortBy, setSortBy] = useState<SortMode>('manual');
   const [checkedDocIds, setCheckedDocIds] = useState<Set<string>>(new Set());
@@ -491,7 +492,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
   }, [documents]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     const list = documents.filter((d) => {
       const fid = d.folder_id && folderMap.has(d.folder_id) ? d.folder_id : '';
       if (activeFolderIdSet && !activeFolderIdSet.has(fid)) return false;
@@ -520,7 +521,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
       if (pinDiff !== 0) return pinDiff;
       return (b.priority || 0) - (a.priority || 0);
     });
-  }, [documents, folderMap, activeFolderIdSet, category, query, sortBy]);
+  }, [documents, folderMap, activeFolderIdSet, category, deferredQuery, sortBy]);
 
   const selectedDocs = useMemo(
     () => documents.filter((d) => checkedDocIds.has(d.id)),

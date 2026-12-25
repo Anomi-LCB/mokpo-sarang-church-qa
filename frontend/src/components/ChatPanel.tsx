@@ -31,6 +31,12 @@ import {
 import { api, triggerTicketDownload } from '../api';
 import type { AnswerMode, ChatMessage, ChatSession, Citation, FormItem, Notebook } from '../types';
 import { MarkdownView } from './MarkdownView';
+import {
+  LxConfidenceBar,
+  LxSkeleton,
+  reflowKoreanPdfText,
+  renderHighlightedText,
+} from './ui/LxPrimitives';
 
 interface Props {
   notebook: Notebook | null;
@@ -113,8 +119,8 @@ const ChatComposer = memo<{
   };
 
   return (
-    <div className="bg-gradient-to-t from-[var(--lx-surface)] via-[var(--lx-surface)]/92 to-transparent px-3.5 pt-4 pb-3 sm:px-6 sm:pb-4">
-      <div className="mx-auto max-w-[700px]">
+    <div className="lx-bottom-fade pointer-events-none px-3.5 pt-7 pb-3 sm:px-6 sm:pb-4">
+      <div className="pointer-events-auto mx-auto max-w-[700px]">
         <form onSubmit={submit}>
           <div className="overflow-hidden rounded-2xl border border-lx-border-strong bg-lx-elevated shadow-[var(--lx-shadow-composer)] transition focus-within:border-lx-accent-border focus-within:shadow-[0_0_0_3px_var(--lx-accent-ring),var(--lx-shadow-composer)]">
             <textarea
@@ -373,7 +379,7 @@ export const ChatPanel: React.FC<Props> = memo(({
       )}
 
       {/* Serene Editorial Canvas */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      <div ref={scrollRef} className="lx-paper-grain flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         <div className="mx-auto w-full max-w-[700px] space-y-6">
           {messages.length === 0 ? (
             <div className="my-auto py-12">
@@ -477,15 +483,94 @@ export const ChatPanel: React.FC<Props> = memo(({
                       )}
 
                       {msg.content ? (
-                        <MarkdownView content={msg.content} />
+                        msg.provider === 'local-instant' && msg.citations.length > 0 ? (
+                          (() => {
+                            let prevQuery = '';
+                            for (let i = msgIdx - 1; i >= 0; i--) {
+                              if (messages[i].role === 'user') {
+                                prevQuery = messages[i].content;
+                                break;
+                              }
+                            }
+                            return (
+                              <div className="space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-serif text-[17px] font-bold tracking-tight text-lx-ink">
+                                      즉시 원문 검색
+                                    </span>
+                                    <span className="chip-nowrap rounded-full bg-lx-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums-safe text-lx-accent">
+                                      {msg.citations.length}건
+                                    </span>
+                                  </div>
+                                  <span className="chip-nowrap font-mono text-[11px] text-lx-muted tabular-nums-safe">
+                                    Kiwi 형태소
+                                    {typeof msg.engineMeta?.elapsed_ms === 'number'
+                                      ? ` · ${Math.round(msg.engineMeta.elapsed_ms)}ms`
+                                      : ''}
+                                  </span>
+                                </div>
+
+                                <div className="divide-y divide-lx-border border-y border-lx-border">
+                                  {msg.citations.map((c: Citation, idx: number) => {
+                                    const cleanExcerpt = reflowKoreanPdfText(c.excerpt || '');
+                                    return (
+                                      <article
+                                        key={`inst-${c.chunk_id}-${idx}`}
+                                        className="group/card py-3.5 transition hover:bg-lx-hover sm:px-2"
+                                      >
+                                        <div className="flex items-start justify-between gap-3">
+                                          <div className="min-w-0 flex-1">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <span className="font-mono text-[11px] font-semibold text-lx-faint tabular-nums-safe">
+                                                0{idx + 1}
+                                              </span>
+                                              <span className="text-[13.5px] font-semibold text-lx-ink">
+                                                {c.doc_title}
+                                              </span>
+                                              {c.via_xref && (
+                                                <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-lx-accent">
+                                                  <Link2 className="h-3 w-3" />
+                                                  <span>{c.via_xref}</span>
+                                                </span>
+                                              )}
+                                            </div>
+                                            {(c.section_path || c.heading) && (
+                                              <p className="mt-0.5 truncate text-[12px] font-medium text-lx-muted">
+                                                {[c.section_path, c.heading].filter(Boolean).join(' · ')}
+                                              </p>
+                                            )}
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => onOpenViewer(c.doc_id, c.page_start, c.excerpt)}
+                                            className="chip-nowrap inline-flex shrink-0 items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2 py-1 font-mono text-[11px] font-semibold text-lx-accent transition hover:border-lx-accent-border hover:bg-lx-accent-soft"
+                                          >
+                                            <Eye className="h-3 w-3" />
+                                            <span>p.{c.page_start}</span>
+                                          </button>
+                                        </div>
+                                        <p className="mt-2 whitespace-pre-line text-[13.5px] leading-[1.72] text-lx-ink-2">
+                                          {renderHighlightedText(cleanExcerpt, prevQuery)}
+                                        </p>
+                                      </article>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <MarkdownView content={msg.content} />
+                        )
                       ) : (
                         msg.streaming && (
                           <div className="space-y-2.5">
                             {msg.citations.length > 0 ? (
-                              <div className="rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3">
+                              <div className="border-y border-lx-border py-2.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#18181b]">
-                                    <BookOpen className="h-3.5 w-3.5 text-[#0f4c81]" />
+                                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-lx-ink">
+                                    <BookOpen className="h-3.5 w-3.5 text-lx-accent" />
                                     <span>
                                       원문 근거 {msg.citations.length}건 즉시 확보
                                       {typeof msg.engineMeta?.elapsed_ms === 'number'
@@ -493,30 +578,30 @@ export const ChatPanel: React.FC<Props> = memo(({
                                         : ''}
                                     </span>
                                   </div>
-                                  <span className="chip-nowrap text-[10.5px] text-[#71717a]">
+                                  <span className="chip-nowrap text-[11px] text-lx-muted">
                                     AI 정밀 요약 생성 중...
                                   </span>
                                 </div>
-                                <div className="mt-2 space-y-1.5">
+                                <div className="mt-2 divide-y divide-lx-border">
                                   {msg.citations.slice(0, 3).map((c, idx) => (
                                     <div
                                       key={`spec-${c.chunk_id}-${idx}`}
-                                      className="flex items-center justify-between gap-2 rounded-lg border border-black/[0.05] bg-white px-2.5 py-1.5"
+                                      className="flex items-center justify-between gap-2 py-2"
                                     >
                                       <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-1.5">
-                                          <span className="truncate text-[11.5px] font-semibold text-[#18181b]">
+                                          <span className="truncate text-[12px] font-semibold text-lx-ink">
                                             {c.doc_title}
                                           </span>
                                           {c.via_xref && (
-                                            <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f4c81]">
+                                            <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-lx-accent">
                                               <Link2 className="h-2.5 w-2.5" />
                                               <span>{c.via_xref}</span>
                                             </span>
                                           )}
                                         </div>
                                         {(c.section_path || c.heading) && (
-                                          <p className="truncate text-[10.5px] text-[#71717a]">
+                                          <p className="truncate text-[11px] text-lx-muted">
                                             {[c.section_path, c.heading].filter(Boolean).join(' · ')}
                                           </p>
                                         )}
@@ -524,7 +609,7 @@ export const ChatPanel: React.FC<Props> = memo(({
                                       <button
                                         type="button"
                                         onClick={() => onOpenViewer(c.doc_id, c.page_start, c.excerpt)}
-                                        className="chip-nowrap inline-flex shrink-0 items-center gap-1 rounded-md bg-[#f7f7f5] px-2 py-0.5 text-[10.5px] font-medium text-[#0f4c81] hover:bg-[#ededeb]"
+                                        className="chip-nowrap inline-flex shrink-0 items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2 py-0.5 font-mono text-[11px] font-medium text-lx-accent hover:bg-lx-hover"
                                       >
                                         <Eye className="h-3 w-3" />
                                         <span>p.{c.page_start}</span>
@@ -534,9 +619,10 @@ export const ChatPanel: React.FC<Props> = memo(({
                                 </div>
                               </div>
                             ) : (
-                              <div className="flex items-center gap-2 py-1 text-xs text-[#8a8a8e]">
-                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0f4c81]" />
-                                <span>근거 자료를 정리하고 있습니다...</span>
+                              <div className="space-y-2 py-1" aria-label="근거 자료 검색 중">
+                                <LxSkeleton className="h-3.5 w-2/3" />
+                                <LxSkeleton className="h-3.5 w-5/6" />
+                                <LxSkeleton className="h-3.5 w-1/2" />
                               </div>
                             )}
                           </div>
@@ -653,13 +739,15 @@ export const ChatPanel: React.FC<Props> = memo(({
                             {typeof msg.verification?.quality_score === 'number' && (
                               <span
                                 title="54항목 전문가 문체·근거·구조 자동 채점 결과"
-                                className="tabular-nums-safe chip-nowrap font-mono text-[10.5px] text-lx-faint"
+                                className="tabular-nums-safe chip-nowrap font-mono text-[11px] text-lx-muted"
                               >
                                 품질 {msg.verification.quality_score.toFixed(1)}
                               </span>
                             )}
 
-                            <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                            <LxConfidenceBar confidence={msg.engineMeta?.confidence} />
+
+                            <span className="chip-nowrap text-[11px] text-lx-muted">
                               {msg.provider === 'local-pc-engine'
                                 ? 'PC 로컬 엔진 · 0원'
                                 : MODE_LABELS[msg.mode] || msg.mode}
@@ -710,44 +798,81 @@ export const ChatPanel: React.FC<Props> = memo(({
                       )}
                     </div>
 
-                    {/* Collapsible Citations (Inline mode) */}
+                    {/* Collapsible Citations (Inline mode — clean hairline list, no box-in-box) */}
                     {citationDisplayMode === 'inline' && openCites[msg.id] && msg.citations.length > 0 && (
-                      <div className="space-y-2 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3">
-                        {msg.citations.map((c: Citation, idx: number) => (
-                          <div key={`${c.chunk_id}-${idx}`} className="rounded-lg border border-black/[0.06] bg-white p-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-xs font-semibold text-[#18181b]">{c.doc_title}</span>
-                                  {c.via_xref && (
-                                    <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
-                                      <Link2 className="h-2.5 w-2.5" />
-                                      <span>{c.via_xref}</span>
-                                    </span>
-                                  )}
+                      (() => {
+                        let prevQ = '';
+                        for (let i = msgIdx - 1; i >= 0; i--) {
+                          if (messages[i].role === 'user') {
+                            prevQ = messages[i].content;
+                            break;
+                          }
+                        }
+                        return (
+                          <div className="divide-y divide-lx-border border-y border-lx-border bg-lx-rail/45 px-3 py-1">
+                            {msg.citations.map((c: Citation, idx: number) => (
+                              <div key={`${c.chunk_id}-${idx}`} className="py-3">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-[12.5px] font-semibold text-lx-ink">{c.doc_title}</span>
+                                      {c.via_xref && (
+                                        <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-lx-accent">
+                                          <Link2 className="h-3 w-3" />
+                                          <span>{c.via_xref}</span>
+                                        </span>
+                                      )}
+                                    </div>
+                                    {(c.section_path || c.heading) && (
+                                      <p className="truncate text-[11.5px] text-lx-muted">
+                                        {[c.section_path, c.heading].filter(Boolean).join(' · ')}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenViewer(c.doc_id, c.page_start, c.excerpt)}
+                                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2 py-1 font-mono text-[11px] font-semibold text-lx-accent transition hover:border-lx-accent-border hover:bg-lx-accent-soft"
+                                  >
+                                    <Eye className="h-3 w-3" />
+                                    <span>p.{c.page_start}</span>
+                                  </button>
                                 </div>
-                                {(c.section_path || c.heading) && (
-                                  <p className="truncate text-[11px] text-[#71717a]">
-                                    {[c.section_path, c.heading].filter(Boolean).join(' · ')}
-                                  </p>
-                                )}
+                                <p className="mt-1.5 whitespace-pre-line text-[12.5px] leading-[1.68] text-lx-ink-2">
+                                  {renderHighlightedText(reflowKoreanPdfText(c.excerpt || ''), prevQ)}
+                                </p>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => onOpenViewer(c.doc_id, c.page_start, c.excerpt)}
-                                className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#f7f7f5] px-2 py-1 text-[11px] font-medium text-[#0f4c81] transition hover:bg-[#ededeb]"
-                              >
-                                <Eye className="h-3 w-3" />
-                                <span>p.{c.page_start}</span>
-                              </button>
-                            </div>
-                            <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-[#3f3f46]">
-                              {c.excerpt}
-                            </p>
+                            ))}
                           </div>
-                        ))}
-                      </div>
+                        );
+                      })()
                     )}
+
+                    {/* Contextual Follow-up Chips under the latest completed answer */}
+                    {!msg.streaming &&
+                      !busy &&
+                      msgIdx === messages.length - 1 &&
+                      msg.hasEvidence !== false &&
+                      msg.citations.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="mr-1 text-[11px] font-medium text-lx-faint">이어서 묻기</span>
+                          {[
+                            `관련 예외 사항이나 제한 조건도 정리해줘`,
+                            `절차와 필요 서식·제출 기한을 표로 정리해줘`,
+                            `관련 상위 규정(헌법·정관)과 비교해줘`,
+                          ].map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => onSend(q)}
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-full border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11px] font-medium text-lx-ink-2 transition hover:border-lx-accent-border hover:bg-lx-accent-soft hover:text-lx-accent"
+                            >
+                              <span>{q}</span>
+                              <ArrowUpRight className="h-3 w-3 text-lx-faint" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                     {/* Inline Related Forms */}
                     {msg.forms.length > 0 && (

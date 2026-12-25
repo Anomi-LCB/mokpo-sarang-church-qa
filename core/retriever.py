@@ -22,7 +22,21 @@ _FORM_INTENT_WORDS = {
     "평가서", "언약서", "소원장", "상소장", "표", "전결표", "파일", "다운", "작성", "채워",
 }
 _CLAUSE_RE = re.compile(r"(제\s*\d+\s*[편장절조](?:\s*의\s*\d+)?|별표\s*\d*|부칙|문\s*\d+)")
+_WS_RE = re.compile(r"\s+")
 _RRF_K = 60.0
+
+from collections import OrderedDict
+import threading
+
+_RETRIEVAL_CACHE_LOCK = threading.Lock()
+_RETRIEVAL_CACHE: OrderedDict[tuple[Any, ...], RetrievalResult] = OrderedDict()
+_RETRIEVAL_CACHE_MAX = 128
+
+
+def clear_retrieval_cache() -> None:
+    """Clear the in-memory LRU retrieval cache."""
+    with _RETRIEVAL_CACHE_LOCK:
+        _RETRIEVAL_CACHE.clear()
 _MUST_MATCH_SPECIFIC_TERMS: dict[str, tuple[str, ...]] = {
     "요금": ("요금", "주차료", "사용료", "이용료", "부담금"),
     "주차료": ("주차료", "요금", "사용료"),
@@ -236,8 +250,8 @@ def _lexical_candidates_for_subquery(
         ctx_hdr = cand.get("context_header") or ""
         text_full = f"{ctx_hdr} {cand['heading']} {cand['section_path']} {cand['content']}"
         text_lower = text_full.lower()
-        text_nospace = re.sub(r"\s+", "", text_lower)
-        heading_nospace = re.sub(r"\s+", "", f"{ctx_hdr} {cand['heading']}".lower())
+        text_nospace = _WS_RE.sub("", text_lower)
+        heading_nospace = _WS_RE.sub("", f"{ctx_hdr} {cand['heading']}".lower())
         doc_info = doc_map[cand["doc_id"]]
 
         bm25_pos = max(0.0, -float(cand.get("raw_bm25") or 0.0))
@@ -389,16 +403,30 @@ def _expand_parent_and_adjacent_context(db: Database, selected: list[dict[str, A
     seen_ids = {int(c["id"]) for c in selected}
 
     with db.connect() as conn:
+        need_next: dict[int, str] = {}
+        for idx, ch in enumerate(selected):
+            p_content = (ch.get("parent_content") or "").strip()
+            if not (idx < 6 and p_content and len(p_content) > len(ch["content"]) + 60 and len(p_content) <= 4000):
+                if idx < 4 and len(ch["content"]) < 720:
+                    need_next[int(ch["id"]) + 1] = str(ch["doc_id"])
+        next_map: dict[int, Any] = {}
+        if need_next:
+            ids_list = list(need_next.keys())
+            ph = ",".join("?" for _ in ids_list)
+            for row in conn.execute(
+                f"SELECT id, doc_id, page_start, page_end, heading, content FROM chunks WHERE id IN ({ph})",
+                ids_list,
+            ).fetchall():
+                if need_next.get(int(row["id"])) == str(row["doc_id"]):
+                    next_map[int(row["id"])] = row
+
         for idx, ch in enumerate(selected):
             item = dict(ch)
             p_content = (item.get("parent_content") or "").strip()
             if idx < 6 and p_content and len(p_content) > len(item["content"]) + 60 and len(p_content) <= 4000:
                 item["content"] = p_content
             elif idx < 4 and len(item["content"]) < 720:
-                nxt = conn.execute(
-                    "SELECT id, doc_id, page_start, page_end, heading, content FROM chunks WHERE id = ? AND doc_id = ?",
-                    (item["id"] + 1, item["doc_id"]),
-                ).fetchone()
+                nxt = next_map.get(int(item["id"]) + 1)
                 if nxt and nxt["id"] not in seen_ids:
                     same_section = (not nxt["heading"]) or (nxt["heading"] == item["heading"]) or (
                         nxt["page_start"] <= item["page_end"] + 1
@@ -500,6 +528,50 @@ def retrieve(
 
     doc_map = {d["id"]: d for d in ready_docs}
     allowed_doc_ids = list(doc_map.keys())
+
+    # Fast in-memory LRU cache for single-turn / instant repeat queries (auto-invalidated by corpus_fp)
+    cache_key: tuple[Any, ...] | None = None
+    if not history:
+        try:
+            corpus_fp = db.get_corpus_fingerprint(notebook_id)
+            with db.connect() as conn:
+                c_sig = conn.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(char_len), 0) FROM chunks WHERE notebook_id = ?",
+                    (notebook_id,),
+                ).fetchone()
+            chunk_sig = (int(c_sig[0] or 0), int(c_sig[1] or 0), int(c_sig[2] or 0)) if c_sig else (0, 0, 0)
+            cache_key = (
+                str(db.db_path),
+                notebook_id,
+                corpus_fp,
+                chunk_sig,
+                tuple(sorted(allowed_doc_ids)),
+                query.strip(),
+                top_k,
+            )
+            with _RETRIEVAL_CACHE_LOCK:
+                hit = _RETRIEVAL_CACHE.get(cache_key)
+                if hit is not None:
+                    _RETRIEVAL_CACHE.move_to_end(cache_key)
+                    return RetrievalResult(
+                        has_evidence=hit.has_evidence,
+                        confidence=hit.confidence,
+                        query_keywords=list(hit.query_keywords),
+                        clause_refs=list(hit.clause_refs),
+                        wants_form=hit.wants_form,
+                        chunks=list(hit.chunks),
+                        forms=list(hit.forms),
+                        searched_doc_titles=list(hit.searched_doc_titles),
+                        effective_query=hit.effective_query,
+                        followup_rewritten=hit.followup_rewritten,
+                        sub_queries=list(hit.sub_queries),
+                        used_neural_dense=hit.used_neural_dense,
+                        used_reranker=hit.used_reranker,
+                        xref_hops=hit.xref_hops,
+                        elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                    )
+        except Exception:
+            cache_key = None
 
     # Step 1: Multi-turn follow-up resolution
     effective_query, followup_rewritten = resolve_followup_query(query, history)
@@ -640,13 +712,13 @@ def retrieve(
     # Step 8: Parent-Child (Small-to-Big) Full Clause Expansion
     selected = _expand_parent_and_adjacent_context(db, selected)
 
-    # Match relevant forms/tables
-    all_forms = db.list_forms(notebook_id, doc_ids=allowed_doc_ids)
+    # Match relevant forms/tables (skip filesystem stat() calls via include_paths=False)
+    all_forms = db.list_forms(notebook_id, doc_ids=allowed_doc_ids, include_paths=False)
     cited_pages = {(c["doc_id"], p) for c in selected for p in range(c["page_start"], c["page_end"] + 1)}
     scored_forms: list[tuple[float, dict[str, Any]]] = []
     for f in all_forms:
-        ftext = re.sub(r"\s+", "", f"{f['title']} {f['category']} {f['sample_text'][:400]}".lower())
-        ftitle = re.sub(r"\s+", "", f["title"].lower())
+        ftext = _WS_RE.sub("", f"{f['title']} {f['category']} {f['sample_text'][:400]}".lower())
+        ftitle = _WS_RE.sub("", f["title"].lower())
         f_score = 0.0
         for k in all_kw_list:
             if k in ftitle:
@@ -715,8 +787,7 @@ def retrieve(
         # Core transactional/external entity check: if user asks about specific fee/weather/stock/release
         # terms, at least one alias must genuinely exist in the top retrieved evidence!
         if has_evidence and selected:
-            top_joined = re.sub(
-                r"\s+",
+            top_joined = _WS_RE.sub(
                 "",
                 " ".join(
                     f"{c.get('heading', '')} {c.get('content', '')} {c.get('parent_content') or ''}"
@@ -734,7 +805,7 @@ def retrieve(
         has_evidence = False
         confidence = 0.0
 
-    return RetrievalResult(
+    result = RetrievalResult(
         has_evidence=has_evidence,
         confidence=confidence if has_evidence else 0.0,
         query_keywords=all_kw_list,
@@ -751,3 +822,10 @@ def retrieve(
         xref_hops=xref_hops,
         elapsed_ms=elapsed_ms,
     )
+    if cache_key is not None:
+        with _RETRIEVAL_CACHE_LOCK:
+            _RETRIEVAL_CACHE[cache_key] = result
+            _RETRIEVAL_CACHE.move_to_end(cache_key)
+            while len(_RETRIEVAL_CACHE) > _RETRIEVAL_CACHE_MAX:
+                _RETRIEVAL_CACHE.popitem(last=False)
+    return result

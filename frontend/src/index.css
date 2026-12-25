@@ -265,9 +265,51 @@ html.dark {
   .modal-enter,
   .lx-popover-enter,
   .lx-tray-enter,
-  .lx-citation-pulse {
+  .lx-citation-pulse,
+  .lx-skeleton {
     animation: none;
   }
+  *, *::before, *::after {
+    scroll-behavior: auto;
+    transition-duration: 0.01ms;
+  }
+}
+
+/* Shimmer skeleton placeholder (replaces jarring blank/spinner flashes) */
+@keyframes lxShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.lx-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--lx-surface-pill) 25%,
+    color-mix(in srgb, var(--lx-surface-elevated) 72%, var(--lx-surface-pill)) 50%,
+    var(--lx-surface-pill) 75%
+  );
+  background-size: 200% 100%;
+  animation: lxShimmer 1.5s var(--lx-ease-out) infinite;
+  border-radius: 6px;
+}
+
+/* Ultra-subtle archival paper texture for focused reading surfaces */
+.lx-paper-grain {
+  background-image: radial-gradient(rgba(17, 24, 39, 0.018) 0.75px, transparent 0.75px);
+  background-size: 16px 16px;
+}
+html.dark .lx-paper-grain {
+  background-image: radial-gradient(rgba(235, 245, 255, 0.022) 0.75px, transparent 0.75px);
+}
+
+/* Smooth composer top fade so scrolled prose never slices abruptly */
+.lx-bottom-fade {
+  background: linear-gradient(
+    to top,
+    var(--lx-surface) 0%,
+    var(--lx-surface) 68%,
+    color-mix(in srgb, var(--lx-surface) 78%, transparent) 88%,
+    transparent 100%
+  );
 }
 
 /* Off-screen paint/layout virtualization for long form & document lists */
@@ -331,6 +373,9 @@ html.dark {
 .settings-scroll::-webkit-scrollbar-track {
   background: rgba(17, 24, 39, 0.03);
 }
+html.dark .settings-scroll::-webkit-scrollbar-track {
+  background: rgba(235, 245, 255, 0.04);
+}
 .settings-scroll::-webkit-scrollbar-thumb {
   background: var(--lx-scroll-thumb);
   border-radius: 9999px;
@@ -386,14 +431,26 @@ html.dark :is(
   background-color: var(--lx-accent-soft);
 }
 
-html.dark :is(.bg-\[\#fffdf5\], .bg-amber-50, .bg-amber-50\/70, .bg-amber-50\/80, .bg-amber-50\/85, .bg-amber-100) {
+html.dark :is(
+  .bg-\[\#fffdf5\], .bg-amber-50, .bg-amber-50\/70, .bg-amber-50\/80, .bg-amber-50\/85, .bg-amber-100,
+  .bg-\[\#fef3c7\]
+) {
   background-color: var(--lx-warn-bg);
 }
 html.dark :is(.bg-emerald-50, .bg-emerald-50\/90, .bg-emerald-100) {
   background-color: var(--lx-positive-bg);
 }
-html.dark .bg-red-50 {
+html.dark :is(.bg-red-50, .bg-\[\#fff1f2\]) {
   background-color: var(--lx-danger-bg);
+}
+html.dark :is(.bg-\[\#ecece9\], .bg-\[\#efeee9\]\/80, .bg-\[\#dcdad3\]) {
+  background-color: var(--lx-surface-pill);
+}
+html.dark .bg-\[\#f7f6f3\]\/70 {
+  background-color: var(--lx-rail);
+}
+html.dark .bg-\[\#18181b\]\/90 {
+  background-color: rgba(16, 20, 26, 0.92);
 }
 
 /* Elevated modal cards & tooltips */
@@ -481,7 +538,7 @@ html.dark .group:hover :is(.group-hover\:text-\[\#0f4c81\], .group-hover\:text-\
 html.dark :is(.text-emerald-800, .text-emerald-900, .text-emerald-700) {
   color: var(--lx-positive-ink);
 }
-html.dark :is(.text-amber-800, .text-amber-900, .text-amber-950, .text-amber-950\/80, .text-amber-950\/90, .text-amber-700) {
+html.dark :is(.text-amber-800, .text-amber-900, .text-amber-950, .text-amber-950\/80, .text-amber-950\/90, .text-amber-700, .text-\[\#92400e\]) {
   color: var(--lx-warn-ink);
 }
 html.dark :is(.text-blue-800, .text-blue-900, .text-blue-900\/75, .text-sky-900) {
@@ -515,9 +572,16 @@ html.dark :is(
   .border-black\/\[0\.08\], .border-black\/\[0\.09\], .border-black\/\[0\.1\],
   .border-black\/\[0\.12\], .border-black\/\[0\.14\], .border-black\/\[0\.15\],
   .border-\[\#eceae4\], .border-\[\#e6e3dc\], .border-\[\#f1f0ec\], .border-\[\#e5e3dc\],
-  .border-\[\#d5d1c8\], .border-\[\#c8c5bc\], .border-\[\#d3e0ec\], .border-slate-200
+  .border-\[\#d5d1c8\], .border-\[\#c8c5bc\], .border-\[\#d3e0ec\], .border-slate-200,
+  .border-\[\#dcdad3\], .border-\[\#cfd4cc\]
 ):not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: var(--lx-border);
+}
+html.dark .border-\[\#fecdd3\] {
+  border-color: rgba(248, 113, 113, 0.35);
+}
+html.dark .border-\[\#f59e0b\] {
+  border-color: rgba(245, 178, 56, 0.45);
 }
 html.dark :is(.border-\[\#0f4c81\], .border-\[\#0f4c81\]\/35, .border-\[\#0f4c81\]\/40, .border-\[\#2b5b84\]),
 html.dark .focus\:border-\[\#0f4c81\]:focus {
@@ -546,9 +610,17 @@ html.dark :is(
   .hover\:bg-black\/\[0\.04\], .hover\:bg-black\/\[0\.045\], .hover\:bg-black\/\[0\.05\],
   .hover\:bg-black\/\[0\.06\], .hover\:bg-black\/\[0\.07\], .hover\:bg-\[\#fafaf9\],
   .hover\:bg-\[\#f7f7f5\], .hover\:bg-\[\#f7f6f3\], .hover\:bg-\[\#ededeb\], .hover\:bg-\[\#f4f4f2\],
-  .hover\:bg-\[\#f1efea\], .hover\:bg-\[\#f4f4f5\], .hover\:bg-white
+  .hover\:bg-\[\#f1efea\], .hover\:bg-\[\#f4f4f5\], .hover\:bg-white,
+  .hover\:bg-\[\#efeee9\], .hover\:bg-\[\#f2f3f0\], .hover\:bg-\[\#e6e4de\], .hover\:bg-\[\#faf9f6\],
+  .hover\:bg-\[\#fbfbf9\]
 ):hover {
   background-color: var(--lx-surface-hover);
+}
+html.dark .hover\:bg-\[\#27272a\]:hover {
+  background-color: var(--lx-surface-elevated);
+}
+html.dark .hover\:bg-\[\#0c3d68\]:hover {
+  background-color: #82c2e3;
 }
 html.dark :is(.hover\:bg-red-50, .hover\:bg-\[\#fee4e2\]):hover {
   background-color: var(--lx-danger-bg);
@@ -570,14 +642,4 @@ html.dark select option {
 html.dark input::placeholder,
 html.dark textarea::placeholder {
   color: var(--lx-ink-faint);
-}
-
-/* Citation jump pulse feedback in Lecture Studio Source Reader */
-@keyframes lxCitationPulse {
-  0% { box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.45); }
-  55% { box-shadow: 0 0 0 6px rgba(217, 119, 6, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(217, 119, 6, 0); }
-}
-.lx-citation-pulse {
-  animation: lxCitationPulse 1.1s ease-out 2;
 }

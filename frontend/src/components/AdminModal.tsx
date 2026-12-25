@@ -1123,8 +1123,9 @@ export const AdminModal: React.FC<Props> = ({
       <div
         role="dialog"
         aria-modal="true"
+        aria-label="LEXIA 환경 설정"
         data-modal="settings"
-        className="modal-enter flex h-[min(86dvh,760px)] w-full max-w-[900px] flex-col overflow-hidden rounded-xl border border-black/[0.09] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(86dvh,760px)] w-full max-w-[900px] flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Fixed Non-Shrinking Modal Header */}
@@ -1134,8 +1135,8 @@ export const AdminModal: React.FC<Props> = ({
               <h3 className="text-[15px] font-bold tracking-[-0.02em] text-[#191919]">
                 LEXIA <span className="font-medium text-[#787774]">렉시아</span> · 환경 설정
               </h3>
-              <span className="rounded bg-[#efeee9] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#52514e]">
-                v{updateInfo?.current_version || '10.6.0'}
+              <span className="rounded bg-[#efeee9] px-1.5 py-0.5 text-[11px] font-semibold text-[#52514e]">
+                v{updateInfo?.current_version || '11.0.0'}
               </span>
             </div>
             <p className="mt-0.5 truncate text-[11.5px] text-[#787774]">
@@ -1156,7 +1157,7 @@ export const AdminModal: React.FC<Props> = ({
         {/* Fixed Non-Shrinking Tab Bar (Zero vertical clipping!) */}
         <div
           data-role="settings-tabs"
-          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-black/[0.08] bg-[#f7f7f5] px-4 pt-1.5"
+          className="scroll-fade-r flex shrink-0 items-center gap-1 overflow-x-auto border-b border-black/[0.08] bg-[#f7f7f5] px-4 pt-1.5"
         >
           <button
             type="button"

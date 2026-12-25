@@ -1473,26 +1473,53 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             </div>
           </div>
         ) : !detail ? (
-          <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-            <div className="max-w-md space-y-4">
-              <p className="text-[11px] font-semibold tracking-[0.06em] text-[#0f4c81] uppercase">
-                ADMIN STANDARDIZATION STUDIO
-              </p>
-              <h2 className="text-xl font-semibold tracking-tight text-[#18181b]">
-                {stdConfig?.pdf_template?.church_name || 'LEXIA'} 행정 표준화실
-              </h2>
-              <p className="text-xs leading-relaxed text-[#71717a]">
-                분류별 모집 게시글을 개설해 목사님들의 기존 행정 파일을 수합하고, AI 교차 분류 기억·투표 합의·4역할 전문가 위원회 검수를 거쳐 공식 정규 PDF를 편찬합니다.
-              </p>
+          <div className="lx-paper-grain flex flex-1 flex-col items-center justify-center p-6 sm:p-10">
+            <div className="w-full max-w-[680px] space-y-7 text-center">
+              <div className="space-y-2.5">
+                <span className="inline-block rounded-full bg-lx-accent-soft px-3 py-1 font-mono text-[11px] font-semibold tracking-[0.08em] text-lx-accent uppercase">
+                  Admin Standardization Studio
+                </span>
+                <h2 className="font-serif text-[26px] font-bold tracking-[-0.025em] text-lx-ink sm:text-[28px]">
+                  {stdConfig?.pdf_template?.church_name || 'LEXIA'} 행정 표준화실
+                </h2>
+                <p className="mx-auto max-w-[500px] text-[13px] leading-[1.7] text-lx-muted">
+                  분류별 모집 과제를 개설해 기존 행정 파일을 한곳에 모으고, AI 교차 분류·투표 합의·4역할 전문가 검수를 거쳐 공식 정규 PDF 편람을 편찬합니다.
+                </p>
+              </div>
+
+              {/* 4-Step Archival Workflow Strip */}
+              <div className="grid grid-cols-2 gap-2.5 text-left sm:grid-cols-4">
+                {[
+                  { step: '01', title: '대량 수집', desc: 'PDF·DOCX·ZIP·폴더 일괄 업로드' },
+                  { step: '02', title: 'AI 교차 분류', desc: '조항 자동 정리 · 기억함 연결' },
+                  { step: '03', title: '투표 · 위원회', desc: '합의 투표 · 4역할 전문가 검수' },
+                  { step: '04', title: '정규 PDF 편찬', desc: '신·구조문 대조표 · 공식 발행' },
+                ].map((s) => (
+                  <div
+                    key={s.step}
+                    className="rounded-xl border border-lx-border bg-lx-elevated p-3.5 shadow-[var(--lx-shadow-xs)]"
+                  >
+                    <span className="font-mono text-[11px] font-bold text-lx-accent">{s.step}</span>
+                    <p className="mt-1 text-[12.5px] font-semibold text-lx-ink">{s.title}</p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-lx-muted">{s.desc}</p>
+                  </div>
+                ))}
+              </div>
+
               {canCreateBoard && (
-                <button
-                  type="button"
-                  onClick={openCreateBoardModal}
-                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#18181b] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#27272a]"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>첫 행정 표준화 모집 게시글 만들기</span>
-                </button>
+                <div className="flex flex-col items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={openCreateBoardModal}
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-xl bg-lx-accent px-5 py-2.5 text-[12.5px] font-semibold text-lx-accent-ink shadow-[var(--lx-shadow-xs)] transition hover:opacity-90"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>첫 행정 표준화 모집 게시글 만들기</span>
+                  </button>
+                  <p className="text-[11px] text-lx-faint">
+                    권장 시작 과제: 임직·인사 규정 · 재정·회계 세칙 · 예배·교육 매뉴얼
+                  </p>
+                </div>
               )}
             </div>
           </div>
@@ -1615,7 +1642,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
               </div>
 
               {/* Sub-Navigation Tabs */}
-              <div className="mt-3 flex gap-1 overflow-x-auto">
+              <div className="scroll-fade-r mt-3 flex gap-1 overflow-x-auto">
                 {(
                   [
                     { id: 'submissions', label: `수집 · 제출 (${detail.submissions.length})`, icon: <Upload className="h-3.5 w-3.5" /> },
