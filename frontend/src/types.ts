@@ -1019,6 +1019,8 @@ export interface LectureVisualAsset {
   preset_label: string;
   style_id: string;
   style_label: string;
+  mood_id?: string;
+  mood_label?: string;
   ratio: string;
   width: number;
   height: number;
@@ -1036,6 +1038,7 @@ export interface LectureMediaPresets {
   styles: Array<{
     id: string;
     label: string;
+    tagline?: string;
     bg: string;
     surface: string;
     ink: string;

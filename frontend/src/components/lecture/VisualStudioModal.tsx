@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Download,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
   Loader2,
+  Maximize2,
   Plus,
   Sparkles,
   Trash2,
@@ -45,12 +50,12 @@ const FALLBACK_PRESETS: LectureMediaPresets = {
     { id: 'weekly_challenge', label: '한 주간 실천 카드', ratio: '4:5', width: 1080, height: 1350, desc: '수강생 실천 체크리스트 카드' },
   ],
   styles: [
-    { id: 'swiss_line', label: '스위스 에디토리얼', bg: '#FAF9F5', surface: '#FFFFFF', ink: '#14181F', muted: '#5C636E', accent: '#1E3A5F', accent_soft: '#DCE5F0' },
-    { id: 'watercolor', label: '따뜻한 수채화', bg: '#FBF7F0', surface: '#FFFDF9', ink: '#2C241E', muted: '#6E5D4F', accent: '#8C5E3C', accent_soft: '#EFE3D3' },
-    { id: 'fine_art', label: '클래식 명화풍', bg: '#181B20', surface: '#222730', ink: '#F4F1EA', muted: '#B6B2A8', accent: '#C8A464', accent_soft: '#343025' },
-    { id: 'warm_photo', label: '자연광 사진풍', bg: '#F4F3EE', surface: '#FFFFFF', ink: '#1F2421', muted: '#5C645E', accent: '#3C5A4B', accent_soft: '#DCE6DF' },
-    { id: 'woodcut', label: '고전 판화 · 에칭', bg: '#F3EFE6', surface: '#F9F6F0', ink: '#1F1A14', muted: '#5E5346', accent: '#6E3B2B', accent_soft: '#E6D9CF' },
-    { id: 'clean_vector', label: '정갈한 벡터', bg: '#F5F7FA', surface: '#FFFFFF', ink: '#132030', muted: '#516173', accent: '#0F4C81', accent_soft: '#E2ECF6' },
+    { id: 'swiss_line', label: '스위스 에디토리얼', tagline: '그리드·비대칭 색면·건축적 선', bg: '#F7F5F0', surface: '#FFFFFF', ink: '#14181F', muted: '#565E6A', accent: '#1E3A5F', accent_soft: '#DCE5F0' },
+    { id: 'watercolor', label: '따뜻한 수채화', tagline: '은은한 물감 번짐·코튼지 질감', bg: '#FBF6EC', surface: '#FFFDF8', ink: '#2B221B', muted: '#6D5B4C', accent: '#9A5B36', accent_soft: '#F1DFC7' },
+    { id: 'fine_art', label: '클래식 명화풍', tagline: '깊은 명암·촛불 조명·금빛 액자', bg: '#13161C', surface: '#1C212A', ink: '#F6F1E7', muted: '#BDB6A7', accent: '#D4AE6A', accent_soft: '#2F2A20' },
+    { id: 'warm_photo', label: '자연광 사진풍', tagline: '창가 햇살 사선·보케·유리 카드', bg: '#EAEBE4', surface: '#FFFFFF', ink: '#1C2420', muted: '#525D56', accent: '#345947', accent_soft: '#D3E1D8' },
+    { id: 'woodcut', label: '고전 판화 · 에칭', tagline: '앤티크 양피지·해칭·고전 장서표', bg: '#F1EBE0', surface: '#F8F4EC', ink: '#1E1812', muted: '#5E5143', accent: '#6E3526', accent_soft: '#E5D5C8' },
+    { id: 'clean_vector', label: '정갈한 벡터', tagline: '바우하우스 기하학·산뜻한 면 분할', bg: '#F2F5F9', surface: '#FFFFFF', ink: '#122030', muted: '#4C5E72', accent: '#0F4C81', accent_soft: '#DAE7F4' },
   ],
   infographic_templates: [],
   infographic_palettes: [],
@@ -60,6 +65,172 @@ const FALLBACK_PRESETS: LectureMediaPresets = {
     { id: 'icebreaker_pack', label: '도입 아이스브레이킹 3선', desc: '첫 5분 분위기를 여는 활동·질문 블록 추가' },
     { id: 'speech_3min', label: '3분 핵심 요약 대본', desc: '오프닝·홍보·마무리용 구어체 대본 블록 추가' },
   ],
+};
+
+function getAssetAspectStyle(ast: LectureVisualAsset): React.CSSProperties {
+  let num = 16;
+  let den = 10;
+  if (ast.width > 0 && ast.height > 0) {
+    num = ast.width;
+    den = ast.height;
+  } else if (ast.ratio && ast.ratio.includes(':')) {
+    const [a, b] = ast.ratio.split(':').map((x) => Number(x.trim()));
+    if (a > 0 && b > 0) {
+      num = a;
+      den = b;
+    }
+  }
+  const ratio = num / den;
+  const clamped = Math.max(0.68, Math.min(1.85, ratio));
+  return { aspectRatio: `${clamped.toFixed(3)} / 1` };
+}
+
+const PresetRatioThumb: React.FC<{ presetId: string; ratio: string; active: boolean }> = ({
+  presetId,
+  ratio,
+  active,
+}) => {
+  const frameSize =
+    ratio === '16:9'
+      ? 'w-[42px] h-[24px]'
+      : ratio === '1:1'
+        ? 'w-[30px] h-[30px]'
+        : ratio === '4:5'
+          ? 'w-[26px] h-[33px]'
+          : 'w-[25px] h-[34px]';
+  const strokeCls = active
+    ? 'border-[var(--lx-accent)] bg-lx-elevated shadow-sm'
+    : 'border-lx-border-strong/60 bg-lx-elevated/90';
+  const barCls = active ? 'bg-[var(--lx-accent)]' : 'bg-lx-muted/55';
+  const barSoftCls = active ? 'bg-[var(--lx-accent)]/35' : 'bg-lx-muted/25';
+
+  return (
+    <div className="flex h-[38px] w-[46px] shrink-0 items-center justify-center rounded-md bg-lx-rail/80">
+      <div className={`relative flex flex-col overflow-hidden rounded-[3px] border-[1.5px] p-[3px] transition ${frameSize} ${strokeCls}`}>
+        {presetId === 'promo_poster' ? (
+          <>
+            <div className={`h-[44%] w-full rounded-[1px] ${barCls}`} />
+            <div className={`mt-[3px] h-[2px] w-[80%] rounded-full ${barCls}`} />
+            <div className={`mt-[2px] h-[2px] w-[60%] rounded-full ${barSoftCls}`} />
+            <div className={`mt-auto h-[22%] w-full rounded-[1px] ${barSoftCls}`} />
+          </>
+        ) : presetId === 'diagram_visual' ? (
+          <div className="flex h-full items-center gap-[2px]">
+            <div className={`h-[68%] flex-1 rounded-[1px] ${barSoftCls}`} />
+            <div className={`h-[68%] flex-1 rounded-[1px] ${barCls} opacity-75`} />
+            <div className={`h-[68%] flex-1 rounded-[1px] ${barSoftCls}`} />
+          </div>
+        ) : presetId === 'cover_banner' ? (
+          <div className="flex h-full items-center gap-[3px]">
+            <div className="flex flex-1 flex-col gap-[2px]">
+              <div className={`h-[3px] w-[85%] rounded-full ${barCls}`} />
+              <div className={`h-[2px] w-[60%] rounded-full ${barSoftCls}`} />
+            </div>
+            <div className={`h-[78%] w-[34%] rounded-[1px] ${barSoftCls}`} />
+          </div>
+        ) : presetId === 'weekly_challenge' ? (
+          <div className="flex h-full flex-col gap-[2px]">
+            <div className={`h-[20%] w-full rounded-[1px] ${barCls}`} />
+            <div className={`h-[18%] w-full rounded-[1px] ${barSoftCls}`} />
+            <div className={`h-[18%] w-full rounded-[1px] ${barSoftCls}`} />
+            <div className={`h-[18%] w-full rounded-[1px] ${barSoftCls}`} />
+          </div>
+        ) : presetId === 'scripture_card' ? (
+          <div className="flex h-full flex-col items-center justify-center gap-[2.5px]">
+            <div className={`h-[4px] w-[4px] rounded-full ${barCls}`} />
+            <div className={`h-[2px] w-[78%] rounded-full ${barCls}`} />
+            <div className={`h-[2px] w-[60%] rounded-full ${barSoftCls}`} />
+          </div>
+        ) : (
+          <div className="flex h-full flex-col justify-between">
+            <div className={`h-[2px] w-[55%] rounded-full ${barCls}`} />
+            <div className={`border-l-2 pl-[2px] ${active ? 'border-[var(--lx-accent)]' : 'border-lx-muted/50'}`}>
+              <div className={`h-[2px] w-[85%] rounded-full ${barCls}`} />
+              <div className={`mt-[2px] h-[2px] w-[65%] rounded-full ${barSoftCls}`} />
+            </div>
+            <div className={`h-[1.5px] w-full rounded-full ${barSoftCls}`} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const StyleSwatchPreview: React.FC<{
+  styleId: string;
+  bg: string;
+  accent: string;
+  accentSoft: string;
+}> = ({ styleId, bg, accent, accentSoft }) => {
+  if (styleId === 'fine_art') {
+    return (
+      <div
+        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[4px] border border-[#D4AE6A]/60"
+        style={{ background: 'radial-gradient(circle at 70% 28%, rgba(229,185,106,0.48), #14171D 76%)' }}
+      >
+        <div className="absolute inset-[3px] border border-[#D4AE6A]/55" />
+      </div>
+    );
+  }
+  if (styleId === 'watercolor') {
+    return (
+      <div
+        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[4px] border border-black/10"
+        style={{
+          background: `radial-gradient(circle at 78% 22%, ${accentSoft} 0%, transparent 62%), radial-gradient(circle at 20% 82%, ${accent}55 0%, transparent 64%), ${bg}`,
+        }}
+      />
+    );
+  }
+  if (styleId === 'warm_photo') {
+    return (
+      <div
+        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[4px] border border-black/10"
+        style={{
+          background: `linear-gradient(135deg, #FFF3D8 0%, #D3DFD5 55%, ${accent}66 100%)`,
+        }}
+      >
+        <div className="absolute -top-1 left-2 h-10 w-3 rotate-[24deg] bg-white/55 blur-[1px]" />
+        <div className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-white/70" />
+      </div>
+    );
+  }
+  if (styleId === 'woodcut') {
+    return (
+      <div
+        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[2px] border-[1.5px] border-[#1E1812]/65"
+        style={{
+          backgroundImage: `repeating-linear-gradient(45deg, ${accent}22, ${accent}22 2px, transparent 2px, transparent 5px)`,
+          backgroundColor: bg,
+        }}
+      >
+        <div className="absolute inset-[3px] border border-[#6E3526]/55 bg-[#F8F4EC]/75" />
+      </div>
+    );
+  }
+  if (styleId === 'clean_vector') {
+    return (
+      <div
+        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[5px] border border-black/10"
+        style={{ backgroundColor: bg }}
+      >
+        <div className="absolute left-0 right-0 top-0 h-[4px]" style={{ backgroundColor: accent }} />
+        <div className="absolute -bottom-2 -right-1 h-5 w-6 rounded-tl-full bg-[#E8DEC8]" />
+        <div className="absolute right-2 top-2 h-2 w-2 rounded-full" style={{ backgroundColor: accent, opacity: 0.7 }} />
+      </div>
+    );
+  }
+  // swiss_line
+  return (
+    <div
+      className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[2px] border border-black/15"
+      style={{ backgroundColor: bg }}
+    >
+      <div className="absolute bottom-0 left-0 top-0 w-[5px]" style={{ backgroundColor: accent }} />
+      <div className="absolute bottom-2 left-2.5 right-2 h-[1.5px] bg-black/20" />
+      <div className="absolute right-1.5 top-1.5 h-3 w-3 rounded-full border border-black/25" style={{ backgroundColor: accentSoft }} />
+    </div>
+  );
 };
 
 export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
@@ -87,7 +258,10 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
   const [busyGen, setBusyGen] = useState(false);
   const [busyBatch, setBusyBatch] = useState(false);
   const [busyUpload, setBusyUpload] = useState(false);
+  const [showCustomOptions, setShowCustomOptions] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LectureVisualAsset | null>(null);
+  const [lightboxAsset, setLightboxAsset] = useState<LectureVisualAsset | null>(null);
+  const [lightboxZoom, setLightboxZoom] = useState<'fit' | '100' | '150'>('fit');
 
   // Infographic 8x4 state
   const [igTemplate, setIgTemplate] = useState('academy_quadrant');
@@ -107,11 +281,17 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !deleteTarget) onClose();
+      if (e.key === 'Escape') {
+        if (lightboxAsset) {
+          setLightboxAsset(null);
+        } else if (!deleteTarget) {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, deleteTarget, onClose]);
+  }, [open, deleteTarget, lightboxAsset, onClose]);
 
   const loadData = useCallback(async () => {
     if (!plan) return;
@@ -356,86 +536,138 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                 )}
 
                 <div>
-                  <div className="mb-1.5 text-[11.5px] font-semibold text-lx-ink-2">1. 이미지 유형 · 비율 선택</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {presets.presets.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setPresetId(p.id)}
-                        className={`rounded-xl border p-2.5 text-left transition ${
-                          presetId === p.id
-                            ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-ink'
-                            : 'border-lx-border bg-lx-surface text-lx-ink-2 hover:bg-lx-hover'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-[12px] font-semibold">{p.label}</span>
-                          <span className="rounded bg-lx-rail px-1.5 py-0.5 font-mono text-[11.5px] text-lx-muted">
-                            {p.ratio}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 text-[11.5px] leading-snug text-lx-muted">{p.desc}</div>
-                      </button>
-                    ))}
+                  <div className="mb-1.5 text-[12px] font-semibold text-lx-ink-2">1. 이미지 유형 · 비율 선택</div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {presets.presets.map((p) => {
+                      const active = presetId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setPresetId(p.id)}
+                          className={`lx-focus-ring flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                            active
+                              ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-ink'
+                              : 'border-lx-border bg-lx-surface text-lx-ink-2 hover:bg-lx-hover'
+                          }`}
+                        >
+                          <PresetRatioThumb presetId={p.id} ratio={p.ratio} active={active} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate text-[12px] font-semibold">{p.label}</span>
+                              <span className="shrink-0 rounded bg-lx-rail px-1.5 py-0.5 font-mono text-[11.5px] text-lx-muted">
+                                {p.ratio}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11.5px] leading-snug text-lx-muted">{p.desc}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div>
-                  <div className="mb-1.5 text-[11.5px] font-semibold text-lx-ink-2">2. 아트 스타일 선택</div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {presets.styles.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => setStyleId(s.id)}
-                        className={`flex items-center gap-1.5 rounded-lg border px-2 py-2 text-[11.5px] font-medium transition ${
-                          styleId === s.id
-                            ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-ink'
-                            : 'border-lx-border bg-lx-surface text-lx-ink-2 hover:bg-lx-hover'
-                        }`}
-                      >
-                        <span
-                          className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15"
-                          style={{ background: `linear-gradient(135deg, ${s.bg} 45%, ${s.accent} 55%)` }}
-                        />
-                        <span className="truncate">{s.label}</span>
-                      </button>
-                    ))}
+                  <div className="mb-1.5 text-[12px] font-semibold text-lx-ink-2">2. 아트 스타일 선택</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {presets.styles.map((s) => {
+                      const active = styleId === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setStyleId(s.id)}
+                          className={`lx-focus-ring flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition ${
+                            active
+                              ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-ink'
+                              : 'border-lx-border bg-lx-surface text-lx-ink-2 hover:bg-lx-hover'
+                          }`}
+                        >
+                          <StyleSwatchPreview
+                            styleId={s.id}
+                            bg={s.bg}
+                            accent={s.accent}
+                            accentSoft={s.accent_soft}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[12px] font-semibold">{s.label}</div>
+                            {s.tagline && (
+                              <div className="truncate text-[11.5px] text-lx-muted">{s.tagline}</div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="text-[11.5px] font-semibold text-lx-ink-2">3. 문구 · 프롬프트 (비워두면 강의안 자동 반영)</div>
-                  <input
-                    type="text"
-                    value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
-                    placeholder={`제목 (기본: ${plan.title})`}
-                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] lx-focus-ring focus:border-[var(--lx-accent-border)]"
-                  />
-                  <input
-                    type="text"
-                    value={customSubtitle}
-                    onChange={(e) => setCustomSubtitle(e.target.value)}
-                    placeholder="부제 · 성경 장절 · 출처 (선택)"
-                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] lx-focus-ring focus:border-[var(--lx-accent-border)]"
-                  />
-                  <textarea
-                    rows={2}
-                    value={customBody}
-                    onChange={(e) => setCustomBody(e.target.value)}
-                    placeholder="본문 인용구 또는 실천 항목(줄바꿈 구분, 선택)"
-                    className="w-full resize-none rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] lx-focus-ring focus:border-[var(--lx-accent-border)]"
-                  />
-                  <input
-                    type="text"
-                    value={customPrompt}
-                    onChange={(e) => setCustomPrompt(e.target.value)}
-                    placeholder="배경 그림 분위기/장면 묘사 (AI 키 연결 시 적용)"
-                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[11.5px] lx-focus-ring focus:border-[var(--lx-accent-border)]"
-                  />
-                </div>
+                {(() => {
+                  const customCount = [customTitle, customSubtitle, customBody, customPrompt].filter(
+                    (v) => v.trim().length > 0
+                  ).length;
+                  return (
+                    <div className="rounded-xl border border-lx-border bg-lx-surface/70">
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomOptions((prev) => !prev)}
+                        aria-expanded={showCustomOptions}
+                        className="lx-focus-ring flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition hover:bg-lx-hover"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="text-[12px] font-semibold text-lx-ink-2">
+                            세부 문구 · 배경 분위기 직접 지정
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
+                              customCount > 0
+                                ? 'bg-lx-accent-soft text-lx-accent'
+                                : 'bg-lx-rail text-lx-muted'
+                            }`}
+                          >
+                            {customCount > 0 ? `${customCount}개 입력됨` : '선택 · 자동 반영'}
+                          </span>
+                        </div>
+                        {showCustomOptions ? (
+                          <ChevronUp className="h-4 w-4 shrink-0 text-lx-muted" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 shrink-0 text-lx-muted" />
+                        )}
+                      </button>
+                      {showCustomOptions && (
+                        <div className="space-y-2 border-t border-lx-border px-3 pb-3 pt-2.5">
+                          <input
+                            type="text"
+                            value={customTitle}
+                            onChange={(e) => setCustomTitle(e.target.value)}
+                            placeholder={`제목 (기본: ${plan.title})`}
+                            className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[12px] focus:border-[var(--lx-accent-border)]"
+                          />
+                          <input
+                            type="text"
+                            value={customSubtitle}
+                            onChange={(e) => setCustomSubtitle(e.target.value)}
+                            placeholder="부제 · 성경 장절 · 출처 (선택)"
+                            className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[12px] focus:border-[var(--lx-accent-border)]"
+                          />
+                          <textarea
+                            rows={2}
+                            value={customBody}
+                            onChange={(e) => setCustomBody(e.target.value)}
+                            placeholder="본문 인용구 또는 실천 항목(줄바꿈 구분, 선택)"
+                            className="lx-focus-ring w-full resize-none rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[12px] focus:border-[var(--lx-accent-border)]"
+                          />
+                          <input
+                            type="text"
+                            value={customPrompt}
+                            onChange={(e) => setCustomPrompt(e.target.value)}
+                            placeholder="배경 그림 분위기/장면 묘사 (AI 키 연결 시 적용)"
+                            className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[11.5px] focus:border-[var(--lx-accent-border)]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -491,20 +723,35 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
                     {assets.map((ast) => (
                       <div
                         key={ast.id}
-                        className="group overflow-hidden rounded-xl border border-lx-border bg-lx-surface shadow-[var(--lx-shadow-xs)]"
+                        className="group overflow-hidden rounded-xl border border-lx-border bg-lx-surface shadow-[var(--lx-shadow-xs)] transition hover:border-[var(--lx-accent-border)]"
                       >
-                        <div className="relative aspect-[16/10] w-full overflow-hidden bg-lx-rail">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLightboxZoom('fit');
+                            setLightboxAsset(ast);
+                          }}
+                          title="클릭하여 크게 보기"
+                          className="lx-focus-ring relative block w-full overflow-hidden bg-lx-rail text-left"
+                          style={{ ...getAssetAspectStyle(ast), maxHeight: '340px' }}
+                        >
                           <img
                             src={ast.url}
                             alt={ast.title}
                             loading="lazy"
-                            className="h-full w-full object-contain"
+                            className="h-full w-full object-contain transition duration-200 group-hover:scale-[1.015]"
                           />
-                        </div>
+                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition group-hover:bg-black/28 group-hover:opacity-100">
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-[12px] font-semibold text-white shadow-lg">
+                              <Maximize2 className="h-3.5 w-3.5" />
+                              크게 보기
+                            </span>
+                          </div>
+                        </button>
                         <div className="p-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-[12px] font-semibold text-lx-ink">{ast.title}</span>
@@ -512,8 +759,13 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                               {ast.ratio}
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[11.5px] text-lx-muted">
-                            {ast.preset_label} · {ast.style_label}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11.5px] text-lx-muted">
+                            <span>{ast.preset_label} · {ast.style_label}</span>
+                            {ast.mood_label && (
+                              <span className="rounded bg-lx-rail px-1.5 py-0.2 text-[11.5px] text-lx-ink-2">
+                                {ast.mood_label}
+                              </span>
+                            )}
                           </div>
                           <div className="mt-2 flex items-center gap-1.5">
                             {canEdit && (
@@ -699,6 +951,138 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
           )}
         </div>
       </div>
+
+      {lightboxAsset && (() => {
+        const idx = assets.findIndex((a) => a.id === lightboxAsset.id);
+        const hasPrev = idx > 0;
+        const hasNext = idx >= 0 && idx < assets.length - 1;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${lightboxAsset.title} 확대 보기`}
+            className="fixed inset-0 z-[95] flex flex-col bg-black/82 backdrop-blur-sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setLightboxAsset(null);
+            }}
+          >
+            {/* Top Bar */}
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 bg-black/55 px-5 py-3 text-white"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="truncate text-[14px] font-bold">{lightboxAsset.title}</span>
+                  <span className="rounded bg-white/15 px-2 py-0.5 font-mono text-[11.5px]">
+                    {lightboxAsset.ratio} · {lightboxAsset.width}×{lightboxAsset.height}
+                  </span>
+                  {lightboxAsset.mood_label && (
+                    <span className="rounded bg-amber-300/20 px-2 py-0.5 text-[11.5px] text-amber-200">
+                      {lightboxAsset.mood_label}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-[12px] text-white/70">
+                  {lightboxAsset.preset_label} · {lightboxAsset.style_label}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex overflow-hidden rounded-lg border border-white/20 bg-white/10">
+                  {(['fit', '100', '150'] as const).map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => setLightboxZoom(z)}
+                      className={`lx-focus-ring px-2.5 py-1 text-[12px] font-semibold transition ${
+                        lightboxZoom === z ? 'bg-white text-black' : 'text-white/85 hover:bg-white/15'
+                      }`}
+                    >
+                      {z === 'fit' ? '맞춤' : `${z}%`}
+                    </button>
+                  ))}
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onInsertAssetToBlock(lightboxAsset, focusedBlockId);
+                      setLightboxAsset(null);
+                    }}
+                    className="lx-focus-ring inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-[12px] font-semibold text-black hover:bg-white/90"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> 블록에 삽입
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleDownloadAsset(lightboxAsset)}
+                  className="lx-focus-ring inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-white/20"
+                >
+                  <Download className="h-3.5 w-3.5" /> PNG 다운로드
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxAsset(null)}
+                  aria-label="확대 창 닫기"
+                  className="lx-focus-ring rounded-lg border border-white/25 bg-white/10 p-1.5 text-white hover:bg-white/20"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Canvas */}
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
+              {hasPrev && (
+                <button
+                  type="button"
+                  aria-label="이전 이미지"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxZoom('fit');
+                    setLightboxAsset(assets[idx - 1]);
+                  }}
+                  className="lx-focus-ring fixed left-4 top-1/2 z-10 -translate-y-1/2 rounded-full bg-black/60 p-2.5 text-white hover:bg-black/85"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+              )}
+              <img
+                src={lightboxAsset.url}
+                alt={lightboxAsset.title}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxZoom((cur) => (cur === 'fit' ? '100' : 'fit'));
+                }}
+                style={
+                  lightboxZoom === 'fit'
+                    ? { maxHeight: '80vh', maxWidth: '90vw' }
+                    : lightboxZoom === '100'
+                      ? { width: `${lightboxAsset.width}px`, maxWidth: 'none' }
+                      : { width: `${Math.round(lightboxAsset.width * 1.5)}px`, maxWidth: 'none' }
+                }
+                className="cursor-zoom-in rounded-md bg-transparent object-contain shadow-2xl"
+              />
+              {hasNext && (
+                <button
+                  type="button"
+                  aria-label="다음 이미지"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxZoom('fit');
+                    setLightboxAsset(assets[idx + 1]);
+                  }}
+                  className="lx-focus-ring fixed right-4 top-1/2 z-10 -translate-y-1/2 rounded-full bg-black/60 p-2.5 text-white hover:bg-black/85"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
