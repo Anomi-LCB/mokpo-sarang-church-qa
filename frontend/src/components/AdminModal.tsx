@@ -50,7 +50,7 @@ import {
   loadUserProfile,
   type UserProfile,
 } from '../profileStore';
-import type { ThemeMode } from '../themeStore';
+import { THEME_META, type ThemeMode } from '../themeStore';
 import type {
   AiConnectionMode,
   AiTestResult,
@@ -66,6 +66,7 @@ import type {
   NetworkSummary,
   Notebook,
   OllamaStatus,
+  ThemeId,
   UpdateCheckResponse,
   WatchtowerStatus,
 } from '../types';
@@ -132,6 +133,9 @@ interface Props {
   onTokenSaverModeChange?: (enabled: boolean) => void;
   themeMode: ThemeMode;
   onThemeModeChange: (mode: ThemeMode) => void;
+  themeId?: ThemeId;
+  onThemeIdChange?: (id: ThemeId) => void;
+  churchTagline?: string;
   onNotebooksChanged: (selectId?: string) => void;
   onPinSecurityChanged?: (isDefaultPin: boolean) => void;
   onClose: () => void;
@@ -153,6 +157,9 @@ export const AdminModal: React.FC<Props> = ({
   onTokenSaverModeChange,
   themeMode,
   onThemeModeChange,
+  themeId,
+  onThemeIdChange,
+  churchTagline,
   onNotebooksChanged,
   onPinSecurityChanged,
   onClose,
@@ -1164,121 +1171,141 @@ export const AdminModal: React.FC<Props> = ({
         aria-modal="true"
         aria-label="LEXIA 환경 설정"
         data-modal="settings"
-        className="modal-enter flex h-[min(86dvh,760px)] w-full max-w-[900px] flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(86dvh,780px)] w-full max-w-[960px] flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated text-lx-ink shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Fixed Non-Shrinking Modal Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-surface px-5 py-3.5">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-[15px] font-bold tracking-[-0.02em] text-lx-ink">
-                LEXIA <span className="font-medium text-lx-muted">렉시아</span> · 환경 설정
-              </h3>
-              <span className="rounded bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
-                v{updateInfo?.current_version || '12.1.0'}
-              </span>
-            </div>
-            <p className="mt-0.5 truncate text-[11.5px] text-lx-muted">
-              말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실
-            </p>
+        {/* Fixed Clean Modal Header */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-surface px-5 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <LexiaLogo variant="header" />
+            <span className="h-3.5 w-px bg-lx-border-strong" aria-hidden="true" />
+            <h3 className="truncate text-[14.5px] font-bold tracking-[-0.02em] text-lx-ink">
+              환경 설정
+            </h3>
+            <span className="shrink-0 rounded bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
+              v{updateInfo?.current_version || '12.1.0'}
+            </span>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="닫기"
             title="설정 창 닫기"
-            className="rounded-lg p-1.5 text-lx-muted transition hover:bg-black/[0.06] hover:text-lx-ink"
+            className="lx-focus-ring rounded-lg p-1.5 text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Fixed Non-Shrinking Tab Bar (Zero vertical clipping!) */}
-        <div
-          data-role="settings-tabs"
-          className="scroll-fade-r flex shrink-0 items-center gap-1 overflow-x-auto border-b border-black/[0.08] bg-lx-subtle px-4 pt-1.5"
-        >
-          <button
-            type="button"
-            onClick={() => setTab('connect')}
-            className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-              tab === 'connect' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
-            }`}
-          >
-            <QrCode className="h-3.5 w-3.5 shrink-0" />
-            <span>연결 · APK</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('profile')}
-            className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-              tab === 'profile' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
-            }`}
-          >
-            <UserCheck className="h-3.5 w-3.5 shrink-0" />
-            <span>내 기본 정보</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('cli')}
-            className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-              tab === 'cli' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
-            }`}
-          >
-            <Terminal className="h-3.5 w-3.5 shrink-0" />
-            <span>화면 · AI 엔진</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('updates')}
-            className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-              tab === 'updates' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
-            }`}
-          >
-            <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>정보 · 업데이트</span>
-            {updateInfo?.update_available && (
-              <span className="h-1.5 w-1.5 rounded-full bg-lx-accent" aria-hidden="true" />
-            )}
-          </button>
-          {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => setTab('security')}
-                className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-                  tab === 'security' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
-                }`}
-              >
-                <Shield className="h-3.5 w-3.5 shrink-0" />
-                <span>보안 · PIN</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('notebooks')}
-                className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-                  tab === 'notebooks' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
-                }`}
-              >
-                <Database className="h-3.5 w-3.5 shrink-0" />
-                <span>노트북 · 백업</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('feedback')}
-                className={`chip-nowrap inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[12px] font-semibold transition ${
-                  tab === 'feedback' ? 'border-lx-accent text-lx-ink' : 'border-transparent text-lx-muted hover:text-lx-ink'
-                }`}
-              >
-                <Inbox className="h-3.5 w-3.5 shrink-0" />
-                <span>제작자 제보함</span>
-              </button>
-            </>
-          )}
+        {/* Mobile Compact Horizontal Category Strip */}
+        <div className="scroll-fade-r flex shrink-0 items-center gap-1 overflow-x-auto border-b border-lx-border bg-lx-rail px-3 py-2 sm:hidden">
+          {(
+            [
+              { id: 'cli' as AdminTab, label: '화면 · AI', Icon: Terminal },
+              { id: 'profile' as AdminTab, label: '내 정보', Icon: UserCheck },
+              { id: 'connect' as AdminTab, label: '연결 · QR', Icon: QrCode },
+              ...(isAdmin
+                ? [
+                    { id: 'security' as AdminTab, label: '보안', Icon: Shield },
+                    { id: 'notebooks' as AdminTab, label: '노트북', Icon: Database },
+                    { id: 'feedback' as AdminTab, label: '제보함', Icon: Inbox },
+                  ]
+                : []),
+              { id: 'updates' as AdminTab, label: '정보', Icon: ArrowUpCircle },
+            ]
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`lx-focus-ring chip-nowrap inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold transition ${
+                tab === id
+                  ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)] ring-1 ring-lx-accent-border'
+                  : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span>{label}</span>
+              {id === 'updates' && updateInfo?.update_available && (
+                <span className="h-1.5 w-1.5 rounded-full bg-lx-accent" aria-hidden="true" />
+              )}
+            </button>
+          ))}
         </div>
 
-        {/* Fixed-Height Scrollable Body with Persistent Right Scrollbar */}
-        <div className="settings-scroll min-h-0 flex-1 overflow-y-scroll bg-lx-surface px-5 py-4 sm:px-6 sm:py-5">
+        {/* Categorized Desktop Left Sidebar + Content Area */}
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          <aside
+            data-role="settings-tabs"
+            aria-label="설정 카테고리"
+            className="hidden w-[212px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-lx-border bg-lx-rail p-3 sm:flex"
+          >
+            {(
+              [
+                {
+                  group: '일반 · 화면',
+                  items: [
+                    { id: 'cli' as AdminTab, label: '화면 · AI 엔진', Icon: Terminal },
+                    { id: 'profile' as AdminTab, label: '내 기본 정보', Icon: UserCheck },
+                  ],
+                },
+                {
+                  group: '연결 · 기기',
+                  items: [
+                    { id: 'connect' as AdminTab, label: '연결 · QR · APK', Icon: QrCode },
+                  ],
+                },
+                ...(isAdmin
+                  ? [
+                      {
+                        group: '관리 · 데이터',
+                        items: [
+                          { id: 'security' as AdminTab, label: '보안 · PIN', Icon: Shield },
+                          { id: 'notebooks' as AdminTab, label: '노트북 · 백업', Icon: Database },
+                          { id: 'feedback' as AdminTab, label: '제작자 제보함', Icon: Inbox },
+                        ],
+                      },
+                    ]
+                  : []),
+                {
+                  group: '정보',
+                  items: [
+                    { id: 'updates' as AdminTab, label: '정보 · 업데이트', Icon: ArrowUpCircle },
+                  ],
+                },
+              ]
+            ).map(({ group, items }) => (
+              <div key={group} className="space-y-1">
+                <div className="px-2.5 pb-0.5 text-[11.5px] font-semibold text-lx-muted">
+                  {group}
+                </div>
+                {items.map(({ id, label, Icon }) => {
+                  const active = tab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setTab(id)}
+                      className={`lx-focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition ${
+                        active
+                          ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)] ring-1 ring-lx-accent-border'
+                          : 'font-medium text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
+                      }`}
+                    >
+                      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-lx-accent' : 'text-lx-muted'}`} />
+                      <span className="truncate">{label}</span>
+                      {id === 'updates' && updateInfo?.update_available && (
+                        <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-lx-accent" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </aside>
+
+          {/* Fixed-Height Scrollable Body with Persistent Right Scrollbar */}
+          <div className="settings-scroll min-h-0 min-w-0 flex-1 overflow-y-scroll bg-lx-surface px-5 py-4 sm:px-6 sm:py-5">
           {msg && (
             <div className="mb-4 rounded-xl border border-lx-accent-border bg-lx-accent/[0.06] px-3.5 py-2.5 text-xs font-medium text-lx-ink">
               {msg}
@@ -1834,36 +1861,64 @@ export const AdminModal: React.FC<Props> = ({
             <div className="space-y-4">
               {/* Display Layout & Theme Options (Available for all users) */}
               <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-3">
-                  <div>
-                    <p className="text-xs font-semibold text-lx-ink">화면 테마 (라이트 · 다크 모드)</p>
-                    <p className="text-[11.5px] text-lx-muted">
-                      야간·장시간 문서 검토 시 눈의 피로를 줄여 주는 다크 모드를 선택할 수 있습니다
-                    </p>
+                <div className="space-y-2.5 border-b border-black/[0.06] pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold text-lx-ink">화면 테마</p>
+                      <p className="text-[11.5px] text-lx-muted">
+                        라이트·다크·양피지·고대비 4종 테마 및 시스템 연동
+                      </p>
+                    </div>
+                    <div className="inline-flex rounded-lg bg-lx-subtle p-0.5">
+                      {(
+                        [
+                          { id: 'light', label: '라이트', Icon: Sun },
+                          { id: 'dark', label: '다크', Icon: Moon },
+                          { id: 'system', label: '시스템', Icon: Monitor },
+                        ] as const
+                      ).map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => onThemeModeChange(id)}
+                          className={`lx-focus-ring chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                            themeMode === id
+                              ? 'bg-lx-elevated text-lx-ink shadow-2xs ring-1 ring-lx-border'
+                              : 'text-lx-muted hover:text-lx-ink'
+                          }`}
+                        >
+                          <Icon className="h-3 w-3" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="inline-flex rounded-lg bg-lx-subtle p-0.5">
-                    {(
-                      [
-                        { id: 'light', label: '라이트', Icon: Sun },
-                        { id: 'dark', label: '다크', Icon: Moon },
-                        { id: 'system', label: '시스템', Icon: Monitor },
-                      ] as const
-                    ).map(({ id, label, Icon }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => onThemeModeChange(id)}
-                        className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
-                          themeMode === id
-                            ? 'bg-white text-lx-ink shadow-2xs'
-                            : 'text-lx-muted hover:text-lx-ink'
-                        }`}
-                      >
-                        <Icon className="h-3 w-3" />
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
+                  {themeId && onThemeIdChange && (
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {(
+                        [
+                          { id: 'ivory', label: '상아색 주간' },
+                          { id: 'midnight', label: '심야 다크' },
+                          { id: 'parchment', label: '따뜻한 양피지' },
+                          { id: 'high-contrast', label: '고대비 강단' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          title={THEME_META[opt.id].desc}
+                          onClick={() => onThemeIdChange(opt.id)}
+                          className={`lx-focus-ring rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
+                            themeId === opt.id
+                              ? 'border-lx-accent-border bg-lx-accent-soft text-lx-ink'
+                              : 'border-lx-border bg-lx-subtle text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-3">
@@ -2738,6 +2793,7 @@ export const AdminModal: React.FC<Props> = ({
             <AdminUpdatesTab
               isAdmin={isAdmin}
               updateInfo={updateInfo}
+              churchTagline={churchTagline}
               checkingUpdate={checkingUpdate}
               updateRestarting={updateRestarting}
               busyAction={busyAction}
@@ -3182,6 +3238,7 @@ export const AdminModal: React.FC<Props> = ({
               handleRestoreBackup={handleRestoreBackup}
             />
           )}
+          </div>
         </div>
       </div>
 

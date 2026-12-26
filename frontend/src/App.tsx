@@ -1430,11 +1430,18 @@ export function App() {
           )}
 
           <ToolbarTip
-            label={`${churchProfile?.app_title || 'LEXIA (렉시아)'} — ${churchProfile?.tagline || '말씀·텍스트(Lexis) + 공간(-ia) · 문서와 책에서 지혜를 길어 올리는 지능형 작업실'}`}
+            label="환경 설정 · 정보"
             align="left"
             className="hidden sm:inline-flex"
           >
-            <LexiaLogo variant="header" />
+            <button
+              type="button"
+              onClick={() => setAdminModalTab('cli')}
+              aria-label="LEXIA 환경 설정 및 정보 열기"
+              className="lx-focus-ring inline-flex items-center rounded-lg px-1.5 py-1 transition hover:bg-lx-hover"
+            >
+              <LexiaLogo variant="header" />
+            </button>
           </ToolbarTip>
           <span className="hidden h-3.5 w-px shrink-0 bg-lx-border-strong sm:inline-block" aria-hidden="true" />
 
@@ -2226,6 +2233,9 @@ export function App() {
             onTokenSaverModeChange={handleTokenSaverMode}
             themeMode={themeMode}
             onThemeModeChange={handleThemeModeChange}
+            themeId={themeId}
+            onThemeIdChange={handleThemeIdChange}
+            churchTagline={churchProfile?.tagline}
             onNotebooksChanged={(sel) => void loadNotebooks(sel, false)}
             onPinSecurityChanged={(isDef) =>
               setAuth((prev) => (prev ? { ...prev, is_default_pin: isDef } : prev))

@@ -17,6 +17,7 @@ import { MarkdownView } from '../MarkdownView';
 interface AdminUpdatesTabProps {
   isAdmin: boolean;
   updateInfo: UpdateCheckResponse | null;
+  churchTagline?: string;
   checkingUpdate: boolean;
   updateRestarting: boolean;
   busyAction: boolean;
@@ -38,6 +39,7 @@ interface AdminUpdatesTabProps {
 export const AdminUpdatesTab: React.FC<AdminUpdatesTabProps> = ({
   isAdmin,
   updateInfo,
+  churchTagline,
   checkingUpdate,
   updateRestarting,
   busyAction,
@@ -68,7 +70,7 @@ export const AdminUpdatesTab: React.FC<AdminUpdatesTabProps> = ({
               </span>
             </div>
             <p className="text-[13px] font-semibold text-lx-ink-2">
-              말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실
+              {churchTagline || '말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실'}
             </p>
             <p className="text-[12px] leading-relaxed text-lx-muted">
               방대한 교회 규정집·회의록·양육 교재를 다단계 폴더와 재귀 규칙으로 정리하고, 원문 근거 100% 기반의 행정 Q&amp;A·공문 서식·부서 표준화·도서 해부 강의안까지 한 공간에서 완성합니다.
