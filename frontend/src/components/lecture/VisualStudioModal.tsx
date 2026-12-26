@@ -85,6 +85,15 @@ function getAssetAspectStyle(ast: LectureVisualAsset): React.CSSProperties {
   return { aspectRatio: `${clamped.toFixed(3)} / 1` };
 }
 
+const SHORT_PRESET_LABELS: Record<string, string> = {
+  cover_banner: '대표 표지',
+  scripture_card: '말씀 카드',
+  key_quote_card: '인용 카드',
+  promo_poster: '홍보 포스터',
+  diagram_visual: '시각 도해',
+  weekly_challenge: '실천 카드',
+};
+
 const PresetRatioThumb: React.FC<{ presetId: string; ratio: string; active: boolean }> = ({
   presetId,
   ratio,
@@ -92,61 +101,64 @@ const PresetRatioThumb: React.FC<{ presetId: string; ratio: string; active: bool
 }) => {
   const frameSize =
     ratio === '16:9'
-      ? 'w-[42px] h-[24px]'
+      ? 'w-[60px] h-[34px]'
       : ratio === '1:1'
-        ? 'w-[30px] h-[30px]'
+        ? 'w-[44px] h-[44px]'
         : ratio === '4:5'
-          ? 'w-[26px] h-[33px]'
-          : 'w-[25px] h-[34px]';
+          ? 'w-[38px] h-[47px]'
+          : 'w-[36px] h-[48px]';
   const strokeCls = active
     ? 'border-[var(--lx-accent)] bg-lx-elevated shadow-sm'
-    : 'border-lx-border-strong/60 bg-lx-elevated/90';
-  const barCls = active ? 'bg-[var(--lx-accent)]' : 'bg-lx-muted/55';
+    : 'border-lx-border-strong/65 bg-lx-elevated/95';
+  const barCls = active ? 'bg-[var(--lx-accent)]' : 'bg-lx-muted/60';
   const barSoftCls = active ? 'bg-[var(--lx-accent)]/35' : 'bg-lx-muted/25';
 
   return (
-    <div className="flex h-[38px] w-[46px] shrink-0 items-center justify-center rounded-md bg-lx-rail/80">
-      <div className={`relative flex flex-col overflow-hidden rounded-[3px] border-[1.5px] p-[3px] transition ${frameSize} ${strokeCls}`}>
+    <div className="flex h-[58px] w-full items-center justify-center rounded-lg bg-lx-rail/85">
+      <div className={`relative flex flex-col overflow-hidden rounded-[4px] border-[1.5px] p-[4px] transition ${frameSize} ${strokeCls}`}>
         {presetId === 'promo_poster' ? (
           <>
-            <div className={`h-[44%] w-full rounded-[1px] ${barCls}`} />
-            <div className={`mt-[3px] h-[2px] w-[80%] rounded-full ${barCls}`} />
-            <div className={`mt-[2px] h-[2px] w-[60%] rounded-full ${barSoftCls}`} />
-            <div className={`mt-auto h-[22%] w-full rounded-[1px] ${barSoftCls}`} />
+            <div className={`h-[44%] w-full rounded-[1.5px] ${barCls}`} />
+            <div className={`mt-[4px] h-[2.5px] w-[82%] rounded-full ${barCls}`} />
+            <div className={`mt-[2.5px] h-[2px] w-[62%] rounded-full ${barSoftCls}`} />
+            <div className={`mt-auto h-[22%] w-full rounded-[1.5px] ${barSoftCls}`} />
           </>
         ) : presetId === 'diagram_visual' ? (
-          <div className="flex h-full items-center gap-[2px]">
-            <div className={`h-[68%] flex-1 rounded-[1px] ${barSoftCls}`} />
-            <div className={`h-[68%] flex-1 rounded-[1px] ${barCls} opacity-75`} />
-            <div className={`h-[68%] flex-1 rounded-[1px] ${barSoftCls}`} />
+          <div className="flex h-full items-center gap-[3px]">
+            <div className={`h-[68%] flex-1 rounded-[1.5px] ${barSoftCls}`} />
+            <div className={`h-[68%] flex-1 rounded-[1.5px] ${barCls} opacity-80`} />
+            <div className={`h-[68%] flex-1 rounded-[1.5px] ${barSoftCls}`} />
           </div>
         ) : presetId === 'cover_banner' ? (
-          <div className="flex h-full items-center gap-[3px]">
-            <div className="flex flex-1 flex-col gap-[2px]">
-              <div className={`h-[3px] w-[85%] rounded-full ${barCls}`} />
-              <div className={`h-[2px] w-[60%] rounded-full ${barSoftCls}`} />
+          <div className="flex h-full items-center gap-[4px]">
+            <div className="flex flex-1 flex-col gap-[3px]">
+              <div className={`h-[3.5px] w-[86%] rounded-full ${barCls}`} />
+              <div className={`h-[2.5px] w-[64%] rounded-full ${barSoftCls}`} />
+              <div className={`h-[2px] w-[48%] rounded-full ${barSoftCls}`} />
             </div>
-            <div className={`h-[78%] w-[34%] rounded-[1px] ${barSoftCls}`} />
+            <div className={`h-[80%] w-[34%] rounded-[1.5px] ${barSoftCls}`} />
           </div>
         ) : presetId === 'weekly_challenge' ? (
-          <div className="flex h-full flex-col gap-[2px]">
-            <div className={`h-[20%] w-full rounded-[1px] ${barCls}`} />
-            <div className={`h-[18%] w-full rounded-[1px] ${barSoftCls}`} />
-            <div className={`h-[18%] w-full rounded-[1px] ${barSoftCls}`} />
-            <div className={`h-[18%] w-full rounded-[1px] ${barSoftCls}`} />
+          <div className="flex h-full flex-col gap-[3px]">
+            <div className={`h-[22%] w-full rounded-[1.5px] ${barCls}`} />
+            <div className={`h-[18%] w-full rounded-[1.5px] ${barSoftCls}`} />
+            <div className={`h-[18%] w-full rounded-[1.5px] ${barSoftCls}`} />
+            <div className={`h-[18%] w-full rounded-[1.5px] ${barSoftCls}`} />
           </div>
         ) : presetId === 'scripture_card' ? (
-          <div className="flex h-full flex-col items-center justify-center gap-[2.5px]">
-            <div className={`h-[4px] w-[4px] rounded-full ${barCls}`} />
-            <div className={`h-[2px] w-[78%] rounded-full ${barCls}`} />
-            <div className={`h-[2px] w-[60%] rounded-full ${barSoftCls}`} />
+          <div className="flex h-full flex-col items-center justify-center gap-[3.5px]">
+            <div className={`h-[6px] w-[6px] rounded-full ${barCls}`} />
+            <div className={`h-[2.5px] w-[78%] rounded-full ${barCls}`} />
+            <div className={`h-[2.5px] w-[60%] rounded-full ${barSoftCls}`} />
+            <div className={`mt-[2px] h-[1.5px] w-[36%] rounded-full ${barCls} opacity-60`} />
           </div>
         ) : (
           <div className="flex h-full flex-col justify-between">
-            <div className={`h-[2px] w-[55%] rounded-full ${barCls}`} />
-            <div className={`border-l-2 pl-[2px] ${active ? 'border-[var(--lx-accent)]' : 'border-lx-muted/50'}`}>
-              <div className={`h-[2px] w-[85%] rounded-full ${barCls}`} />
-              <div className={`mt-[2px] h-[2px] w-[65%] rounded-full ${barSoftCls}`} />
+            <div className={`h-[2.5px] w-[58%] rounded-full ${barCls}`} />
+            <div className={`border-l-2 pl-[3px] ${active ? 'border-[var(--lx-accent)]' : 'border-lx-muted/50'}`}>
+              <div className={`h-[2.5px] w-[86%] rounded-full ${barCls}`} />
+              <div className={`mt-[2.5px] h-[2px] w-[65%] rounded-full ${barSoftCls}`} />
+              <div className={`mt-[2px] h-[2px] w-[72%] rounded-full ${barSoftCls}`} />
             </div>
             <div className={`h-[1.5px] w-full rounded-full ${barSoftCls}`} />
           </div>
@@ -165,19 +177,20 @@ const StyleSwatchPreview: React.FC<{
   if (styleId === 'fine_art') {
     return (
       <div
-        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[4px] border border-[#D4AE6A]/60"
-        style={{ background: 'radial-gradient(circle at 70% 28%, rgba(229,185,106,0.48), #14171D 76%)' }}
+        className="relative h-[46px] w-full overflow-hidden rounded-lg border border-[#D4AE6A]/60"
+        style={{ background: 'radial-gradient(circle at 70% 28%, rgba(229,185,106,0.52), #14171D 76%)' }}
       >
-        <div className="absolute inset-[3px] border border-[#D4AE6A]/55" />
+        <div className="absolute inset-[4px] border border-[#D4AE6A]/60" />
+        <div className="absolute inset-[7px] border border-[#D4AE6A]/25" />
       </div>
     );
   }
   if (styleId === 'watercolor') {
     return (
       <div
-        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[4px] border border-black/10"
+        className="relative h-[46px] w-full overflow-hidden rounded-lg border border-black/10"
         style={{
-          background: `radial-gradient(circle at 78% 22%, ${accentSoft} 0%, transparent 62%), radial-gradient(circle at 20% 82%, ${accent}55 0%, transparent 64%), ${bg}`,
+          background: `radial-gradient(circle at 78% 22%, ${accentSoft} 0%, transparent 62%), radial-gradient(circle at 20% 82%, ${accent}66 0%, transparent 64%), radial-gradient(circle at 48% 50%, #F4E3CC 0%, transparent 68%), ${bg}`,
         }}
       />
     );
@@ -185,50 +198,54 @@ const StyleSwatchPreview: React.FC<{
   if (styleId === 'warm_photo') {
     return (
       <div
-        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[4px] border border-black/10"
+        className="relative h-[46px] w-full overflow-hidden rounded-lg border border-black/10"
         style={{
           background: `linear-gradient(135deg, #FFF3D8 0%, #D3DFD5 55%, ${accent}66 100%)`,
         }}
       >
-        <div className="absolute -top-1 left-2 h-10 w-3 rotate-[24deg] bg-white/55 blur-[1px]" />
-        <div className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-white/70" />
+        <div className="absolute -top-2 left-4 h-16 w-4 rotate-[24deg] bg-white/55 blur-[1.5px]" />
+        <div className="absolute -top-2 right-6 h-16 w-3 rotate-[24deg] bg-white/35 blur-[1px]" />
+        <div className="absolute right-2.5 top-2 h-2.5 w-2.5 rounded-full bg-white/75" />
+        <div className="absolute bottom-2 left-3 h-2 w-2 rounded-full bg-white/55" />
       </div>
     );
   }
   if (styleId === 'woodcut') {
     return (
       <div
-        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[2px] border-[1.5px] border-[#1E1812]/65"
+        className="relative h-[46px] w-full overflow-hidden rounded-lg border-[1.5px] border-[#1E1812]/65"
         style={{
-          backgroundImage: `repeating-linear-gradient(45deg, ${accent}22, ${accent}22 2px, transparent 2px, transparent 5px)`,
+          backgroundImage: `repeating-linear-gradient(45deg, ${accent}28, ${accent}28 2px, transparent 2px, transparent 5px)`,
           backgroundColor: bg,
         }}
       >
-        <div className="absolute inset-[3px] border border-[#6E3526]/55 bg-[#F8F4EC]/75" />
+        <div className="absolute inset-[5px] border border-[#6E3526]/60 bg-[#F8F4EC]/80" />
       </div>
     );
   }
   if (styleId === 'clean_vector') {
     return (
       <div
-        className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[5px] border border-black/10"
+        className="relative h-[46px] w-full overflow-hidden rounded-lg border border-black/10"
         style={{ backgroundColor: bg }}
       >
-        <div className="absolute left-0 right-0 top-0 h-[4px]" style={{ backgroundColor: accent }} />
-        <div className="absolute -bottom-2 -right-1 h-5 w-6 rounded-tl-full bg-[#E8DEC8]" />
-        <div className="absolute right-2 top-2 h-2 w-2 rounded-full" style={{ backgroundColor: accent, opacity: 0.7 }} />
+        <div className="absolute left-0 right-0 top-0 h-[5px]" style={{ backgroundColor: accent }} />
+        <div className="absolute -bottom-3 -right-2 h-8 w-10 rounded-tl-full bg-[#E8DEC8]" />
+        <div className="absolute right-4 top-3 h-3.5 w-3.5 rounded-full" style={{ backgroundColor: accent, opacity: 0.25 }} />
+        <div className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full" style={{ backgroundColor: accent, opacity: 0.78 }} />
       </div>
     );
   }
   // swiss_line
   return (
     <div
-      className="relative h-[28px] w-[38px] shrink-0 overflow-hidden rounded-[2px] border border-black/15"
+      className="relative h-[46px] w-full overflow-hidden rounded-lg border border-black/15"
       style={{ backgroundColor: bg }}
     >
-      <div className="absolute bottom-0 left-0 top-0 w-[5px]" style={{ backgroundColor: accent }} />
-      <div className="absolute bottom-2 left-2.5 right-2 h-[1.5px] bg-black/20" />
-      <div className="absolute right-1.5 top-1.5 h-3 w-3 rounded-full border border-black/25" style={{ backgroundColor: accentSoft }} />
+      <div className="absolute bottom-0 left-0 top-0 w-[6px]" style={{ backgroundColor: accent }} />
+      <div className="absolute bottom-2.5 left-3.5 right-3 h-[1.5px] bg-black/20" />
+      <div className="absolute left-3.5 top-2.5 h-[2px] w-6 bg-black/35" />
+      <div className="absolute right-2.5 top-2 h-4 w-4 rounded-full border border-black/25" style={{ backgroundColor: accentSoft }} />
     </div>
   );
 };
@@ -468,30 +485,28 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
         className="modal-enter flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated text-lx-ink shadow-2xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-lx-border bg-lx-rail px-5 py-3.5">
-          <div>
-            <h2 id="lx-visual-studio-title" className="font-serif text-[18px] font-bold tracking-[-0.02em]">
-              비주얼 · 창작 제작실
-            </h2>
-            <p className="text-[11.5px] text-lx-muted">
-              강의 표지·카드뉴스·포스터·시각 도해·8종 인포그래픽 및 확장 콘텐츠를 한곳에서 만듭니다.
-            </p>
-          </div>
+        <div className="flex items-center justify-between gap-3 border-b border-lx-border bg-lx-rail px-5 py-3">
+          <h2 id="lx-visual-studio-title" className="font-serif text-[17px] font-bold tracking-[-0.02em]">
+            비주얼 · 창작 제작실
+          </h2>
           <div className="flex items-center gap-2">
-            <label className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 sm:inline-flex">
+            <label
+              title="AI 키 연결 시 이미지 생성, 미설정 시 오프라인 고해상도 자동 렌더링"
+              className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[12px] font-medium text-lx-ink-2 sm:inline-flex"
+            >
               <input
                 type="checkbox"
                 checked={useAi}
                 onChange={(e) => setUseAi(e.target.checked)}
                 className="accent-[var(--lx-accent)]"
               />
-              AI 생성 우선 (미설정 시 오프라인 0원)
+              AI 우선
             </label>
             <button
               type="button"
               onClick={onClose}
               aria-label="닫기"
-              className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+              className="lx-focus-ring rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
             >
               <X className="h-4 w-4" />
             </button>
@@ -536,30 +551,30 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                 )}
 
                 <div>
-                  <div className="mb-1.5 text-[12px] font-semibold text-lx-ink-2">1. 이미지 유형 · 비율 선택</div>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  <div className="mb-2 text-[12px] font-semibold text-lx-ink-2">유형 · 비율</div>
+                  <div className="grid grid-cols-3 gap-2">
                     {presets.presets.map((p) => {
                       const active = presetId === p.id;
                       return (
                         <button
                           key={p.id}
                           type="button"
+                          title={p.desc}
                           onClick={() => setPresetId(p.id)}
-                          className={`lx-focus-ring flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                          className={`lx-focus-ring flex flex-col gap-1.5 rounded-xl border p-2 text-center transition ${
                             active
                               ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-ink'
                               : 'border-lx-border bg-lx-surface text-lx-ink-2 hover:bg-lx-hover'
                           }`}
                         >
                           <PresetRatioThumb presetId={p.id} ratio={p.ratio} active={active} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="truncate text-[12px] font-semibold">{p.label}</span>
-                              <span className="shrink-0 rounded bg-lx-rail px-1.5 py-0.5 font-mono text-[11.5px] text-lx-muted">
-                                {p.ratio}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 text-[11.5px] leading-snug text-lx-muted">{p.desc}</div>
+                          <div className="flex items-center justify-center gap-1">
+                            <span className="truncate text-[11.5px] font-semibold">
+                              {SHORT_PRESET_LABELS[p.id] || p.label}
+                            </span>
+                            <span className="shrink-0 rounded bg-lx-rail px-1 py-0.5 font-mono text-[11.5px] text-lx-muted">
+                              {p.ratio}
+                            </span>
                           </div>
                         </button>
                       );
@@ -568,16 +583,17 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                 </div>
 
                 <div>
-                  <div className="mb-1.5 text-[12px] font-semibold text-lx-ink-2">2. 아트 스타일 선택</div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="mb-2 text-[12px] font-semibold text-lx-ink-2">아트 스타일</div>
+                  <div className="grid grid-cols-3 gap-2">
                     {presets.styles.map((s) => {
                       const active = styleId === s.id;
                       return (
                         <button
                           key={s.id}
                           type="button"
+                          title={s.tagline || s.label}
                           onClick={() => setStyleId(s.id)}
-                          className={`lx-focus-ring flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition ${
+                          className={`lx-focus-ring flex flex-col gap-1.5 rounded-xl border p-2 text-center transition ${
                             active
                               ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-ink'
                               : 'border-lx-border bg-lx-surface text-lx-ink-2 hover:bg-lx-hover'
@@ -589,12 +605,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                             accent={s.accent}
                             accentSoft={s.accent_soft}
                           />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-[12px] font-semibold">{s.label}</div>
-                            {s.tagline && (
-                              <div className="truncate text-[11.5px] text-lx-muted">{s.tagline}</div>
-                            )}
-                          </div>
+                          <div className="truncate text-[11.5px] font-semibold">{s.label}</div>
                         </button>
                       );
                     })}
@@ -611,11 +622,11 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                         type="button"
                         onClick={() => setShowCustomOptions((prev) => !prev)}
                         aria-expanded={showCustomOptions}
-                        className="lx-focus-ring flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition hover:bg-lx-hover"
+                        className="lx-focus-ring flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition hover:bg-lx-hover"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <span className="text-[12px] font-semibold text-lx-ink-2">
-                            세부 문구 · 배경 분위기 직접 지정
+                            문구 · 분위기 지정
                           </span>
                           <span
                             className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
@@ -624,7 +635,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                                 : 'bg-lx-rail text-lx-muted'
                             }`}
                           >
-                            {customCount > 0 ? `${customCount}개 입력됨` : '선택 · 자동 반영'}
+                            {customCount > 0 ? `${customCount}개` : '선택'}
                           </span>
                         </div>
                         {showCustomOptions ? (
@@ -639,28 +650,28 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                             type="text"
                             value={customTitle}
                             onChange={(e) => setCustomTitle(e.target.value)}
-                            placeholder={`제목 (기본: ${plan.title})`}
+                            placeholder="제목"
                             className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[12px] focus:border-[var(--lx-accent-border)]"
                           />
                           <input
                             type="text"
                             value={customSubtitle}
                             onChange={(e) => setCustomSubtitle(e.target.value)}
-                            placeholder="부제 · 성경 장절 · 출처 (선택)"
+                            placeholder="부제 · 출처"
                             className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[12px] focus:border-[var(--lx-accent-border)]"
                           />
                           <textarea
                             rows={2}
                             value={customBody}
                             onChange={(e) => setCustomBody(e.target.value)}
-                            placeholder="본문 인용구 또는 실천 항목(줄바꿈 구분, 선택)"
+                            placeholder="본문 · 실천 항목"
                             className="lx-focus-ring w-full resize-none rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[12px] focus:border-[var(--lx-accent-border)]"
                           />
                           <input
                             type="text"
                             value={customPrompt}
                             onChange={(e) => setCustomPrompt(e.target.value)}
-                            placeholder="배경 그림 분위기/장면 묘사 (AI 키 연결 시 적용)"
+                            placeholder="배경 묘사 (AI)"
                             className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[11.5px] focus:border-[var(--lx-accent-border)]"
                           />
                         </div>
@@ -674,10 +685,10 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                     type="button"
                     disabled={!canEdit || busyGen}
                     onClick={() => void handleGenerate()}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-lx-ink px-4 py-2.5 text-[12.5px] font-semibold text-lx-elevated transition hover:opacity-90 disabled:opacity-50"
+                    className="lx-focus-ring inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-lx-ink px-4 py-2.5 text-[12.5px] font-semibold text-lx-elevated transition hover:opacity-90 disabled:opacity-50"
                   >
                     {busyGen ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                    <span>{busyGen ? '고해상도 생성 중…' : '이미지 만들기'}</span>
+                    <span>{busyGen ? '생성 중…' : '이미지 만들기'}</span>
                   </button>
                   <input
                     ref={fileInputRef}
@@ -690,19 +701,19 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                     type="button"
                     disabled={!canEdit || busyUpload}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-lx-border bg-lx-surface px-3.5 py-2.5 text-[12px] font-semibold text-lx-ink-2 hover:bg-lx-hover disabled:opacity-50"
+                    className="lx-focus-ring inline-flex items-center gap-1.5 rounded-xl border border-lx-border bg-lx-surface px-3.5 py-2.5 text-[12px] font-semibold text-lx-ink-2 hover:bg-lx-hover disabled:opacity-50"
                   >
                     {busyUpload ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-                    <span>직접 업로드</span>
+                    <span>업로드</span>
                   </button>
                   <button
                     type="button"
                     disabled={!canEdit || busyBatch || busyGen}
                     onClick={() => void handleBatchGenerate()}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--lx-accent-border)] bg-lx-accent-soft px-3.5 py-2 text-[12px] font-semibold text-lx-accent transition hover:opacity-90 disabled:opacity-50"
+                    className="lx-focus-ring inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--lx-accent-border)] bg-lx-accent-soft px-3.5 py-2 text-[12px] font-semibold text-lx-accent transition hover:opacity-90 disabled:opacity-50"
                   >
                     {busyBatch ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
-                    <span>{busyBatch ? '핵심 블록 일괄 생성 중…' : '핵심 블록 일괄 생성 (최대 5장)'}</span>
+                    <span>{busyBatch ? '생성 중…' : '블록 일괄 생성 (최대 5장)'}</span>
                   </button>
                 </div>
               </div>
@@ -715,72 +726,68 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                   </div>
                 </div>
                 {assets.length === 0 ? (
-                  <div className="flex h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-lx-border bg-lx-surface text-center px-6">
+                  <div className="flex h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-lx-border bg-lx-surface px-6 text-center">
                     <ImageIcon className="h-8 w-8 text-lx-muted/60" />
-                    <p className="mt-2.5 text-[13px] font-medium text-lx-ink-2">아직 생성된 이미지가 없습니다</p>
-                    <p className="mt-1 text-[11.5px] text-lx-muted">
-                      왼쪽에서 비율·스타일을 고르고 <strong>이미지 만들기</strong>를 누르면 강의안·PPT·DOCX에 바로 삽입할 수 있습니다.
-                    </p>
+                    <p className="mt-2 text-[12.5px] font-medium text-lx-muted">생성된 이미지가 없습니다</p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
-                    {assets.map((ast) => (
-                      <div
-                        key={ast.id}
-                        className="group overflow-hidden rounded-xl border border-lx-border bg-lx-surface shadow-[var(--lx-shadow-xs)] transition hover:border-[var(--lx-accent-border)]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLightboxZoom('fit');
-                            setLightboxAsset(ast);
-                          }}
-                          title="클릭하여 크게 보기"
-                          className="lx-focus-ring relative block w-full overflow-hidden bg-lx-rail text-left"
-                          style={{ ...getAssetAspectStyle(ast), maxHeight: '340px' }}
+                    {assets.map((ast) => {
+                      const metaTooltip = [ast.preset_label, ast.style_label, ast.mood_label]
+                        .filter(Boolean)
+                        .join(' · ');
+                      return (
+                        <div
+                          key={ast.id}
+                          className="group overflow-hidden rounded-xl border border-lx-border bg-lx-surface shadow-[var(--lx-shadow-xs)] transition hover:border-[var(--lx-accent-border)]"
                         >
-                          <img
-                            src={ast.url}
-                            alt={ast.title}
-                            loading="lazy"
-                            className="h-full w-full object-contain transition duration-200 group-hover:scale-[1.015]"
-                          />
-                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition group-hover:bg-black/28 group-hover:opacity-100">
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-[12px] font-semibold text-white shadow-lg">
-                              <Maximize2 className="h-3.5 w-3.5" />
-                              크게 보기
-                            </span>
-                          </div>
-                        </button>
-                        <div className="p-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[12px] font-semibold text-lx-ink">{ast.title}</span>
-                            <span className="shrink-0 rounded bg-lx-rail px-1.5 py-0.5 font-mono text-[11.5px] text-lx-muted">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLightboxZoom('fit');
+                              setLightboxAsset(ast);
+                            }}
+                            title={`${metaTooltip} — 클릭하여 확대`}
+                            className="lx-focus-ring relative block w-full overflow-hidden bg-lx-rail text-left"
+                            style={{ ...getAssetAspectStyle(ast), maxHeight: '380px' }}
+                          >
+                            <img
+                              src={ast.url}
+                              alt={ast.title}
+                              loading="lazy"
+                              className="h-full w-full object-contain transition duration-200 group-hover:scale-[1.015]"
+                            />
+                            <span className="pointer-events-none absolute right-2 top-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[11.5px] text-white backdrop-blur-sm">
                               {ast.ratio}
                             </span>
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11.5px] text-lx-muted">
-                            <span>{ast.preset_label} · {ast.style_label}</span>
-                            {ast.mood_label && (
-                              <span className="rounded bg-lx-rail px-1.5 py-0.2 text-[11.5px] text-lx-ink-2">
-                                {ast.mood_label}
+                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition group-hover:bg-black/28 group-hover:opacity-100">
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-[12px] font-semibold text-white shadow-lg">
+                                <Maximize2 className="h-3.5 w-3.5" />
+                                크게 보기
                               </span>
-                            )}
-                          </div>
-                          <div className="mt-2 flex items-center gap-1.5">
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 px-2.5 py-2">
+                            <span
+                              title={`${ast.title} (${metaTooltip})`}
+                              className="min-w-0 flex-1 truncate text-[12px] font-semibold text-lx-ink"
+                            >
+                              {ast.title}
+                            </span>
                             {canEdit && (
                               <button
                                 type="button"
                                 onClick={() => onInsertAssetToBlock(ast, focusedBlockId)}
-                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-lx-accent-soft px-2 py-1 text-[11.5px] font-semibold text-lx-accent hover:opacity-85"
+                                title="블록에 삽입"
+                                className="lx-focus-ring inline-flex shrink-0 items-center gap-1 rounded-lg bg-lx-accent-soft px-2 py-1 text-[11.5px] font-semibold text-lx-accent hover:opacity-85"
                               >
-                                <Plus className="h-3 w-3" /> 블록에 삽입
+                                <Plus className="h-3 w-3" /> 삽입
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => handleDownloadAsset(ast)}
-                              className="rounded-lg border border-lx-border bg-lx-elevated p-1.5 text-lx-ink-2 hover:bg-lx-hover"
+                              className="lx-focus-ring shrink-0 rounded-lg border border-lx-border bg-lx-elevated p-1.5 text-lx-ink-2 hover:bg-lx-hover"
                               title="PNG 다운로드"
                             >
                               <Download className="h-3.5 w-3.5" />
@@ -789,7 +796,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setDeleteTarget(ast)}
-                                className="rounded-lg border border-lx-border bg-lx-elevated p-1.5 text-lx-muted hover:text-red-600"
+                                className="lx-focus-ring shrink-0 rounded-lg border border-lx-border bg-lx-elevated p-1.5 text-lx-muted hover:text-red-600"
                                 title="삭제"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -797,8 +804,8 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                             )}
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -917,36 +924,29 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
           )}
 
           {tab === 'addon' && (
-            <div className="space-y-4">
-              <p className="text-[12.5px] text-lx-muted">
-                현재 강의안의 원문과 블록을 바탕으로, 바로 강단과 소그룹에서 쓸 수 있는 확장 블록을 1클릭으로 덧붙입니다.
-              </p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {presets.creative_addons.map((ad) => (
-                  <div
-                    key={ad.id}
-                    className="flex flex-col justify-between rounded-xl border border-lx-border bg-lx-surface p-4"
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {presets.creative_addons.map((ad) => (
+                <div
+                  key={ad.id}
+                  title={ad.desc}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-lx-border bg-lx-surface px-4 py-3.5"
+                >
+                  <h3 className="text-[13.5px] font-bold text-lx-ink">{ad.label}</h3>
+                  <button
+                    type="button"
+                    disabled={!canEdit || addonBusy !== null}
+                    onClick={() => void handleGenerateAddon(ad.id, ad.label)}
+                    className="lx-focus-ring inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-lx-ink px-3 py-1.5 text-[12px] font-semibold text-lx-elevated transition hover:opacity-90 disabled:opacity-50"
                   >
-                    <div>
-                      <h3 className="text-[14px] font-bold text-lx-ink">{ad.label}</h3>
-                      <p className="mt-1 text-[12px] leading-relaxed text-lx-muted">{ad.desc}</p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!canEdit || addonBusy !== null}
-                      onClick={() => void handleGenerateAddon(ad.id, ad.label)}
-                      className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-lx-ink px-3 py-2 text-[12px] font-semibold text-lx-elevated transition hover:opacity-90 disabled:opacity-50"
-                    >
-                      {addonBusy === ad.id ? (
-                        <span className="h-2 w-2 rounded-full bg-current opacity-75" />
-                      ) : (
-                        <Plus className="h-3.5 w-3.5" />
-                      )}
-                      <span>{addonBusy === ad.id ? '생성 중…' : '강의안에 바로 추가'}</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
+                    {addonBusy === ad.id ? (
+                      <span className="h-2 w-2 rounded-full bg-current opacity-75" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                    <span>{addonBusy === ad.id ? '생성 중…' : '추가'}</span>
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </div>
