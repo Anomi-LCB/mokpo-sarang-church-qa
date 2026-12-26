@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Loader2, Sparkles, X } from 'lucide-react';
+import { ArrowRightLeft, BookOpen, Loader2, X } from 'lucide-react';
 import { api } from '../../api';
 import type { DocumentItem, LecturePlan, StdBoard, StdPublication } from '../../types';
 import { LxSkeleton } from '../ui/LxPrimitives';
@@ -118,7 +118,7 @@ export const PolicyTranspilerModal: React.FC<Props> = ({
       >
         <div className="flex items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-lx-accent" />
+            <ArrowRightLeft className="h-4 w-4 text-lx-accent" />
             <div>
               <h3 className="text-sm font-bold text-lx-ink">행정규정 → 강단·교재 자동 번역기</h3>
               <p className="text-[11.5px] text-lx-muted">

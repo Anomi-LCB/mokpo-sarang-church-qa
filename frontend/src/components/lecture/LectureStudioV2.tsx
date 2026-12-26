@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowRightLeft,
   ChevronDown,
   Copy,
   History,
   Image as ImageIcon,
   Mic,
   Network,
+  Palette,
   PanelLeft,
   PanelRight,
   Plus,
   Redo2,
   ShieldCheck,
-  Sparkles,
   Undo2,
 } from 'lucide-react';
 import { api } from '../../api';
@@ -697,7 +698,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-accent-border bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
                 title="행정규정·정관을 직분자 교육 강의안·교재로 자동 변환"
               >
-                <Sparkles className="h-3.5 w-3.5" /> 규정→강의
+                <ArrowRightLeft className="h-3.5 w-3.5" /> 규정→강의
               </button>
               <button
                 type="button"
@@ -1317,7 +1318,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             }}
             className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-lx-hover dark:hover:bg-white/8"
           >
-            <Sparkles className="h-3.5 w-3.5 text-lx-muted" /> 8종 인포그래픽 · 이미지 제작실
+            <Palette className="h-3.5 w-3.5 text-lx-muted" /> 8종 인포그래픽 · 이미지 제작실
           </button>
         </div>
       )}

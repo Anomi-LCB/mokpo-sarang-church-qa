@@ -8,8 +8,8 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
-  Sparkles,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { api, triggerTicketDownload } from '../../api';
 import type { BackupItem, Notebook } from '../../types';
@@ -351,7 +351,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                 onClick={() => void handleOptimize(false)}
                 className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-45"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Zap className="h-3.5 w-3.5" />
                 <span>안전 일괄 최적화</span>
               </button>
               <button

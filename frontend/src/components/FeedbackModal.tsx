@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bug, CheckCircle2, Download, Flag, Lightbulb, Loader2, Lock, Send, Sparkles, Wrench, X } from 'lucide-react';
+import { Bug, CheckCircle2, Download, FileText, Flag, Lightbulb, Loader2, Lock, Send, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import type { FeedbackCategory } from '../types';
 
@@ -13,7 +13,7 @@ const CATEGORIES: Array<{ id: FeedbackCategory; label: string; icon: React.React
   { id: 'bug', label: '버그 · 오류', icon: <Bug className="h-3.5 w-3.5" /> },
   { id: 'ux', label: '사용 불편', icon: <Wrench className="h-3.5 w-3.5" /> },
   { id: 'feature', label: '기능 개선', icon: <Lightbulb className="h-3.5 w-3.5" /> },
-  { id: 'doc', label: '자료 · 서식 요청', icon: <Sparkles className="h-3.5 w-3.5" /> },
+  { id: 'doc', label: '자료 · 서식 요청', icon: <FileText className="h-3.5 w-3.5" /> },
 ];
 
 export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = false, onClose }) => {

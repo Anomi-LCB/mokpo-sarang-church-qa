@@ -1,5 +1,6 @@
 import React from 'react';
-import { BookOpen, Landmark, Sparkles } from 'lucide-react';
+import { BookOpen, Landmark } from 'lucide-react';
+import { LexiaMarkSvg } from './LexiaLogo';
 
 /**
  * Editorial visual-storytelling block for the "LEXIA 정보" popup:
@@ -46,7 +47,7 @@ export const LexiaAboutArtwork: React.FC = () => {
         </span>
 
         <div className="flex flex-1 flex-col items-center rounded-xl border border-lx-accent-border bg-lx-accent-soft/75 px-2 py-2.5 text-center">
-          <Sparkles className="h-[18px] w-[18px] text-lx-accent" strokeWidth={1.8} />
+          <LexiaMarkSvg className="h-[18px] w-[18px] text-lx-accent" />
           <span className="mt-1.5 font-mono text-[11.5px] font-extrabold tracking-[0.06em] text-lx-accent">
             LEXIA
           </span>

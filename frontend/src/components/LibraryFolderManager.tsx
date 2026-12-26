@@ -24,6 +24,7 @@ import {
   GripVertical,
   Hash,
   Layers,
+  ListOrdered,
   Loader2,
   Minus,
   Network,
@@ -34,10 +35,10 @@ import {
   Search,
   Settings2,
   ShieldCheck,
-  Sparkles,
   Tag,
   Trash2,
   Upload,
+  Zap,
   X,
 } from 'lucide-react';
 import { api, triggerTicketDownload } from '../api';
@@ -1669,7 +1670,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                           onClick={() => void handleLockCurrentSortAsManual()}
                           className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-semibold text-lx-accent hover:bg-lx-hover"
                         >
-                          <Sparkles className="h-3 w-3 shrink-0" />
+                          <ListOrdered className="h-3 w-3 shrink-0" />
                           <span>현재 정렬을 사용자 순서로 저장</span>
                         </button>
                       </>
@@ -1984,7 +1985,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                               }}
                               className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg bg-lx-accent px-2.5 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink transition hover:opacity-90 disabled:opacity-45"
                             >
-                              {mdBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                              {mdBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
                               <span>안전 일괄 최적화 실행</span>
                             </button>
                             <button

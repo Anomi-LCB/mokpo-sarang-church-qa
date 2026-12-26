@@ -7,8 +7,8 @@ import {
   Folder,
   Lock,
   Plus,
+  ScanText,
   Settings2,
-  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -452,7 +452,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                     className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-lx-accent hover:underline disabled:opacity-40 text-lx-accent"
                     title="저자 의도 해부 지도 보기 · AI 정밀 해부"
                   >
-                    <Sparkles className="h-3 w-3" /> 해부
+                    <ScanText className="h-3 w-3" /> 해부
                   </button>
                   <button
                     type="button"

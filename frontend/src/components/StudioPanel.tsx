@@ -6,13 +6,13 @@ import {
   GraduationCap,
   Headphones,
   HelpCircle,
+  Layers,
   Loader2,
   Network,
   Pin,
   PinOff,
   Presentation,
   Scale,
-  Sparkles,
   Table2,
   Trash2,
 } from 'lucide-react';
@@ -208,7 +208,7 @@ export const StudioPanel: React.FC<Props> = memo(({
           onClick={() => void handleBatchPack()}
           className="chip-nowrap flex w-full items-center justify-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-[12px] font-semibold text-lx-accent-ink transition hover:opacity-90 disabled:opacity-45"
         >
-          {batchBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+          {batchBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
           <span>{batchBusy ? '4종 팩 생성 중...' : '1클릭 4종 종합 팩 생성'}</span>
         </button>
 

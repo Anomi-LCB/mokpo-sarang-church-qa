@@ -1,5 +1,5 @@
 import React from 'react';
-import { Loader2, Sparkles, Upload, X } from 'lucide-react';
+import { Loader2, Pencil, Upload, X } from 'lucide-react';
 import type { LibraryFolder } from '../../types';
 
 interface TitleCleanPreview {
@@ -186,7 +186,7 @@ export const BatchUpdateModal: React.FC<BatchUpdateModalProps> = ({
           {/* Batch Title Cleaner */}
           <div className="space-y-2 rounded-lg border border-lx-border bg-lx-surface p-3">
             <div className="flex items-center gap-1.5 font-semibold text-lx-ink">
-              <Sparkles className="h-3.5 w-3.5 text-lx-ink-2" />
+              <Pencil className="h-3.5 w-3.5 text-lx-ink-2" />
               <span>제목 일괄 정리 (선택)</span>
             </div>
             <div className="flex flex-wrap gap-3 text-[11.5px] text-lx-ink-2">

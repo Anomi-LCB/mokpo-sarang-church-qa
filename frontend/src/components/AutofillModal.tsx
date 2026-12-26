@@ -6,10 +6,10 @@ import {
   FileEdit,
   FileText,
   Loader2,
+  PenLine,
   Plus,
   Printer,
   Save,
-  Sparkles,
   Trash2,
   UserCheck,
   UserCog,
@@ -596,7 +596,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
             {/* AI Natural Language Assistant */}
             <form onSubmit={handleAiFill} className="space-y-2 rounded-xl border border-black/[0.08] bg-lx-surface p-3">
               <label className="flex items-center gap-1.5 text-xs font-semibold text-lx-ink">
-                <Sparkles className="h-3.5 w-3.5 text-lx-accent" />
+                <PenLine className="h-3.5 w-3.5 text-lx-accent" />
                 <span>AI 자연어 자동 기입 (선택)</span>
               </label>
               <textarea
@@ -611,7 +611,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                 disabled={aiLoading}
                 className="chip-nowrap flex w-full items-center justify-center gap-1.5 rounded-lg bg-lx-accent py-2 text-xs font-semibold text-lx-accent-ink transition hover:bg-lx-accent-hover disabled:opacity-50"
               >
-                {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PenLine className="h-3.5 w-3.5" />}
                 <span>{aiLoading ? 'AI가 항목·문구 구성 중...' : '내 정보 + 요청으로 AI 자동 채우기'}</span>
               </button>
             </form>

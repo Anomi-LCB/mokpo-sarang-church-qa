@@ -6,13 +6,15 @@ import {
   ChevronRight,
   ChevronUp,
   Download,
+  FilePlus2,
   Image as ImageIcon,
+  ImagePlus,
   Layers,
   LayoutGrid,
   Loader2,
   Maximize2,
+  Palette,
   Plus,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -519,7 +521,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
             [
               ['image', '이미지 · 카드뉴스 제작', ImageIcon],
               ['infographic', '8종 인포그래픽 · 4종 팔레트', LayoutGrid],
-              ['addon', '강의 확장 콘텐츠', Sparkles],
+              ['addon', '강의 확장 콘텐츠', FilePlus2],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -687,7 +689,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                     onClick={() => void handleGenerate()}
                     className="lx-focus-ring inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-lx-ink px-4 py-2.5 text-[12.5px] font-semibold text-lx-elevated transition hover:opacity-90 disabled:opacity-50"
                   >
-                    {busyGen ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                    {busyGen ? <Loader2 className="h-4 w-4 animate-spin" /> : <Palette className="h-4 w-4" />}
                     <span>{busyGen ? '생성 중…' : '이미지 만들기'}</span>
                   </button>
                   <input
@@ -877,7 +879,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink-2 hover:bg-lx-hover disabled:opacity-50"
                   >
-                    {igIllustBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    {igIllustBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
                     <span>AI 삽화 추가</span>
                   </button>
                 )}

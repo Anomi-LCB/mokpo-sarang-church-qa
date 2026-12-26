@@ -33,7 +33,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Sun,
   Terminal,
   Trash2,
@@ -2033,7 +2032,7 @@ export const AdminModal: React.FC<Props> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5 text-lx-accent" />
+                      <PlugZap className="h-3.5 w-3.5 text-lx-accent" />
                       <p className="text-xs font-semibold text-lx-ink">무료 AI 간편 연결 (0원으로 시작)</p>
                       <span className="chip-nowrap rounded-full bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                         유료 구독 불필요

@@ -227,3 +227,13 @@ def test_gate2_shard_b_parity_and_wcag_fixes() -> None:
     css = (FRONTEND_SRC / "index.css").read_text(encoding="utf-8")
     assert "--lx-ink-faint: oklch(0.495 0.015 258)" in css
     assert "--lx-ink-faint: oklch(0.495 0.018 66)" in css
+
+
+def test_no_sparkles_icon_anywhere_in_frontend() -> None:
+    banned = re.compile(r"\b(?:Sparkles|Wand2|WandSparkles)\b|✨")
+    hits: list[str] = []
+    for p in _iter_src_files((".ts", ".tsx")):
+        txt = p.read_text(encoding="utf-8")
+        if banned.search(txt):
+            hits.append(str(p.relative_to(REPO_ROOT)))
+    assert hits == [], f"Forbidden sparkle/wand icon found in: {hits}"

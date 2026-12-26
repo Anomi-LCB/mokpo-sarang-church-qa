@@ -22,6 +22,7 @@ import {
   Folder,
   FolderKanban,
   FolderUp,
+  GitBranch,
   GitFork,
   GitMerge,
   Image as ImageIcon,
@@ -35,12 +36,12 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  ScanSearch,
   Search,
   Send,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Stamp,
   Trash2,
   Upload,
@@ -1823,7 +1824,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       <div className="rounded-xl border border-lx-accent-border bg-lx-accent/[0.04] p-3.5 space-y-2">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 text-xs font-semibold text-lx-accent">
-                            <Sparkles className="h-4 w-4 shrink-0" />
+                            <GitBranch className="h-4 w-4 shrink-0" />
                             <span>AI 교차 분류 기억 {pendingForCurrentBoard.length}건 감지 — 이동 · 병행 복사 · 병합 가능</span>
                           </div>
                           <button
@@ -2389,7 +2390,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             onClick={() => void handleBulkAnalyzeSelected(selectedSubIds)}
                             className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
                           >
-                            <Sparkles className="h-3 w-3 text-lx-accent" />
+                            <ScanSearch className="h-3 w-3 text-lx-accent" />
                             <span>선택 AI 일괄 정밀분석</span>
                           </button>
                           <button
@@ -2646,7 +2647,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       onClick={() => void handleSaveSubmissionEdit(s.id, true)}
                                       className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink"
                                     >
-                                      <Sparkles className="h-3 w-3" />
+                                      <RefreshCw className="h-3 w-3" />
                                       <span>저장 + AI 재분석</span>
                                     </button>
                                   </div>
@@ -2744,7 +2745,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             onClick={() => void handleGenerateProposals()}
                             className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-40"
                           >
-                            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
                             <span>AI 유사 규격 묶기 · 개선안 자동 생성</span>
                           </button>
                           <button

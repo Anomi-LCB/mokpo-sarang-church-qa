@@ -5,6 +5,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  ImagePlus,
   Loader2,
   Lock,
   Maximize2,
@@ -16,7 +17,6 @@ import {
   Plus,
   Printer,
   RotateCcw,
-  Sparkles,
   Sun,
   Trash2,
   X,
@@ -842,7 +842,7 @@ export const ExportPreviewModal: React.FC<{
                   onClick={() => void runIllust()}
                   className="inline-flex h-7 items-center gap-1 rounded border border-lx-accent bg-lx-accent-soft px-2 text-[11.5px] font-semibold text-lx-accent disabled:opacity-50"
                 >
-                  {illustBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} AI 삽화 보강
+                  {illustBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <ImagePlus className="h-3 w-3" />} AI 삽화 보강
                 </button>
                 <button
                   type="button"

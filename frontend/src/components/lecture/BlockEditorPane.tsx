@@ -3,12 +3,12 @@ import {
   ArrowDown,
   ArrowUp,
   BookOpen,
+  Feather,
   GripVertical,
   Image as ImageIcon,
   Loader2,
   Lock,
   Plus,
-  Sparkles,
   Trash2,
   Unlock,
   X,
@@ -331,7 +331,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                         onClick={() => setOpenAiId((cur) => (cur === blk.id ? null : blk.id))}
                         className="inline-flex items-center gap-1 rounded border border-lx-accent-border bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90 border-lx-accent-border bg-lx-accent-soft text-lx-accent"
                       >
-                        <Sparkles className="h-3 w-3" /> AI 다듬기
+                        <Feather className="h-3 w-3" /> AI 다듬기
                       </button>
                     )}
                     {!readOnly && (
@@ -513,7 +513,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                   >
                     <div className="mb-2 flex items-center justify-between text-[12px] font-bold">
                       <span className="flex items-center gap-1 text-lx-accent">
-                        <Sparkles className="h-3.5 w-3.5" /> 이 블록 AI 공동 집필
+                        <Feather className="h-3.5 w-3.5" /> 이 블록 AI 공동 집필
                       </span>
                       <button
                         type="button"

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, Loader2, Plus, Search, Sparkles, X } from 'lucide-react';
+import { BookOpen, Feather, Loader2, Plus, Search, X } from 'lucide-react';
 import { api } from '../../api';
 import type {
   LectureBlock,
@@ -86,7 +86,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
     <aside className="fixed inset-y-0 right-0 z-40 flex h-full w-[304px] max-w-[88vw] shrink-0 flex-col border-l border-lx-border bg-lx-rail shadow-xl lg:static lg:z-auto lg:shadow-none">
       <div className="flex shrink-0 items-center justify-between border-b border-lx-border px-3 py-2.5 dark:border-white/10">
         <span className="flex items-center gap-1.5 text-[12px] font-bold text-lx-ink">
-          <Sparkles className="h-3.5 w-3.5 text-lx-accent" />
+          <Feather className="h-3.5 w-3.5 text-lx-accent" />
           교차검색 · AI 공동 집필
         </span>
         <button
