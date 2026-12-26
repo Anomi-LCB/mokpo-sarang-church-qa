@@ -430,6 +430,7 @@ export function App() {
   const [workspace, setWorkspace] = useState<'qa' | 'std' | 'lecture'>('qa');
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [showAboutModal, setShowAboutModal] = useState(false);
   const [localSkippedVer, setLocalSkippedVer] = useState<string>(() => {
     try {
       return localStorage.getItem('church_search_skipped_ver') || '';
@@ -440,6 +441,15 @@ export function App() {
 
   const activeNbIdRef = useRef(activeNbId);
   activeNbIdRef.current = activeNbId;
+
+  useEffect(() => {
+    if (!showAboutModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowAboutModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showAboutModal]);
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
   const busyRef = useRef(busy);
@@ -1430,14 +1440,14 @@ export function App() {
           )}
 
           <ToolbarTip
-            label="환경 설정 · 정보"
+            label="LEXIA 정보"
             align="left"
             className="hidden sm:inline-flex"
           >
             <button
               type="button"
-              onClick={() => setAdminModalTab('cli')}
-              aria-label="LEXIA 환경 설정 및 정보 열기"
+              onClick={() => setShowAboutModal(true)}
+              aria-label="LEXIA 정보 보기"
               className="lx-focus-ring inline-flex items-center rounded-lg px-1.5 py-1 transition hover:bg-lx-hover"
             >
               <LexiaLogo variant="header" />
@@ -1821,7 +1831,7 @@ export function App() {
             onOpenGroups={() => setShowGroupsModal(true)}
             onQaDocumentsUpdated={() => void loadNotebooks(activeNbId, false)}
           />
-        </Suspense>
+      </Suspense>
       ) : workspace === 'lecture' ? (
         <Suspense
           fallback={
@@ -1856,7 +1866,7 @@ export function App() {
                 : undefined
             }
           />
-        </Suspense>
+      </Suspense>
       ) : (
         <>
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -2246,6 +2256,82 @@ export function App() {
             }}
           />
         )}
+      {showAboutModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+          onClick={() => setShowAboutModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="LEXIA 정보"
+            onClick={(e) => e.stopPropagation()}
+            className="modal-enter w-full max-w-[380px] overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated text-lx-ink shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <LexiaLogo variant="card" showKorean />
+                <span className="shrink-0 rounded bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
+                  v{updateInfo?.current_version || '12.1.0'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAboutModal(false)}
+                aria-label="닫기"
+                className="lx-focus-ring rounded-lg p-1 text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 px-5 pb-4">
+              <div className="space-y-1">
+                <p className="text-[12.5px] font-semibold text-lx-ink">
+                  말씀·텍스트(Lexis) + 공간(-ia)
+                </p>
+                <p className="text-[12px] leading-relaxed text-lx-muted">
+                  {churchProfile?.tagline
+                    ? churchProfile.tagline.replace(/^말씀·텍스트\(Lexis\)\s*\+\s*공간\(-ia\)\s*[—·\-]\s*/, '')
+                    : '문서와 책에서 지혜를 길어 올리는 지능형 작업실'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {['행정 Q&A', '표준화실', '강의 준비실'].map((label) => (
+                  <span
+                    key={label}
+                    className="rounded-md bg-lx-rail px-2 py-1 text-[11.5px] font-medium text-lx-ink-2"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-between border-t border-lx-border bg-lx-rail/60 px-5 py-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAboutModal(false);
+                  setAdminModalTab('updates');
+                }}
+                className="lx-focus-ring inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-semibold text-lx-accent transition hover:bg-lx-hover"
+              >
+                <span>업데이트 · 상세 정보</span>
+                {showUpdateBadge && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-lx-accent" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAboutModal(false)}
+                className="lx-focus-ring rounded-lg border border-lx-border bg-lx-elevated px-3 py-1 text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       </Suspense>
     </div>
   );
