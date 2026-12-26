@@ -184,21 +184,17 @@ export const StudioPanel: React.FC<Props> = memo(({
               <button
                 key={type}
                 type="button"
+                title={badge ? `${label} (${badge})` : label}
                 disabled={selectedDocIds.length === 0 || Boolean(generatingType) || batchBusy}
                 onClick={() => void handleGenerate(type)}
-                className="group flex flex-col items-start rounded-xl border border-lx-border bg-lx-elevated px-2 py-2 text-left transition hover:border-lx-accent-border hover:bg-lx-accent-soft/40 disabled:opacity-45 lx-focus-ring"
+                className="lx-focus-ring group flex flex-col items-center justify-center gap-1.5 rounded-xl border border-lx-border bg-lx-elevated px-2 py-2.5 text-center transition hover:border-lx-accent-border hover:bg-lx-accent-soft/40 disabled:opacity-45"
               >
-                <div className="flex w-full items-center justify-between gap-1">
-                  {busy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-lx-accent" />
-                  ) : (
-                    <Icon className="h-3.5 w-3.5 text-lx-accent" strokeWidth={1.75} />
-                  )}
-                  <span className="font-mono text-[11.5px] font-medium text-lx-muted">
-                    {badge}
-                  </span>
-                </div>
-                <span className="mt-1.5 truncate text-[11.5px] font-semibold text-lx-ink">
+                {busy ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-lx-accent" />
+                ) : (
+                  <Icon className="h-4 w-4 text-lx-accent" strokeWidth={1.75} />
+                )}
+                <span className="truncate text-[11.5px] font-semibold text-lx-ink">
                   {label}
                 </span>
               </button>
