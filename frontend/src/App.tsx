@@ -30,6 +30,7 @@ import type { AdminTab } from './components/AdminModal';
 import { ChatPanel } from './components/ChatPanel';
 import { FormsVault } from './components/FormsVault';
 import { StudioPanel } from './components/StudioPanel';
+import { LexiaAboutArtwork } from './components/LexiaAboutArtwork';
 import { LexiaLogo } from './components/LexiaLogo';
 import { PinGate } from './components/PinGate';
 import { SourcesPanel } from './components/SourcesPanel';
@@ -2266,7 +2267,7 @@ export function App() {
             aria-modal="true"
             aria-label="LEXIA 정보"
             onClick={(e) => e.stopPropagation()}
-            className="modal-enter w-full max-w-[380px] overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated text-lx-ink shadow-2xl"
+            className="modal-enter w-full max-w-[420px] overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated text-lx-ink shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
               <div className="flex min-w-0 items-center gap-2">
@@ -2284,22 +2285,18 @@ export function App() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-3 px-5 pb-4">
-              <div className="space-y-1">
-                <p className="text-[12.5px] font-semibold text-lx-ink">
-                  말씀·텍스트(Lexis) + 공간(-ia)
-                </p>
-                <p className="text-[12px] leading-relaxed text-lx-muted">
-                  {churchProfile?.tagline
-                    ? churchProfile.tagline.replace(/^말씀·텍스트\(Lexis\)\s*\+\s*공간\(-ia\)\s*[—·\-]\s*/, '')
-                    : '문서와 책에서 지혜를 길어 올리는 지능형 작업실'}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
+            <div className="space-y-3.5 px-5 pb-4">
+              <LexiaAboutArtwork />
+              <p className="text-center font-serif text-[13px] font-medium leading-relaxed text-lx-ink-2">
+                {churchProfile?.tagline
+                  ? churchProfile.tagline.replace(/^말씀·텍스트\(Lexis\)\s*\+\s*공간\(-ia\)\s*[—·\-]\s*/, '')
+                  : '문서와 책에서 지혜를 길어 올리는 지능형 작업실'}
+              </p>
+              <div className="flex flex-wrap justify-center gap-1.5">
                 {['행정 Q&A', '표준화실', '강의 준비실'].map((label) => (
                   <span
                     key={label}
-                    className="rounded-md bg-lx-rail px-2 py-1 text-[11.5px] font-medium text-lx-ink-2"
+                    className="rounded-md bg-lx-rail px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2"
                   >
                     {label}
                   </span>
