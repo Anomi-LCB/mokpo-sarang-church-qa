@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
-import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -11,6 +11,12 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from core.config import get_data_dir, get_db_path, resolve_stored_path
+from core.db_pool import shared_pool
+
+
+class DuplicateDeviceVoteError(ValueError):
+    """Raised when the same physical device tries to vote twice using different identities/sessions."""
+
 
 
 def _now_iso() -> str:
@@ -162,9 +168,39 @@ CREATE TABLE IF NOT EXISTS std_publications (
     committee_report_json TEXT NOT NULL DEFAULT '{}',
     law_audit_json TEXT NOT NULL DEFAULT '[]',
     published_doc_id TEXT NOT NULL DEFAULT '',
+    effective_date TEXT NOT NULL DEFAULT '',
+    superseded_by_pub_id TEXT NOT NULL DEFAULT '',
+    meeting_id TEXT NOT NULL DEFAULT '',
+    seal_sha256 TEXT NOT NULL DEFAULT '',
+    prev_seal_sha256 TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1,
     created_by TEXT NOT NULL DEFAULT '관리자',
     created_at TEXT NOT NULL,
     FOREIGN KEY (board_id) REFERENCES std_boards(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS std_jobs (
+    id TEXT PRIMARY KEY,
+    board_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'bulk_upload',
+    status TEXT NOT NULL DEFAULT 'running',
+    total_count INTEGER NOT NULL DEFAULT 0,
+    done_count INTEGER NOT NULL DEFAULT 0,
+    error_count INTEGER NOT NULL DEFAULT 0,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS std_job_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    temp_path TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    error_msg TEXT NOT NULL DEFAULT '',
+    submission_id TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (job_id) REFERENCES std_jobs(id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_std_sub_board ON std_submissions(board_id, status);
@@ -177,6 +213,8 @@ CREATE INDEX IF NOT EXISTS idx_std_opt_proposal ON std_proposal_options(proposal
 CREATE INDEX IF NOT EXISTS idx_std_votes_proposal ON std_votes(proposal_id);
 CREATE INDEX IF NOT EXISTS idx_std_comments_board ON std_comments(board_id);
 CREATE INDEX IF NOT EXISTS idx_std_pub_board ON std_publications(board_id);
+CREATE INDEX IF NOT EXISTS idx_std_jobs_board ON std_jobs(board_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_std_job_items_job ON std_job_items(job_id, status);
 """
 
 
@@ -184,10 +222,7 @@ class StandardizationStore:
     def __init__(self, db_path: Path | None = None):
         self.db_path = Path(db_path) if db_path else get_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._local = threading.local()
-        self._pool_lock = threading.Lock()
-        self._all_conns: set[sqlite3.Connection] = set()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.executescript(STD_SCHEMA_SQL)
             bcols = {r["name"] for r in conn.execute("PRAGMA table_info(std_boards)").fetchall()}
             if "group_id" not in bcols:
@@ -202,67 +237,59 @@ class StandardizationStore:
                 conn.execute("ALTER TABLE std_submissions ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")
             if "meta_json" not in scols:
                 conn.execute("ALTER TABLE std_submissions ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'")
+
+            mcols = {r["name"] for r in conn.execute("PRAGMA table_info(std_cross_memory)").fetchall()}
+            if "applied_submission_ids_json" not in mcols:
+                conn.execute("ALTER TABLE std_cross_memory ADD COLUMN applied_submission_ids_json TEXT NOT NULL DEFAULT '[]'")
+
+            ocols = {r["name"] for r in conn.execute("PRAGMA table_info(std_proposal_options)").fetchall()}
+            if "text_version" not in ocols:
+                conn.execute("ALTER TABLE std_proposal_options ADD COLUMN text_version INTEGER NOT NULL DEFAULT 1")
+
+            vcols = {r["name"] for r in conn.execute("PRAGMA table_info(std_votes)").fetchall()}
+            if "option_version" not in vcols:
+                conn.execute("ALTER TABLE std_votes ADD COLUMN option_version INTEGER NOT NULL DEFAULT 1")
+            if "is_stale" not in vcols:
+                conn.execute("ALTER TABLE std_votes ADD COLUMN is_stale INTEGER NOT NULL DEFAULT 0")
+            if "device_id" not in vcols:
+                conn.execute("ALTER TABLE std_votes ADD COLUMN device_id TEXT NOT NULL DEFAULT ''")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_std_votes_prop_device "
+                "ON std_votes(proposal_id, device_id) WHERE device_id != ''"
+            )
+
             pcols = {r["name"] for r in conn.execute("PRAGMA table_info(std_publications)").fetchall()}
-            if "hwpx_path" not in pcols:
-                conn.execute("ALTER TABLE std_publications ADD COLUMN hwpx_path TEXT NOT NULL DEFAULT ''")
-            if "manuscript_json" not in pcols:
-                conn.execute("ALTER TABLE std_publications ADD COLUMN manuscript_json TEXT NOT NULL DEFAULT '{}'")
-            if "diff_report_json" not in pcols:
-                conn.execute("ALTER TABLE std_publications ADD COLUMN diff_report_json TEXT NOT NULL DEFAULT '{}'")
-            if "forms_registered" not in pcols:
-                conn.execute("ALTER TABLE std_publications ADD COLUMN forms_registered INTEGER NOT NULL DEFAULT 0")
+            for col_name, col_ddl in (
+                ("hwpx_path", "TEXT NOT NULL DEFAULT ''"),
+                ("manuscript_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("diff_report_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("forms_registered", "INTEGER NOT NULL DEFAULT 0"),
+                ("effective_date", "TEXT NOT NULL DEFAULT ''"),
+                ("superseded_by_pub_id", "TEXT NOT NULL DEFAULT ''"),
+                ("meeting_id", "TEXT NOT NULL DEFAULT ''"),
+                ("seal_sha256", "TEXT NOT NULL DEFAULT ''"),
+                ("prev_seal_sha256", "TEXT NOT NULL DEFAULT ''"),
+                ("is_active", "INTEGER NOT NULL DEFAULT 1"),
+            ):
+                if col_name not in pcols:
+                    conn.execute(f"ALTER TABLE std_publications ADD COLUMN {col_name} {col_ddl}")
+
             self._has_grp = bool(
                 conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collab_groups'").fetchone()
             )
 
-    def _open_conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA temp_store = MEMORY;")
-        conn.execute("PRAGMA cache_size = -16000;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
-        return conn
-
     def close_pooled_connections(self) -> None:
-        with self._pool_lock:
-            conns = list(self._all_conns)
-            self._all_conns.clear()
-        for c in conns:
-            try:
-                c.close()
-            except Exception:
-                pass
-        if hasattr(self._local, "conn"):
-            self._local.conn = None
+        shared_pool.close_all(self.db_path)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None:
-            try:
-                conn.execute("SELECT 1")
-            except sqlite3.Error:
-                conn = None
-                self._local.conn = None
-        if conn is None:
-            conn = self._open_conn()
-            self._local.conn = conn
-            with self._pool_lock:
-                self._all_conns.add(conn)
-        try:
+        with shared_pool.connect(self.db_path) as conn:
             yield conn
-            if conn.in_transaction:
-                conn.commit()
-        except Exception:
-            try:
-                if conn.in_transaction:
-                    conn.rollback()
-            except Exception:
-                pass
-            raise
+
+    @contextmanager
+    def write_tx(self) -> Iterator[sqlite3.Connection]:
+        with shared_pool.write_tx(self.db_path) as conn:
+            yield conn
 
     # ---- Boards ----
     def create_board(
@@ -284,7 +311,7 @@ class StandardizationStore:
         bid = "brd_" + uuid.uuid4().hex[:10]
         ts = _now_iso()
         vis = vote_visibility if vote_visibility in ("named", "anonymous") else "named"
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO std_boards(
@@ -406,12 +433,12 @@ class StandardizationStore:
         sets.append("updated_at = ?")
         vals.append(_now_iso())
         vals.append(board_id)
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(f"UPDATE std_boards SET {', '.join(sets)} WHERE id = ?", vals)
         return self.get_board(board_id)
 
     def delete_board(self, board_id: str) -> bool:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute("DELETE FROM std_boards WHERE id = ?", (board_id,))
             deleted = cur.rowcount > 0
         if deleted:
@@ -444,7 +471,7 @@ class StandardizationStore:
     ) -> dict[str, Any]:
         sid = "sub_" + uuid.uuid4().hex[:10]
         ts = _now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO std_submissions(
@@ -550,7 +577,7 @@ class StandardizationStore:
         sets.append("updated_at = ?")
         vals.append(_now_iso())
         vals.append(sub_id)
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(f"UPDATE std_submissions SET {', '.join(sets)} WHERE id = ?", vals)
         return self.get_submission(sub_id)
 
@@ -598,7 +625,7 @@ class StandardizationStore:
             return 0
         paths_to_remove: list[str] = []
         deleted = 0
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             ph = ",".join("?" for _ in clean_ids)
             rows = conn.execute(
                 f"SELECT id, stored_path FROM std_submissions WHERE board_id = ? AND id IN ({ph})",
@@ -633,7 +660,7 @@ class StandardizationStore:
         ai_tags: list[str],
         ai_cluster_key: str,
     ) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 UPDATE std_submissions
@@ -651,7 +678,7 @@ class StandardizationStore:
 
     def move_submission_board(self, sub_id: str, target_board_id: str, origin_tag: str = "moved") -> dict[str, Any] | None:
         ts = _now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 "UPDATE std_submissions SET board_id = ?, source_origin = ?, updated_at = ? WHERE id = ?",
                 (target_board_id, origin_tag, ts, sub_id),
@@ -660,7 +687,7 @@ class StandardizationStore:
         return self.get_submission(sub_id)
 
     def set_submission_status(self, sub_id: str, status: str) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 "UPDATE std_submissions SET status = ?, updated_at = ? WHERE id = ?",
                 (status, _now_iso(), sub_id),
@@ -668,7 +695,7 @@ class StandardizationStore:
 
     def delete_submission(self, sub_id: str) -> bool:
         stored_to_remove = ""
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             row = conn.execute("SELECT stored_path FROM std_submissions WHERE id = ?", (sub_id,)).fetchone()
             cur = conn.execute("DELETE FROM std_submissions WHERE id = ?", (sub_id,))
             deleted = cur.rowcount > 0
@@ -700,17 +727,20 @@ class StandardizationStore:
         reason: str = "",
         status: str = "pending",
         applied_submission_id: str = "",
+        applied_submission_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         mid = "mem_" + uuid.uuid4().hex[:10]
         ts = _now_iso()
         act = action_type if action_type in ("move", "copy", "merge", "deferred") else "copy"
-        with self.connect() as conn:
+        ids_list = list(applied_submission_ids or ([applied_submission_id] if applied_submission_id else []))
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO std_cross_memory(
                     id, submission_id, source_board_id, target_board_id, suggested_category,
-                    action_type, confidence, reason, status, applied_submission_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    action_type, confidence, reason, status, applied_submission_id,
+                    applied_submission_ids_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mid,
@@ -723,11 +753,27 @@ class StandardizationStore:
                     reason[:600],
                     status,
                     applied_submission_id,
+                    json.dumps(ids_list, ensure_ascii=False),
                     ts,
                     ts,
                 ),
             )
         return self.get_cross_memory(mid)  # type: ignore[return-value]
+
+    @staticmethod
+    def _row_to_memory(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        raw_ids = d.pop("applied_submission_ids_json", "[]")
+        try:
+            parsed_ids = json.loads(raw_ids or "[]")
+            if not isinstance(parsed_ids, list):
+                parsed_ids = []
+        except Exception:
+            parsed_ids = []
+        if d.get("applied_submission_id") and d["applied_submission_id"] not in parsed_ids:
+            parsed_ids.append(d["applied_submission_id"])
+        d["applied_submission_ids"] = [str(x) for x in parsed_ids if str(x).strip()]
+        return d
 
     def get_cross_memory(self, mem_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:
@@ -748,7 +794,7 @@ class StandardizationStore:
                 """,
                 (mem_id,),
             ).fetchone()
-            return dict(row) if row else None
+            return self._row_to_memory(row) if row else None
 
     def list_cross_memories(
         self,
@@ -789,7 +835,7 @@ class StandardizationStore:
         sql += " ORDER BY CASE WHEN m.status = 'pending' THEN 0 ELSE 1 END, m.confidence DESC, m.updated_at DESC"
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-            return [dict(r) for r in rows]
+            return [self._row_to_memory(r) for r in rows]
 
     def update_cross_memory(
         self,
@@ -798,15 +844,26 @@ class StandardizationStore:
         target_board_id: str | None = None,
         action_type: str | None = None,
         applied_submission_id: str | None = None,
+        applied_submission_ids: list[str] | None = None,
     ) -> dict[str, Any] | None:
         cur = self.get_cross_memory(mem_id)
         if not cur:
             return None
-        with self.connect() as conn:
+        next_ids = (
+            list(applied_submission_ids)
+            if applied_submission_ids is not None
+            else (
+                [applied_submission_id]
+                if applied_submission_id
+                else ([] if applied_submission_id == "" else cur.get("applied_submission_ids", []))
+            )
+        )
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 UPDATE std_cross_memory
-                SET status = ?, target_board_id = ?, action_type = ?, applied_submission_id = ?, updated_at = ?
+                SET status = ?, target_board_id = ?, action_type = ?, applied_submission_id = ?,
+                    applied_submission_ids_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -814,11 +871,21 @@ class StandardizationStore:
                     target_board_id if target_board_id is not None else cur["target_board_id"],
                     action_type if action_type is not None else cur["action_type"],
                     applied_submission_id if applied_submission_id is not None else cur["applied_submission_id"],
+                    json.dumps(next_ids, ensure_ascii=False),
                     _now_iso(),
                     mem_id,
                 ),
             )
         return self.get_cross_memory(mem_id)
+
+    def clear_pending_cross_memories_for_submission(self, submission_id: str) -> int:
+        """Remove stale pending cross-board suggestions before reanalyzing a submission."""
+        with self.write_tx() as conn:
+            cur = conn.execute(
+                "DELETE FROM std_cross_memory WHERE submission_id = ? AND status = 'pending'",
+                (submission_id,),
+            )
+            return cur.rowcount
 
     # ---- Voting Proposals, Options, Votes, Comments ----
     def create_proposal(
@@ -831,7 +898,7 @@ class StandardizationStore:
     ) -> dict[str, Any]:
         pid = "prp_" + uuid.uuid4().hex[:10]
         ts = _now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO std_proposals(id, board_id, cluster_title, category_tag, summary, status, winning_option_id, created_at, updated_at)
@@ -845,8 +912,8 @@ class StandardizationStore:
                 conn.execute(
                     """
                     INSERT INTO std_proposal_options(
-                        id, proposal_id, label, title, content_md, source_submission_ids_json, is_ai_improved, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        id, proposal_id, label, title, content_md, source_submission_ids_json, is_ai_improved, text_version, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
                     """,
                     (
                         oid,
@@ -878,32 +945,47 @@ class StandardizationStore:
 
             votes_by_opt: dict[str, list[dict[str, Any]]] = {}
             my_vote_option_id = ""
+            my_vote_is_stale = False
+            stale_vote_count = 0
+            active_total = 0
             for vr in vote_rows:
                 vd = dict(vr)
+                is_stale = bool(int(vd.get("is_stale") or 0))
                 if vd["voter_id"] == viewer_voter_id:
-                    my_vote_option_id = vd["option_id"]
+                    if is_stale:
+                        my_vote_is_stale = True
+                    else:
+                        my_vote_option_id = vd["option_id"]
+                if is_stale:
+                    stale_vote_count += 1
+                    continue
+                active_total += 1
                 votes_by_opt.setdefault(vd["option_id"], []).append(
                     {
                         "voter_label": "익명" if anonymous_votes else vd["voter_label"],
                         "comment": vd["comment"],
                         "updated_at": vd["updated_at"],
+                        "option_version": int(vd.get("option_version") or 1),
+                        "is_stale": False,
                     }
                 )
 
             options_out = []
-            total_votes = len(vote_rows)
             for orow in opt_rows:
                 od = dict(orow)
                 od["source_submission_ids"] = json.loads(od.pop("source_submission_ids_json", "[]") or "[]")
+                od["text_version"] = int(od.get("text_version") or 1)
                 vlist = votes_by_opt.get(od["id"], [])
                 od["vote_count"] = len(vlist)
-                od["vote_pct"] = round((len(vlist) / total_votes) * 100) if total_votes > 0 else 0
+                od["vote_pct"] = round((len(vlist) / active_total) * 100) if active_total > 0 else 0
                 od["voters"] = vlist
                 options_out.append(od)
 
             p["options"] = options_out
-            p["total_votes"] = total_votes
+            p["total_votes"] = active_total
+            p["stale_vote_count"] = stale_vote_count
             p["my_vote_option_id"] = my_vote_option_id
+            p["my_vote_is_stale"] = my_vote_is_stale
             return p
 
     def list_proposals(self, board_id: str, viewer_voter_id: str = "", anonymous_votes: bool = False) -> list[dict[str, Any]]:
@@ -930,6 +1012,7 @@ class StandardizationStore:
         for r in o_rows:
             d = dict(r)
             d["source_submission_ids"] = json.loads(d.pop("source_submission_ids_json", "[]") or "[]")
+            d["text_version"] = int(d.get("text_version") or 1)
             d["vote_count"] = 0
             d["voters"] = []
             opts_by_pid.setdefault(str(d["proposal_id"]), []).append(d)
@@ -946,29 +1029,56 @@ class StandardizationStore:
             opts = opts_by_pid.get(pid, [])
             opt_map = {str(o["id"]): o for o in opts}
             total_votes = 0
+            stale_vote_count = 0
             my_vote_option_id = ""
+            my_vote_is_stale = False
             for v in votes_by_pid.get(pid, []):
                 oid = str(v["option_id"])
                 if oid not in opt_map:
                     continue
+                is_stale = bool(int(v.get("is_stale") or 0))
+                if viewer_voter_id and v["voter_id"] == viewer_voter_id:
+                    if is_stale:
+                        my_vote_is_stale = True
+                    else:
+                        my_vote_option_id = oid
+                if is_stale:
+                    stale_vote_count += 1
+                    continue
                 total_votes += 1
                 opt_map[oid]["vote_count"] += 1
-                if viewer_voter_id and v["voter_id"] == viewer_voter_id:
-                    my_vote_option_id = oid
                 opt_map[oid]["voters"].append(
                     {
                         "voter_label": "익명" if anonymous_votes else v["voter_label"],
                         "comment": v["comment"],
                         "updated_at": v["updated_at"],
+                        "option_version": int(v.get("option_version") or 1),
+                        "is_stale": False,
                     }
                 )
             for o in opts:
                 o["vote_pct"] = round((o["vote_count"] / total_votes) * 100) if total_votes > 0 else 0
             p["options"] = opts
             p["total_votes"] = total_votes
+            p["stale_vote_count"] = stale_vote_count
             p["my_vote_option_id"] = my_vote_option_id
+            p["my_vote_is_stale"] = my_vote_is_stale
             out.append(p)
         return out
+
+    def count_unique_board_voters(self, board_id: str) -> int:
+        """Count distinct non-stale voters across proposals belonging to board_id."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(DISTINCT v.voter_id)
+                FROM std_votes v
+                JOIN std_proposals p ON p.id = v.proposal_id
+                WHERE p.board_id = ? AND COALESCE(v.is_stale, 0) = 0
+                """,
+                (board_id,),
+            ).fetchone()
+            return int(row[0]) if row else 0
 
     def cast_vote(
         self,
@@ -979,39 +1089,63 @@ class StandardizationStore:
         comment: str = "",
         allow_change: bool = True,
         anonymous_votes: bool = False,
+        device_id: str = "",
     ) -> dict[str, Any]:
         ts = _now_iso()
         clean_comment = comment.strip()[:500]
         clean_voter_id = voter_id[:60]
         clean_voter_label = voter_label[:60]
-        with self.connect() as conn:
+        clean_device_id = (device_id or "").strip()[:80]
+        with self.write_tx() as conn:
             opt_row = conn.execute(
-                "SELECT id FROM std_proposal_options WHERE id = ? AND proposal_id = ?",
+                "SELECT id, COALESCE(text_version, 1) AS text_version FROM std_proposal_options WHERE id = ? AND proposal_id = ?",
                 (option_id, proposal_id),
             ).fetchone()
             if not opt_row:
                 raise ValueError("해당 안건에 속하지 않는 투표 후보안입니다.")
+            opt_ver = int(opt_row["text_version"] or 1)
+
+            if clean_device_id:
+                dev_row = conn.execute(
+                    "SELECT voter_id FROM std_votes WHERE proposal_id = ? AND device_id = ?",
+                    (proposal_id, clean_device_id),
+                ).fetchone()
+                if dev_row and str(dev_row["voter_id"]) != clean_voter_id:
+                    raise DuplicateDeviceVoteError(
+                        "동일한 기기에서는 1인 1표만 투표할 수 있습니다. 다른 세션이나 이름으로 중복 투표할 수 없습니다."
+                    )
 
             if not allow_change:
                 existing = conn.execute(
-                    "SELECT id FROM std_votes WHERE proposal_id = ? AND voter_id = ?",
+                    "SELECT id, COALESCE(is_stale, 0) AS is_stale FROM std_votes WHERE proposal_id = ? AND voter_id = ?",
                     (proposal_id, clean_voter_id),
                 ).fetchone()
-                if existing:
+                if existing and not int(existing["is_stale"] or 0):
                     raise ValueError("이 게시글은 1회 확정 투표 정책이 적용되어 투표를 변경할 수 없습니다.")
 
-            conn.execute(
-                """
-                INSERT INTO std_votes(proposal_id, option_id, voter_id, voter_label, comment, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(proposal_id, voter_id) DO UPDATE SET
-                    option_id = excluded.option_id,
-                    voter_label = excluded.voter_label,
-                    comment = CASE WHEN excluded.comment != '' THEN excluded.comment ELSE std_votes.comment END,
-                    updated_at = excluded.updated_at
-                """,
-                (proposal_id, option_id, clean_voter_id, clean_voter_label, clean_comment, ts, ts),
-            )
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO std_votes(
+                        proposal_id, option_id, voter_id, voter_label, comment,
+                        option_version, is_stale, device_id, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    ON CONFLICT(proposal_id, voter_id) DO UPDATE SET
+                        option_id = excluded.option_id,
+                        voter_label = excluded.voter_label,
+                        comment = CASE WHEN excluded.comment != '' THEN excluded.comment ELSE std_votes.comment END,
+                        option_version = excluded.option_version,
+                        is_stale = 0,
+                        device_id = CASE WHEN excluded.device_id != '' THEN excluded.device_id ELSE std_votes.device_id END,
+                        updated_at = excluded.updated_at
+                    """,
+                    (proposal_id, option_id, clean_voter_id, clean_voter_label, clean_comment, opt_ver, clean_device_id, ts, ts),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise DuplicateDeviceVoteError(
+                    "동일한 기기에서는 1인 1표만 투표할 수 있습니다."
+                ) from exc
         return self.get_proposal(proposal_id, viewer_voter_id=clean_voter_id, anonymous_votes=anonymous_votes)  # type: ignore[return-value]
 
     def update_proposal(self, proposal_id: str, status: str | None = None, winning_option_id: str | None = None) -> dict[str, Any] | None:
@@ -1020,7 +1154,7 @@ class StandardizationStore:
             return None
         new_status = status if status in ("open", "closed", "adopted") else cur["status"]
         new_win = winning_option_id if winning_option_id is not None else cur["winning_option_id"]
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             if winning_option_id:
                 opt_row = conn.execute(
                     "SELECT id FROM std_proposal_options WHERE id = ? AND proposal_id = ?",
@@ -1035,7 +1169,7 @@ class StandardizationStore:
         return self.get_proposal(proposal_id)
 
     def delete_proposal(self, proposal_id: str) -> bool:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute("DELETE FROM std_proposals WHERE id = ?", (proposal_id,))
             return cur.rowcount > 0
 
@@ -1046,6 +1180,7 @@ class StandardizationStore:
                 return None
             d = dict(row)
             d["source_submission_ids"] = json.loads(d.pop("source_submission_ids_json", "[]") or "[]")
+            d["text_version"] = int(d.get("text_version") or 1)
             return d
 
     def add_proposal_option(
@@ -1059,12 +1194,12 @@ class StandardizationStore:
     ) -> dict[str, Any]:
         oid = "opt_" + uuid.uuid4().hex[:10]
         ts = _now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO std_proposal_options(
-                    id, proposal_id, label, title, content_md, source_submission_ids_json, is_ai_improved, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    id, proposal_id, label, title, content_md, source_submission_ids_json, is_ai_improved, text_version, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
                 """,
                 (
                     oid,
@@ -1093,12 +1228,26 @@ class StandardizationStore:
         new_title = title.strip()[:160] if (title is not None and title.strip()) else cur["title"]
         new_content = content_md[:12000] if content_md is not None else cur["content_md"]
         new_label = label.strip()[:30] if (label is not None and label.strip()) else cur["label"]
+
+        old_norm_body = re.sub(r"\s+", " ", cur.get("content_md") or "").strip()
+        new_norm_body = re.sub(r"\s+", " ", new_content or "").strip()
+        old_norm_title = re.sub(r"\s+", " ", cur.get("title") or "").strip()
+        new_norm_title = re.sub(r"\s+", " ", new_title or "").strip()
+        substantive_change = (old_norm_body != new_norm_body) or (old_norm_title != new_norm_title)
+
+        cur_ver = int(cur.get("text_version") or 1)
+        next_ver = cur_ver + 1 if substantive_change else cur_ver
         ts = _now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
-                "UPDATE std_proposal_options SET label = ?, title = ?, content_md = ? WHERE id = ?",
-                (new_label, new_title, new_content, option_id),
+                "UPDATE std_proposal_options SET label = ?, title = ?, content_md = ?, text_version = ? WHERE id = ?",
+                (new_label, new_title, new_content, next_ver, option_id),
             )
+            if substantive_change:
+                conn.execute(
+                    "UPDATE std_votes SET is_stale = 1 WHERE proposal_id = ? AND option_id = ? AND COALESCE(option_version, 1) < ?",
+                    (cur["proposal_id"], option_id, next_ver),
+                )
             conn.execute("UPDATE std_proposals SET updated_at = ? WHERE id = ?", (ts, cur["proposal_id"]))
         return self.get_proposal_option(option_id)
 
@@ -1114,7 +1263,7 @@ class StandardizationStore:
     ) -> dict[str, Any]:
         ts = _now_iso()
         k = kind if kind in ("improvement", "question", "decision") else "improvement"
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO std_comments(board_id, proposal_id, submission_id, author_label, owner_id, content, kind, created_at)
@@ -1154,17 +1303,20 @@ class StandardizationStore:
         hwpx_path: str = "",
         manuscript: dict[str, Any] | None = None,
         diff_report: dict[str, Any] | None = None,
+        effective_date: str = "",
+        meeting_id: str = "",
     ) -> dict[str, Any]:
         pub_id = "pub_" + uuid.uuid4().hex[:10]
         ts = _now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO std_publications(
                     id, board_id, version_label, title, pdf_path, docx_path, hwpx_path, html_snapshot,
                     committee_report_json, law_audit_json, manuscript_json, diff_report_json,
-                    published_doc_id, forms_registered, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?, ?)
+                    published_doc_id, forms_registered, effective_date, superseded_by_pub_id,
+                    meeting_id, seal_sha256, prev_seal_sha256, is_active, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?, '', ?, '', '', 1, ?, ?)
                 """,
                 (
                     pub_id,
@@ -1179,6 +1331,8 @@ class StandardizationStore:
                     json.dumps(law_audit, ensure_ascii=False),
                     json.dumps(manuscript or {}, ensure_ascii=False),
                     json.dumps(diff_report or {}, ensure_ascii=False),
+                    effective_date[:40],
+                    meeting_id[:48],
                     created_by[:60],
                     ts,
                 ),
@@ -1219,7 +1373,8 @@ class StandardizationStore:
                 """
                 SELECT id, board_id, version_label, title, pdf_path, docx_path, hwpx_path,
                        committee_report_json, law_audit_json, diff_report_json,
-                       published_doc_id, forms_registered, created_by, created_at
+                       published_doc_id, forms_registered, effective_date, superseded_by_pub_id,
+                       meeting_id, seal_sha256, prev_seal_sha256, is_active, created_by, created_at
                 FROM std_publications
                 WHERE board_id = ?
                 ORDER BY created_at DESC
@@ -1235,16 +1390,174 @@ class StandardizationStore:
                 out.append(d)
             return out
 
+    def update_publication_seal(
+        self,
+        pub_id: str,
+        seal_sha256: str,
+        prev_seal_sha256: str,
+        meeting_id: str = "",
+        committee_report: dict[str, Any] | None = None,
+    ) -> None:
+        with self.write_tx() as conn:
+            if committee_report is not None:
+                conn.execute(
+                    """
+                    UPDATE std_publications
+                    SET seal_sha256 = ?, prev_seal_sha256 = ?,
+                        meeting_id = CASE WHEN ? != '' THEN ? ELSE meeting_id END,
+                        committee_report_json = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        seal_sha256,
+                        prev_seal_sha256,
+                        meeting_id,
+                        meeting_id,
+                        json.dumps(committee_report, ensure_ascii=False),
+                        pub_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE std_publications
+                    SET seal_sha256 = ?, prev_seal_sha256 = ?,
+                        meeting_id = CASE WHEN ? != '' THEN ? ELSE meeting_id END
+                    WHERE id = ?
+                    """,
+                    (seal_sha256, prev_seal_sha256, meeting_id, meeting_id, pub_id),
+                )
+
+    def mark_publication_superseded(self, old_pub_id: str, new_pub_id: str) -> None:
+        with self.write_tx() as conn:
+            conn.execute(
+                "UPDATE std_publications SET superseded_by_pub_id = ?, is_active = 0 WHERE id = ?",
+                (new_pub_id, old_pub_id),
+            )
+
     def mark_publication_linked_doc(self, pub_id: str, doc_id: str) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 "UPDATE std_publications SET published_doc_id = ? WHERE id = ?",
                 (doc_id, pub_id),
             )
 
     def mark_publication_forms_registered(self, pub_id: str, count: int) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 "UPDATE std_publications SET forms_registered = ? WHERE id = ?",
                 (max(0, int(count)), pub_id),
             )
+
+    # ---- SQLite-backed Background Jobs & Items (survive restarts + retry-failed) ----
+    def create_job(
+        self,
+        job_id: str,
+        board_id: str,
+        kind: str = "bulk_upload",
+        total_count: int = 0,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        ts = _now_iso()
+        with self.write_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO std_jobs(id, board_id, kind, status, total_count, done_count, error_count, meta_json, created_at, updated_at)
+                VALUES (?, ?, ?, 'running', ?, 0, 0, ?, ?, ?)
+                """,
+                (job_id, board_id, kind, max(0, int(total_count)), json.dumps(meta or {}, ensure_ascii=False), ts, ts),
+            )
+        return self.get_job(job_id)  # type: ignore[return-value]
+
+    def update_job(
+        self,
+        job_id: str,
+        *,
+        status: str | None = None,
+        done_count: int | None = None,
+        error_count: int | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        cur = self.get_job(job_id)
+        if not cur:
+            return None
+        with self.write_tx() as conn:
+            conn.execute(
+                """
+                UPDATE std_jobs
+                SET status = ?, done_count = ?, error_count = ?, meta_json = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status if status is not None else cur["status"],
+                    done_count if done_count is not None else cur["done_count"],
+                    error_count if error_count is not None else cur["error_count"],
+                    json.dumps(meta if meta is not None else cur["meta"], ensure_ascii=False),
+                    _now_iso(),
+                    job_id,
+                ),
+            )
+        return self.get_job(job_id)
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM std_jobs WHERE id = ?", (job_id,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
+            items = conn.execute("SELECT * FROM std_job_items WHERE job_id = ? ORDER BY id ASC", (job_id,)).fetchall()
+            d["items"] = [dict(it) for it in items]
+            return d
+
+    def add_job_items(self, job_id: str, items: list[dict[str, Any]]) -> list[int]:
+        if not items:
+            return []
+        ids: list[int] = []
+        with self.write_tx() as conn:
+            for it in items:
+                cur = conn.execute(
+                    """
+                    INSERT INTO std_job_items(job_id, file_name, temp_path, status, error_msg, submission_id)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        job_id,
+                        str(it.get("file_name") or ""),
+                        str(it.get("temp_path") or ""),
+                        str(it.get("status") or "pending"),
+                        str(it.get("error_msg") or ""),
+                        str(it.get("submission_id") or ""),
+                    ),
+                )
+                ids.append(int(cur.lastrowid or 0))
+        return ids
+
+    def update_job_item(
+        self,
+        item_id: int,
+        *,
+        status: str,
+        error_msg: str = "",
+        submission_id: str = "",
+        temp_path: str | None = None,
+    ) -> None:
+        with self.write_tx() as conn:
+            if temp_path is not None:
+                conn.execute(
+                    "UPDATE std_job_items SET status = ?, error_msg = ?, submission_id = ?, temp_path = ? WHERE id = ?",
+                    (status, error_msg[:500], submission_id, temp_path, item_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE std_job_items SET status = ?, error_msg = ?, submission_id = ? WHERE id = ?",
+                    (status, error_msg[:500], submission_id, item_id),
+                )
+
+    def list_failed_job_items(self, job_id: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM std_job_items WHERE job_id = ? AND status = 'failed' ORDER BY id ASC",
+                (job_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]

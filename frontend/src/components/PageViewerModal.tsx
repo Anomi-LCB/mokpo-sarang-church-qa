@@ -1,11 +1,33 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, FileCode2, FileText, Highlighter, Image as ImageIcon, Loader2, RefreshCw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  BookmarkPlus,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  Copy,
+  Download,
+  FileCode2,
+  FileText,
+  Highlighter,
+  History,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { api, safeAssetUrl, triggerTicketDownload } from '../api';
 import { getOfflinePageText, type OfflineBundle } from '../offlineStore';
+import type { AnnotationItem, DocVersionItem, KeyCiteStatus, OcrBbox } from '../types';
 import { MarkdownView } from './MarkdownView';
+import { LxSkeleton } from './ui/LxPrimitives';
 
 interface Props {
   docId: string;
+  notebookId?: string;
   initialPage: number;
   highlightText?: string;
   offlineBundle?: OfflineBundle | null;
@@ -17,10 +39,6 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * Extracts meaningful phrases from a citation excerpt so we can accurately highlight
- * the cited clause even when PDF OCR has minor line-break differences.
- */
 function buildHighlightRegex(excerpt: string): RegExp | null {
   const cleaned = excerpt
     .replace(/\.\.\./g, ' ')
@@ -38,7 +56,6 @@ function buildHighlightRegex(excerpt: string): RegExp | null {
     if (ln.length <= 72) {
       candidates.push(ln);
     } else {
-      // Take sliding chunks of up to 48 chars so line wraps don't prevent matches
       const words = ln.split(/\s+/).filter(Boolean);
       let chunk = '';
       for (const w of words) {
@@ -54,7 +71,6 @@ function buildHighlightRegex(excerpt: string): RegExp | null {
     if (candidates.length >= 10) break;
   }
 
-  // Fallback to individual distinctive Korean/numeric tokens >= 3 chars if needed
   if (candidates.length === 0 && cleaned.length >= 4) {
     candidates.push(cleaned.slice(0, 60));
   }
@@ -81,6 +97,7 @@ function buildHighlightRegex(excerpt: string): RegExp | null {
 
 export const PageViewerModal: React.FC<Props> = ({
   docId,
+  notebookId = 'mokpo-sarang-church',
   initialPage,
   highlightText = '',
   offlineBundle = null,
@@ -111,11 +128,23 @@ export const PageViewerModal: React.FC<Props> = ({
     is_ocr: boolean;
     has_original?: boolean;
     text: string;
+    bboxes?: OcrBbox[];
+    page_offset?: number;
+    keycite?: KeyCiteStatus;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [textScale, setTextScale] = useState<'sm' | 'md' | 'lg'>('md');
   const [copiedPage, setCopiedPage] = useState(false);
   const textBoxRef = useRef<HTMLDivElement>(null);
+
+  // Annotations & Versions drawer state
+  const [sideTab, setSideTab] = useState<'none' | 'annotations' | 'versions'>('none');
+  const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
+  const [versions, setVersions] = useState<DocVersionItem[]>([]);
+  const [newAnnNote, setNewAnnNote] = useState('');
+  const [newAnnQuote, setNewAnnQuote] = useState('');
+  const [newAnnColor, setNewAnnColor] = useState<'brass' | 'prussian' | 'rose'>('brass');
+  const [savingAnn, setSavingAnn] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -127,11 +156,19 @@ export const PageViewerModal: React.FC<Props> = ({
       setLoading(false);
       return;
     }
-    api
-      .getPageText(docId, pageNo)
-      .then((res) => {
+    Promise.all([
+      api.getPageText(docId, pageNo),
+      api.getPageDetail(docId, pageNo).catch(() => null),
+    ])
+      .then(([res, detail]) => {
         if (!active) return;
-        setMeta(res);
+        const merged = {
+          ...res,
+          bboxes: detail?.bboxes || res.bboxes || [],
+          page_offset: detail?.page_offset ?? res.page_offset ?? 0,
+          keycite: detail?.keycite || res.keycite,
+        };
+        setMeta(merged);
         if (res.has_original === false) {
           setViewMode(hasHighlight ? 'text' : 'markdown');
         } else if (res.file_type !== 'pdf') {
@@ -152,10 +189,49 @@ export const PageViewerModal: React.FC<Props> = ({
     return () => {
       active = false;
     };
-  }, [docId, pageNo, isOfflineMode, offlineBundle]);
+  }, [docId, pageNo, isOfflineMode, offlineBundle, hasHighlight]);
+
+  useEffect(() => {
+    if (isOfflineMode || sideTab === 'none') return;
+    if (sideTab === 'annotations') {
+      api.listDocAnnotations(docId).then((r) => setAnnotations(r.annotations || [])).catch(() => setAnnotations([]));
+    } else if (sideTab === 'versions') {
+      api.listDocVersions(docId).then((r) => setVersions(r.versions || [])).catch(() => setVersions([]));
+    }
+  }, [docId, sideTab, isOfflineMode]);
 
   const activeHighlight =
     hasHighlight && (pageNo === initialPage || pageNo === initialPage + 1) ? highlightText.trim() : '';
+
+  const matchedBboxes = useMemo(() => {
+    const boxes = meta?.bboxes || [];
+    if (!boxes.length || !activeHighlight) return [] as Array<{ x: number; y: number; w: number; h: number; text?: string }>;
+    const normalized = boxes
+      .map((b) => {
+        const tuple = Array.isArray(b.bbox) && b.bbox.length >= 4 ? b.bbox : null;
+        const x = Number(tuple ? tuple[0] : b.x);
+        const y = Number(tuple ? tuple[1] : b.y);
+        const w = Number(tuple ? tuple[2] : b.w);
+        const h = Number(tuple ? tuple[3] : b.h);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+          return null;
+        }
+        return { x, y, w, h, text: b.text };
+      })
+      .filter((b): b is { x: number; y: number; w: number; h: number; text: string | undefined } => b !== null);
+    if (!normalized.length) return [];
+    const tokens = activeHighlight
+      .replace(/[^\w가-힣\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 2)
+      .slice(0, 12);
+    if (tokens.length === 0) return normalized.slice(0, 6);
+    const hits = normalized.filter((b) => {
+      const txt = (b.text || '').toLowerCase();
+      return txt && tokens.some((tk) => txt.includes(tk.toLowerCase()));
+    });
+    return hits.length > 0 ? hits : normalized.slice(0, 3);
+  }, [meta?.bboxes, activeHighlight]);
 
   const highlightedNodes = useMemo(() => {
     const rawText = meta?.text || '';
@@ -183,7 +259,7 @@ export const PageViewerModal: React.FC<Props> = ({
         <mark
           key={`hl_${m.index}_${matchCount}`}
           data-cite-hit={matchCount === 1 ? '1' : undefined}
-          className="rounded bg-amber-200/90 px-0.5 font-medium text-[#18181b] ring-1 ring-amber-300/80 dark:bg-amber-400/25 dark:text-amber-100 dark:ring-amber-400/40"
+          className="rounded bg-amber-200/90 px-0.5 font-medium text-lx-ink ring-1 ring-amber-300/80 dark:bg-amber-400/25 dark:text-amber-100 dark:ring-amber-400/40"
         >
           {m[0]}
         </mark>
@@ -245,6 +321,7 @@ export const PageViewerModal: React.FC<Props> = ({
     setMdInfo(null);
     setMdError('');
   }, [docId]);
+
   const [imgNotice, setImgNotice] = useState('');
   const [pageDraft, setPageDraft] = useState(String(pageNo));
 
@@ -256,7 +333,6 @@ export const PageViewerModal: React.FC<Props> = ({
     }
   }, [pageNo, viewMode, meta?.file_type]);
 
-  // Debounced adjacent PDF page prefetch in online mode (avoids flood during rapid flips)
   useEffect(() => {
     if (isOfflineMode || viewMode !== 'image' || meta?.file_type !== 'pdf') return;
     const controller = new AbortController();
@@ -302,6 +378,39 @@ export const PageViewerModal: React.FC<Props> = ({
     }
   };
 
+  const handleAddAnnotation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAnnNote.trim() || savingAnn) return;
+    setSavingAnn(true);
+    try {
+      const res = await api.createDocAnnotation(docId, {
+        notebook_id: notebookId,
+        page_no: pageNo,
+        quote_selector: newAnnQuote.trim() || activeHighlight.slice(0, 120),
+        color: newAnnColor,
+        note: newAnnNote.trim(),
+      });
+      setAnnotations((prev) => [res.annotation, ...prev]);
+      setNewAnnNote('');
+      setNewAnnQuote('');
+    } catch {
+      // ignore if endpoint unavailable
+    } finally {
+      setSavingAnn(false);
+    }
+  };
+
+  const handleDeleteAnnotation = async (annId: string) => {
+    try {
+      await api.deleteDocAnnotation(docId, annId);
+      setAnnotations((prev) => prev.filter((a) => a.id !== annId));
+    } catch {
+      // ignore
+    }
+  };
+
+  const printedPageNum = meta?.page_offset ? pageNo - meta.page_offset : null;
+
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
@@ -312,25 +421,49 @@ export const PageViewerModal: React.FC<Props> = ({
         aria-modal="true"
         aria-label={meta?.doc_title || '원본 페이지 보기'}
         data-modal="page-viewer"
-        className="modal-enter flex h-[min(90dvh,800px)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-lx-border bg-lx-surface shadow-2xl"
+        className="modal-enter flex h-[min(90dvh,820px)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-lx-border bg-lx-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-4 py-3">
           <div className="min-w-[140px] flex-1">
-            <h3 className="truncate text-sm font-semibold text-[#18181b]">{meta?.doc_title || '원본 페이지 보기'}</h3>
-            <p className="text-[11px] text-[#71717a] tabular-nums-safe">
-              {pageNo} / {pageCount}쪽 {meta?.is_ocr ? '· OCR 추출 페이지' : ''}{meta?.has_original === false ? ' · 초경량 .md.gz 보관' : ''}
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="truncate text-sm font-semibold text-lx-ink">{meta?.doc_title || '원본 페이지 보기'}</h3>
+              {meta?.keycite?.status && (
+                <span
+                  className={`chip-nowrap rounded px-2 py-0.5 text-[11.5px] font-semibold ${
+                    meta.keycite.status === 'superseded'
+                      ? 'bg-lx-danger-bg text-lx-danger-ink'
+                      : meta.keycite.status === 'valid'
+                        ? 'bg-lx-positive-bg text-lx-positive-ink'
+                        : 'bg-lx-warn-bg text-lx-warn-ink'
+                  }`}
+                >
+                  {meta.keycite.status === 'superseded'
+                    ? '개정 대체됨'
+                    : meta.keycite.status === 'has_proviso'
+                      ? '단서 조항 있음'
+                      : meta.keycite.status === 'valid'
+                        ? '현행 유효'
+                        : meta.keycite.tier_label || meta.keycite.status}
+                </span>
+              )}
+            </div>
+            <p className="text-[11.5px] text-lx-muted tabular-nums-safe">
+              {pageNo} / {pageCount}쪽
+              {printedPageNum && printedPageNum > 0 ? ` (인쇄 본문 ${printedPageNum}쪽)` : ''}
+              {meta?.is_ocr ? ' · OCR 추출 페이지' : ''}
+              {meta?.has_original === false ? ' · 초경량 .md.gz 보관' : ''}
             </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {meta?.file_type === 'pdf' && viewMode === 'image' && (
-              <div className="inline-flex items-center gap-0.5 rounded-lg border border-black/[0.08] bg-white px-1 py-0.5">
+              <div className="inline-flex items-center gap-0.5 rounded-lg border border-lx-border bg-lx-elevated px-1 py-0.5">
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(75, z - 25))}
                   aria-label="축소"
-                  className="rounded p-1 text-[#52525b] hover:bg-black/[0.06]"
+                  className="rounded p-1 text-lx-muted hover:bg-lx-hover"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
                 </button>
@@ -338,7 +471,7 @@ export const PageViewerModal: React.FC<Props> = ({
                   type="button"
                   onClick={() => setZoom(100)}
                   title="100% 맞춤"
-                  className="px-1 text-[10.5px] font-semibold tabular-nums text-[#3f3f46]"
+                  className="px-1 font-mono text-[11.5px] font-semibold tabular-nums text-lx-ink-2"
                 >
                   {zoom}%
                 </button>
@@ -346,7 +479,7 @@ export const PageViewerModal: React.FC<Props> = ({
                   type="button"
                   onClick={() => setZoom((z) => Math.min(225, z + 25))}
                   aria-label="확대"
-                  className="rounded p-1 text-[#52525b] hover:bg-black/[0.06]"
+                  className="rounded p-1 text-lx-muted hover:bg-lx-hover"
                 >
                   <ZoomIn className="h-3.5 w-3.5" />
                 </button>
@@ -357,7 +490,7 @@ export const PageViewerModal: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setViewMode('image')}
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                     viewMode === 'image' ? 'bg-lx-elevated text-lx-ink shadow-2xs' : 'text-lx-muted hover:text-lx-ink'
                   }`}
                 >
@@ -368,7 +501,7 @@ export const PageViewerModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('text')}
-                className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                   viewMode === 'text' ? 'bg-lx-elevated text-lx-accent shadow-2xs' : 'text-lx-muted hover:text-lx-ink'
                 }`}
               >
@@ -379,7 +512,7 @@ export const PageViewerModal: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setViewMode('markdown')}
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                     viewMode === 'markdown' ? 'bg-lx-elevated text-lx-accent shadow-2xs' : 'text-lx-muted hover:text-lx-ink'
                   }`}
                 >
@@ -390,27 +523,53 @@ export const PageViewerModal: React.FC<Props> = ({
             </div>
 
             {!isOfflineMode && (
-              <button
-                type="button"
-                title="전체 문서를 Markdown(.md) 파일로 다운로드"
-                onClick={() =>
-                  void triggerTicketDownload(
-                    `/api/documents/${encodeURIComponent(docId)}/markdown/download`,
-                    `${meta?.doc_title || 'document'}.md`
-                  )
-                }
-                className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[11px] font-semibold text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
-              >
-                <Download className="h-3 w-3" />
-                <span>.md</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSideTab((t) => (t === 'annotations' ? 'none' : 'annotations'))}
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
+                    sideTab === 'annotations'
+                      ? 'border-lx-accent-border bg-lx-accent-soft text-lx-accent'
+                      : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover'
+                  }`}
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                  <span>주석</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSideTab((t) => (t === 'versions' ? 'none' : 'versions'))}
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
+                    sideTab === 'versions'
+                      ? 'border-lx-accent-border bg-lx-accent-soft text-lx-accent'
+                      : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover'
+                  }`}
+                >
+                  <History className="h-3.5 w-3.5" />
+                  <span>이력</span>
+                </button>
+                <button
+                  type="button"
+                  title="전체 문서를 Markdown(.md) 파일로 다운로드"
+                  onClick={() =>
+                    void triggerTicketDownload(
+                      `/api/documents/${encodeURIComponent(docId)}/markdown/download`,
+                      `${meta?.doc_title || 'document'}.md`
+                    )
+                  }
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 font-mono text-[11.5px] font-semibold text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>.md</span>
+                </button>
+              </>
             )}
 
             <button
               type="button"
               onClick={onClose}
               aria-label="닫기"
-              className="rounded-lg p-1.5 text-[#71717a] hover:bg-black/[0.05] hover:text-[#18181b]"
+              className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
             >
               <X className="h-5 w-5" />
             </button>
@@ -419,14 +578,15 @@ export const PageViewerModal: React.FC<Props> = ({
 
         {/* Cited Excerpt Callout Banner */}
         {activeHighlight && (
-          <div className="flex items-start justify-between gap-3 border-b border-amber-200/80 bg-amber-50/85 px-4 py-2.5">
+          <div className="flex items-start justify-between gap-3 border-b border-lx-border bg-lx-warn-bg px-4 py-2.5">
             <div className="flex min-w-0 flex-1 items-start gap-2">
-              <Highlighter className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <Highlighter className="mt-0.5 h-3.5 w-3.5 shrink-0 text-lx-warn-ink" />
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-semibold text-amber-900">
+                <p className="text-[11.5px] font-semibold text-lx-warn-ink">
                   인용 근거 구절 {highlightedNodes.matchCount > 0 ? `(본문 내 ${highlightedNodes.matchCount}곳 자동 강조)` : '(이 페이지 발췌)'}
+                  {matchedBboxes.length > 0 ? ` · 스캔 영역 ${matchedBboxes.length}곳 좌표 표식` : ''}
                 </p>
-                <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-amber-950/90">
+                <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-lx-ink-2">
                   {activeHighlight}
                 </p>
               </div>
@@ -435,7 +595,7 @@ export const PageViewerModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setViewMode(viewMode === 'text' ? 'image' : 'text')}
-                className="chip-nowrap shrink-0 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-50"
+                className="chip-nowrap shrink-0 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover"
               >
                 {viewMode === 'text' ? '원본 스캔 보기' : '하이라이트 보기'}
               </button>
@@ -443,186 +603,329 @@ export const PageViewerModal: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="flex-1 overflow-auto bg-lx-rail p-3 sm:p-5">
-          {imgNotice && (
-            <div className="mx-auto mb-3 max-w-2xl rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-center text-[11px] text-amber-900">
-              {imgNotice}
-            </div>
-          )}
-          {viewMode === 'markdown' ? (
-            <div className="mx-auto max-w-3xl overflow-hidden rounded-xl border border-lx-border bg-lx-elevated shadow-[var(--lx-shadow-xs)]">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-4 py-2">
-                <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-lx-muted">
-                  <div className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface p-0.5">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex-1 overflow-auto bg-lx-rail p-3 sm:p-5">
+            {imgNotice && (
+              <div className="mx-auto mb-3 max-w-2xl rounded-lg border border-lx-border bg-lx-warn-bg px-3 py-1.5 text-center text-[11.5px] text-lx-warn-ink">
+                {imgNotice}
+              </div>
+            )}
+            {viewMode === 'markdown' ? (
+              <div className="mx-auto max-w-3xl overflow-hidden rounded-xl border border-lx-border bg-lx-elevated shadow-[var(--lx-shadow-xs)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-4 py-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11.5px] text-lx-muted">
+                    <div className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setMdSubMode('preview')}
+                        className={`rounded px-2 py-0.5 font-medium transition ${
+                          mdSubMode === 'preview'
+                            ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                            : 'text-lx-muted hover:text-lx-ink'
+                        }`}
+                      >
+                        미리보기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMdSubMode('raw')}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
+                          mdSubMode === 'raw'
+                            ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                            : 'text-lx-muted hover:text-lx-ink'
+                        }`}
+                      >
+                        <Code2 className="h-3 w-3" />
+                        <span>원문 코드</span>
+                      </button>
+                    </div>
+                    {mdInfo && (
+                      <span className="truncate font-mono text-[11.5px] tabular-nums-safe">
+                        {mdInfo.file_name} · {(mdInfo.size_bytes / 1024).toFixed(1)} KB · {mdInfo.char_count.toLocaleString()}자
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setMdSubMode('preview')}
-                      className={`rounded px-2 py-0.5 font-medium transition ${
-                        mdSubMode === 'preview'
-                          ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
-                          : 'text-lx-muted hover:text-lx-ink'
-                      }`}
+                      disabled={mdLoading}
+                      onClick={() => loadDocumentMarkdown(true)}
+                      title="페이지 원문에서 .md 다시 생성"
+                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
                     >
-                      미리보기
+                      <RefreshCw className={`h-3 w-3 ${mdLoading ? 'animate-spin' : ''}`} />
+                      <span>다시 변환</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => setMdSubMode('raw')}
-                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
-                        mdSubMode === 'raw'
-                          ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
-                          : 'text-lx-muted hover:text-lx-ink'
-                      }`}
+                      disabled={!mdInfo?.content}
+                      onClick={() => {
+                        if (!mdInfo?.content) return;
+                        navigator.clipboard?.writeText(mdInfo.content).catch(() => {});
+                        setCopiedMd(true);
+                        window.setTimeout(() => setCopiedMd(false), 1600);
+                      }}
+                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
                     >
-                      <Code2 className="h-3 w-3" />
-                      <span>원문 코드</span>
+                      {copiedMd ? <Check className="h-3 w-3 text-lx-positive-ink" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedMd ? '복사됨' : '복사'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void triggerTicketDownload(
+                          `/api/documents/${encodeURIComponent(docId)}/markdown/download`,
+                          `${meta?.doc_title || 'document'}.md`
+                        )
+                      }
+                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink transition hover:opacity-90"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>.md 다운로드</span>
                     </button>
                   </div>
-                  {mdInfo && (
-                    <span className="truncate font-mono text-[10.5px] tabular-nums-safe">
-                      {mdInfo.file_name} · {(mdInfo.size_bytes / 1024).toFixed(1)} KB · {mdInfo.char_count.toLocaleString()}자
-                    </span>
-                  )}
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={mdLoading}
-                    onClick={() => loadDocumentMarkdown(true)}
-                    title="페이지 원문에서 .md 다시 생성"
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-[11px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${mdLoading ? 'animate-spin' : ''}`} />
-                    <span>다시 변환</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!mdInfo?.content}
-                    onClick={() => {
-                      if (!mdInfo?.content) return;
-                      navigator.clipboard?.writeText(mdInfo.content).catch(() => {});
-                      setCopiedMd(true);
-                      window.setTimeout(() => setCopiedMd(false), 1600);
-                    }}
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-[11px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
-                  >
-                    {copiedMd ? <Check className="h-3 w-3 text-lx-positive-ink" /> : <Copy className="h-3 w-3" />}
-                    <span>{copiedMd ? '복사됨' : '복사'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void triggerTicketDownload(
-                        `/api/documents/${encodeURIComponent(docId)}/markdown/download`,
-                        `${meta?.doc_title || 'document'}.md`
-                      )
-                    }
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11px] font-semibold text-lx-accent-ink transition hover:opacity-90"
-                  >
-                    <Download className="h-3 w-3" />
-                    <span>.md 다운로드</span>
-                  </button>
-                </div>
+                {mdLoading ? (
+                  <div className="space-y-3 p-8 text-xs text-lx-muted">
+                    <LxSkeleton lines={5} />
+                    <div className="text-center">Markdown 변환·불러오는 중…</div>
+                  </div>
+                ) : mdError ? (
+                  <div className="p-8 text-center text-xs text-lx-danger-ink">{mdError}</div>
+                ) : mdSubMode === 'raw' ? (
+                  <pre className="max-h-[62vh] overflow-auto p-5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-lx-ink-2">
+                    {mdInfo?.content || ''}
+                  </pre>
+                ) : (
+                  <div className="max-h-[62vh] overflow-auto p-5 sm:p-6">
+                    <MarkdownView
+                      content={(mdInfo?.content || '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n+/, '')}
+                    />
+                  </div>
+                )}
               </div>
-              {mdLoading ? (
-                <div className="flex h-64 items-center justify-center gap-2 text-xs text-lx-muted">
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                  <span>Markdown 변환·불러오는 중…</span>
-                </div>
-              ) : mdError ? (
-                <div className="p-8 text-center text-xs text-lx-danger-ink">{mdError}</div>
-              ) : mdSubMode === 'raw' ? (
-                <pre className="max-h-[62vh] overflow-auto p-5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-lx-ink-2">
-                  {mdInfo?.content || ''}
-                </pre>
-              ) : (
-                <div className="max-h-[62vh] overflow-auto p-5 sm:p-6">
-                  <MarkdownView
-                    content={(mdInfo?.content || '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n+/, '')}
+            ) : loading ? (
+              <div className="p-8">
+                <LxSkeleton lines={6} />
+              </div>
+            ) : viewMode === 'image' && meta?.file_type === 'pdf' ? (
+              <div className="relative flex min-h-[200px] justify-center">
+                {imgLoading && (
+                  <div className="pointer-events-none absolute inset-x-0 top-10 flex justify-center">
+                    <span className="rounded-full bg-lx-surface px-3 py-1 text-xs text-lx-muted shadow-xs">
+                      페이지 이미지 불러오는 중...
+                    </span>
+                  </div>
+                )}
+                <div
+                  data-paper="a4"
+                  style={zoom === 100 ? undefined : { width: `${zoom}%`, maxWidth: 'none' }}
+                  className={`relative ${zoom === 100 ? 'max-w-full' : ''} overflow-hidden rounded-lg border border-lx-border bg-white shadow-[0_6px_28px_rgba(17,24,39,0.12)]`}
+                >
+                  <img
+                    src={safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}.png?dpi=180`)}
+                    alt={`${meta.doc_title} ${pageNo}쪽`}
+                    onLoad={() => setImgLoading(false)}
+                    onError={() => {
+                      setImgLoading(false);
+                      setImgNotice('스캔 이미지를 불러오지 못해 텍스트 원문 보기로 전환했습니다.');
+                      setViewMode('text');
+                    }}
+                    className={`block w-full transition-opacity ${
+                      imgLoading ? 'opacity-50' : 'opacity-100'
+                    }`}
                   />
-                </div>
-              )}
-            </div>
-          ) : loading ? (
-            <div className="flex h-64 items-center justify-center text-[#71717a]">
-              <Loader2 className="h-6 w-6 animate-spin" />
-            </div>
-          ) : viewMode === 'image' && meta?.file_type === 'pdf' ? (
-            <div className="relative flex min-h-[200px] justify-center">
-              {imgLoading && (
-                <div className="pointer-events-none absolute inset-x-0 top-10 flex justify-center">
-                  <Loader2 className="h-6 w-6 animate-spin text-[#71717a]" />
-                </div>
-              )}
-              <img
-                data-paper="a4"
-                src={safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}.png?dpi=180`)}
-                alt={`${meta.doc_title} ${pageNo}쪽`}
-                onLoad={() => setImgLoading(false)}
-                onError={() => {
-                  setImgLoading(false);
-                  setImgNotice('스캔 이미지를 불러오지 못해 텍스트 원문 보기로 전환했습니다.');
-                  setViewMode('text');
-                }}
-                style={zoom === 100 ? undefined : { width: `${zoom}%`, maxWidth: 'none' }}
-                className={`${zoom === 100 ? 'max-w-full' : ''} rounded-lg border border-lx-border bg-white shadow-[0_6px_28px_rgba(17,24,39,0.12)] transition-opacity ${
-                  imgLoading ? 'opacity-50' : 'opacity-100'
-                }`}
-              />
-            </div>
-          ) : (
-            <div className="mx-auto max-w-2xl overflow-hidden rounded-xl border border-lx-border bg-lx-elevated shadow-[var(--lx-shadow-xs)]">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-4 py-2">
-                <div className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface p-0.5 text-[11px]">
-                  {(
-                    [
-                      { id: 'sm', label: '작게' },
-                      { id: 'md', label: '보통' },
-                      { id: 'lg', label: '크게' },
-                    ] as const
-                  ).map((sz) => (
-                    <button
-                      key={sz.id}
-                      type="button"
-                      onClick={() => setTextScale(sz.id)}
-                      className={`rounded px-2 py-0.5 font-medium transition ${
-                        textScale === sz.id
-                          ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
-                          : 'text-lx-muted hover:text-lx-ink'
-                      }`}
-                    >
-                      {sz.label}
-                    </button>
+                  {/* Yellow Bbox Highlight Overlay from pages.ocr_bboxes_json */}
+                  {matchedBboxes.map((box, bIdx) => (
+                    <div
+                      key={bIdx}
+                      title={box.text || '근거 영역'}
+                      style={{
+                        left: `${Math.max(0, Math.min(1, box.x)) * 100}%`,
+                        top: `${Math.max(0, Math.min(1, box.y)) * 100}%`,
+                        width: `${Math.max(0.01, Math.min(1, box.w)) * 100}%`,
+                        height: `${Math.max(0.01, Math.min(1, box.h)) * 100}%`,
+                      }}
+                      className="pointer-events-none absolute rounded-[2px] border border-amber-500/80 bg-amber-300/35 mix-blend-multiply"
+                    />
                   ))}
                 </div>
-                <button
-                  type="button"
-                  disabled={!meta?.text}
-                  onClick={() => {
-                    if (!meta?.text) return;
-                    navigator.clipboard?.writeText(meta.text).catch(() => {});
-                    setCopiedPage(true);
-                    window.setTimeout(() => setCopiedPage(false), 1600);
-                  }}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
+              </div>
+            ) : (
+              <div className="mx-auto max-w-2xl overflow-hidden rounded-xl border border-lx-border bg-lx-elevated shadow-[var(--lx-shadow-xs)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-4 py-2">
+                  <div className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface p-0.5 text-[11.5px]">
+                    {(
+                      [
+                        { id: 'sm', label: '작게' },
+                        { id: 'md', label: '보통' },
+                        { id: 'lg', label: '크게' },
+                      ] as const
+                    ).map((sz) => (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        onClick={() => setTextScale(sz.id)}
+                        className={`rounded px-2 py-0.5 font-medium transition ${
+                          textScale === sz.id
+                            ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                            : 'text-lx-muted hover:text-lx-ink'
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!meta?.text}
+                    onClick={() => {
+                      if (!meta?.text) return;
+                      navigator.clipboard?.writeText(meta.text).catch(() => {});
+                      setCopiedPage(true);
+                      window.setTimeout(() => setCopiedPage(false), 1600);
+                    }}
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
+                  >
+                    {copiedPage ? <Check className="h-3 w-3 text-lx-positive-ink" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedPage ? '복사됨' : '페이지 복사'}</span>
+                  </button>
+                </div>
+                <div
+                  ref={textBoxRef}
+                  className={`p-5 whitespace-pre-wrap font-serif text-lx-ink-2 sm:p-6 ${
+                    textScale === 'sm'
+                      ? 'text-[13px] leading-[1.72]'
+                      : textScale === 'lg'
+                        ? 'text-[16px] leading-[1.88]'
+                        : 'text-[14.5px] leading-[1.82]'
+                  }`}
                 >
-                  {copiedPage ? <Check className="h-3 w-3 text-lx-positive-ink" /> : <Copy className="h-3 w-3" />}
-                  <span>{copiedPage ? '복사됨' : '페이지 복사'}</span>
-                </button>
+                  {highlightedNodes.nodes || '추출된 텍스트가 없습니다.'}
+                </div>
               </div>
-              <div
-                ref={textBoxRef}
-                className={`p-5 whitespace-pre-wrap font-serif text-lx-ink-2 sm:p-6 ${
-                  textScale === 'sm'
-                    ? 'text-[13px] leading-[1.72]'
-                    : textScale === 'lg'
-                      ? 'text-[16px] leading-[1.88]'
-                      : 'text-[14.5px] leading-[1.82]'
-                }`}
-              >
-                {highlightedNodes.nodes || '추출된 텍스트가 없습니다.'}
-              </div>
-            </div>
+            )}
+          </div>
+
+          {/* Annotations / Version History Side Drawer */}
+          {sideTab !== 'none' && (
+            <aside className="w-72 shrink-0 overflow-y-auto border-l border-lx-border bg-lx-surface p-3.5 sm:w-80">
+              {sideTab === 'annotations' ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold text-lx-ink">원문 주석 · 형광펜 ({annotations.length})</h4>
+                    <button
+                      type="button"
+                      onClick={() => setSideTab('none')}
+                      aria-label="주석 창 닫기"
+                      className="rounded p-1 text-lx-muted hover:bg-lx-hover"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleAddAnnotation} className="space-y-2 rounded-lg border border-lx-border bg-lx-rail p-2.5">
+                    <input
+                      type="text"
+                      value={newAnnQuote}
+                      onChange={(e) => setNewAnnQuote(e.target.value)}
+                      placeholder="인용 구절 (선택)"
+                      className="lx-focus-ring w-full rounded border border-lx-border bg-lx-surface px-2.5 py-1.5 text-xs text-lx-ink"
+                    />
+                    <textarea
+                      rows={2}
+                      value={newAnnNote}
+                      onChange={(e) => setNewAnnNote(e.target.value)}
+                      placeholder={`${pageNo}쪽 주석 메모 입력...`}
+                      className="lx-focus-ring w-full rounded border border-lx-border bg-lx-surface px-2.5 py-1.5 text-xs text-lx-ink"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <select
+                        aria-label="주석 강조 색상"
+                        value={newAnnColor}
+                        onChange={(e) => setNewAnnColor(e.target.value as 'brass' | 'prussian' | 'rose')}
+                        className="rounded border border-lx-border bg-lx-surface px-2 py-1 text-[11.5px] text-lx-ink"
+                      >
+                        <option value="brass">황동색 (성경·조문)</option>
+                        <option value="prussian">프러시안 (실무)</option>
+                        <option value="rose">주의 강조</option>
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={!newAnnNote.trim() || savingAnn}
+                        className="chip-nowrap rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink disabled:opacity-45"
+                      >
+                        {savingAnn ? '저장 중...' : '주석 추가'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {annotations.length === 0 ? (
+                    <p className="py-4 text-center text-[11.5px] text-lx-muted">등록된 주석이 없습니다.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {annotations.map((ann) => (
+                        <div key={ann.id} className="rounded-lg border border-lx-border bg-lx-rail p-2.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setPageNo(ann.page_no)}
+                              className="font-mono text-[11.5px] font-semibold text-lx-accent hover:underline"
+                            >
+                              p.{ann.page_no}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteAnnotation(ann.id)}
+                              aria-label="주석 삭제"
+                              className="rounded p-1 text-lx-muted hover:text-lx-danger-ink"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                          {ann.quote_selector && (
+                            <p className="mt-1 rounded bg-lx-scripture-bg px-2 py-1 text-[11.5px] text-lx-scripture-ink">
+                              “{ann.quote_selector}”
+                            </p>
+                          )}
+                          <p className="mt-1 text-xs leading-relaxed text-lx-ink">{ann.note}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold text-lx-ink">문서 개정 이력 ({versions.length})</h4>
+                    <button
+                      type="button"
+                      onClick={() => setSideTab('none')}
+                      aria-label="이력 창 닫기"
+                      className="rounded p-1 text-lx-muted hover:bg-lx-hover"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {versions.length === 0 ? (
+                    <p className="py-4 text-center text-[11.5px] text-lx-muted">저장된 개정 스냅샷이 없습니다.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {versions.map((v) => (
+                        <div key={v.id} className="rounded-lg border border-lx-border bg-lx-rail p-2.5 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-semibold text-lx-accent">v{v.version_no}</span>
+                            <span className="font-mono text-[11.5px] text-lx-muted">{v.created_at.slice(0, 10)}</span>
+                          </div>
+                          {v.note && <p className="mt-1 font-medium text-lx-ink">{v.note}</p>}
+                          {v.diff_summary && <p className="mt-0.5 text-[11.5px] text-lx-muted">{v.diff_summary}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </aside>
           )}
         </div>
 
@@ -631,7 +934,7 @@ export const PageViewerModal: React.FC<Props> = ({
             type="button"
             disabled={pageNo <= 1}
             onClick={() => setPageNo((p) => Math.max(1, p - 1))}
-            className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] px-3 py-1.5 text-xs font-semibold text-[#3f3f46] hover:bg-[#f7f7f5] disabled:opacity-40"
+            className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs font-semibold text-lx-ink-2 hover:bg-lx-hover disabled:opacity-40"
           >
             <ChevronLeft className="h-4 w-4" />
             <span>이전 쪽</span>
@@ -642,7 +945,7 @@ export const PageViewerModal: React.FC<Props> = ({
               e.preventDefault();
               commitPageJump();
             }}
-            className="flex items-center gap-1.5 text-xs font-medium text-[#52525b]"
+            className="flex items-center gap-1.5 text-xs font-medium text-lx-muted"
           >
             <input
               type="text"
@@ -651,7 +954,7 @@ export const PageViewerModal: React.FC<Props> = ({
               value={pageDraft}
               onChange={(e) => setPageDraft(e.target.value.replace(/[^\d]/g, ''))}
               onBlur={commitPageJump}
-              className="w-12 rounded-md border border-black/[0.15] bg-[#fafaf9] px-1.5 py-0.5 text-center text-xs font-semibold tabular-nums text-[#18181b] outline-none focus:border-[#0f4c81]"
+              className="lx-focus-ring w-12 rounded-md border border-lx-border-strong bg-lx-surface px-1.5 py-0.5 text-center text-xs font-semibold tabular-nums text-lx-ink focus:border-lx-accent-border"
             />
             <span>/ {pageCount}</span>
           </form>
@@ -660,7 +963,7 @@ export const PageViewerModal: React.FC<Props> = ({
             type="button"
             disabled={pageNo >= pageCount}
             onClick={() => setPageNo((p) => Math.min(pageCount, p + 1))}
-            className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] px-3 py-1.5 text-xs font-semibold text-[#3f3f46] hover:bg-[#f7f7f5] disabled:opacity-40"
+            className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs font-semibold text-lx-ink-2 hover:bg-lx-hover disabled:opacity-40"
           >
             <span>다음 쪽</span>
             <ChevronRight className="h-4 w-4" />

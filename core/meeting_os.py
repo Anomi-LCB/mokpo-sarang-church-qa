@@ -1,14 +1,14 @@
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import re
 import sqlite3
 import tempfile
-import threading
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -21,9 +21,10 @@ from docx.shared import Cm, Pt, RGBColor
 
 from core.church_profile import load_church_profile
 from core.config import DEFAULT_NOTEBOOK_ID, get_data_dir, get_db_path
-from core.database import Database
+from core.database import Database, append_sync_log, bump_corpus_seq
+from core.db_pool import shared_pool
 from core.ingest import ingest_file, replace_document_file
-from core.retriever import retrieve
+from core.retriever import clear_retrieval_cache, retrieve
 
 
 def _now_iso() -> str:
@@ -83,13 +84,38 @@ CREATE TABLE IF NOT EXISTS meeting_records (
     quorum_audit_json TEXT NOT NULL DEFAULT '{}',
     notes TEXT NOT NULL DEFAULT '',
     published_doc_id TEXT NOT NULL DEFAULT '',
+    notice_date TEXT NOT NULL DEFAULT '',
+    resolution_visibility TEXT NOT NULL DEFAULT 'public',
+    seal_sha256 TEXT NOT NULL DEFAULT '',
+    linked_pub_id TEXT NOT NULL DEFAULT '',
     owner_id TEXT NOT NULL DEFAULT '',
     owner_label TEXT NOT NULL DEFAULT '행정실',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS resolution_ledger (
+    id TEXT PRIMARY KEY,
+    meeting_id TEXT NOT NULL,
+    meeting_date TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    article_refs_json TEXT NOT NULL DEFAULT '[]',
+    visibility TEXT NOT NULL DEFAULT 'public',
+    status TEXT NOT NULL DEFAULT 'active',
+    effective_from TEXT NOT NULL DEFAULT '',
+    sunset_date TEXT NOT NULL DEFAULT '',
+    supersedes_id TEXT NOT NULL DEFAULT '',
+    superseded_by_id TEXT NOT NULL DEFAULT '',
+    seal_sha256 TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (meeting_id) REFERENCES meeting_records(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_meeting_records_date ON meeting_records(meeting_date DESC, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_resolution_ledger_status ON resolution_ledger(status, visibility);
+CREATE INDEX IF NOT EXISTS idx_resolution_ledger_mtg ON resolution_ledger(meeting_id);
 """
 
 
@@ -101,6 +127,7 @@ def check_meeting_quorum_and_rules(
     proxy_members: int = 0,
     resolution_kind: str = "general",  # general | officer_election | bylaw_amendment
     notebook_id: str = DEFAULT_NOTEBOOK_ID,
+    non_quorum_roll: bool = False,
 ) -> dict[str, Any]:
     """Audit meeting attendance and quorum strictly against church bylaws/constitution in DB."""
     meta = MEETING_TYPE_MAP.get(meeting_type, MEETING_TYPES[0])
@@ -118,24 +145,36 @@ def check_meeting_quorum_and_rules(
             "detail": f"{meeting_type}/직원선거는 위임 {proxy_cnt}명을 출석 성수에서 제외하여 계산합니다.",
         })
 
-    if total <= 0 and effective_present <= 0:
-        status = "인원 미입력"
-        checks.append({"item": "출석 인원", "status": "주의", "detail": "재적 인원과 출석 인원을 입력하면 정족수를 자동 계산합니다."})
+    if total <= 0:
+        if non_quorum_roll and effective_present > 0:
+            status = "정족수 충족"
+            checks.append({
+                "item": "출석 확인 (정족수 비적용 모드)",
+                "status": "충족",
+                "detail": f"정족수 비적용 출석부 모드 — {effective_present}명 출석 기록됨",
+            })
+        elif effective_present <= 0:
+            status = "인원 미입력"
+            checks.append({"item": "출석 인원", "status": "주의", "detail": "재적 인원과 출석 인원을 입력하면 정족수를 자동 계산합니다."})
+        else:
+            status = "정족수 미달"
+            checks.append({
+                "item": "재적 인원 미입력",
+                "status": "미달",
+                "detail": f"재적 인원(0명)이 입력되지 않아 정족수 충족 여부를 확정할 수 없습니다 (출석 {effective_present}명).",
+            })
     else:
-        majority_needed = (total // 2) + 1 if total > 0 else 1
+        majority_needed = (total // 2) + 1
         if meeting_type == "당회":
-            if total > 0 and effective_present >= majority_needed:
+            if effective_present >= majority_needed:
                 status = "정족수 충족"
                 checks.append({"item": "당회 개회 성수", "status": "충족", "detail": f"재적 {total}명 중 {effective_present}명 출석 (과반수 {majority_needed}명 이상 충족)"})
-            elif total > 0:
+            else:
                 status = "정족수 미달"
                 checks.append({"item": "당회 개회 성수", "status": "미달", "detail": f"과반수({majority_needed}명) 필요 — 현재 {effective_present}명 (부족 {majority_needed - effective_present}명)"})
-            else:
-                status = "정족수 충족"
-                checks.append({"item": "당회 출석", "status": "충족", "detail": f"{effective_present}명 출석 기록됨"})
         elif meeting_type == "공동의회":
             if resolution_kind == "bylaw_amendment":
-                if total > 0 and effective_present >= majority_needed:
+                if effective_present >= majority_needed:
                     status = "정족수 충족"
                     checks.append({"item": "정관 개정 개회 성수", "status": "충족", "detail": f"재적 {total}명 중 {effective_present}명(위임 {proxy_members}명 포함) — 과반수({majority_needed}명) 충족"})
                 else:
@@ -150,7 +189,7 @@ def check_meeting_quorum_and_rules(
                 status = "정족수 충족" if effective_present > 0 else "정족수 미달"
                 checks.append({"item": "공동의회 일반결의", "status": "충족" if effective_present > 0 else "미달", "detail": f"출석 {effective_present}명으로 개회 · 과반수({(effective_present // 2) + 1}표 이상) 찬성 가결"})
         else:
-            if meeting_type == "부서회의" and total > 0:
+            if meeting_type == "부서회의":
                 if effective_present >= majority_needed:
                     status = "정족수 충족"
                     checks.append({"item": "부서회의 개회 성수", "status": "충족", "detail": f"재적 {total}명 중 {effective_present}명 출석 (과반수 {majority_needed}명 충족)"})
@@ -193,66 +232,36 @@ class MeetingStore:
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.RLock()
-        self._local = threading.local()
-        self._all_conns: set[sqlite3.Connection] = set()
         self._init_schema()
 
-    def _open_conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.execute("PRAGMA temp_store = MEMORY")
-        conn.execute("PRAGMA cache_size = -16000")
-        conn.execute("PRAGMA busy_timeout = 15000")
-        return conn
-
     def close_pooled_connections(self) -> None:
-        with self._lock:
-            conns = list(self._all_conns)
-            self._all_conns.clear()
-        for c in conns:
-            try:
-                c.close()
-            except Exception:
-                pass
-        if hasattr(self._local, "conn"):
-            self._local.conn = None
+        shared_pool.close_all(self.db_path)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None:
-            try:
-                conn.execute("SELECT 1")
-            except sqlite3.Error:
-                conn = None
-                self._local.conn = None
-        if conn is None:
-            conn = self._open_conn()
-            self._local.conn = conn
-            with self._lock:
-                self._all_conns.add(conn)
-        try:
+        with shared_pool.connect(self.db_path) as conn:
             yield conn
-            if conn.in_transaction:
-                conn.commit()
-        except Exception:
-            try:
-                if conn.in_transaction:
-                    conn.rollback()
-            except Exception:
-                pass
-            raise
+
+    @contextmanager
+    def write_tx(self) -> Iterator[sqlite3.Connection]:
+        with shared_pool.write_tx(self.db_path) as conn:
+            yield conn
 
     def _init_schema(self) -> None:
-        with self._lock, self.connect() as conn:
-            conn.execute("PRAGMA journal_mode = WAL")
+        with self.write_tx() as conn:
             conn.executescript(MEETING_SCHEMA_SQL)
+            mcols = {r["name"] for r in conn.execute("PRAGMA table_info(meeting_records)").fetchall()}
+            for col_name, col_ddl in (
+                ("notice_date", "TEXT NOT NULL DEFAULT ''"),
+                ("resolution_visibility", "TEXT NOT NULL DEFAULT 'public'"),
+                ("seal_sha256", "TEXT NOT NULL DEFAULT ''"),
+                ("linked_pub_id", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in mcols:
+                    conn.execute(f"ALTER TABLE meeting_records ADD COLUMN {col_name} {col_ddl}")
 
     def _row_to_meeting(self, r: sqlite3.Row) -> dict[str, Any]:
+        keys = set(r.keys())
         return {
             "id": r["id"],
             "meeting_type": r["meeting_type"],
@@ -269,6 +278,10 @@ class MeetingStore:
             "quorum_audit": json.loads(r["quorum_audit_json"] or "{}"),
             "notes": r["notes"],
             "published_doc_id": r["published_doc_id"],
+            "notice_date": r["notice_date"] if "notice_date" in keys else "",
+            "resolution_visibility": r["resolution_visibility"] if "resolution_visibility" in keys else "public",
+            "seal_sha256": r["seal_sha256"] if "seal_sha256" in keys else "",
+            "linked_pub_id": r["linked_pub_id"] if "linked_pub_id" in keys else "",
             "owner_id": r["owner_id"],
             "owner_label": r["owner_label"],
             "created_at": r["created_at"],
@@ -293,16 +306,20 @@ class MeetingStore:
         present = int(data.get("present_members") or 0)
         proxy = int(data.get("proxy_members") or 0)
         res_kind = str(data.get("resolution_kind") or "general")
+        vis = str(data.get("resolution_visibility") or "public").strip()
+        if vis not in ("public", "admin_only"):
+            vis = "public"
         audit = check_meeting_quorum_and_rules(db, m_type, total, present, proxy, res_kind)
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO meeting_records (
                     id, meeting_type, title, meeting_date, location, chairperson, secretary,
                     total_members, present_members, proxy_members, resolution_kind,
                     agenda_json, quorum_audit_json, notes, published_doc_id,
+                    notice_date, resolution_visibility, seal_sha256, linked_pub_id,
                     owner_id, owner_label, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mid,
@@ -319,6 +336,10 @@ class MeetingStore:
                     json.dumps(data.get("agenda") or [], ensure_ascii=False),
                     json.dumps(audit, ensure_ascii=False),
                     str(data.get("notes") or ""),
+                    str(data.get("notice_date") or ""),
+                    vis,
+                    str(data.get("seal_sha256") or ""),
+                    str(data.get("linked_pub_id") or ""),
                     str(data.get("owner_id") or ""),
                     str(data.get("owner_label") or "행정실"),
                     now,
@@ -334,6 +355,9 @@ class MeetingStore:
         if not cur:
             return None
         merged = {**cur, **updates}
+        vis = str(merged.get("resolution_visibility") or "public").strip()
+        if vis not in ("public", "admin_only"):
+            vis = "public"
         audit = check_meeting_quorum_and_rules(
             db,
             str(merged["meeting_type"]),
@@ -343,14 +367,16 @@ class MeetingStore:
             str(merged["resolution_kind"]),
         )
         now = _now_iso()
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 UPDATE meeting_records SET
                     meeting_type = ?, title = ?, meeting_date = ?, location = ?,
                     chairperson = ?, secretary = ?, total_members = ?, present_members = ?,
                     proxy_members = ?, resolution_kind = ?, agenda_json = ?,
-                    quorum_audit_json = ?, notes = ?, published_doc_id = ?, updated_at = ?
+                    quorum_audit_json = ?, notes = ?, published_doc_id = ?,
+                    notice_date = ?, resolution_visibility = ?, seal_sha256 = ?, linked_pub_id = ?,
+                    updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -368,6 +394,10 @@ class MeetingStore:
                     json.dumps(audit, ensure_ascii=False),
                     str(merged["notes"] or ""),
                     str(merged.get("published_doc_id") or ""),
+                    str(merged.get("notice_date") or ""),
+                    vis,
+                    str(merged.get("seal_sha256") or ""),
+                    str(merged.get("linked_pub_id") or ""),
                     now,
                     mid,
                 ),
@@ -375,9 +405,216 @@ class MeetingStore:
         return self.get_meeting(mid)
 
     def delete_meeting(self, mid: str) -> bool:
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute("DELETE FROM meeting_records WHERE id = ?", (mid,))
             return cur.rowcount > 0
+
+    # ---- Living Resolution Ledger (Flagship #2) ----
+    @staticmethod
+    def _row_to_resolution(r: sqlite3.Row) -> dict[str, Any]:
+        d = dict(r)
+        d["article_refs"] = json.loads(d.pop("article_refs_json", "[]") or "[]")
+        sunset = str(d.get("sunset_date") or "").strip()
+        if d.get("status") == "active" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", sunset):
+            if sunset < date.today().isoformat():
+                d["status"] = "expired"
+        return d
+
+    def sync_meeting_resolutions_to_ledger(
+        self,
+        meeting_id: str,
+        sunset_date: str = "",
+        effective_from: str = "",
+    ) -> list[dict[str, Any]]:
+        meeting = self.get_meeting(meeting_id)
+        if not meeting:
+            return []
+        now = _now_iso()
+        mtg_vis = str(meeting.get("resolution_visibility") or "public").strip()
+        if mtg_vis not in ("public", "admin_only"):
+            mtg_vis = "public"
+        eff_date = (effective_from or meeting.get("meeting_date") or "").strip()
+        synced: list[dict[str, Any]] = []
+        with self.write_tx() as conn:
+            for idx, ag in enumerate(meeting.get("agenda") or [], start=1):
+                if not isinstance(ag, dict):
+                    continue
+                ag_title = str(ag.get("title") or "").strip()
+                ag_res = str(ag.get("resolution") or ag.get("summary") or "").strip()
+                if not ag_title and not ag_res:
+                    continue
+                res_id = str(ag.get("resolution_id") or f"res_{meeting_id}_{idx}")
+                ag_vis = str(ag.get("visibility") or mtg_vis).strip()
+                if mtg_vis == "admin_only" or ag_vis not in ("public", "admin_only"):
+                    ag_vis = "admin_only" if mtg_vis == "admin_only" else "public"
+                ag_sunset = str(ag.get("sunset_date") or sunset_date or "").strip()
+                ag_eff = str(ag.get("effective_from") or eff_date).strip()
+                refs = [
+                    re.sub(r"\s+", "", m.group(0))
+                    for m in re.finditer(r"제\s*\d+\s*조(?:\s*의\s*\d+)?|별표\s*\d*", f"{ag_title} {ag_res}")
+                ]
+                refs_dedup = list(dict.fromkeys(refs))
+                existing = conn.execute(
+                    "SELECT status, supersedes_id, superseded_by_id FROM resolution_ledger WHERE id = ?",
+                    (res_id,),
+                ).fetchone()
+                status_val = str(existing["status"]) if existing else "active"
+                if status_val == "active" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", ag_sunset) and ag_sunset < date.today().isoformat():
+                    status_val = "expired"
+                sup_id = str(existing["supersedes_id"]) if existing else ""
+                sup_by = str(existing["superseded_by_id"]) if existing else ""
+                conn.execute(
+                    """
+                    INSERT INTO resolution_ledger(
+                        id, meeting_id, meeting_date, title, summary, article_refs_json,
+                        visibility, status, effective_from, sunset_date, supersedes_id,
+                        superseded_by_id, seal_sha256, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        meeting_date = excluded.meeting_date,
+                        title = excluded.title,
+                        summary = excluded.summary,
+                        article_refs_json = excluded.article_refs_json,
+                        visibility = excluded.visibility,
+                        status = CASE
+                            WHEN resolution_ledger.superseded_by_id != '' THEN 'superseded'
+                            ELSE excluded.status
+                        END,
+                        effective_from = excluded.effective_from,
+                        sunset_date = excluded.sunset_date,
+                        seal_sha256 = excluded.seal_sha256,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        res_id,
+                        meeting_id,
+                        str(meeting.get("meeting_date") or ""),
+                        ag_title or f"{meeting['title']} 안건 {idx}",
+                        ag_res,
+                        json.dumps(refs_dedup, ensure_ascii=False),
+                        ag_vis,
+                        status_val,
+                        ag_eff,
+                        ag_sunset,
+                        sup_id,
+                        sup_by,
+                        str(meeting.get("seal_sha256") or ""),
+                        now,
+                        now,
+                    ),
+                )
+                row = conn.execute("SELECT * FROM resolution_ledger WHERE id = ?", (res_id,)).fetchone()
+                if row:
+                    synced.append(self._row_to_resolution(row))
+        return synced
+
+    def get_resolution(self, res_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM resolution_ledger WHERE id = ?", (res_id,)).fetchone()
+            return self._row_to_resolution(row) if row else None
+
+    def list_resolution_ledger(
+        self,
+        *,
+        include_admin_only: bool = False,
+        status: str = "",
+        query: str = "",
+    ) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM resolution_ledger ORDER BY meeting_date DESC, updated_at DESC"
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        q_low = (query or "").strip().lower()
+        for r in rows:
+            item = self._row_to_resolution(r)
+            if not include_admin_only and item["visibility"] == "admin_only":
+                continue
+            if status and item["status"] != status:
+                continue
+            if q_low:
+                blob = f"{item['title']} {item['summary']} {' '.join(item['article_refs'])}".lower()
+                if q_low not in blob:
+                    continue
+            out.append(item)
+        return out
+
+    def supersede_resolution(
+        self,
+        old_res_id: str,
+        new_res_id: str,
+    ) -> dict[str, Any]:
+        if old_res_id == new_res_id:
+            raise ValueError("동일한 결의 항목을 대체 대상으로 지정할 수 없습니다.")
+        now = _now_iso()
+        with self.write_tx() as conn:
+            old_row = conn.execute("SELECT id FROM resolution_ledger WHERE id = ?", (old_res_id,)).fetchone()
+            new_row = conn.execute("SELECT id FROM resolution_ledger WHERE id = ?", (new_res_id,)).fetchone()
+            if not old_row or not new_row:
+                raise ValueError("대체 연결할 결의 항목을 찾을 수 없습니다.")
+            conn.execute(
+                "UPDATE resolution_ledger SET status = 'superseded', superseded_by_id = ?, updated_at = ? WHERE id = ?",
+                (new_res_id, now, old_res_id),
+            )
+            conn.execute(
+                "UPDATE resolution_ledger SET supersedes_id = ?, updated_at = ? WHERE id = ?",
+                (old_res_id, now, new_res_id),
+            )
+        return {
+            "superseded": self.get_resolution(old_res_id),
+            "superseding": self.get_resolution(new_res_id),
+        }
+
+    def find_supersede_candidates(self, meeting_id: str, limit: int = 8) -> list[dict[str, Any]]:
+        meeting = self.get_meeting(meeting_id)
+        if not meeting:
+            return []
+        active_items = self.list_resolution_ledger(include_admin_only=True, status="active")
+        other_active = [it for it in active_items if it["meeting_id"] != meeting_id]
+        if not other_active:
+            return []
+
+        candidates: list[dict[str, Any]] = []
+        seen_cids: set[str] = set()
+        for ag in meeting.get("agenda") or []:
+            if not isinstance(ag, dict):
+                continue
+            ag_title = str(ag.get("title") or "").strip()
+            ag_res = str(ag.get("resolution") or ag.get("summary") or "").strip()
+            ag_blob = f"{ag_title} {ag_res}"
+            ag_tokens = {t for t in re.findall(r"[가-힣A-Za-z0-9]{2,}", ag_blob)}
+            ag_refs = {
+                re.sub(r"\s+", "", m.group(0))
+                for m in re.finditer(r"제\s*\d+\s*조(?:\s*의\s*\d+)?|별표\s*\d*", ag_blob)
+            }
+            if not ag_tokens:
+                continue
+            for prev in other_active:
+                if prev["id"] in seen_cids:
+                    continue
+                prev_blob = f"{prev['title']} {prev['summary']}"
+                prev_tokens = {t for t in re.findall(r"[가-힣A-Za-z0-9]{2,}", prev_blob)}
+                prev_refs = set(prev.get("article_refs") or [])
+                matched_refs = sorted(ag_refs & prev_refs)
+                overlap_tokens = ag_tokens & prev_tokens
+                sim = difflib.SequenceMatcher(None, ag_title, prev["title"], autojunk=False).ratio() if (ag_title and prev["title"]) else 0.0
+                score = len(matched_refs) * 3 + len(overlap_tokens) + (2 if sim >= 0.45 else 0)
+                if matched_refs or len(overlap_tokens) >= 2 or sim >= 0.45:
+                    seen_cids.add(prev["id"])
+                    candidates.append(
+                        {
+                            "candidate_resolution_id": prev["id"],
+                            "candidate_meeting_id": prev["meeting_id"],
+                            "candidate_title": prev["title"],
+                            "candidate_meeting_date": prev["meeting_date"],
+                            "matched_refs": matched_refs,
+                            "overlap_tokens": sorted(overlap_tokens)[:6],
+                            "score": score,
+                            "target_agenda_title": ag_title,
+                        }
+                    )
+        candidates.sort(key=lambda c: c["score"], reverse=True)
+        return candidates[:limit]
 
 
 def export_meeting_docx(db: Database, meeting: dict[str, Any]) -> Path:
@@ -533,12 +770,47 @@ def publish_meeting_to_qa(
     store: MeetingStore,
     meeting_id: str,
     notebook_id: str = DEFAULT_NOTEBOOK_ID,
+    sunset_date: str = "",
+    effective_from: str = "",
 ) -> dict[str, Any]:
-    """Index an approved meeting's resolutions directly into the Q&A corpus so future queries can cite it!"""
+    """Index an approved public meeting's resolutions into Q&A + sync Living Resolution Ledger & supersede candidates."""
     meeting = store.get_meeting(meeting_id)
     if not meeting:
         raise ValueError("회의록을 찾을 수 없습니다.")
     profile = load_church_profile(db)
+
+    ledger_entries = store.sync_meeting_resolutions_to_ledger(
+        meeting_id,
+        sunset_date=sunset_date,
+        effective_from=effective_from,
+    )
+    supersede_candidates = store.find_supersede_candidates(meeting_id)
+
+    visibility = str(meeting.get("resolution_visibility") or "public").strip()
+    if visibility == "admin_only":
+        # Strictly exclude admin_only (discipline/personnel) resolutions from member Q&A corpus!
+        existing_doc_id = str(meeting.get("published_doc_id") or "").strip()
+        if existing_doc_id:
+            db.delete_document(existing_doc_id)
+            meeting = store.update_meeting(db, meeting_id, {"published_doc_id": ""}) or meeting
+        with db.write_tx() as conn:
+            bump_corpus_seq(conn, notebook_id)
+            append_sync_log(
+                conn,
+                notebook_id,
+                "resolution_ledger",
+                meeting_id,
+                "sync_admin_only",
+                {"entries": len(ledger_entries)},
+            )
+        clear_retrieval_cache()
+        return {
+            "meeting": meeting,
+            "doc_id": "",
+            "visibility": "admin_only",
+            "ledger_entries": ledger_entries,
+            "supersede_candidates": supersede_candidates,
+        }
 
     lines = [
         f"[{profile['church_name']} {meeting['meeting_type']} 결의록] {meeting['title']}",
@@ -548,6 +820,8 @@ def publish_meeting_to_qa(
         "",
     ]
     for i, ag in enumerate(meeting.get("agenda") or [], start=1):
+        if str(ag.get("visibility") or "public") == "admin_only":
+            continue
         lines.append(f"제{i}호 안건 ({ag.get('title', '')}) — 결과: {ag.get('result', '가결')}")
         if ag.get("summary"):
             lines.append(f"토의 요지: {ag['summary']}")
@@ -582,12 +856,57 @@ def publish_meeting_to_qa(
             )
             doc_id = str(res[0].get("doc_id") or res[0].get("id"))
     updated = store.update_meeting(db, meeting_id, {"published_doc_id": doc_id})
-    return {"meeting": updated, "doc_id": doc_id}
+    with db.write_tx() as conn:
+        bump_corpus_seq(conn, notebook_id)
+        append_sync_log(
+            conn,
+            notebook_id,
+            "meeting_resolution",
+            meeting_id,
+            "publish_qa",
+            {"doc_id": doc_id, "ledger_count": len(ledger_entries)},
+        )
+    clear_retrieval_cache()
+    return {
+        "meeting": updated,
+        "doc_id": doc_id,
+        "visibility": "public",
+        "ledger_entries": ledger_entries,
+        "supersede_candidates": supersede_candidates,
+    }
 
 
 # ── Regulation Article-Level Revision Diff Comparator ────────────────────────
 
 _ARTICLE_SPLIT_RE = re.compile(r"(?m)^(제\s*\d{1,3}\s*조(?:\s*의\s*\d+)?[^\n]{0,60})")
+
+
+def _lcs_inline_diff(before_text: str, after_text: str) -> list[dict[str, str]]:
+    b_tokens = re.findall(r"\S+|\s+", before_text or "")
+    a_tokens = re.findall(r"\S+|\s+", after_text or "")
+    sm = difflib.SequenceMatcher(None, b_tokens, a_tokens, autojunk=False)
+    out: list[dict[str, str]] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            txt = "".join(b_tokens[i1:i2])
+            if txt:
+                out.append({"op": "equal", "text": txt})
+        elif tag == "delete":
+            txt = "".join(b_tokens[i1:i2])
+            if txt:
+                out.append({"op": "delete", "text": txt})
+        elif tag == "insert":
+            txt = "".join(a_tokens[j1:j2])
+            if txt:
+                out.append({"op": "insert", "text": txt})
+        elif tag == "replace":
+            d_txt = "".join(b_tokens[i1:i2])
+            i_txt = "".join(a_tokens[j1:j2])
+            if d_txt:
+                out.append({"op": "delete", "text": d_txt})
+            if i_txt:
+                out.append({"op": "insert", "text": i_txt})
+    return out
 
 
 def _extract_articles_from_doc(db: Database, doc_id: str) -> list[dict[str, str]]:
@@ -601,13 +920,22 @@ def _extract_articles_from_doc(db: Database, doc_id: str) -> list[dict[str, str]
             hdr = re.sub(r"\s+", " ", parts[i]).strip()
             body = re.sub(r"\s+", " ", parts[i + 1]).strip() if i + 1 < len(parts) else ""
             num_m = re.match(r"(제\s*\d{1,3}\s*조(?:\s*의\s*\d+)?)", hdr)
-            key = re.sub(r"\s+", "", num_m.group(1)) if num_m else hdr[:18]
-            articles.append({"key": key, "label": hdr[:70], "text": body[:1000]})
+            key = re.sub(r"\s+", "", num_m.group(1)) if num_m else hdr[:24]
+            title_part = hdr[len(num_m.group(1)):].strip() if num_m else hdr
+            articles.append(
+                {
+                    "key": key,
+                    "article_uid": key,
+                    "norm_title": re.sub(r"\s+", "", title_part).lower(),
+                    "label": hdr[:90],
+                    "text": body,
+                }
+            )
     return articles
 
 
 def compare_documents_diff(db: Database, old_doc_id: str, new_doc_id: str) -> dict[str, Any]:
-    """Generate a Korean 신·구조문 대조표 comparing two stored documents article-by-article."""
+    """Generate an untruncated Korean 신·구조문 대조표 with article_uid/similarity matching & LCS inline diff."""
     old_doc = db.get_document(old_doc_id)
     new_doc = db.get_document(new_doc_id)
     if not old_doc or not new_doc:
@@ -615,29 +943,87 @@ def compare_documents_diff(db: Database, old_doc_id: str, new_doc_id: str) -> di
 
     old_arts = _extract_articles_from_doc(db, old_doc_id)
     new_arts = _extract_articles_from_doc(db, new_doc_id)
-    old_map = {a["key"]: a for a in old_arts}
-    new_map = {a["key"]: a for a in new_arts}
+    old_by_key = {a["key"]: i for i, a in enumerate(old_arts) if a["key"]}
 
-    rows: list[dict[str, str]] = []
+    matched_old: set[int] = set()
+    pair_map: dict[int, int] = {}
+
+    # Pass 1: exact article_uid / key match
+    for ni, na in enumerate(new_arts):
+        oi = old_by_key.get(na["key"])
+        if oi is not None and oi not in matched_old:
+            matched_old.add(oi)
+            pair_map[ni] = oi
+
+    # Pass 2: similarity match for renumbered / renamed articles
+    for ni, na in enumerate(new_arts):
+        if ni in pair_map:
+            continue
+        best_oi: int | None = None
+        best_sim = 0.0
+        for oi, oa in enumerate(old_arts):
+            if oi in matched_old:
+                continue
+            sim = difflib.SequenceMatcher(None, oa["text"], na["text"], autojunk=False).ratio()
+            if na["norm_title"] and na["norm_title"] == oa["norm_title"]:
+                sim = max(sim, 0.7)
+            if sim >= 0.58 and sim > best_sim:
+                best_sim = sim
+                best_oi = oi
+        if best_oi is not None:
+            matched_old.add(best_oi)
+            pair_map[ni] = best_oi
+
+    rows: list[dict[str, Any]] = []
     added = modified = removed = unchanged = 0
 
-    for a in new_arts:
-        k = a["key"]
-        if k not in old_map:
+    for ni, a in enumerate(new_arts):
+        oi = pair_map.get(ni)
+        if oi is None:
             added += 1
-            rows.append({"article": a["label"], "status": "신설", "before": "(신설)", "after": a["text"]})
+            rows.append(
+                {
+                    "article": a["label"],
+                    "article_uid": a["article_uid"],
+                    "status": "신설",
+                    "before": "(신설)",
+                    "after": a["text"],
+                    "inline_diff": [{"op": "insert", "text": a["text"]}],
+                }
+            )
         else:
-            prev = old_map[k]
-            if prev["text"] == a["text"]:
+            prev = old_arts[oi]
+            if prev["text"] == a["text"] and prev["label"] == a["label"]:
+                unchanged += 1
+            elif prev["text"] == a["text"]:
                 unchanged += 1
             else:
                 modified += 1
-                rows.append({"article": a["label"], "status": "개정", "before": prev["text"], "after": a["text"]})
+                lbl = a["label"] if prev["label"] == a["label"] else f"{prev['label']} → {a['label']}"
+                rows.append(
+                    {
+                        "article": lbl,
+                        "article_uid": a["article_uid"],
+                        "status": "개정",
+                        "before": prev["text"],
+                        "after": a["text"],
+                        "inline_diff": _lcs_inline_diff(prev["text"], a["text"]),
+                    }
+                )
 
-    for a in old_arts:
-        if a["key"] not in new_map:
+    for oi, a in enumerate(old_arts):
+        if oi not in matched_old:
             removed += 1
-            rows.append({"article": a["label"], "status": "삭제", "before": a["text"], "after": "(삭제)"})
+            rows.append(
+                {
+                    "article": a["label"],
+                    "article_uid": a["article_uid"],
+                    "status": "삭제",
+                    "before": a["text"],
+                    "after": "(삭제)",
+                    "inline_diff": [{"op": "delete", "text": a["text"]}],
+                }
+            )
 
     return {
         "old_doc": {"id": old_doc["id"], "title": old_doc["title"]},
@@ -650,5 +1036,5 @@ def compare_documents_diff(db: Database, old_doc_id: str, new_doc_id: str) -> di
             "total_old": len(old_arts),
             "total_new": len(new_arts),
         },
-        "rows": rows[:120],
+        "rows": rows,
     }

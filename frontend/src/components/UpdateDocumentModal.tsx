@@ -93,17 +93,17 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0f4c81]/10 text-[#0f4c81]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-lx-accent-soft text-lx-accent">
               <RefreshCw className="h-4 w-4" />
             </div>
-            <h3 className="text-sm font-semibold text-[#191919]">자료 업데이트 · 교체</h3>
+            <h3 className="text-sm font-semibold text-lx-ink">자료 업데이트 · 교체</h3>
           </div>
           <button
             type="button"
             disabled={busy}
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1 text-[#787774] hover:bg-black/[0.06] disabled:opacity-40"
+            className="rounded-lg p-1 text-lx-muted hover:bg-black/[0.06] disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -111,29 +111,29 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-[#52514e]">문서 이름</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">문서 이름</label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={busy}
-              className="w-full rounded-xl border border-black/[0.12] px-3 py-2 text-xs font-medium text-[#191919] outline-none focus:border-[#0f4c81]"
+              className="w-full rounded-xl border border-black/[0.12] px-3 py-2 text-xs font-medium text-lx-ink lx-focus-ring focus:border-lx-accent"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[#52514e]">분류</label>
+              <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">분류</label>
               <input
                 type="text"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 disabled={busy}
-                className="w-full rounded-xl border border-black/[0.12] px-3 py-2 text-xs text-[#191919] outline-none focus:border-[#0f4c81]"
+                className="w-full rounded-xl border border-black/[0.12] px-3 py-2 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[#52514e]">법규 우선순위 (0~100)</label>
+              <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">법규 우선순위 (0~100)</label>
               <input
                 type="number"
                 min={0}
@@ -145,13 +145,13 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
                   else setPriority(Math.max(0, Math.min(100, Number(raw) || 0)));
                 }}
                 disabled={busy}
-                className="w-full rounded-xl border border-black/[0.12] px-3 py-2 text-xs text-[#191919] outline-none focus:border-[#0f4c81]"
+                className="w-full rounded-xl border border-black/[0.12] px-3 py-2 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-[#52514e]">개정 파일 교체 (선택)</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">개정 파일 교체 (선택)</label>
             <input
               ref={fileRef}
               type="file"
@@ -164,9 +164,9 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
                 type="button"
                 disabled={busy}
                 onClick={() => fileRef.current?.click()}
-                className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-dashed border-black/[0.16] bg-[#f7f6f3]/70 px-3 py-3 text-xs font-medium text-[#52514e] transition hover:border-[#0f4c81] hover:bg-[#0f4c81]/[0.04]"
+                className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-dashed border-black/[0.16] bg-lx-subtle/70 px-3 py-3 text-xs font-medium text-lx-ink-2 transition hover:border-lx-accent hover:bg-lx-accent/[0.04]"
               >
-                <FileUp className="h-4 w-4 shrink-0 text-[#0f4c81]" />
+                <FileUp className="h-4 w-4 shrink-0 text-lx-accent" />
                 <span className="truncate">
                   {file ? file.name : '새 PDF · ZIP · DOCX · HWPX · TXT 선택 (비우면 정보만 수정)'}
                 </span>
@@ -179,7 +179,7 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
                     if (fileRef.current) fileRef.current.value = '';
                   }}
                   title="선택한 파일 해제"
-                  className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-[11px] font-medium text-[#52514e] hover:bg-[#f7f6f3]"
+                  className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
                 >
                   선택 해제
                 </button>
@@ -188,13 +188,13 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
           </div>
 
           {statusMsg && (
-            <div className="rounded-xl border border-[#0f4c81]/20 bg-[#0f4c81]/[0.06] px-3 py-2">
-              <div className="flex items-center gap-2 text-[11px] font-medium text-[#191919]">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0f4c81]" />
+            <div className="rounded-xl border border-lx-accent-border bg-lx-accent/[0.06] px-3 py-2">
+              <div className="flex items-center gap-2 text-[11.5px] font-medium text-lx-ink">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-lx-accent" />
                 <span className="truncate">{statusMsg}</span>
               </div>
               <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-black/[0.08]">
-                <div className="h-full rounded-full bg-[#0f4c81] transition-all" style={{ width: `${progress}%` }} />
+                <div className="h-full rounded-full bg-lx-accent transition-all" style={{ width: `${progress}%` }} />
               </div>
             </div>
           )}
@@ -208,14 +208,14 @@ export const UpdateDocumentModal: React.FC<Props> = ({ doc, onUpdated, onClose }
               type="button"
               disabled={busy}
               onClick={onClose}
-              className="chip-nowrap rounded-xl border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-semibold text-[#52514e] hover:bg-[#f7f6f3] disabled:opacity-40"
+              className="chip-nowrap rounded-xl border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-semibold text-lx-ink-2 hover:bg-lx-hover disabled:opacity-40"
             >
               취소
             </button>
             <button
               type="submit"
               disabled={!title.trim() || busy}
-              className="chip-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#0f4c81] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0c3d68] disabled:opacity-45"
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-xl bg-lx-accent px-4 py-2 text-xs font-semibold text-lx-accent-ink transition hover:bg-lx-accent-hover disabled:opacity-45"
             >
               {busy ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

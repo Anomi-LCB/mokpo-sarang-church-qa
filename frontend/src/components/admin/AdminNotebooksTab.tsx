@@ -138,7 +138,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
       {/* Active Notebook Rules */}
       {activeNotebook && (
         <div className="space-y-2 rounded-xl border border-black/[0.08] p-4">
-          <h4 className="text-xs font-semibold text-[#191919]">
+          <h4 className="text-xs font-semibold text-lx-ink">
             현재 노트북({activeNotebook.name}) 전용 답변 규칙
           </h4>
           <textarea
@@ -151,7 +151,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
             type="button"
             disabled={busyAction}
             onClick={() => void handleSaveNotebookRules()}
-            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#191919] px-3.5 py-1.5 text-xs font-semibold text-white"
+            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-3.5 py-1.5 text-xs font-semibold text-lx-surface"
           >
             <Save className="h-3.5 w-3.5" />
             <span>규칙 저장</span>
@@ -161,7 +161,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
 
       {/* Create New Notebook */}
       <div className="space-y-2.5 rounded-xl border border-black/[0.08] p-4">
-        <h4 className="text-xs font-semibold text-[#191919]">새 전용 검색기(노트북) 만들기</h4>
+        <h4 className="text-xs font-semibold text-lx-ink">새 전용 검색기(노트북) 만들기</h4>
         <input
           type="text"
           value={newNbName}
@@ -187,7 +187,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
           type="button"
           disabled={busyAction || !newNbName.trim()}
           onClick={() => void handleCreateNotebook()}
-          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-45"
+          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3.5 py-2 text-xs font-semibold text-lx-accent-ink disabled:opacity-45"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>새 노트북 생성</span>
@@ -196,8 +196,8 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
         {notebooks.length > 1 && (
           <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2.5">
             {notebooks.map((nb) => (
-              <div key={nb.id} className="flex items-center justify-between rounded-lg bg-[#f7f6f3] px-3 py-2 text-xs">
-                <span className="min-w-0 truncate font-medium text-[#191919]">
+              <div key={nb.id} className="flex items-center justify-between rounded-lg bg-lx-subtle px-3 py-2 text-xs">
+                <span className="min-w-0 truncate font-medium text-lx-ink">
                   {nb.name} ({nb.doc_count}개 문서)
                 </span>
                 {nb.id !== 'mokpo-sarang-church' && (
@@ -205,7 +205,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                     type="button"
                     onClick={() => setDeleteNbTarget(nb)}
                     title="노트북 삭제 (관리자 PIN 필요)"
-                    className="shrink-0 rounded p-1 text-[#787774] hover:bg-red-50 hover:text-red-600"
+                    className="shrink-0 rounded p-1 text-lx-muted hover:bg-red-50 hover:text-red-600"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -219,12 +219,12 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
       {/* Storage & Ultra-Compact Datafication Dashboard */}
       <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#191919]">
-            <Database className="h-4 w-4 text-[#0f4c81]" />
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-lx-ink">
+            <Database className="h-4 w-4 text-lx-accent" />
             <span>저장공간 · 초경량 데이터화</span>
             {audit && (
               <span
-                className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${
                   audit.fts_contentless
                     ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70'
                     : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80'
@@ -237,7 +237,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
           </div>
           <div className="flex items-center gap-2">
             {audit && (
-              <span className="text-[11px] font-semibold tabular-nums text-[#191919]">
+              <span className="text-[11.5px] font-semibold tabular-nums text-lx-ink">
                 총 {fmtMb(audit.total_bytes)}
               </span>
             )}
@@ -246,7 +246,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
               disabled={storageBusy}
               onClick={() => void loadAudit()}
               title="저장공간 현황 새로고침"
-              className="rounded-md p-1 text-[#787774] hover:bg-[#f7f6f3] hover:text-[#191919] disabled:opacity-45"
+              className="rounded-md p-1 text-lx-muted hover:bg-lx-hover hover:text-lx-ink disabled:opacity-45"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${storageBusy ? 'animate-spin' : ''}`} />
             </button>
@@ -256,61 +256,61 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
         {audit && (
           <>
             {/* Proportional Breakdown Bar */}
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#f1f0ec]">
-              <div className="h-full bg-[#0f4c81]" style={{ width: `${segDocs}%` }} title={`서고 원본 ${fmtMb(audit.docs_active_bytes)}`} />
-              <div className="h-full bg-[#2e7d6f]" style={{ width: `${segDb}%` }} title={`SQLite DB ${fmtMb(audit.db_bytes)}`} />
-              <div className="h-full bg-[#7c6a9c]" style={{ width: `${segMd}%` }} title={`Markdown(.md.gz) ${fmtMb(audit.markdown_bytes)}`} />
-              <div className="h-full bg-[#c9c7c1]" style={{ width: `${segOther}%` }} title="백업·표준화·내보내기" />
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-lx-subtle">
+              <div className="h-full bg-lx-accent" style={{ width: `${segDocs}%` }} title={`서고 원본 ${fmtMb(audit.docs_active_bytes)}`} />
+              <div className="h-full bg-lx-positive-ink" style={{ width: `${segDb}%` }} title={`SQLite DB ${fmtMb(audit.db_bytes)}`} />
+              <div className="h-full bg-lx-accent" style={{ width: `${segMd}%` }} title={`Markdown(.md.gz) ${fmtMb(audit.markdown_bytes)}`} />
+              <div className="h-full bg-lx-border-strong" style={{ width: `${segOther}%` }} title="백업·표준화·내보내기" />
             </div>
 
             {/* Compact 2-column Breakdown Grid */}
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <div className="rounded-lg bg-[#f7f6f3] px-3 py-2">
+            <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+              <div className="rounded-lg bg-lx-subtle px-3 py-2">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[#6e6e73]">SQLite DB</span>
+                  <span className="text-lx-muted">SQLite DB</span>
                   {dbReclaimBytes > 1024 * 1024 && (
-                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800">
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-amber-800">
                       -{fmtMb(dbReclaimBytes)} 가능
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 font-semibold tabular-nums text-[#191919]">{fmtMb(audit.db_bytes)}</p>
+                <p className="mt-0.5 font-semibold tabular-nums text-lx-ink">{fmtMb(audit.db_bytes)}</p>
               </div>
-              <div className="rounded-lg bg-[#f7f6f3] px-3 py-2">
+              <div className="rounded-lg bg-lx-subtle px-3 py-2">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[#6e6e73]">서고 원본</span>
-                  <span className="text-[10px] text-[#787774]">
+                  <span className="text-lx-muted">서고 원본</span>
+                  <span className="text-[11.5px] text-lx-muted">
                     {audit.docs_active_count}권{audit.docs_pruned_count > 0 ? ` · ${audit.docs_pruned_count}권 .md전용` : ''}
                   </span>
                 </div>
-                <p className="mt-0.5 font-semibold tabular-nums text-[#191919]">{fmtMb(audit.docs_active_bytes)}</p>
+                <p className="mt-0.5 font-semibold tabular-nums text-lx-ink">{fmtMb(audit.docs_active_bytes)}</p>
               </div>
-              <div className="rounded-lg bg-[#f7f6f3] px-3 py-2">
+              <div className="rounded-lg bg-lx-subtle px-3 py-2">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[#6e6e73]">Markdown (.md.gz)</span>
-                  <span className="text-[10px] text-[#787774]">{audit.markdown_gzip_count}건 압축</span>
+                  <span className="text-lx-muted">Markdown (.md.gz)</span>
+                  <span className="text-[11.5px] text-lx-muted">{audit.markdown_gzip_count}건 압축</span>
                 </div>
-                <p className="mt-0.5 font-semibold tabular-nums text-[#191919]">{fmtMb(audit.markdown_bytes)}</p>
+                <p className="mt-0.5 font-semibold tabular-nums text-lx-ink">{fmtMb(audit.markdown_bytes)}</p>
               </div>
-              <div className="rounded-lg bg-[#f7f6f3] px-3 py-2">
+              <div className="rounded-lg bg-lx-subtle px-3 py-2">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[#6e6e73]">자동 백업 · 기타</span>
-                  <span className="text-[10px] text-[#787774]">표준화·내보내기 포함</span>
+                  <span className="text-lx-muted">자동 백업 · 기타</span>
+                  <span className="text-[11.5px] text-lx-muted">표준화·내보내기 포함</span>
                 </div>
-                <p className="mt-0.5 font-semibold tabular-nums text-[#191919]">
+                <p className="mt-0.5 font-semibold tabular-nums text-lx-ink">
                   {fmtMb(audit.backups_bytes + audit.std_active_bytes + audit.exports_bytes)}
                 </p>
               </div>
             </div>
 
             {((audit.packs_bytes || 0) > 0 || (audit.releases_bytes || 0) > 0) && (
-              <p className="text-[10.5px] text-[#787774]">
+              <p className="text-[11.5px] text-lx-muted">
                 참고(자동 삭제 제외): 배포 팩 {fmtMb(audit.packs_bytes)} · 설치본 캐시 {fmtMb(audit.releases_bytes)}
               </p>
             )}
 
             {/* Policy Toggles */}
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-black/[0.06] pt-2.5 text-[11px] text-[#37352f]">
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-black/[0.06] pt-2.5 text-[11.5px] text-lx-ink-2">
               <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
@@ -349,7 +349,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                 type="button"
                 disabled={storageBusy || busyAction}
                 onClick={() => void handleOptimize(false)}
-                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-45"
+                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-45"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>안전 일괄 최적화</span>
@@ -358,13 +358,13 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                 type="button"
                 disabled={storageBusy || busyAction}
                 onClick={() => void handleOptimize(true)}
-                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-[#191919] ring-1 ring-black/[0.12] hover:bg-[#f7f6f3] disabled:opacity-45"
+                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink ring-1 ring-black/[0.12] hover:bg-lx-hover disabled:opacity-45"
               >
                 <HardDrive className="h-3.5 w-3.5" />
                 <span>기존 PDF 무손실 압축</span>
               </button>
               {storageMsg && (
-                <span className="text-[11px] font-medium text-[#0f4c81]">{storageMsg}</span>
+                <span className="text-[11.5px] font-medium text-lx-accent">{storageMsg}</span>
               )}
             </div>
           </>
@@ -374,15 +374,15 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
       {/* Automated DB Backups & Restore */}
       <div className="space-y-2.5 rounded-xl border border-black/[0.08] p-4">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#191919]">
-            <HardDrive className="h-4 w-4 text-[#0f4c81]" />
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-lx-ink">
+            <HardDrive className="h-4 w-4 text-lx-accent" />
             <span>DB 자동 백업 · 복구 (최신 12건 자동 보관)</span>
           </div>
           <button
             type="button"
             disabled={busyAction}
             onClick={() => void handleCreateBackup()}
-            className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0c3d68]"
+            className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink hover:bg-lx-accent-hover"
           >
             <Plus className="h-3 w-3" />
             <span>지금 백업</span>
@@ -391,16 +391,16 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
 
         <div className="max-h-40 space-y-1 overflow-y-auto">
           {backups.length === 0 ? (
-            <p className="py-2 text-center text-[11px] text-[#787774]">저장된 백업이 없습니다.</p>
+            <p className="py-2 text-center text-[11.5px] text-lx-muted">저장된 백업이 없습니다.</p>
           ) : (
             backups.map((bk) => (
               <div
                 key={bk.name}
-                className="flex items-center justify-between gap-2 rounded-lg bg-[#f7f6f3] px-3 py-2 text-[11px]"
+                className="flex items-center justify-between gap-2 rounded-lg bg-lx-subtle px-3 py-2 text-[11.5px]"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-[#191919]">{bk.name}</p>
-                  <p className="text-[10px] text-[#787774]">
+                  <p className="truncate font-medium text-lx-ink">{bk.name}</p>
+                  <p className="text-[11.5px] text-lx-muted">
                     {(bk.size_bytes / 1024 / 1024).toFixed(2)} MB · {bk.created_at.replace('T', ' ')}
                   </p>
                 </div>
@@ -409,7 +409,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                     type="button"
                     onClick={() => void triggerTicketDownload(`/api/admin/backups/${encodeURIComponent(bk.name)}/download`)}
                     title="백업 파일 다운로드"
-                    className="rounded-md bg-white p-1.5 text-[#52514e] ring-1 ring-black/[0.08] hover:text-[#0f4c81]"
+                    className="rounded-md bg-white p-1.5 text-lx-ink-2 ring-1 ring-black/[0.08] hover:text-lx-accent"
                   >
                     <Download className="h-3.5 w-3.5" />
                   </button>
@@ -418,7 +418,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                     disabled={busyAction}
                     onClick={() => void handleRestoreBackup(bk.name)}
                     title="이 백업으로 복원"
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[10.5px] font-semibold text-[#191919] ring-1 ring-black/[0.08] hover:bg-amber-50 hover:text-amber-800"
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11.5px] font-semibold text-lx-ink ring-1 ring-black/[0.08] hover:bg-amber-50 hover:text-amber-800"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>복원</span>

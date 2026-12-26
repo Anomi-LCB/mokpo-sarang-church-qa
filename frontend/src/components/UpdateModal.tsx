@@ -148,16 +148,16 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
+        <div className="flex items-center justify-between gap-2 border-b border-black/[0.08] bg-lx-surface px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lx-accent-soft text-lx-accent">
               <ArrowUpCircle className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="truncate text-sm font-semibold text-[#18181b]">새 버전 업데이트 안내</h3>
-              <p className="text-[11px] text-[#71717a]">
+              <h3 className="truncate text-sm font-semibold text-lx-ink">새 버전 업데이트 안내</h3>
+              <p className="text-[11.5px] text-lx-muted">
                 현재 v{info.current_version} → 새 버전{' '}
-                <span className="font-semibold text-[#0f4c81]">v{latest.version}</span>
+                <span className="font-semibold text-lx-accent">v{latest.version}</span>
                 {latest.published_at ? ` · ${latest.published_at.slice(0, 10)}` : ''}
                 {patchAsset?.size_bytes ? ` · ${formatBytes(patchAsset.size_bytes)}` : ''}
               </p>
@@ -168,7 +168,7 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
               type="button"
               onClick={onClose}
               aria-label="닫기"
-              className="rounded-lg p-1.5 text-[#71717a] hover:bg-black/[0.06]"
+              className="rounded-lg p-1.5 text-lx-muted hover:bg-black/[0.06]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -177,8 +177,8 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          <div className="flex items-start gap-2 rounded-xl border border-[#0f4c81]/15 bg-[#0f4c81]/[0.04] px-3.5 py-2.5 text-[11.5px] text-[#27272a]">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0f4c81]" />
+          <div className="flex items-start gap-2 rounded-xl border border-lx-accent-border bg-lx-accent/[0.04] px-3.5 py-2.5 text-[11.5px] text-lx-ink">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-lx-accent" />
             <span>
               <strong>선택형 안전 업데이트:</strong> 업데이트 전 기존 DB를 자동 백업하며, 저장된 문서·대화·설정·표준화실 자료는 100% 그대로 유지됩니다. 원하지 않으시면 나중에 하거나 건너뛸 수 있습니다.
             </span>
@@ -187,7 +187,7 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
           {/* Release Notes */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="text-xs font-semibold text-[#18181b]">
+              <h4 className="text-xs font-semibold text-lx-ink">
                 {latest.title || `v${latest.version} 업데이트 내용`}
               </h4>
               {latest.release_url && (
@@ -195,14 +195,14 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
                   href={latest.release_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="chip-nowrap inline-flex items-center gap-1 text-[11px] font-medium text-[#0f4c81] hover:underline"
+                  className="chip-nowrap inline-flex items-center gap-1 text-[11.5px] font-medium text-lx-accent hover:underline"
                 >
                   <span>릴리즈 상세</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
               )}
             </div>
-            <div className="max-h-60 overflow-y-auto rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3.5 leading-relaxed text-[#27272a]">
+            <div className="max-h-60 overflow-y-auto rounded-xl border border-black/[0.08] bg-lx-surface p-3.5 leading-relaxed text-lx-ink">
               <MarkdownView content={latest.notes_md} size="compact" />
             </div>
           </div>
@@ -214,12 +214,12 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
             progress.status === 'applying' ||
             restarting) && (
             <div className="space-y-2 rounded-xl border border-black/[0.08] bg-white p-3.5">
-              <div className="flex items-center justify-between text-xs font-semibold text-[#18181b]">
+              <div className="flex items-center justify-between text-xs font-semibold text-lx-ink">
                 <span className="inline-flex items-center gap-1.5">
                   {progress.status === 'ready' && !restarting ? (
                     <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                   ) : (
-                    <Loader2 className="h-4 w-4 animate-spin text-[#0f4c81]" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-lx-accent" />
                   )}
                   <span>
                     {restarting
@@ -227,16 +227,16 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
                       : progress.message || '업데이트 준비 중...'}
                   </span>
                 </span>
-                <span className="tabular-nums text-[#0f4c81]">{progress.progress_pct}%</span>
+                <span className="tabular-nums text-lx-accent">{progress.progress_pct}%</span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#e4e4e7]">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-lx-pill">
                 <div
-                  className="h-full rounded-full bg-[#0f4c81] transition-all duration-300"
+                  className="h-full rounded-full bg-lx-accent transition-all duration-300"
                   style={{ width: `${Math.max(4, progress.progress_pct)}%` }}
                 />
               </div>
               {progress.total_bytes > 0 && progress.status === 'downloading' && (
-                <p className="text-[11px] text-[#71717a]">
+                <p className="text-[11.5px] text-lx-muted">
                   {formatBytes(progress.downloaded_bytes)} / {formatBytes(progress.total_bytes)}
                 </p>
               )}
@@ -252,13 +252,13 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
           {restartStalled && (
             <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
               <p className="font-semibold">자동 재시작이 지연되고 있습니다.</p>
-              <p className="text-[11px] leading-relaxed">
+              <p className="text-[11.5px] leading-relaxed">
                 Windows 권한 확인(UAC) 창이 뒤편에 숨어 있거나 취소된 경우일 수 있습니다. 작업표시줄의 방패 아이콘을 확인하시거나, 바탕화면의 <strong>LEXIA (렉시아)</strong> 아이콘을 다시 실행해 주세요. (기존 문서·DB는 자동 백업되어 안전합니다.)
               </p>
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#27272a]"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-ink px-3 py-1.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>지금 다시 연결 확인</span>
@@ -275,14 +275,14 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
         </div>
 
         {/* Footer — User-Optional Choices */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] bg-[#fafaf9] px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] bg-lx-surface px-5 py-3">
           <div className="flex items-center gap-1.5">
             {!restarting && (
               <>
                 <button
                   type="button"
                   onClick={() => void handleSkip()}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#71717a] hover:bg-black/[0.05] hover:text-[#18181b]"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-lx-muted hover:bg-black/[0.05] hover:text-lx-ink"
                 >
                   <SkipForward className="h-3.5 w-3.5" />
                   <span>이 버전 건너뛰기</span>
@@ -290,7 +290,7 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
                 <button
                   type="button"
                   onClick={onClose}
-                  className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-medium text-[#3f3f46] hover:bg-[#f4f4f5]"
+                  className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-medium text-lx-ink-2 hover:bg-lx-hover"
                 >
                   나중에
                 </button>
@@ -300,12 +300,12 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
 
           <div className="flex items-center gap-2">
             {!isAdmin ? (
-              <span className="text-[11px] font-medium text-[#71717a]">
+              <span className="text-[11.5px] font-medium text-lx-muted">
                 관리자 PIN으로 로그인하면 바로 업데이트할 수 있습니다
               </span>
             ) : restarting ? (
-              <span className="chip-nowrap inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f4c81]">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span className="chip-nowrap inline-flex items-center gap-1.5 text-xs font-semibold text-lx-accent">
+                <span className="h-2 w-2 rounded-full bg-lx-accent" />
                 <span>재연결 대기 중...</span>
               </span>
             ) : progress.status === 'ready' && progress.staged_ready ? (
@@ -313,7 +313,7 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
                 type="button"
                 disabled={busy}
                 onClick={() => void handleApply()}
-                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-50"
+                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-4 py-2 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-50"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>백업 후 적용 · 재시작</span>
@@ -323,7 +323,7 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
                 type="button"
                 disabled={busy || progress.status === 'downloading' || progress.status === 'verifying'}
                 onClick={() => void handleStartDownload()}
-                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-50"
+                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-50"
               >
                 {progress.status === 'downloading' || progress.status === 'verifying' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -337,7 +337,7 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
                 href={installerAsset.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a]"
+                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface hover:opacity-90"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>설치파일 다운로드</span>

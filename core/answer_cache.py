@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 import threading
@@ -89,7 +90,7 @@ class TwoLayerAnswerCache:
             if entry and (now - entry["ts"]) <= self._ttl:
                 self._exact.move_to_end(ekey)
                 self.hits += 1
-                return dict(entry)
+                return copy.deepcopy(entry)
 
             # Layer 2: Semantic near-duplicate lookup
             if q_unit is not None and scope in self._semantic:
@@ -106,7 +107,7 @@ class TwoLayerAnswerCache:
                     if (now - sem_entry["ts"]) <= self._ttl:
                         self._exact.move_to_end(best_key)
                         self.hits += 1
-                        out = dict(sem_entry)
+                        out = copy.deepcopy(sem_entry)
                         out["semantic_hit"] = round(best_sim, 4)
                         return out
 

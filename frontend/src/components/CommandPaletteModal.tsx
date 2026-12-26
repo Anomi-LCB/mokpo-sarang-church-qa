@@ -163,7 +163,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center gap-2.5 border-b border-black/[0.08] px-4 py-3">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lx-accent-soft text-lx-accent">
             <Search className="h-3.5 w-3.5" />
           </div>
           <input
@@ -172,17 +172,17 @@ export const CommandPaletteModal: React.FC<Props> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="문서 · 서식 · 대화 · 과제 검색..."
-            className="min-w-0 flex-1 bg-transparent text-[16px] text-[#18181b] placeholder-[#a1a1aa] outline-none sm:text-sm"
+            className="min-w-0 flex-1 bg-transparent text-[16px] text-lx-ink placeholder-[#a1a1aa] lx-focus-ring sm:text-sm"
           />
-          {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#8a8a8e]" />}
-          <kbd className="hidden rounded border border-black/[0.1] bg-[#f7f7f5] px-1.5 py-0.5 text-[10px] font-semibold text-[#71717a] sm:inline">
+          {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-lx-faint" />}
+          <kbd className="hidden rounded border border-black/[0.1] bg-lx-subtle px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-muted sm:inline">
             ESC
           </kbd>
           <button
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="rounded p-1 text-[#8a8a8e] hover:bg-black/[0.05]"
+            className="rounded p-1 text-lx-faint hover:bg-black/[0.05]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -211,7 +211,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
                 onClose();
                 onQuickAction(id);
               }}
-              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11px] font-medium text-lx-ink transition hover:border-lx-accent-border hover:bg-lx-hover"
+              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink transition hover:border-lx-accent-border hover:bg-lx-hover"
             >
               <Icon className="h-3 w-3 text-lx-accent" />
               <span>{label}</span>
@@ -242,7 +242,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
             <>
               {res.documents.length > 0 && (
                 <div>
-                  <p className="mb-1.5 px-2 text-[10.5px] font-semibold text-[#71717a]">
+                  <p className="mb-1.5 px-2 text-[11.5px] font-semibold text-lx-muted">
                     서고 문서 (클릭 시 작업대로 불러오고 원문 열기)
                   </p>
                   <div className="space-y-0.5">
@@ -266,10 +266,10 @@ export const CommandPaletteModal: React.FC<Props> = ({
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">
-                            <FileText className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
-                            <span className="truncate font-semibold text-[#18181b]">{d.title}</span>
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
+                            <span className="truncate font-semibold text-lx-ink">{d.title}</span>
                           </div>
-                          <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                          <span className="chip-nowrap text-[11.5px] text-lx-faint">
                             {d.category} · {d.page_count}쪽
                           </span>
                         </button>
@@ -281,7 +281,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
 
               {res.forms.length > 0 && (
                 <div>
-                  <p className="mb-1.5 px-2 text-[10.5px] font-semibold text-[#71717a]">행정 서식 · 표 (바로 작성)</p>
+                  <p className="mb-1.5 px-2 text-[11.5px] font-semibold text-lx-muted">행정 서식 · 표 (바로 작성)</p>
                   <div className="space-y-0.5">
                     {res.forms.map((f) => {
                       const idx = runningIdx++;
@@ -303,10 +303,10 @@ export const CommandPaletteModal: React.FC<Props> = ({
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">
-                            <FileEdit className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
-                            <span className="truncate font-medium text-[#18181b]">{f.title}</span>
+                            <FileEdit className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
+                            <span className="truncate font-medium text-lx-ink">{f.title}</span>
                           </div>
-                          <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                          <span className="chip-nowrap text-[11.5px] text-lx-faint">
                             {f.doc_title} p.{f.page_start}
                           </span>
                         </button>
@@ -318,7 +318,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
 
               {res.sessions.length > 0 && (
                 <div>
-                  <p className="mb-1.5 px-2 text-[10.5px] font-semibold text-[#71717a]">저장된 대화 · 그룹 채팅방</p>
+                  <p className="mb-1.5 px-2 text-[11.5px] font-semibold text-lx-muted">저장된 대화 · 그룹 채팅방</p>
                   <div className="space-y-0.5">
                     {res.sessions.map((s) => {
                       const idx = runningIdx++;
@@ -340,10 +340,10 @@ export const CommandPaletteModal: React.FC<Props> = ({
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">
-                            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#52525b]" />
-                            <span className="truncate font-medium text-[#18181b]">{s.title}</span>
+                            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-lx-ink-2" />
+                            <span className="truncate font-medium text-lx-ink">{s.title}</span>
                           </div>
-                          <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                          <span className="chip-nowrap text-[11.5px] text-lx-faint">
                             {s.group_name ? `[${s.group_name}]` : s.is_shared ? '전체 공유' : '내 대화'}
                           </span>
                         </button>
@@ -355,7 +355,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
 
               {res.boards.length > 0 && (
                 <div>
-                  <p className="mb-1.5 px-2 text-[10.5px] font-semibold text-[#71717a]">행정 표준화 과제</p>
+                  <p className="mb-1.5 px-2 text-[11.5px] font-semibold text-lx-muted">행정 표준화 과제</p>
                   <div className="space-y-0.5">
                     {res.boards.map((b) => {
                       const idx = runningIdx++;
@@ -377,10 +377,10 @@ export const CommandPaletteModal: React.FC<Props> = ({
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">
-                            <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
-                            <span className="truncate font-medium text-[#18181b]">{b.title}</span>
+                            <FolderKanban className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
+                            <span className="truncate font-medium text-lx-ink">{b.title}</span>
                           </div>
-                          <span className="chip-nowrap text-[11px] text-[#8a8a8e]">
+                          <span className="chip-nowrap text-[11.5px] text-lx-faint">
                             {b.group_name ? `[${b.group_name}] · ` : ''}
                             {b.category}
                           </span>
@@ -394,7 +394,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="hidden shrink-0 items-center justify-between border-t border-black/[0.06] bg-[#fafaf9] px-4 py-1.5 text-[10.5px] text-[#6b6a66] sm:flex">
+        <div className="hidden shrink-0 items-center justify-between border-t border-black/[0.06] bg-lx-surface px-4 py-1.5 text-[11.5px] text-lx-muted sm:flex">
           <span>↑↓ 항목 이동 · Enter 열기</span>
           <span>ESC 닫기</span>
         </div>

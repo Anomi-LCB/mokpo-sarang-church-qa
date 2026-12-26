@@ -105,23 +105,51 @@ def get_backup_path(name: str) -> Path | None:
     return cand if cand.exists() and cand.is_file() else None
 
 
+def _verify_sqlite_quick_check(path: Path) -> None:
+    if not path.exists() or path.stat().st_size < 16:
+        raise ValueError("백업 SQLite 파일이 비어 있거나 손상되었습니다.")
+    with path.open("rb") as f:
+        if f.read(16) != b"SQLite format 3\x00":
+            raise ValueError("유효한 SQLite 데이터베이스 형식이 아닙니다.")
+    conn = sqlite3.connect(str(path), timeout=10.0)
+    try:
+        rows = conn.execute("PRAGMA quick_check;").fetchall()
+        if not rows or len(rows) != 1 or str(rows[0][0]).lower() != "ok":
+            raise ValueError("백업 파일 PRAGMA quick_check 무결성 검사에 실패했습니다.")
+    finally:
+        conn.close()
+
+
 def restore_backup(db_path: Path, name: str) -> dict[str, Any]:
     target = get_backup_path(name)
     if not target:
         raise FileNotFoundError("백업 파일을 찾을 수 없습니다.")
-    # Always snapshot current state before overwriting
-    safety = create_backup(db_path, reason="pre_restore")
     temp_restore: Path | None = None
     src_path = target
-    if target.name.endswith(".db.gz"):
-        fd, tmp_name = tempfile.mkstemp(prefix=".restore_tmp_", suffix=".db", dir=str(get_backups_dir()))
-        os.close(fd)
-        temp_restore = Path(tmp_name)
-        with gzip.open(target, "rb") as gf, temp_restore.open("wb") as wf:
-            shutil.copyfileobj(gf, wf, length=1024 * 1024)
-        src_path = temp_restore
-
+    max_restore_bytes = 512 * 1024 * 1024
     try:
+        if target.name.endswith(".db.gz"):
+            fd, tmp_name = tempfile.mkstemp(prefix=".restore_tmp_", suffix=".db", dir=str(get_backups_dir()))
+            os.close(fd)
+            temp_restore = Path(tmp_name)
+            total = 0
+            with gzip.open(target, "rb") as gf, temp_restore.open("wb") as wf:
+                while True:
+                    chunk = gf.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_restore_bytes:
+                        raise ValueError("백업 압축 해제 용량이 허용 한도(512MB)를 초과했습니다.")
+                    wf.write(chunk)
+            src_path = temp_restore
+
+        # Verify integrity with PRAGMA quick_check BEFORE touching live DB!
+        _verify_sqlite_quick_check(src_path)
+
+        # Always snapshot current state before overwriting
+        safety = create_backup(db_path, reason="pre_restore")
+
         src = sqlite3.connect(str(src_path))
         dst = sqlite3.connect(str(db_path), timeout=30.0)
         try:
@@ -132,4 +160,4 @@ def restore_backup(db_path: Path, name: str) -> dict[str, Any]:
     finally:
         if temp_restore is not None:
             temp_restore.unlink(missing_ok=True)
-    return {"restored": target.name, "safety_backup": safety["name"]}
+    return {"restored": target.name, "safety_backup": safety["name"], "quick_check": "ok"}

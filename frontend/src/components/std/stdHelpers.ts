@@ -61,7 +61,7 @@ export const DEFAULT_WORK_TYPE_NAMES = [
 ];
 
 export const STATUS_META: Record<StdBoardStatus, { label: string; dot: string; pill: string }> = {
-  collecting: { label: '수집 중', dot: 'bg-[#0f4c81]', pill: 'bg-[#0f4c81]/10 text-[#0f4c81]' },
+  collecting: { label: '수집 중', dot: 'bg-lx-accent', pill: 'bg-lx-accent-soft text-lx-accent' },
   voting: { label: '투표·개선', dot: 'bg-amber-500', pill: 'bg-amber-50 text-amber-800' },
   published: { label: '편찬 완료', dot: 'bg-emerald-600', pill: 'bg-emerald-50 text-emerald-800' },
 };

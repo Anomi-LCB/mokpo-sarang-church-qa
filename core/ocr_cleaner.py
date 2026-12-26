@@ -3,7 +3,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from core.database import Database, build_search_tokens, fts_delete_by_chunk, fts_insert_chunk
+from core.database import (
+    Database,
+    append_sync_log,
+    build_search_tokens,
+    bump_corpus_seq,
+    fts_delete_by_chunk,
+    fts_insert_chunk,
+)
 
 # Curated high-confidence OCR fix dictionary specifically observed in Korean church scanned PDFs
 _EXACT_OCR_REPLACEMENTS: list[tuple[str, str]] = [
@@ -102,18 +109,22 @@ def clean_chapter_heading(heading: str) -> str:
 
 
 def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
-    """Run deterministic OCR cleanup across all stored pages & chunks of a document and refresh FTS5 tokens."""
+    """Run deterministic OCR cleanup across pages, chunks & chunk_parents; refresh FTS5, embeddings & caches."""
     doc = db.get_document(doc_id)
     if not doc:
         raise ValueError("문서를 찾을 수 없습니다.")
 
     pages_fixed = 0
     chunks_fixed = 0
+    parents_fixed = 0
     total_fixes = 0
+    embeddings_invalidated = 0
+    notebook_id = str(doc.get("notebook_id") or "")
 
-    with db.connect() as conn:
+    with db.write_tx() as conn:
         doc_row = conn.execute("SELECT id, notebook_id, title FROM documents WHERE id = ?", (doc_id,)).fetchone()
-        notebook_id = str(doc_row["notebook_id"]) if doc_row else str(doc.get("notebook_id") or "")
+        if doc_row:
+            notebook_id = str(doc_row["notebook_id"])
         page_rows = conn.execute("SELECT id, text FROM pages WHERE doc_id = ?", (doc_id,)).fetchall()
         for r in page_rows:
             cleaned, cnt = clean_ocr_text(str(r["text"] or ""))
@@ -122,19 +133,65 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
                 pages_fixed += 1
                 total_fixes += cnt
 
+        # Clean chunk_parents.content (P0-03)
+        dirty_parent_keys: set[str] = set()
+        parent_rows = conn.execute(
+            "SELECT parent_key, content FROM chunk_parents WHERE doc_id = ?",
+            (doc_id,),
+        ).fetchall()
+        for pr in parent_rows:
+            p_raw = str(pr["content"] or "")
+            p_clean, p_cnt = clean_ocr_text(p_raw)
+            if p_cnt > 0 and p_clean != p_raw:
+                conn.execute(
+                    "UPDATE chunk_parents SET content = ? WHERE doc_id = ? AND parent_key = ?",
+                    (p_clean, doc_id, pr["parent_key"]),
+                )
+                dirty_parent_keys.add(str(pr["parent_key"] or ""))
+                parents_fixed += 1
+                total_fixes += p_cnt
+
         chunk_rows = conn.execute(
-            "SELECT id, heading, section_path, context_header, content, parent_content FROM chunks WHERE doc_id = ?",
+            "SELECT id, heading, section_path, context_header, content, parent_content, parent_key, chunk_type FROM chunks WHERE doc_id = ?",
             (doc_id,),
         ).fetchall()
         from core.korean_nlp import extract_legal_references
+
+        changed_chunk_ids: list[int] = []
         for r in chunk_rows:
-            c_head, f1 = clean_ocr_text(str(r["heading"] or ""))
-            c_sec, f2 = clean_ocr_text(str(r["section_path"] or ""))
-            c_ctx, f_ctx = clean_ocr_text(str(r["context_header"] or ""))
-            c_body, f3 = clean_ocr_text(str(r["content"] or ""))
-            c_par, f4 = clean_ocr_text(str(r["parent_content"] or ""))
+            raw_head = str(r["heading"] or "")
+            raw_sec = str(r["section_path"] or "")
+            raw_ctx = str(r["context_header"] or "")
+            raw_body = str(r["content"] or "")
+            raw_par = str(r["parent_content"] or "")
+            pkey = str(r["parent_key"] or "")
+            ctype = str(r["chunk_type"] or "clause")
+
+            c_head, f1 = clean_ocr_text(raw_head)
+            if re.match(r"^제\s*\d+\s*장", c_head):
+                c_head_norm = clean_chapter_heading(c_head)
+                if c_head_norm != c_head:
+                    c_head = c_head_norm
+                    f1 += 1
+            c_sec, f2 = clean_ocr_text(raw_sec)
+            if ">" in c_sec or re.search(r"제\s*\d+\s*장", c_sec):
+                parts = [
+                    clean_chapter_heading(part) if re.search(r"제\s*\d+\s*장", part) else part.strip()
+                    for part in c_sec.split(">")
+                ]
+                c_sec_norm = " > ".join(p for p in parts if p)
+                if c_sec_norm != c_sec:
+                    c_sec = c_sec_norm
+                    f2 += 1
+            c_ctx, f_ctx = clean_ocr_text(raw_ctx)
+            c_body, f3 = clean_ocr_text(raw_body)
+            c_par, f4 = clean_ocr_text(raw_par)
             c_sum = f1 + f2 + f_ctx + f3 + f4
-            if c_sum > 0:
+            parent_touched = pkey in dirty_parent_keys
+
+            if c_sum > 0 or parent_touched:
+                cid = int(r["id"])
+                changed_chunk_ids.append(cid)
                 new_tokens = build_search_tokens(f"{c_ctx} {c_head} {c_sec} {c_body}")
                 fts_content = f"{c_ctx}\n{c_body}".strip() if c_ctx else c_body
                 fts_heading = " · ".join(x for x in (c_sec, c_head) if x).strip() or c_head
@@ -144,30 +201,37 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
                     SET heading = ?, section_path = ?, context_header = ?, content = ?, parent_content = ?, search_tokens = ?, char_len = ?
                     WHERE id = ?
                     """,
-                    (c_head, c_sec, c_ctx, c_body, c_par, "", len(c_body), r["id"]),
+                    (c_head, c_sec, c_ctx, c_body, c_par, "", len(c_body), cid),
                 )
                 # Keep FTS5 index synchronized preserving context_header & section_path
-                fts_delete_by_chunk(conn, int(r["id"]))
-                fts_insert_chunk(conn, int(r["id"]), fts_content, fts_heading, new_tokens, doc_id, notebook_id)
+                fts_delete_by_chunk(conn, cid)
+                fts_insert_chunk(conn, cid, fts_content, fts_heading, new_tokens, doc_id, notebook_id)
                 # Rebuild legal cross-references for cleaned chunk
-                conn.execute("DELETE FROM chunk_refs WHERE source_chunk_id = ?", (r["id"],))
+                conn.execute("DELETE FROM chunk_refs WHERE source_chunk_id = ?", (cid,))
                 for ref in extract_legal_references(c_body, self_article=c_head):
                     conn.execute(
                         """
-                        INSERT INTO chunk_refs(source_chunk_id, doc_id, notebook_id, ref_type, ref_target, target_doc_hint)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT INTO chunk_refs(source_chunk_id, doc_id, notebook_id, ref_type, ref_target, target_doc_hint, is_proviso)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
-                            r["id"],
+                            cid,
                             doc_id,
                             notebook_id,
                             ref.get("ref_type", "article"),
                             ref.get("ref_target", ""),
                             ref.get("target_doc_hint", ""),
+                            1 if (ctype == "proviso" or "다만" in c_body or "단," in c_body) else 0,
                         ),
                     )
-                chunks_fixed += 1
-                total_fixes += c_sum
+                if c_sum > 0:
+                    chunks_fixed += 1
+                    total_fixes += c_sum
+
+        if changed_chunk_ids:
+            ph = ",".join("?" for _ in changed_chunk_ids)
+            del_cur = conn.execute(f"DELETE FROM chunk_embeddings WHERE chunk_id IN ({ph})", changed_chunk_ids)
+            embeddings_invalidated = max(0, int(del_cur.rowcount or 0))
 
         if pages_fixed > 0:
             total_row = conn.execute(
@@ -179,7 +243,30 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
                 (int(total_row["tc"] if total_row else 0), doc_id),
             )
 
-    if pages_fixed > 0:
+        if pages_fixed > 0 or chunks_fixed > 0 or parents_fixed > 0:
+            bump_corpus_seq(conn, notebook_id)
+            append_sync_log(
+                conn,
+                notebook_id,
+                "document",
+                doc_id,
+                "ocr_cleaned",
+                {"pages_fixed": pages_fixed, "chunks_fixed": chunks_fixed, "parents_fixed": parents_fixed},
+            )
+
+    if pages_fixed > 0 or chunks_fixed > 0 or parents_fixed > 0:
+        try:
+            from core.retriever import clear_retrieval_cache
+
+            clear_retrieval_cache()
+        except Exception:
+            pass
+        try:
+            from core.neural_engine import neural_engine
+
+            neural_engine.invalidate_cache(notebook_id)
+        except Exception:
+            pass
         try:
             from core.pdf_markdown import save_document_markdown
 
@@ -192,5 +279,7 @@ def clean_document_ocr_in_db(db: Database, doc_id: str) -> dict[str, Any]:
         "doc_title": doc["title"],
         "pages_fixed": pages_fixed,
         "chunks_fixed": chunks_fixed,
+        "parents_fixed": parents_fixed,
+        "embeddings_invalidated": embeddings_invalidated,
         "total_fixes": total_fixes,
     }

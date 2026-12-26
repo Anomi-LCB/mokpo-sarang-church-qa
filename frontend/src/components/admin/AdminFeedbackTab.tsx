@@ -58,13 +58,13 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
   return (
     <div className="space-y-4">
       {!feedbackInbox ? (
-        <div className="mx-auto max-w-sm space-y-3 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-5 text-center">
-          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[#18181b] text-white">
+        <div className="mx-auto max-w-sm space-y-3 rounded-xl border border-black/[0.08] bg-lx-surface p-5 text-center">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-lx-ink text-lx-surface">
             <Lock className="h-5 w-5" />
           </div>
           <div className="space-y-1">
-            <h4 className="text-sm font-semibold text-[#18181b]">제작자 전용 비공개 제보함</h4>
-            <p className="text-[11.5px] text-[#71717a]">
+            <h4 className="text-sm font-semibold text-lx-ink">제작자 전용 비공개 제보함</h4>
+            <p className="text-[11.5px] text-lx-muted">
               사용자가 보낸 버그·불편·개선사항은 제작자 본인만 열람할 수 있습니다. (초기 암호: 관리자 PIN)
             </p>
           </div>
@@ -82,7 +82,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
               }
             }}
             placeholder="제작자 전용 암호 입력"
-            className="w-full rounded-lg border border-black/[0.12] bg-white px-3 py-2 text-center text-sm tracking-widest outline-none focus:border-[#18181b]"
+            className="w-full rounded-lg border border-black/[0.12] bg-white px-3 py-2 text-center text-sm tracking-widest lx-focus-ring focus:border-lx-ink"
           />
           {creatorErr && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">
@@ -93,7 +93,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
             type="button"
             disabled={!creatorPinInput.trim() || busyAction}
             onClick={() => void handleUnlockCreatorInbox()}
-            className="chip-nowrap w-full rounded-lg bg-[#18181b] py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-45"
+            className="chip-nowrap w-full rounded-lg bg-lx-ink py-2 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-45"
           >
             제보함 열기
           </button>
@@ -117,10 +117,10 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                     setFeedbackFilter(st.id);
                     void handleUnlockCreatorInbox(unlockedCreatorPin, st.id);
                   }}
-                  className={`chip-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  className={`chip-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                     feedbackFilter === st.id
-                      ? 'bg-[#18181b] text-white'
-                      : 'bg-[#f7f7f5] text-[#52525b] hover:bg-[#ededeb]'
+                      ? 'bg-lx-ink text-lx-surface'
+                      : 'bg-lx-subtle text-lx-ink-2 hover:bg-lx-hover'
                   }`}
                 >
                   {st.label}
@@ -131,7 +131,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
               <button
                 type="button"
                 onClick={handleExportFeedbackJson}
-                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
               >
                 <Download className="h-3 w-3" />
                 <span>JSON 내보내기</span>
@@ -139,7 +139,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
               <button
                 type="button"
                 onClick={() => void handleUnlockCreatorInbox(unlockedCreatorPin, feedbackFilter)}
-                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>새로고침</span>
@@ -148,7 +148,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
           </div>
 
           {feedbackInbox.items.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-black/[0.12] p-8 text-center text-xs text-[#8a8a8e]">
+            <div className="rounded-xl border border-dashed border-black/[0.12] p-8 text-center text-xs text-lx-faint">
               접수된 제보가 없습니다.
             </div>
           ) : (
@@ -158,8 +158,8 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-[#f7f7f5] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#18181b]">
-                          <Bug className="h-3 w-3 text-[#0f4c81]" />
+                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-lx-subtle px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-ink">
+                          <Bug className="h-3 w-3 text-lx-accent" />
                           {item.category === 'bug'
                             ? '버그'
                             : item.category === 'ux'
@@ -168,14 +168,14 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                                 ? '개선'
                                 : '자료'}
                         </span>
-                        <span className="text-xs font-semibold text-[#18181b]">#{item.id} {item.title}</span>
+                        <span className="text-xs font-semibold text-lx-ink">#{item.id} {item.title}</span>
                         {Boolean(item.relayed_remote) && (
-                          <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
+                          <span className="chip-nowrap rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                             원격 PC
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-[11px] text-[#8a8a8e]">
+                      <p className="mt-1 text-[11.5px] text-lx-faint">
                         {item.reporter_label} · {item.client_ip} · {item.created_at.slice(0, 16).replace('T', ' ')}
                         {item.app_version ? ` · v${item.app_version}` : ''}
                       </p>
@@ -184,7 +184,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                       <select
                         value={item.status}
                         onChange={(e) => void handleUpdateFeedbackItem(item.id, e.target.value as FeedbackStatus)}
-                        className="rounded-md border border-black/[0.1] bg-[#fafaf9] px-2 py-1 text-[11px] font-medium text-[#18181b]"
+                        className="rounded-md border border-black/[0.1] bg-lx-surface px-2 py-1 text-[11.5px] font-medium text-lx-ink"
                       >
                         <option value="open">접수됨</option>
                         <option value="reviewing">검토 중</option>
@@ -194,19 +194,19 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                         type="button"
                         onClick={() => void handleDeleteFeedbackItem(item.id)}
                         aria-label="제보 삭제"
-                        className="rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
+                        className="rounded p-1 text-lx-faint hover:bg-red-50 hover:text-red-600"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <p className="whitespace-pre-wrap rounded-lg bg-[#fafaf9] p-2.5 text-xs leading-relaxed text-[#27272a]">
+                  <p className="whitespace-pre-wrap rounded-lg bg-lx-surface p-2.5 text-xs leading-relaxed text-lx-ink">
                     {item.description}
                   </p>
 
                   {(item.context_info || item.device_info) && (
-                    <p className="truncate text-[10.5px] text-[#8a8a8e]">
+                    <p className="truncate text-[11.5px] text-lx-faint">
                       진단: {[item.context_info, item.device_info].filter(Boolean).join(' | ')}
                     </p>
                   )}
@@ -217,13 +217,13 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                       value={feedbackNotes[item.id] ?? ''}
                       onChange={(e) => setFeedbackNotes({ ...feedbackNotes, [item.id]: e.target.value })}
                       placeholder="제작자 비공개 메모 입력..."
-                      className="min-w-0 flex-1 rounded-md border border-black/[0.09] px-2.5 py-1 text-xs outline-none focus:border-[#18181b]"
+                      className="min-w-0 flex-1 rounded-md border border-black/[0.09] px-2.5 py-1 text-xs lx-focus-ring focus:border-lx-ink"
                     />
                     <button
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleUpdateFeedbackItem(item.id, undefined, feedbackNotes[item.id] ?? '')}
-                      className="chip-nowrap rounded-md bg-[#18181b] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#27272a]"
+                      className="chip-nowrap rounded-md bg-lx-ink px-2.5 py-1 text-[11.5px] font-medium text-lx-surface hover:opacity-90"
                     >
                       메모 저장
                     </button>
@@ -234,18 +234,18 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
           )}
 
           {/* Creator Separate Password & Multi-PC Relay Config */}
-          <div className="space-y-3 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-4">
-            <h4 className="text-xs font-semibold text-[#18181b]">제작자 전용 암호 · 다른 PC 원격 제보 수신 설정</h4>
-            <div className="rounded-lg border border-black/[0.07] bg-white p-2.5 text-[11px] text-[#52525b]">
-              <p className="font-semibold text-[#18181b]">내 PC 제보 수신 토큰 (다른 PC에 입력하면 제보가 내 PC로 전달됨)</p>
+          <div className="space-y-3 rounded-xl border border-black/[0.08] bg-lx-surface p-4">
+            <h4 className="text-xs font-semibold text-lx-ink">제작자 전용 암호 · 다른 PC 원격 제보 수신 설정</h4>
+            <div className="rounded-lg border border-black/[0.07] bg-white p-2.5 text-[11.5px] text-lx-ink-2">
+              <p className="font-semibold text-lx-ink">내 PC 제보 수신 토큰 (다른 PC에 입력하면 제보가 내 PC로 전달됨)</p>
               <div className="mt-1 flex items-center gap-1.5">
-                <code className="min-w-0 flex-1 truncate rounded bg-[#f7f7f5] px-2 py-1 text-[11px]">
+                <code className="min-w-0 flex-1 truncate rounded bg-lx-subtle px-2 py-1 text-[11.5px]">
                   {feedbackInbox.creator_relay_token}
                 </code>
                 <button
                   type="button"
                   onClick={() => copyText('ctok', feedbackInbox.creator_relay_token)}
-                  className="shrink-0 rounded p-1 text-[#52525b] hover:bg-black/[0.06]"
+                  className="shrink-0 rounded p-1 text-lx-ink-2 hover:bg-black/[0.06]"
                 >
                   {copiedKey === 'ctok' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                 </button>
@@ -283,7 +283,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
               type="button"
               disabled={busyAction}
               onClick={() => void handleSaveCreatorSettings()}
-              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68]"
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3.5 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover"
             >
               <Save className="h-3.5 w-3.5" />
               <span>제작자 설정 저장</span>

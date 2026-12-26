@@ -1,5 +1,169 @@
 export type AnswerMode = 'auto' | 'practical' | 'strict' | 'advisory';
 
+export type ThemeId = 'ivory' | 'midnight' | 'parchment' | 'high-contrast';
+
+export interface KeyCiteStatus {
+  status: 'valid' | 'superseded' | 'has_proviso' | 'hierarchy_override' | 'review_overdue' | string;
+  tier_label?: string;
+  tier_priority?: number;
+  superseded_by_doc_id?: string | null;
+  proviso_refs?: string[];
+  addendum_notes?: string[];
+}
+
+export interface OcrBbox {
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  bbox?: [number, number, number, number] | number[];
+  text?: string;
+}
+
+export interface ClaimLedgerEntry {
+  claim: string;
+  doc_id: string;
+  chunk_id: number;
+  page: number;
+  printed_page?: string;
+  quote_span?: string;
+  bbox?: number[] | null;
+  entailed: boolean;
+  polarity_ok: boolean;
+}
+
+export interface AnnotationItem {
+  id: string;
+  doc_id: string;
+  notebook_id: string;
+  page_no: number;
+  parent_key?: string;
+  quote_selector: string;
+  bbox_json?: string;
+  color: 'brass' | 'prussian' | 'rose' | string;
+  note: string;
+  owner_id?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface DocVersionItem {
+  id: string;
+  doc_id: string;
+  version_no: number;
+  content_hash: string;
+  note: string;
+  diff_summary: string;
+  created_at: string;
+}
+
+export interface TwinVaultSyncResult {
+  ok: boolean;
+  imported_docs: number;
+  updated_docs: number;
+  conflicts: Array<{ doc_id?: string; path?: string; reason?: string }>;
+}
+
+export interface TripleContextGraph {
+  nodes: Array<{
+    id: string;
+    label: string;
+    kind: 'doc' | 'article' | 'bible' | 'form' | 'resolution' | string;
+    meta?: Record<string, unknown>;
+  }>;
+  edges: Array<{
+    source: string;
+    target: string;
+    relation: string;
+  }>;
+}
+
+export interface BlastRadiusReport {
+  confirmed_refs: Array<{ doc_id: string; doc_title: string; page?: number; clause?: string; snippet?: string }>;
+  semantic_suspects: Array<{ doc_id: string; doc_title: string; page?: number; score?: number; snippet?: string }>;
+  impacted_forms: Array<{ id: string; title: string; doc_title?: string }>;
+  impacted_boards: Array<{ id: string; title: string; status?: string; masked?: boolean }>;
+  impacted_lectures: Array<{ id: string; title: string; drift_status?: string }>;
+  deontic_warnings: Array<{ severity?: string; clause?: string; message: string; category?: string }>;
+}
+
+export interface SealVerificationResult {
+  valid: boolean;
+  seal_sha256: string;
+  prev_seal_sha256?: string;
+  chain_depth?: number;
+  status?: string;
+  message?: string;
+}
+
+export interface ResolutionLedgerItem {
+  id: string;
+  meeting_id: string;
+  meeting_date: string;
+  title: string;
+  summary: string;
+  article_refs_json?: string;
+  visibility: 'public' | 'admin_only' | string;
+  status: 'active' | 'superseded' | 'expired' | string;
+  effective_from?: string;
+  sunset_date?: string;
+  supersedes_id?: string;
+  superseded_by_id?: string;
+  seal_sha256?: string;
+  created_at: string;
+}
+
+export interface TriPillarGraph {
+  scripture?:
+    | Array<{ ref?: string; canonical?: string; text?: string; testament?: string }>
+    | { ref?: string; canonical?: string; text?: string; testament?: string }
+    | null;
+  scriptures?: Array<{ ref?: string; canonical?: string; text?: string; testament?: string }>;
+  book_hits?: Array<{ doc_id: string; title?: string; doc_title?: string; page: number; snippet?: string; excerpt?: string }>;
+  polity_hits?: Array<{ doc_id: string; title?: string; doc_title?: string; heading?: string; page: number; snippet?: string; excerpt?: string }>;
+  resolutions?: Array<{ id: string; title: string; meeting_date?: string; summary?: string }>;
+  hymns?: Array<{ number: number | string; title: string; theme?: string }>;
+}
+
+export interface LecternBroadcastState {
+  plan_id: string;
+  active_block_idx: number;
+  black_screen: boolean;
+  pushed_citation?: {
+    title?: string;
+    page?: number;
+    excerpt?: string;
+    ref?: string;
+  } | null;
+  updated_at?: string;
+}
+
+export interface DeviceSessionInfo {
+  session_id: string;
+  device_id: string;
+  device_name: string;
+  owner_id: string;
+  role: string;
+  approved: number | boolean;
+  revoked_at: string;
+  created_at: string;
+  last_seen_at: string;
+}
+
+export interface WatchtowerLight {
+  id: string;
+  label: string;
+  status: 'green' | 'amber' | 'red' | string;
+  detail: string;
+}
+
+export interface WatchtowerStatus {
+  ok: boolean;
+  lights: WatchtowerLight[];
+  summary?: string;
+  checked_at?: string;
+}
+
 export interface AuthState {
   authenticated: boolean;
   role?: 'member' | 'admin';
@@ -40,6 +204,12 @@ export interface DocumentItem {
   form_count: number;
   is_pinned_default?: number;
   tags?: string[];
+  content_hash?: string;
+  effective_from?: string;
+  effective_to?: string;
+  superseded_by?: string;
+  next_review_at?: string;
+  page_offset?: number;
   status: string;
   error_msg: string;
   created_at: string;
@@ -117,6 +287,10 @@ export interface Citation {
   excerpt: string;
   score: number;
   via_xref?: string;
+  keycite?: KeyCiteStatus;
+  printed_page?: string;
+  bboxes?: OcrBbox[];
+  full_excerpt_len?: number;
 }
 
 export interface VerificationResult {
@@ -130,6 +304,7 @@ export interface VerificationResult {
   double_verified?: boolean;
   cache_hit?: boolean;
   quality_score?: number;
+  claim_ledger?: ClaimLedgerEntry[];
 }
 
 export interface RetrievalEngineMeta {
@@ -583,6 +758,8 @@ export interface StdProposalOption {
   content_md: string;
   source_submission_ids: string[];
   is_ai_improved: number;
+  text_version?: number;
+  is_stale?: boolean;
   vote_count: number;
   vote_pct: number;
   voters: Array<{ voter_label: string; comment: string; updated_at: string }>;
@@ -689,6 +866,12 @@ export interface StdPublication {
   diff_report?: StdDiffReport;
   published_doc_id: string;
   forms_registered?: number;
+  effective_date?: string;
+  superseded_by_pub_id?: string;
+  meeting_id?: string;
+  seal_sha256?: string;
+  prev_seal_sha256?: string;
+  is_active?: number;
   created_by: string;
   created_at: string;
 }
@@ -1083,6 +1266,8 @@ export interface LecturePlan {
   owner_id: string;
   owner_label: string;
   version: number;
+  drift_status?: 'verified' | 'shifted' | 'missing' | string;
+  source_pub_id?: string;
   ai_engine: string;
   quality_report?: QualityAuditReport;
   visual_assets?: LectureVisualAsset[];
@@ -1242,4 +1427,62 @@ export interface ScriptureLookupResponse {
   query: string;
   hits: ScriptureLookupHit[];
   total: number;
+}
+
+export type StudioArtifactType =
+  | 'briefing'
+  | 'faq'
+  | 'study_guide'
+  | 'timeline'
+  | 'matrix'
+  | 'audio_overview'
+  | 'mindmap'
+  | 'visual_deck'
+  | 'governance_brief';
+
+export interface StudioArtifactTypeInfo {
+  id: StudioArtifactType;
+  label: string;
+  short_label: string;
+  desc: string;
+  badge: string;
+  exports: Array<'md' | 'docx' | 'xlsx' | 'pptx' | 'svg'>;
+}
+
+export interface StudioCitation {
+  index: number;
+  chunk_id: number;
+  doc_id: string;
+  doc_title: string;
+  category: string;
+  priority: number;
+  page_start: number;
+  page_end: number;
+  heading: string;
+  section_path: string;
+  excerpt: string;
+}
+
+export interface StudioArtifactSummary {
+  id: string;
+  notebook_id: string;
+  artifact_type: StudioArtifactType;
+  title: string;
+  topic: string;
+  doc_ids: string[];
+  doc_count: number;
+  grounding_score: number;
+  verified_citations: number;
+  generation_ms: number;
+  mode: string;
+  pinned: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudioArtifactDetail extends StudioArtifactSummary {
+  payload: Record<string, unknown>;
+  markdown_text: string;
+  citations: StudioCitation[];
 }

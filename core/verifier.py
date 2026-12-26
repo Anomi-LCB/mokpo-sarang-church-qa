@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from core.keycite import build_claim_ledger
 from core.retriever import RetrievalResult
 
 _CITE_ARTICLE_RE = re.compile(r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
@@ -109,13 +110,20 @@ def _number_exists_in_corpus(raw_qty: str, corpus_nospace: str) -> bool:
     return False
 
 
-def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
+def verify_citations(
+    answer: str,
+    retrieval: RetrievalResult,
+    page_bboxes: dict[tuple[str, int], list[dict[str, Any]]] | None = None,
+    page_offsets: dict[str, int] | None = None,
+) -> dict[str, Any]:
     """
     Deterministically verify:
     1) Cited article numbers (제N조)
-    2) Cited page numbers (p.N)
+    2) Strict cited page numbers (physical pages & printed page via page_offset, no ±1 fuzz)
     3) Concrete factual quantities (age, term, quorum, days, money, %) against retrieved RAG chunks
-    4) Legal hierarchy overlap notices (헌법 ↔ 정관 ↔ 시행세칙)
+    4) Per-document attribution (both bracketed and unbracketed) & negation polarity consistency
+    5) Claim-to-Span Ledger with optional scanned OCR/PDF bounding boxes
+    6) Legal hierarchy overlap notices (헌법 ↔ 정관 ↔ 시행세칙)
     """
     if not answer or not retrieval.has_evidence or not retrieval.chunks:
         return {
@@ -125,9 +133,12 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
             "checked_refs": [],
             "unverified_numbers": [],
             "hierarchy_notes": [],
+            "polarity_conflicts": [],
+            "claim_ledger": [],
             "summary": "근거 미발견 차단 응답",
         }
 
+    offsets = dict(page_offsets or {})
     # Build ground-truth corpus globally AND per document title (for cross-doc attribution verification)
     corpus_parts: list[str] = []
     doc_corpus_nospace: dict[str, str] = {}
@@ -136,6 +147,10 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
 
     for c in retrieval.chunks:
         dtitle = str(c["doc_title"] or "")
+        did = str(c.get("doc_id") or "")
+        if did and did not in offsets and c.get("page_offset") is not None:
+            offsets[did] = int(c.get("page_offset") or 0)
+        p_off = int(offsets.get(did, 0) or 0)
         dkey = re.sub(r"\s+", "", dtitle).lower()
         piece = (
             f"{dtitle} {c.get('section_path', '')} {c.get('heading', '')} "
@@ -146,8 +161,10 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
         pset = doc_valid_pages.setdefault(dkey, set())
         for p in range(int(c["page_start"]), int(c["page_end"]) + 1):
             pset.add(p)
-            pset.add(max(1, p - 1))
-            pset.add(p + 1)
+            if p_off != 0:
+                printed_p = p - p_off
+                if printed_p >= 1:
+                    pset.add(printed_p)
 
     for dkey in doc_corpus_nospace:
         doc_aliases.append((dkey, dkey))
@@ -162,13 +179,21 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
 
     valid_pages: set[int] = set()
     for c in retrieval.chunks:
+        did = str(c.get("doc_id") or "")
+        p_off = int(offsets.get(did, 0) or 0)
         for p in range(int(c["page_start"]), int(c["page_end"]) + 1):
             valid_pages.add(p)
-            valid_pages.add(max(1, p - 1))
-            valid_pages.add(p + 1)
+            if p_off != 0:
+                printed_p = p - p_off
+                if printed_p >= 1:
+                    valid_pages.add(printed_p)
     for f in retrieval.forms:
+        did = str(f.get("doc_id") or "")
+        p_off = int(offsets.get(did, 0) or 0)
         for p in range(int(f["page_start"]), int(f["page_end"]) + 1):
             valid_pages.add(p)
+            if p_off != 0 and (p - p_off) >= 1:
+                valid_pages.add(p - p_off)
 
     # For advisory mode, focus strict checks on grounded sections rather than speculative draft clauses
     check_text = answer
@@ -195,7 +220,7 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
         else:
             unverified_refs.append(art_label)
 
-    # 2. Verify cited page numbers (p.N)
+    # 2. Verify cited page numbers (p.N) — strict physical/printed page match
     seen_pg: set[int] = set()
     for m in _CITE_PAGE_RE.finditer(check_text):
         pno = int(m.group(1))
@@ -209,28 +234,39 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
         else:
             unverified_refs.append(label)
 
-    # 2b. Verify paired cross-document attributions like [정관 제5조] or [시행세칙 p.12]
-    _paired_re = re.compile(r"\[([^\[\]]{2,40}?)\s+(제\s*\d+\s*조(?:\s*의\s*\d+)?|(?:p\.?|쪽)\s*\d{1,3})\]")
-    for pm in _paired_re.finditer(check_text):
-        cited_doc_ns = re.sub(r"\s+", "", pm.group(1)).lower()
-        cited_ref_raw = re.sub(r"\s+", "", pm.group(2))
-        matched_dkey = ""
-        for alias, canon in doc_aliases:
-            if alias in cited_doc_ns or (len(cited_doc_ns) >= 2 and cited_doc_ns in canon):
-                matched_dkey = canon
-                break
-        if not matched_dkey:
-            continue
-        pair_label = f"{pm.group(1).strip()} {cited_ref_raw}"
-        if pair_label in unverified_refs:
-            continue
-        if cited_ref_raw.startswith("제"):
-            if cited_ref_raw not in doc_corpus_nospace.get(matched_dkey, ""):
-                unverified_refs.append(pair_label)
-        else:
-            pm_num = re.search(r"(\d+)", cited_ref_raw)
-            if pm_num and int(pm_num.group(1)) not in doc_valid_pages.get(matched_dkey, set()):
-                unverified_refs.append(pair_label)
+    # 2b. Verify paired cross-document attributions BOTH bracketed ([정관 제5조]) AND unbracketed (정관 제5조)
+    _paired_bracket_re = re.compile(r"\[([^\[\]]{2,40}?)\s+(제\s*\d+\s*조(?:\s*의\s*\d+)?|(?:p\.?|쪽)\s*\d{1,3})\]")
+    _paired_prose_re = re.compile(
+        r"(총회\s*헌법\s*해설서|헌법\s*해설서|총회\s*헌법|시행\s*세칙|취업\s*규칙|위임\s*전결\s*규정|정관|헌법)"
+        r"\s*(제\s*\d+\s*조(?:\s*의\s*\d+)?|(?:p\.?|쪽)\s*\d{1,3})"
+    )
+    seen_pair_labels: set[str] = set()
+    for pat in (_paired_bracket_re, _paired_prose_re):
+        for pm in pat.finditer(check_text):
+            cited_doc_raw = pm.group(1).strip()
+            cited_doc_ns = re.sub(r"\s+", "", cited_doc_raw).lower()
+            cited_ref_raw = re.sub(r"\s+", "", pm.group(2))
+            matched_dkey = ""
+            for alias, canon in doc_aliases:
+                if alias in cited_doc_ns or (len(cited_doc_ns) >= 2 and cited_doc_ns in canon):
+                    matched_dkey = canon
+                    break
+            if not matched_dkey:
+                continue
+            pair_label = f"{cited_doc_raw} {cited_ref_raw}"
+            if pair_label in seen_pair_labels or pair_label in unverified_refs:
+                continue
+            seen_pair_labels.add(pair_label)
+            if cited_ref_raw.startswith("제"):
+                if cited_ref_raw not in doc_corpus_nospace.get(matched_dkey, ""):
+                    unverified_refs.append(pair_label)
+            else:
+                pm_num = re.search(r"(\d+)", cited_ref_raw)
+                if pm_num:
+                    pg_n = int(pm_num.group(1))
+                    d_corp = doc_corpus_nospace.get(matched_dkey, "")
+                    if pg_n not in doc_valid_pages.get(matched_dkey, set()) and f"-{pg_n}-" not in d_corp:
+                        unverified_refs.append(pair_label)
 
     # 3. Verify concrete factual quantities (ages, durations, quorums, money, %)
     verified_numbers: list[str] = []
@@ -249,37 +285,60 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
         else:
             unverified_numbers.append(q_raw)
 
+    # 4. Build Claim-to-Span Ledger & check negation polarity
+    claim_ledger = build_claim_ledger(
+        check_text,
+        retrieval,
+        page_bboxes or {},
+        page_offsets=offsets,
+    )
+    polarity_conflicts = [c["claim"] for c in claim_ledger if not c.get("polarity_ok", True)]
     hierarchy_notes = detect_hierarchy_notes(retrieval)
 
     if not checked_refs and not verified_numbers:
         doc_mentioned = any(c["doc_title"][:6] in answer for c in retrieval.chunks)
+        if polarity_conflicts:
+            status = "unverified"
+        elif unverified_numbers:
+            status = "partial"
+        else:
+            status = "verified" if doc_mentioned else "partial"
         return {
-            "status": "verified" if doc_mentioned and not unverified_numbers else "partial",
+            "status": status,
             "verified_count": 1 if doc_mentioned else 0,
-            "unverified_refs": [],
+            "unverified_refs": unverified_refs[:8],
             "checked_refs": [],
             "unverified_numbers": unverified_numbers[:6],
             "hierarchy_notes": hierarchy_notes,
+            "polarity_conflicts": polarity_conflicts[:4],
+            "claim_ledger": claim_ledger,
             "summary": (
-                f"원문 근거 기반 검증 완료 (미확인 수치 {len(unverified_numbers)}건)"
-                if unverified_numbers
-                else ("원문 근거 기반 검증 완료" if doc_mentioned else "세부 조항·쪽수 표기 확인 권장")
+                f"부정·허용 극성 불일치 {len(polarity_conflicts)}건 감지 — 원문 확인 필요"
+                if polarity_conflicts
+                else (
+                    f"원문 근거 기반 검증 완료 (미확인 수치 {len(unverified_numbers)}건)"
+                    if unverified_numbers
+                    else ("원문 근거 기반 검증 완료" if doc_mentioned else "세부 조항·쪽수 표기 확인 권장")
+                )
             ),
         }
 
     total_verified = len(verified_refs) + len(verified_numbers)
-    total_unverified = len(unverified_refs) + len(unverified_numbers)
+    total_unverified = len(unverified_refs) + len(unverified_numbers) + len(polarity_conflicts)
 
     if total_unverified == 0:
         status = "verified"
         num_suffix = f" · 수치 {len(verified_numbers)}건 일치" if verified_numbers else ""
         summary = f"인용 조항·쪽수 {len(verified_refs)}건 원문 대조 완료{num_suffix}"
-    elif total_verified >= total_unverified:
+    elif total_verified > total_unverified and not polarity_conflicts:
         status = "partial"
         summary = f"{total_verified}건 일치 · {total_unverified}건 원문 재확인 권장"
+    elif total_verified >= total_unverified and len(polarity_conflicts) == 1:
+        status = "partial"
+        summary = f"{total_verified}건 일치 · 극성/인용 {total_unverified}건 원문 재확인 권장"
     else:
         status = "unverified"
-        summary = f"미확인 인용·수치 {total_unverified}건 감지 — 하단 원문 확인 필요"
+        summary = f"미확인 인용·수치·극성 오류 {total_unverified}건 감지 — 하단 원문 확인 필요"
 
     return {
         "status": status,
@@ -288,6 +347,8 @@ def verify_citations(answer: str, retrieval: RetrievalResult) -> dict[str, Any]:
         "checked_refs": checked_refs[:12],
         "unverified_numbers": unverified_numbers[:6],
         "hierarchy_notes": hierarchy_notes,
+        "polarity_conflicts": polarity_conflicts[:4],
+        "claim_ledger": claim_ledger,
         "summary": summary,
     }
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   ArrowUpCircle,
   Check,
@@ -19,8 +20,10 @@ import {
   LogOut,
   Monitor,
   Moon,
+  PackageCheck,
   PlugZap,
   Plus,
+  Printer,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -54,6 +57,7 @@ import type {
   AuditLogItem,
   BackupItem,
   CliSettings,
+  DeviceSessionInfo,
   EngineStatus,
   FeedbackInboxResponse,
   FeedbackStatus,
@@ -63,6 +67,7 @@ import type {
   Notebook,
   OllamaStatus,
   UpdateCheckResponse,
+  WatchtowerStatus,
 } from '../types';
 import { AdminPinConfirmModal } from './AdminPinConfirmModal';
 import { ConfirmModal } from './ConfirmModal';
@@ -71,6 +76,7 @@ import { AdminNotebooksTab } from './admin/AdminNotebooksTab';
 import { AdminProfileTab } from './admin/AdminProfileTab';
 import { AdminUpdatesTab } from './admin/AdminUpdatesTab';
 import { LexiaLogo } from './LexiaLogo';
+import { LxEmptyState, LxSkeleton } from './ui/LxPrimitives';
 
 export type AdminTab = 'connect' | 'profile' | 'cli' | 'updates' | 'security' | 'notebooks' | 'feedback';
 
@@ -213,6 +219,23 @@ export const AdminModal: React.FC<Props> = ({
   const [deleteNbTarget, setDeleteNbTarget] = useState<Notebook | null>(null);
   const [cachedPdfCount, setCachedPdfCount] = useState(0);
   const [pdfSyncProgress, setPdfSyncProgress] = useState('');
+
+  // v12.0 Domain 7: Watchtower, QR 1-Time Pairing, Device Sessions & Church Vault Emergency Kit
+  const [watchtower, setWatchtower] = useState<WatchtowerStatus | null>(null);
+  const [deviceSessions, setDeviceSessions] = useState<DeviceSessionInfo[]>([]);
+  const [qrPairResult, setQrPairResult] = useState<{ code: string; qr_data_uri?: string; expires_in?: number } | null>(null);
+  const [emergencyPassphrase, setEmergencyPassphrase] = useState('');
+  const [emergencyBusy, setEmergencyBusy] = useState(false);
+  const [emergencyExportRes, setEmergencyExportRes] = useState<{
+    bundle_download_url?: string;
+    recovery_card_html?: string;
+    sha256?: string;
+    recovery_key?: string;
+  } | null>(null);
+  const [showRecoveryCardModal, setShowRecoveryCardModal] = useState(false);
+  const [copiedRecoveryKey, setCopiedRecoveryKey] = useState(false);
+  const emergencyFileRef = React.useRef<HTMLInputElement>(null);
+  const recoveryCardIframeRef = React.useRef<HTMLIFrameElement>(null);
 
   // Personal Profile state (device-local)
   const [userProfile, setUserProfile] = useState<UserProfile>(() => loadUserProfile());
@@ -535,12 +558,16 @@ export const AdminModal: React.FC<Props> = ({
       }
 
       if (isAdmin) {
-        const [logs, bks] = await Promise.all([
+        const [logs, bks, wt, devs] = await Promise.all([
           api.listAuditLogs().catch(() => [] as AuditLogItem[]),
           api.listBackups().catch(() => [] as BackupItem[]),
+          api.getWatchtowerStatus().catch(() => null),
+          api.listDeviceSessions().catch(() => ({ devices: [] as DeviceSessionInfo[] })),
         ]);
         setAuditLogs(logs);
         setBackups(bks);
+        if (wt) setWatchtower(wt);
+        setDeviceSessions(devs?.devices || []);
       }
     } catch (err) {
       setMsg(err instanceof Error ? err.message : '설정을 불러오지 못했습니다.');
@@ -1113,6 +1140,18 @@ export const AdminModal: React.FC<Props> = ({
     setMsg(`"${deleteNbTarget.name}" 노트북을 삭제했습니다.`);
   };
 
+  useEffect(() => {
+    if (!showRecoveryCardModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setShowRecoveryCardModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [showRecoveryCardModal]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
@@ -1129,17 +1168,17 @@ export const AdminModal: React.FC<Props> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Fixed Non-Shrinking Modal Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#eceae4] bg-[#fbfbf9] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-surface px-5 py-3.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-[15px] font-bold tracking-[-0.02em] text-[#191919]">
-                LEXIA <span className="font-medium text-[#787774]">렉시아</span> · 환경 설정
+              <h3 className="text-[15px] font-bold tracking-[-0.02em] text-lx-ink">
+                LEXIA <span className="font-medium text-lx-muted">렉시아</span> · 환경 설정
               </h3>
-              <span className="rounded bg-[#efeee9] px-1.5 py-0.5 text-[11px] font-semibold text-[#52514e]">
-                v{updateInfo?.current_version || '11.0.0'}
+              <span className="rounded bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
+                v{updateInfo?.current_version || '12.0.0'}
               </span>
             </div>
-            <p className="mt-0.5 truncate text-[11.5px] text-[#787774]">
+            <p className="mt-0.5 truncate text-[11.5px] text-lx-muted">
               말씀·텍스트(Lexis) + 공간(-ia) — 문서와 책에서 지혜를 길어 올리는 지능형 작업실
             </p>
           </div>
@@ -1148,7 +1187,7 @@ export const AdminModal: React.FC<Props> = ({
             onClick={onClose}
             aria-label="닫기"
             title="설정 창 닫기"
-            className="rounded-lg p-1.5 text-[#71717a] transition hover:bg-black/[0.06] hover:text-[#18181b]"
+            className="rounded-lg p-1.5 text-lx-muted transition hover:bg-black/[0.06] hover:text-lx-ink"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1157,7 +1196,7 @@ export const AdminModal: React.FC<Props> = ({
         {/* Fixed Non-Shrinking Tab Bar (Zero vertical clipping!) */}
         <div
           data-role="settings-tabs"
-          className="scroll-fade-r flex shrink-0 items-center gap-1 overflow-x-auto border-b border-black/[0.08] bg-[#f7f7f5] px-4 pt-1.5"
+          className="scroll-fade-r flex shrink-0 items-center gap-1 overflow-x-auto border-b border-black/[0.08] bg-lx-subtle px-4 pt-1.5"
         >
           <button
             type="button"
@@ -1199,7 +1238,7 @@ export const AdminModal: React.FC<Props> = ({
             <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
             <span>정보 · 업데이트</span>
             {updateInfo?.update_available && (
-              <span className="h-1.5 w-1.5 rounded-full bg-[#0f4c81]" aria-hidden="true" />
+              <span className="h-1.5 w-1.5 rounded-full bg-lx-accent" aria-hidden="true" />
             )}
           </button>
           {isAdmin && (
@@ -1239,16 +1278,18 @@ export const AdminModal: React.FC<Props> = ({
         </div>
 
         {/* Fixed-Height Scrollable Body with Persistent Right Scrollbar */}
-        <div className="settings-scroll min-h-0 flex-1 overflow-y-scroll bg-[#fcfcfb] px-5 py-4 sm:px-6 sm:py-5">
+        <div className="settings-scroll min-h-0 flex-1 overflow-y-scroll bg-lx-surface px-5 py-4 sm:px-6 sm:py-5">
           {msg && (
-            <div className="mb-4 rounded-xl border border-[#0f4c81]/20 bg-[#0f4c81]/[0.06] px-3.5 py-2.5 text-xs font-medium text-[#18181b]">
+            <div className="mb-4 rounded-xl border border-lx-accent-border bg-lx-accent/[0.06] px-3.5 py-2.5 text-xs font-medium text-lx-ink">
               {msg}
             </div>
           )}
 
           {loading ? (
-            <div className="flex h-48 items-center justify-center text-[#787774]">
-              <Loader2 className="h-6 w-6 animate-spin" />
+            <div className="space-y-3 py-6" aria-label="설정 불러오는 중">
+              <LxSkeleton className="h-14 w-full rounded-xl" />
+              <LxSkeleton className="h-32 w-full rounded-xl" />
+              <LxSkeleton className="h-24 w-full rounded-xl" />
             </div>
           ) : tab === 'connect' && network ? (
             <div className="space-y-4">
@@ -1257,16 +1298,16 @@ export const AdminModal: React.FC<Props> = ({
                 className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-4 py-3 ${
                   network.has_public_https
                     ? 'border-emerald-200 bg-emerald-50/70'
-                    : 'border-[#0f4c81]/20 bg-[#0f4c81]/[0.05]'
+                    : 'border-lx-accent-border bg-lx-accent/[0.05]'
                 }`}
               >
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-bold ${
                         network.has_public_https
                           ? 'bg-emerald-700 text-white'
-                          : 'bg-[#0f4c81] text-white'
+                          : 'bg-lx-accent text-lx-accent-ink'
                       }`}
                     >
                       {network.has_public_https ? <Globe className="h-3 w-3" /> : <Wifi className="h-3 w-3" />}
@@ -1276,7 +1317,7 @@ export const AdminModal: React.FC<Props> = ({
                     </span>
                     {reachResult && (
                       <span
-                        className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                        className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${
                           reachResult.ok ? 'bg-emerald-100 text-emerald-900' : 'bg-red-100 text-red-800'
                         }`}
                       >
@@ -1293,7 +1334,7 @@ export const AdminModal: React.FC<Props> = ({
                       </span>
                     )}
                   </div>
-                  <p className="text-[11.5px] leading-relaxed text-[#52525b]">
+                  <p className="text-[11.5px] leading-relaxed text-lx-ink-2">
                     {network.has_public_https
                       ? '교회 Wi-Fi, 집, 밖에서 5G/LTE 어디서나 스마트폰 기본 카메라로 왼쪽 QR 한 번만 찍으면 바로 열립니다.'
                       : '이 PC와 같은 교회 Wi-Fi에 연결된 폰에서 바로 열립니다. 교회 밖(5G·집)에서도 열려면 아래에서 외부 접속을 켜 주세요.'}
@@ -1304,16 +1345,16 @@ export const AdminModal: React.FC<Props> = ({
                     type="button"
                     disabled={testingReach}
                     onClick={() => void handleTestReachability()}
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-[#18181b] hover:bg-[#f4f4f2] disabled:opacity-50"
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-50"
                   >
-                    {testingReach ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5 text-[#0f4c81]" />}
+                    {testingReach ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5 text-lx-accent" />}
                     <span>접속 점검</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void loadAll()}
                     title="네트워크 주소 새로고침"
-                    className="rounded-lg border border-black/[0.12] bg-white p-1.5 text-[#52525b] hover:bg-[#f4f4f2]"
+                    className="rounded-lg border border-black/[0.12] bg-white p-1.5 text-lx-ink-2 hover:bg-lx-hover"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                   </button>
@@ -1326,7 +1367,7 @@ export const AdminModal: React.FC<Props> = ({
                 <div className="flex flex-col justify-between rounded-xl border border-black/[0.08] bg-white p-4">
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0f4c81]">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-lx-accent">
                         {network.has_public_https ? (
                           <Globe className="h-4 w-4 shrink-0" />
                         ) : (
@@ -1338,7 +1379,7 @@ export const AdminModal: React.FC<Props> = ({
                             : '같은 Wi-Fi 바로 접속 QR (대표)'}
                         </span>
                       </div>
-                      <span className="chip-nowrap rounded bg-[#f4f4f2] px-1.5 py-0.5 text-[10px] font-semibold text-[#52525b]">
+                      <span className="chip-nowrap rounded bg-lx-subtle px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
                         기본 카메라 스캔
                       </span>
                     </div>
@@ -1356,15 +1397,15 @@ export const AdminModal: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-[#f7f6f3] px-2.5 py-1.5">
-                      <code className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-[#18181b]">
+                    <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-lx-subtle px-2.5 py-1.5">
+                      <code className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-lx-ink">
                         {network.primary_external_url}
                       </code>
                       <button
                         type="button"
                         onClick={() => copyText('ext', network.primary_external_url)}
                         title="접속 주소 복사"
-                        className="shrink-0 rounded p-1 text-[#6e6e73] hover:bg-black/[0.06]"
+                        className="shrink-0 rounded p-1 text-lx-muted hover:bg-black/[0.06]"
                       >
                         {copiedKey === 'ext' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                       </button>
@@ -1372,8 +1413,8 @@ export const AdminModal: React.FC<Props> = ({
 
                     {/* Multi-LAN Adapter Switcher when PC has 2+ physical NICs */}
                     {!network.has_public_https && (network.lan_options?.length || 0) > 1 && (
-                      <div className="mt-2.5 space-y-1.5 rounded-lg border border-black/[0.06] bg-[#fafaf9] p-2.5">
-                        <p className="text-[10.5px] font-semibold text-[#52525b]">
+                      <div className="mt-2.5 space-y-1.5 rounded-lg border border-black/[0.06] bg-lx-surface p-2.5">
+                        <p className="text-[11.5px] font-semibold text-lx-ink-2">
                           이 PC에 네트워크가 {network.lan_options?.length}개 있습니다 (안 열리면 다른 주소 선택)
                         </p>
                         <div className="flex flex-wrap gap-1">
@@ -1383,10 +1424,10 @@ export const AdminModal: React.FC<Props> = ({
                               type="button"
                               disabled={busyAction}
                               onClick={() => void handleSelectLanIp(opt.ip)}
-                              className={`chip-nowrap rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
+                              className={`chip-nowrap rounded-md px-2 py-1 text-[11.5px] font-semibold transition ${
                                 opt.selected
-                                  ? 'bg-[#18181b] text-white'
-                                  : 'border border-black/[0.1] bg-white text-[#3f3f46] hover:bg-black/[0.04]'
+                                  ? 'bg-lx-ink text-lx-surface'
+                                  : 'border border-black/[0.1] bg-white text-lx-ink-2 hover:bg-black/[0.04]'
                               }`}
                             >
                               {opt.label} ({opt.ip})
@@ -1397,7 +1438,7 @@ export const AdminModal: React.FC<Props> = ({
                     )}
                   </div>
 
-                  <p className="mt-2.5 text-[11px] leading-relaxed text-[#6e6e73]">
+                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-lx-muted">
                     {network.has_public_https ? (
                       <>
                         아이폰 Safari에서 연 뒤 <strong>공유 → 홈 화면에 추가</strong>를 누르면 앱처럼 바로 실행됩니다.
@@ -1418,7 +1459,7 @@ export const AdminModal: React.FC<Props> = ({
                         <Smartphone className="h-4 w-4 shrink-0" />
                         <span>안드로이드 앱 설치 · 1스캔 자동 연결</span>
                       </div>
-                      <span className="chip-nowrap rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                      <span className="chip-nowrap rounded bg-emerald-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-emerald-900">
                         오프라인 내장
                       </span>
                     </div>
@@ -1436,7 +1477,7 @@ export const AdminModal: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <p className="mt-2.5 text-[11px] leading-relaxed text-emerald-900">
+                    <p className="mt-2.5 text-[11.5px] leading-relaxed text-emerald-900">
                       기본 카메라로 찍으면 전용 연결 페이지가 열려 <strong>APK 설치(919쪽 오프라인 내장)</strong>와 <strong>앱 자동 연결</strong>을 버튼 한 번으로 끝낼 수 있습니다.
                     </p>
                   </div>
@@ -1470,27 +1511,27 @@ export const AdminModal: React.FC<Props> = ({
                 <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <h4 className="text-xs font-semibold text-[#18181b]">
+                      <h4 className="text-xs font-semibold text-lx-ink">
                         밖에서도(5G · 집) 접속 열기 — 가장 쉬운 2가지 방법
                       </h4>
-                      <p className="mt-0.5 text-[11px] text-[#71717a]">
+                      <p className="mt-0.5 text-[11.5px] text-lx-muted">
                         외부 보안 주소(HTTPS)를 켜면 위 QR 코드가 즉시 외부 접속 주소로 바뀌고 아이폰 오프라인 저장도 활성화됩니다.
                       </p>
                     </div>
                   </div>
 
                   {/* Method 1: Zero-login instant Cloudflare HTTPS */}
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-black/[0.07] bg-lx-surface p-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="chip-nowrap rounded bg-[#0f4c81] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        <span className="chip-nowrap rounded bg-lx-accent px-1.5 py-0.5 text-[11.5px] font-bold text-lx-accent-ink">
                           가장 쉬움 · 로그인 불필요
                         </span>
-                        <p className="text-xs font-semibold text-[#18181b]">
+                        <p className="text-xs font-semibold text-lx-ink">
                           즉시 외부 주소 켜기 (Cloudflare 무료 HTTPS)
                         </p>
                       </div>
-                      <p className="mt-0.5 truncate text-[11px] text-[#71717a]">
+                      <p className="mt-0.5 truncate text-[11.5px] text-lx-muted">
                         {network.cloudflare.active
                           ? `활성 중: ${network.cloudflare.url}`
                           : '계정 없이 버튼 1번으로 5초 만에 외부 접속 QR 생성 (PC 재시작 시 새 주소 발급)'}
@@ -1502,7 +1543,7 @@ export const AdminModal: React.FC<Props> = ({
                           type="button"
                           disabled={busyAction}
                           onClick={() => void handleTunnel('start', 'cloudflare')}
-                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-50"
+                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-50"
                         >
                           {tunnelBusyKind === 'cloudflare' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           <span>{tunnelBusyKind === 'cloudflare' ? '주소 여는 중...' : '바로 켜기'}</span>
@@ -1512,7 +1553,7 @@ export const AdminModal: React.FC<Props> = ({
                           type="button"
                           disabled={busyAction}
                           onClick={() => void handleTunnel('stop', 'cloudflare')}
-                          className="chip-nowrap rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181b]"
+                          className="chip-nowrap rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-lx-ink"
                         >
                           끄기
                         </button>
@@ -1521,18 +1562,18 @@ export const AdminModal: React.FC<Props> = ({
                   </div>
 
                   {/* Method 2: Permanent fixed HTTPS domain via Tailscale Funnel */}
-                  <div className="space-y-2 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3">
+                  <div className="space-y-2 rounded-xl border border-black/[0.07] bg-lx-surface p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2.5">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="chip-nowrap rounded bg-[#18181b] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          <span className="chip-nowrap rounded bg-lx-ink px-1.5 py-0.5 text-[11.5px] font-bold text-lx-surface">
                             평생 고정 주소
                           </span>
-                          <p className="text-xs font-semibold text-[#18181b]">
+                          <p className="text-xs font-semibold text-lx-ink">
                             Tailscale 고정 HTTPS {network.tailscale.funnel_active ? '(켜짐)' : '(꺼짐)'}
                           </p>
                         </div>
-                        <p className="mt-0.5 truncate text-[11px] text-[#71717a]">
+                        <p className="mt-0.5 truncate text-[11.5px] text-lx-muted">
                           {network.tailscale.installed
                             ? network.tailscale.suggested_funnel_url || 'Tailscale 로그인 후 평생 바뀌지 않는 고정 주소 사용'
                             : 'Tailscale 미설치 — 아래 버튼으로 공식 설치 파일을 바로 내려받아 설치할 수 있습니다'}
@@ -1544,7 +1585,7 @@ export const AdminModal: React.FC<Props> = ({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleTunnel('start', 'tailscale')}
-                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-50"
+                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-3 py-1.5 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-50"
                           >
                             {tunnelBusyKind === 'tailscale' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                             <span>{network.tailscale.funnel_active ? '다시 적용' : '고정 주소 켜기'}</span>
@@ -1554,7 +1595,7 @@ export const AdminModal: React.FC<Props> = ({
                               type="button"
                               disabled={busyAction}
                               onClick={() => void handleTunnel('stop', 'tailscale')}
-                              className="chip-nowrap rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181b]"
+                              className="chip-nowrap rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-lx-ink"
                             >
                               끄기
                             </button>
@@ -1566,10 +1607,10 @@ export const AdminModal: React.FC<Props> = ({
                             type="button"
                             disabled={installingTs || busyAction}
                             onClick={() => void handleInstallTailscale()}
-                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-50"
+                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-3 py-1.5 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-50"
                           >
                             {installingTs ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span className="h-2 w-2 rounded-full bg-current opacity-75" />
                             ) : (
                               <Download className="h-3.5 w-3.5" />
                             )}
@@ -1579,7 +1620,7 @@ export const AdminModal: React.FC<Props> = ({
                             type="button"
                             disabled={installingTs || busyAction}
                             onClick={() => void loadAll()}
-                            className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#3f3f46] hover:bg-black/[0.04]"
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1.5 text-xs font-semibold text-lx-ink-2 hover:bg-black/[0.04]"
                           >
                             <RefreshCw className="h-3 w-3" />
                             <span>설치 확인</span>
@@ -1589,13 +1630,13 @@ export const AdminModal: React.FC<Props> = ({
                     </div>
 
                     {tsFallbackPage && !network.tailscale.installed && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[11px] text-[#3f3f46]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[11.5px] text-lx-ink-2">
                         <span>직접 다운로드가 차단된 경우 공식 홈페이지에서 설치 파일을 받으실 수 있습니다.</span>
                         <a
                           href={tsFallbackPage}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#18181b] px-2.5 py-1 font-semibold text-white hover:bg-[#27272a]"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-ink px-2.5 py-1 font-semibold text-lx-surface hover:opacity-90"
                         >
                           <span>공식 다운로드 열기</span>
                           <ExternalLink className="h-3 w-3" />
@@ -1604,7 +1645,7 @@ export const AdminModal: React.FC<Props> = ({
                     )}
 
                     {tsApprovalUrl && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-950">
                         <span>처음 1회만 Tailscale 페이지에서 허용 버튼을 눌러 주시면 바로 켜집니다.</span>
                         <a
                           href={tsApprovalUrl}
@@ -1625,27 +1666,27 @@ export const AdminModal: React.FC<Props> = ({
               {isAdmin && (
                 <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
                   <div>
-                    <h4 className="text-xs font-semibold text-[#18181b]">
+                    <h4 className="text-xs font-semibold text-lx-ink">
                       PC 상시 모바일 연결 설정 (설치 시 체크 안 했어도 여기서 언제든 켜고 끌 수 있음)
                     </h4>
-                    <p className="mt-0.5 text-[11px] text-[#71717a]">
+                    <p className="mt-0.5 text-[11.5px] text-lx-muted">
                       <strong>개인 PC</strong>는 둘 다 끄고(기본값) 필요할 때만 실행하시는 편이 가볍습니다.{' '}
                       <strong>교회 사무실 공용 PC</strong>처럼 스마트폰에서 언제든 접속해야 하는 PC만 켜 두세요.
                     </p>
                   </div>
 
                   {network.windows_startup?.supported && (
-                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-[#fafaf9] px-3.5 py-2.5">
+                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-lx-surface px-3.5 py-2.5">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-semibold text-[#18181b]">
+                          <span className="text-xs font-semibold text-lx-ink">
                             Windows 시작 시 백그라운드 자동 실행
                           </span>
-                          <span className="chip-nowrap rounded-full bg-black/[0.06] px-2 py-0.5 text-[10px] font-semibold text-[#52525b]">
+                          <span className="chip-nowrap rounded-full bg-black/[0.06] px-2 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
                             {network.windows_startup.enabled ? '자동 실행 켜짐' : '미사용 (개인 PC 권장)'}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-[#71717a]">
+                        <p className="mt-0.5 text-[11.5px] text-lx-muted">
                           PC 전원을 켜면 앱 창 없이 백그라운드 서버만 조용히 시작되어 스마트폰이 즉시 연결됩니다.
                         </p>
                       </div>
@@ -1659,17 +1700,17 @@ export const AdminModal: React.FC<Props> = ({
                     </label>
                   )}
 
-                  <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-[#fafaf9] px-3.5 py-2.5">
+                  <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-lx-surface px-3.5 py-2.5">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-semibold text-[#18181b]">
+                        <span className="text-xs font-semibold text-lx-ink">
                           창을 닫아도(×) 백그라운드 서버 유지
                         </span>
-                        <span className="chip-nowrap rounded-full bg-black/[0.06] px-2 py-0.5 text-[10px] font-semibold text-[#52525b]">
+                        <span className="chip-nowrap rounded-full bg-black/[0.06] px-2 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
                           {keepTrayOnClose ? '트레이 유지 중' : '완전 종료 모드 (개인 PC 권장)'}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[#71717a]">
+                      <p className="mt-0.5 text-[11.5px] text-lx-muted">
                         켜면 프로그램 창을 닫아도 우측 하단 트레이에서 서버가 살아 있어 스마트폰 접속이 끊기지 않습니다.
                       </p>
                     </div>
@@ -1687,23 +1728,23 @@ export const AdminModal: React.FC<Props> = ({
               {/* Offline PWA Storage Card (iPhone / iPad / Browser) */}
               <div className="rounded-xl border border-black/[0.08] bg-white p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#191919]">
-                    <WifiOff className="h-4 w-4 shrink-0 text-[#0f4c81]" />
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-lx-ink">
+                    <WifiOff className="h-4 w-4 shrink-0 text-lx-accent" />
                     <span>기기 오프라인 저장 (아이폰 PWA · 브라우저)</span>
                   </div>
-                  <span className="chip-nowrap rounded-full bg-black/[0.05] px-2 py-0.5 text-[10.5px] font-medium text-[#6e6e73]">
+                  <span className="chip-nowrap rounded-full bg-black/[0.05] px-2 py-0.5 text-[11.5px] font-medium text-lx-muted">
                     {offlineSyncedAt ? '색인 동기화됨' : '대기 중'} · 서식 PDF {cachedPdfCount}건
                   </span>
                 </div>
-                <p className="text-[11px] leading-relaxed text-[#6e6e73]">
-                  아이폰 Safari에서 <Share className="inline h-3 w-3 align-text-bottom text-[#0f4c81]" /> <strong>공유 → 홈 화면에 추가</strong> 후 아래 버튼으로 저장해 두면 비행기 모드·PC 꺼짐 상태에서도 919쪽 검색과 서식 PDF 열람이 가능합니다.
+                <p className="text-[11.5px] leading-relaxed text-lx-muted">
+                  아이폰 Safari에서 <Share className="inline h-3 w-3 align-text-bottom text-lx-accent" /> <strong>공유 → 홈 화면에 추가</strong> 후 아래 버튼으로 저장해 두면 비행기 모드·PC 꺼짐 상태에서도 919쪽 검색과 서식 PDF 열람이 가능합니다.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={busyAction || !activeNotebook}
                     onClick={() => void handleSyncOfflineIndex()}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-45"
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-45"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     <span>원문 색인 지금 동기화</span>
@@ -1713,9 +1754,9 @@ export const AdminModal: React.FC<Props> = ({
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleSyncAllOfflinePdfs()}
-                      className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-[#191919] hover:bg-[#f7f6f3] disabled:opacity-45"
+                      className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3 py-1.5 text-xs font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-45"
                     >
-                      <HardDrive className="h-3.5 w-3.5 text-[#0f4c81]" />
+                      <HardDrive className="h-3.5 w-3.5 text-lx-accent" />
                       <span>{pdfSyncProgress || `서식 PDF ${forms.length}종 오프라인 저장`}</span>
                     </button>
                   )}
@@ -1724,16 +1765,16 @@ export const AdminModal: React.FC<Props> = ({
 
               {/* Subtle Secondary Addresses (Local Wi-Fi when HTTPS active, & Tailscale-app-only private IP) */}
               {(network.has_public_https || network.tailscale_url) && (
-                <div className="rounded-xl border border-black/[0.06] bg-[#f7f7f5] px-3.5 py-2.5 space-y-1.5 text-[11px] text-[#71717a]">
+                <div className="rounded-xl border border-black/[0.06] bg-lx-subtle px-3.5 py-2.5 space-y-1.5 text-[11.5px] text-lx-muted">
                   {network.has_public_https && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate">
-                        같은 Wi-Fi 직접 주소: <code className="text-[#18181b]">{network.lan_url}</code>
+                        같은 Wi-Fi 직접 주소: <code className="text-lx-ink">{network.lan_url}</code>
                       </span>
                       <button
                         type="button"
                         onClick={() => copyText('lan_sub', network.lan_url)}
-                        className="chip-nowrap rounded px-2 py-0.5 text-[10.5px] font-semibold text-[#3f3f46] hover:bg-black/[0.06]"
+                        className="chip-nowrap rounded px-2 py-0.5 text-[11.5px] font-semibold text-lx-ink-2 hover:bg-black/[0.06]"
                       >
                         {copiedKey === 'lan_sub' ? '복사됨' : '복사'}
                       </button>
@@ -1742,12 +1783,12 @@ export const AdminModal: React.FC<Props> = ({
                   {network.tailscale_url && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate">
-                        Tailscale 앱 설치 기기 전용 IP: <code className="text-[#18181b]">{network.tailscale_url}</code>
+                        Tailscale 앱 설치 기기 전용 IP: <code className="text-lx-ink">{network.tailscale_url}</code>
                       </span>
                       <button
                         type="button"
                         onClick={() => copyText('ts_sub', network.tailscale_url)}
-                        className="chip-nowrap rounded px-2 py-0.5 text-[10.5px] font-semibold text-[#3f3f46] hover:bg-black/[0.06]"
+                        className="chip-nowrap rounded px-2 py-0.5 text-[11.5px] font-semibold text-lx-ink-2 hover:bg-black/[0.06]"
                       >
                         {copiedKey === 'ts_sub' ? '복사됨' : '복사'}
                       </button>
@@ -1795,12 +1836,12 @@ export const AdminModal: React.FC<Props> = ({
               <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-3">
                   <div>
-                    <p className="text-xs font-semibold text-[#18181b]">화면 테마 (라이트 · 다크 모드)</p>
-                    <p className="text-[11px] text-[#71717a]">
+                    <p className="text-xs font-semibold text-lx-ink">화면 테마 (라이트 · 다크 모드)</p>
+                    <p className="text-[11.5px] text-lx-muted">
                       야간·장시간 문서 검토 시 눈의 피로를 줄여 주는 다크 모드를 선택할 수 있습니다
                     </p>
                   </div>
-                  <div className="inline-flex rounded-lg bg-[#f0f0ee] p-0.5">
+                  <div className="inline-flex rounded-lg bg-lx-subtle p-0.5">
                     {(
                       [
                         { id: 'light', label: '라이트', Icon: Sun },
@@ -1812,10 +1853,10 @@ export const AdminModal: React.FC<Props> = ({
                         key={id}
                         type="button"
                         onClick={() => onThemeModeChange(id)}
-                        className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                           themeMode === id
-                            ? 'bg-white text-[#18181b] shadow-2xs'
-                            : 'text-[#71717a] hover:text-[#18181b]'
+                            ? 'bg-white text-lx-ink shadow-2xs'
+                            : 'text-lx-muted hover:text-lx-ink'
                         }`}
                       >
                         <Icon className="h-3 w-3" />
@@ -1827,12 +1868,12 @@ export const AdminModal: React.FC<Props> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-3">
                   <div>
-                    <p className="text-xs font-semibold text-[#18181b]">근거 원문 표시 방식</p>
-                    <p className="text-[11px] text-[#71717a]">
+                    <p className="text-xs font-semibold text-lx-ink">근거 원문 표시 방식</p>
+                    <p className="text-[11.5px] text-lx-muted">
                       답변의 근거 원문 버튼을 눌렀을 때 하단에서 열고 닫거나, 별도 팝업창으로 크게 볼 수 있습니다
                     </p>
                   </div>
-                  <div className="inline-flex rounded-lg bg-[#f0f0ee] p-0.5">
+                  <div className="inline-flex rounded-lg bg-lx-subtle p-0.5">
                     {(
                       [
                         { id: 'inline', label: '하단 열기·닫기', Icon: ChevronDown },
@@ -1843,10 +1884,10 @@ export const AdminModal: React.FC<Props> = ({
                         key={id}
                         type="button"
                         onClick={() => onCitationDisplayModeChange?.(id)}
-                        className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                           citationDisplayMode === id
-                            ? 'bg-white text-[#18181b] shadow-2xs'
-                            : 'text-[#71717a] hover:text-[#18181b]'
+                            ? 'bg-white text-lx-ink shadow-2xs'
+                            : 'text-lx-muted hover:text-lx-ink'
                         }`}
                       >
                         <Icon className="h-3 w-3" />
@@ -1859,12 +1900,12 @@ export const AdminModal: React.FC<Props> = ({
                 <label className="flex cursor-pointer items-center justify-between gap-3 border-b border-black/[0.06] pb-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="text-xs font-semibold text-[#18181b]">토큰 절약 모드 (0원 원문 우선)</p>
-                      <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      <p className="text-xs font-semibold text-lx-ink">토큰 절약 모드 (0원 원문 우선)</p>
+                      <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                         토큰 80~90% 절감
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-[#71717a]">
+                    <p className="mt-0.5 text-[11.5px] text-lx-muted">
                       질문하면 토큰 0원으로 원문 조항을 즉시 먼저 찾고, 필요할 때만 답변의 [AI로 깔끔하게 정리] 버튼을 눌러 AI를 호출합니다
                     </p>
                   </div>
@@ -1878,8 +1919,8 @@ export const AdminModal: React.FC<Props> = ({
 
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-semibold text-[#18181b]">오른쪽 서식·표 창 완전히 끄기</p>
-                    <p className="text-[11px] text-[#71717a]">
+                    <p className="text-xs font-semibold text-lx-ink">오른쪽 서식·표 창 완전히 끄기</p>
+                    <p className="text-[11.5px] text-lx-muted">
                       켜면 우측 서식 보관함과 관련 버튼이 화면에서 완전히 숨겨져 대화에만 집중할 수 있습니다
                     </p>
                   </div>
@@ -1895,12 +1936,12 @@ export const AdminModal: React.FC<Props> = ({
                   <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-black/[0.06] pt-3">
                     <div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-xs font-semibold text-[#18181b]">창을 닫아도 백그라운드 유지 (스마트폰 연결 시 켜기)</p>
-                        <span className="chip-nowrap rounded-full bg-[#f0f0ee] px-2 py-0.5 text-[10px] font-semibold text-[#52525b]">
+                        <p className="text-xs font-semibold text-lx-ink">창을 닫아도 백그라운드 유지 (스마트폰 연결 시 켜기)</p>
+                        <span className="chip-nowrap rounded-full bg-lx-subtle px-2 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
                           {keepTrayOnClose ? '트레이 유지 중' : '개인 앱 종료 모드'}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[#71717a]">
+                      <p className="mt-0.5 text-[11.5px] text-lx-muted">
                         끄면(기본값) 창 닫기(×) 시 일반 Windows 프로그램처럼 완전히 종료됩니다. 외부 스마트폰에서 계속 접속하려면 켜세요.
                       </p>
                     </div>
@@ -1920,41 +1961,41 @@ export const AdminModal: React.FC<Props> = ({
               </div>
 
               {/* Active AI Engine Status Banner */}
-              <div className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3.5 text-xs text-[#18181b]">
+              <div className="rounded-xl border border-black/[0.08] bg-lx-surface p-3.5 text-xs text-lx-ink">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2 font-semibold">
-                    <Cpu className="h-4 w-4 shrink-0 text-[#0f4c81]" />
+                    <Cpu className="h-4 w-4 shrink-0 text-lx-accent" />
                     <span className="truncate">{cli.active_engine_summary}</span>
                   </div>
-                  <span className="chip-nowrap rounded-md bg-white px-2 py-0.5 text-[11px] text-[#52525b] ring-1 ring-black/[0.08]">
+                  <span className="chip-nowrap rounded-md bg-white px-2 py-0.5 text-[11.5px] text-lx-ink-2 ring-1 ring-black/[0.08]">
                     실행 {cli.queue.active} / 대기 {cli.queue.queued} (최대 {cli.queue.max_concurrent})
                   </span>
                 </div>
               </div>
 
               {/* Free AI Quick-Connect Hub (0-Won Google Gemini & 100% Free Offline Local Ollama) */}
-              <div className="space-y-3 rounded-xl border border-[#0f4c81]/25 bg-white p-4">
+              <div className="space-y-3 rounded-xl border border-lx-accent-border bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5 text-[#0f4c81]" />
-                      <p className="text-xs font-semibold text-[#18181b]">무료 AI 간편 연결 (0원으로 시작)</p>
-                      <span className="chip-nowrap rounded-full bg-[#0f4c81]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
+                      <Sparkles className="h-3.5 w-3.5 text-lx-accent" />
+                      <p className="text-xs font-semibold text-lx-ink">무료 AI 간편 연결 (0원으로 시작)</p>
+                      <span className="chip-nowrap rounded-full bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                         유료 구독 불필요
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-[#71717a]">
+                    <p className="mt-0.5 text-[11.5px] text-lx-muted">
                       유료 AI 구독 없이도 구글 무료 Gemini 또는 PC 내장 무료 로컬 AI로 NotebookLM처럼 자연스러운 요약 답변을 받을 수 있습니다.
                     </p>
                   </div>
-                  <div className="inline-flex rounded-lg bg-[#f0f0ee] p-0.5">
+                  <div className="inline-flex rounded-lg bg-lx-subtle p-0.5">
                     <button
                       type="button"
                       onClick={() => setFreeAiTab('gemini')}
-                      className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                         freeAiTab === 'gemini'
-                          ? 'bg-white text-[#0f4c81] shadow-2xs'
-                          : 'text-[#71717a] hover:text-[#18181b]'
+                          ? 'bg-white text-lx-accent shadow-2xs'
+                          : 'text-lx-muted hover:text-lx-ink'
                       }`}
                     >
                       <Zap className="h-3 w-3" />
@@ -1963,10 +2004,10 @@ export const AdminModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => setFreeAiTab('ollama')}
-                      className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                         freeAiTab === 'ollama'
-                          ? 'bg-white text-[#18181b] shadow-2xs'
-                          : 'text-[#71717a] hover:text-[#18181b]'
+                          ? 'bg-white text-lx-ink shadow-2xs'
+                          : 'text-lx-muted hover:text-lx-ink'
                       }`}
                     >
                       <HardDrive className="h-3 w-3" />
@@ -1976,30 +2017,30 @@ export const AdminModal: React.FC<Props> = ({
                 </div>
 
                 {freeAiTab === 'gemini' ? (
-                  <div className="space-y-3 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3.5">
-                    <div className="grid grid-cols-1 gap-2 text-[11px] text-[#3f3f46] sm:grid-cols-3">
+                  <div className="space-y-3 rounded-xl border border-black/[0.07] bg-lx-surface p-3.5">
+                    <div className="grid grid-cols-1 gap-2 text-[11.5px] text-lx-ink-2 sm:grid-cols-3">
                       <div className="rounded-lg border border-black/[0.06] bg-white p-2.5">
-                        <p className="font-semibold text-[#18181b]">1단계 · 무료 키 페이지 열기</p>
-                        <p className="mt-0.5 text-[#71717a]">카드 등록 없이 구글 계정 로그인만 하면 됩니다.</p>
+                        <p className="font-semibold text-lx-ink">1단계 · 무료 키 페이지 열기</p>
+                        <p className="mt-0.5 text-lx-muted">카드 등록 없이 구글 계정 로그인만 하면 됩니다.</p>
                         <a
                           href="https://aistudio.google.com/apikey"
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="chip-nowrap mt-2 inline-flex items-center gap-1 rounded-md bg-[#0f4c81] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0c3d68]"
+                          className="chip-nowrap mt-2 inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink hover:bg-lx-accent-hover"
                         >
                           <ExternalLink className="h-3 w-3" />
                           <span>Google AI Studio 열기</span>
                         </a>
                       </div>
                       <div className="rounded-lg border border-black/[0.06] bg-white p-2.5">
-                        <p className="font-semibold text-[#18181b]">2단계 · API 키 만들기</p>
-                        <p className="mt-0.5 text-[#71717a]">
+                        <p className="font-semibold text-lx-ink">2단계 · API 키 만들기</p>
+                        <p className="mt-0.5 text-lx-muted">
                           화면의 <strong>API 키 만들기(Create API key)</strong>를 눌러 생성된 키를 복사하세요.
                         </p>
                       </div>
                       <div className="rounded-lg border border-black/[0.06] bg-white p-2.5">
-                        <p className="font-semibold text-[#18181b]">3단계 · 붙여넣기 후 완료</p>
-                        <p className="mt-0.5 text-[#71717a]">
+                        <p className="font-semibold text-lx-ink">3단계 · 붙여넣기 후 완료</p>
+                        <p className="mt-0.5 text-lx-muted">
                           하루 수백 회 무료 · 행정실 PC 1대만 연결하면 팀원 전원 무료로 사용합니다.
                         </p>
                       </div>
@@ -2013,16 +2054,16 @@ export const AdminModal: React.FC<Props> = ({
                           onChange={(e) => setQuickGeminiKey(e.target.value)}
                           placeholder="복사한 무료 Gemini API 키 붙여넣기 (AIza...)"
                           aria-label="무료 Gemini API 키 입력"
-                          className="min-w-[220px] flex-1 rounded-lg border border-black/[0.12] bg-white px-3 py-2 text-xs outline-none focus:border-[#0f4c81]"
+                          className="min-w-[220px] flex-1 rounded-lg border border-black/[0.12] bg-white px-3 py-2 text-xs lx-focus-ring focus:border-lx-accent"
                         />
                         <button
                           type="button"
                           disabled={connectingGemini || quickGeminiKey.trim().length < 8}
                           onClick={() => void handleQuickConnectGemini()}
-                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-45"
+                          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3.5 py-2 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-45"
                         >
                           {connectingGemini ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span className="h-2 w-2 rounded-full bg-current opacity-75" />
                           ) : (
                             <PlugZap className="h-3.5 w-3.5" />
                           )}
@@ -2035,9 +2076,9 @@ export const AdminModal: React.FC<Props> = ({
                     {(() => {
                       const gemCli = cli.providers.find((p) => p.id === 'gemini');
                       return (
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2.5 text-[11px] text-[#52525b]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2.5 text-[11.5px] text-lx-ink-2">
                           <div className="flex min-w-0 items-center gap-1.5">
-                            <Terminal className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
+                            <Terminal className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
                             <span className="truncate">
                               <strong>구글 로그인 무료 CLI (일 ~1,000회):</strong>{' '}
                               {gemCli?.available ? '이 PC에 Gemini CLI가 설치되어 있습니다.' : '설치 시 키 없이 구글 로그인으로 무료 사용'}
@@ -2048,7 +2089,7 @@ export const AdminModal: React.FC<Props> = ({
                               type="button"
                               disabled={busyAction}
                               onClick={() => void handleSwitchToGeminiCli()}
-                              className="chip-nowrap rounded-md border border-[#0f4c81]/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0f4c81] hover:bg-[#0f4c81]/[0.06]"
+                              className="chip-nowrap rounded-md border border-lx-accent-border bg-white px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent hover:bg-lx-accent/[0.06]"
                             >
                               Gemini CLI로 바로 전환
                             </button>
@@ -2056,7 +2097,7 @@ export const AdminModal: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => copyText('gem_cli_cmd', 'npm install -g @google/gemini-cli')}
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2 py-1 text-[10.5px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
                             >
                               {copiedKey === 'gem_cli_cmd' ? (
                                 <Check className="h-3 w-3 text-emerald-600" />
@@ -2071,11 +2112,11 @@ export const AdminModal: React.FC<Props> = ({
                     })()}
                   </div>
                 ) : (
-                  <div className="space-y-3 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="space-y-3 rounded-xl border border-black/[0.07] bg-lx-surface p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`chip-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                          className={`chip-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${
                             ollamaStatus?.running
                               ? 'bg-emerald-100 text-emerald-800'
                               : ollamaStatus?.installed
@@ -2090,20 +2131,20 @@ export const AdminModal: React.FC<Props> = ({
                               : '미설치 · 1클릭 자동 설치 지원'}
                         </span>
                         {ollamaStatus?.ram_gb ? (
-                          <span className="text-[#71717a]">내 PC 메모리 {ollamaStatus.ram_gb}GB</span>
+                          <span className="text-lx-muted">내 PC 메모리 {ollamaStatus.ram_gb}GB</span>
                         ) : null}
                       </div>
                       <button
                         type="button"
                         onClick={() => void api.getOllamaStatus().then(setOllamaStatus).catch(() => {})}
-                        className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.09] bg-white px-2 py-1 text-[10.5px] font-medium text-[#52525b] hover:bg-[#f7f7f5]"
+                        className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.09] bg-white px-2 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
                       >
                         <RefreshCw className="h-3 w-3" />
                         <span>상태 새로고침</span>
                       </button>
                     </div>
 
-                    <p className="text-[11px] leading-relaxed text-[#52525b]">
+                    <p className="text-[11.5px] leading-relaxed text-lx-ink-2">
                       PC 안에 무료 오픈소스 한국어 AI를 설치하면 <strong>토큰 비용 0원 · 인터넷 불필요 · 교회 문서 외부 유출 0%</strong>로 평생 사용할 수 있습니다. (단, 그래픽카드 없는 사무용 PC에서는 답변에 5~15초 정도 걸릴 수 있습니다.)
                     </p>
 
@@ -2120,24 +2161,24 @@ export const AdminModal: React.FC<Props> = ({
                             onClick={() => setSelectedOllamaModel(m.id)}
                             className={`rounded-xl border p-2.5 text-left transition ${
                               selected
-                                ? 'border-[#0f4c81] bg-white ring-1 ring-[#0f4c81]'
-                                : 'border-black/[0.08] bg-white hover:bg-[#f7f7f5]'
+                                ? 'border-lx-accent bg-white ring-1 ring-lx-accent'
+                                : 'border-black/[0.08] bg-white hover:bg-lx-hover'
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1">
-                              <span className="text-xs font-semibold text-[#18181b]">{m.name}</span>
+                              <span className="text-xs font-semibold text-lx-ink">{m.name}</span>
                               <div className="flex items-center gap-1">
-                                <span className="chip-nowrap rounded bg-[#f4f4f2] px-1.5 py-0.5 text-[10px] font-medium text-[#52525b]">
+                                <span className="chip-nowrap rounded bg-lx-subtle px-1.5 py-0.5 text-[11.5px] font-medium text-lx-ink-2">
                                   {m.size_label}
                                 </span>
                                 {isInstalled && (
-                                  <span className="chip-nowrap rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                  <span className="chip-nowrap rounded-full bg-emerald-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                                     설치됨
                                   </span>
                                 )}
                               </div>
                             </div>
-                            <p className="mt-1 text-[10.5px] leading-snug text-[#71717a]">{m.desc}</p>
+                            <p className="mt-1 text-[11.5px] leading-snug text-lx-muted">{m.desc}</p>
                           </button>
                         );
                       })}
@@ -2147,14 +2188,14 @@ export const AdminModal: React.FC<Props> = ({
                       (ollamaStatus.setup_state.status === 'installing' ||
                         ollamaStatus.setup_state.status === 'starting' ||
                         ollamaStatus.setup_state.status === 'pulling') && (
-                        <div className="space-y-1 rounded-lg border border-[#0f4c81]/20 bg-white p-2.5">
-                          <div className="flex items-center justify-between text-[11px] font-medium text-[#0f4c81]">
+                        <div className="space-y-1 rounded-lg border border-lx-accent-border bg-white p-2.5">
+                          <div className="flex items-center justify-between text-[11.5px] font-medium text-lx-accent">
                             <span className="truncate">{ollamaStatus.setup_state.message}</span>
                             <span className="tabular-nums">{ollamaStatus.setup_state.progress}%</span>
                           </div>
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08]">
                             <div
-                              className="h-full rounded-full bg-[#0f4c81] transition-all"
+                              className="h-full rounded-full bg-lx-accent transition-all"
                               style={{ width: `${Math.max(4, ollamaStatus.setup_state.progress)}%` }}
                             />
                           </div>
@@ -2162,7 +2203,7 @@ export const AdminModal: React.FC<Props> = ({
                       )}
 
                     {ollamaStatus?.setup_state?.status === 'error' && ollamaStatus.setup_state.error && (
-                      <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                      <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11.5px] text-red-700">
                         {ollamaStatus.setup_state.error}
                       </div>
                     )}
@@ -2182,7 +2223,7 @@ export const AdminModal: React.FC<Props> = ({
                               type="button"
                               disabled={ollamaBusy || isSettingUp}
                               onClick={() => void handleOllamaActivate(selectedOllamaModel)}
-                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-50"
+                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3.5 py-2 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-50"
                             >
                               {ollamaBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
                               <span>{selectedOllamaModel} 무료 로컬 AI 바로 연결</span>
@@ -2192,10 +2233,10 @@ export const AdminModal: React.FC<Props> = ({
                               type="button"
                               disabled={ollamaBusy || isSettingUp}
                               onClick={() => void handleOllamaSetup()}
-                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-50"
+                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-3.5 py-2 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-50"
                             >
                               {ollamaBusy || isSettingUp ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                <span className="h-2 w-2 rounded-full bg-current opacity-75" />
                               ) : (
                                 <Download className="h-3.5 w-3.5" />
                               )}
@@ -2214,9 +2255,9 @@ export const AdminModal: React.FC<Props> = ({
                 <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-xs font-semibold text-[#18181b]">스마트 검색 엔진</p>
+                      <p className="text-xs font-semibold text-lx-ink">스마트 검색 엔진</p>
                       <span
-                        className={`chip-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        className={`chip-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${
                           engineStatus.kiwi_active
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-zinc-200 text-zinc-600'
@@ -2225,36 +2266,36 @@ export const AdminModal: React.FC<Props> = ({
                         {engineStatus.kiwi_active ? '한글 정밀 분석 켜짐' : '기본 검색'}
                       </span>
                       {engineStatus.neural.active && (
-                        <span className="chip-nowrap rounded-full bg-[#0f4c81]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
+                        <span className="chip-nowrap rounded-full bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                           고급 의미 검색 켜짐
                         </span>
                       )}
                     </div>
-                    <span className="chip-nowrap text-[11px] font-medium text-[#8a8a8e]">v{engineStatus.version}</span>
+                    <span className="chip-nowrap text-[11.5px] font-medium text-lx-faint">v{engineStatus.version}</span>
                   </div>
 
-                  <p className="text-[11px] text-[#71717a]">
+                  <p className="text-[11.5px] text-lx-muted">
                     문서 {engineStatus.stats.documents}권 · 조항 {engineStatus.stats.chunks.toLocaleString()}개 · 연결 조문 {engineStatus.stats.cross_refs.toLocaleString()}건 · 표 {engineStatus.stats.structured_tables}개
                     {engineStatus.cache.hits > 0 ? ` · 빠른 응답 ${engineStatus.cache.hits}회` : ''}
                   </p>
 
                   {/* Optional Meaning Search Pack in plain everyday language */}
-                  <div className="space-y-2.5 rounded-lg border border-black/[0.07] bg-[#fafaf9] p-3">
+                  <div className="space-y-2.5 rounded-lg border border-black/[0.07] bg-lx-surface p-3">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="text-[12px] font-semibold text-[#18181b]">
-                          고급 의미 검색 추가 <span className="font-normal text-[#71717a]">(무료 · 선택)</span>
+                        <p className="text-[12px] font-semibold text-lx-ink">
+                          고급 의미 검색 추가 <span className="font-normal text-lx-muted">(무료 · 선택)</span>
                         </p>
-                        <p className="mt-0.5 text-[11px] leading-relaxed text-[#71717a]">
+                        <p className="mt-0.5 text-[11.5px] leading-relaxed text-lx-muted">
                           설치해 두면 일상적인 말로 물어봐도 문서 뜻을 더 잘 찾아주며, 인터넷이 없어도 동작합니다.
                         </p>
                       </div>
                       {engineStatus.neural.embed_installed ? (
-                        <span className="chip-nowrap rounded-md bg-emerald-100 px-2 py-1 text-[10.5px] font-semibold text-emerald-800">
+                        <span className="chip-nowrap rounded-md bg-emerald-100 px-2 py-1 text-[11.5px] font-semibold text-emerald-800">
                           설치됨 ({engineStatus.neural.disk_mb}MB)
                         </span>
                       ) : (
-                        <span className="chip-nowrap rounded-md bg-white px-2 py-1 text-[10.5px] font-medium text-[#71717a] ring-1 ring-black/[0.08]">
+                        <span className="chip-nowrap rounded-md bg-white px-2 py-1 text-[11.5px] font-medium text-lx-muted ring-1 ring-black/[0.08]">
                           미설치 (약 380MB)
                         </span>
                       )}
@@ -2263,13 +2304,13 @@ export const AdminModal: React.FC<Props> = ({
                     {(engineStatus.neural.install_state.status === 'downloading' ||
                       engineStatus.neural.install_state.status === 'indexing') && (
                       <div className="space-y-1 pt-0.5">
-                        <div className="flex items-center justify-between text-[11px] font-medium text-[#0f4c81]">
+                        <div className="flex items-center justify-between text-[11.5px] font-medium text-lx-accent">
                           <span className="truncate">{engineStatus.neural.install_state.message}</span>
                           <span className="tabular-nums">{engineStatus.neural.install_state.progress}%</span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08]">
                           <div
-                            className="h-full rounded-full bg-[#0f4c81] transition-all"
+                            className="h-full rounded-full bg-lx-accent transition-all"
                             style={{ width: `${Math.max(4, engineStatus.neural.install_state.progress)}%` }}
                           />
                         </div>
@@ -2278,13 +2319,13 @@ export const AdminModal: React.FC<Props> = ({
 
                     {reindexJob && reindexJob.status === 'running' && (
                       <div className="space-y-1 pt-0.5">
-                        <div className="flex items-center justify-between text-[11px] font-medium text-[#0f4c81]">
+                        <div className="flex items-center justify-between text-[11.5px] font-medium text-lx-accent">
                           <span className="truncate">{reindexJob.message}</span>
                           <span className="tabular-nums">{reindexJob.progress}%</span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08]">
                           <div
-                            className="h-full rounded-full bg-[#0f4c81] transition-all"
+                            className="h-full rounded-full bg-lx-accent transition-all"
                             style={{ width: `${Math.max(5, reindexJob.progress)}%` }}
                           />
                         </div>
@@ -2302,7 +2343,7 @@ export const AdminModal: React.FC<Props> = ({
                               engineStatus.neural.install_state.status === 'indexing'
                             }
                             onClick={() => void handleInstallNeuralPack()}
-                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-[#0c3d68] disabled:opacity-50"
+                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink transition hover:bg-lx-accent-hover disabled:opacity-50"
                           >
                             <Download className="h-3.5 w-3.5" />
                             <span>고급 검색 설치</span>
@@ -2322,7 +2363,7 @@ export const AdminModal: React.FC<Props> = ({
                           type="button"
                           disabled={busyAction || reindexJob?.status === 'running'}
                           onClick={() => void handleReindexV4()}
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-[#18181b] hover:bg-[#f7f7f5] disabled:opacity-50"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-50"
                         >
                           <RefreshCw className={`h-3.5 w-3.5 ${reindexJob?.status === 'running' ? 'animate-spin' : ''}`} />
                           <span>문서 다시 색인</span>
@@ -2331,7 +2372,7 @@ export const AdminModal: React.FC<Props> = ({
                           type="button"
                           disabled={busyAction}
                           onClick={() => void handleClearEngineCache()}
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-[#52525b] hover:bg-[#f7f7f5] disabled:opacity-50"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover disabled:opacity-50"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>캐시 비우기</span>
@@ -2345,8 +2386,8 @@ export const AdminModal: React.FC<Props> = ({
               {/* Connection Mode Switcher: Auto | CLI | API */}
               <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4">
                 <div>
-                  <p className="text-xs font-semibold text-[#18181b]">AI 연결 방식 선택 (선택 사항)</p>
-                  <p className="text-[11px] text-[#71717a]">
+                  <p className="text-xs font-semibold text-lx-ink">AI 연결 방식 선택 (선택 사항)</p>
+                  <p className="text-[11.5px] text-lx-muted">
                     설치 PC 환경에 맞게 기존 구독 CLI, API 키 직접 연결, 또는 자동 전환을 선택하세요. 미연결 시에도 PC 내장 즉시 원문 검색이 100% 동작합니다.
                   </p>
                 </div>
@@ -2381,12 +2422,12 @@ export const AdminModal: React.FC<Props> = ({
                       }}
                       className={`rounded-xl border p-3 text-left transition ${
                         connectionMode === opt.id
-                          ? 'border-[#18181b] bg-[#18181b]/[0.03] ring-1 ring-[#18181b]'
-                          : 'border-black/[0.08] bg-white hover:bg-[#fafaf9]'
+                          ? 'border-lx-ink bg-lx-ink/[0.03] ring-1 ring-lx-ink'
+                          : 'border-black/[0.08] bg-white hover:bg-lx-hover'
                       } disabled:opacity-60`}
                     >
-                      <p className="text-xs font-semibold text-[#18181b]">{opt.title}</p>
-                      <p className="mt-0.5 text-[10.5px] leading-snug text-[#71717a]">{opt.desc}</p>
+                      <p className="text-xs font-semibold text-lx-ink">{opt.title}</p>
+                      <p className="mt-0.5 text-[11.5px] leading-snug text-lx-muted">{opt.desc}</p>
                     </button>
                   ))}
                 </div>
@@ -2396,15 +2437,15 @@ export const AdminModal: React.FC<Props> = ({
               {(connectionMode === 'cli' || connectionMode === 'auto') && (
                 <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-[#18181b]">구독 CLI 엔진 선택</p>
+                    <p className="text-xs font-semibold text-lx-ink">구독 CLI 엔진 선택</p>
                     {isAdmin && (
                       <button
                         type="button"
                         disabled={testingAi}
                         onClick={() => void handleTestAiConnection('cli')}
-                        className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181b] hover:bg-[#f7f7f5] disabled:opacity-50"
+                        className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.12] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-50"
                       >
-                        {testingAi ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlugZap className="h-3 w-3 text-[#0f4c81]" />}
+                        {testingAi ? <span className="h-2 w-2 rounded-full bg-current opacity-75" /> : <PlugZap className="h-3 w-3 text-lx-accent" />}
                         <span>CLI 연결 테스트</span>
                       </button>
                     )}
@@ -2413,7 +2454,7 @@ export const AdminModal: React.FC<Props> = ({
                     <label
                       key={p.id}
                       className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${
-                        provider === p.id ? 'border-[#0f4c81] bg-[#0f4c81]/[0.04]' : 'border-black/[0.08] bg-white'
+                        provider === p.id ? 'border-lx-accent bg-lx-accent/[0.04]' : 'border-black/[0.08] bg-white'
                       } ${!p.available ? 'opacity-60' : ''}`}
                     >
                       <input
@@ -2426,22 +2467,22 @@ export const AdminModal: React.FC<Props> = ({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold text-[#18181b]">{p.name}</span>
+                          <span className="text-xs font-semibold text-lx-ink">{p.name}</span>
                           <span
-                            className={`chip-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            className={`chip-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${
                               p.available ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-200 text-zinc-600'
                             }`}
                           >
                             {p.available ? '감지됨' : '미설치'}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-[#71717a]">{p.description}</p>
+                        <p className="mt-0.5 text-[11.5px] text-lx-muted">{p.description}</p>
                       </div>
                     </label>
                   ))}
                   {isAdmin && (
                     <div className="pt-1">
-                      <label className="mb-1 block text-[11px] font-semibold text-[#52525b]">CLI 모델 지정 (선택)</label>
+                      <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">CLI 모델 지정 (선택)</label>
                       <input
                         type="text"
                         value={model}
@@ -2459,8 +2500,8 @@ export const AdminModal: React.FC<Props> = ({
                 <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <p className="text-xs font-semibold text-[#18181b]">API 키 직접 연결 설정</p>
-                      <p className="text-[11px] text-[#71717a]">
+                      <p className="text-xs font-semibold text-lx-ink">API 키 직접 연결 설정</p>
+                      <p className="text-[11.5px] text-lx-muted">
                         입력한 API 키는 Windows DPAPI로 이 PC에만 로컬 암호화 저장되며 외부로 전송되지 않습니다.
                       </p>
                     </div>
@@ -2469,9 +2510,9 @@ export const AdminModal: React.FC<Props> = ({
                         type="button"
                         disabled={testingAi}
                         onClick={() => void handleTestAiConnection('api')}
-                        className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-[#0f4c81]/30 bg-[#0f4c81]/[0.06] px-2.5 py-1 text-[11px] font-semibold text-[#0f4c81] hover:bg-[#0f4c81]/[0.12] disabled:opacity-50"
+                        className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-accent-border bg-lx-accent/[0.06] px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent hover:bg-lx-accent/[0.12] disabled:opacity-50"
                       >
-                        {testingAi ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlugZap className="h-3 w-3" />}
+                        {testingAi ? <span className="h-2 w-2 rounded-full bg-current opacity-75" /> : <PlugZap className="h-3 w-3" />}
                         <span>API 연결 테스트</span>
                       </button>
                     )}
@@ -2482,7 +2523,7 @@ export const AdminModal: React.FC<Props> = ({
                       <label
                         key={ap.id}
                         className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition ${
-                          apiProvider === ap.id ? 'border-[#0f4c81] bg-[#0f4c81]/[0.04]' : 'border-black/[0.08] bg-white'
+                          apiProvider === ap.id ? 'border-lx-accent bg-lx-accent/[0.04]' : 'border-black/[0.08] bg-white'
                         }`}
                       >
                         <input
@@ -2501,22 +2542,22 @@ export const AdminModal: React.FC<Props> = ({
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-semibold text-[#18181b]">{ap.name}</span>
+                            <span className="text-xs font-semibold text-lx-ink">{ap.name}</span>
                             {ap.has_key ? (
-                              <span className="chip-nowrap rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              <span className="chip-nowrap rounded-full bg-emerald-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                                 키 등록됨
                               </span>
                             ) : !ap.requires_key ? (
-                              <span className="chip-nowrap rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700">
+                              <span className="chip-nowrap rounded-full bg-zinc-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-zinc-700">
                                 키 선택
                               </span>
                             ) : (
-                              <span className="chip-nowrap rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+                              <span className="chip-nowrap rounded-full bg-zinc-100 px-1.5 py-0.5 text-[11.5px] font-medium text-zinc-500">
                                 미등록
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 text-[10.5px] leading-snug text-[#71717a]">{ap.description}</p>
+                          <p className="mt-0.5 text-[11.5px] leading-snug text-lx-muted">{ap.description}</p>
                         </div>
                       </label>
                     ))}
@@ -2525,24 +2566,24 @@ export const AdminModal: React.FC<Props> = ({
                   {isAdmin && (() => {
                     const activeApiMeta = (cli.api_providers || []).find((a) => a.id === apiProvider);
                     return (
-                      <div className="space-y-2.5 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3.5">
+                      <div className="space-y-2.5 rounded-xl border border-black/[0.07] bg-lx-surface p-3.5">
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                           <div className="sm:col-span-2">
                             <div className="mb-1 flex items-center justify-between gap-2">
-                              <label className="text-[11px] font-semibold text-[#18181b]">
+                              <label className="text-[11.5px] font-semibold text-lx-ink">
                                 {activeApiMeta?.name || 'API'} 키{' '}
-                                {!activeApiMeta?.requires_key && <span className="font-normal text-[#71717a]">(로컬 Ollama는 비워도 됨)</span>}
+                                {!activeApiMeta?.requires_key && <span className="font-normal text-lx-muted">(로컬 Ollama는 비워도 됨)</span>}
                               </label>
                               {activeApiMeta?.has_key && (
                                 <div className="flex items-center gap-2">
-                                  <span className="font-mono text-[10.5px] text-emerald-700">
+                                  <span className="font-mono text-[11.5px] text-emerald-700">
                                     저장됨: {activeApiMeta.key_masked}
                                   </span>
                                   {activeApiMeta.key_source === 'saved' && (
                                     <button
                                       type="button"
                                       onClick={() => void handleSaveSettings(true)}
-                                      className="text-[10.5px] font-medium text-red-600 hover:underline"
+                                      className="text-[11.5px] font-medium text-red-600 hover:underline"
                                     >
                                       키 삭제
                                     </button>
@@ -2566,7 +2607,7 @@ export const AdminModal: React.FC<Props> = ({
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">모델 선택 · 직접 입력</label>
+                            <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">모델 선택 · 직접 입력</label>
                             <input
                               type="text"
                               list={`presets_${apiProvider}`}
@@ -2585,7 +2626,7 @@ export const AdminModal: React.FC<Props> = ({
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">
+                            <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">
                               엔드포인트 Base URL (선택)
                             </label>
                             <input
@@ -2620,7 +2661,7 @@ export const AdminModal: React.FC<Props> = ({
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold">{aiTestResult.message}</p>
                     {aiTestResult.reply_preview && (
-                      <p className="mt-0.5 text-[11px] opacity-80">응답 확인: {aiTestResult.reply_preview}</p>
+                      <p className="mt-0.5 text-[11.5px] opacity-80">응답 확인: {aiTestResult.reply_preview}</p>
                     )}
                   </div>
                 </div>
@@ -2630,8 +2671,8 @@ export const AdminModal: React.FC<Props> = ({
                 <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
                   <label className="flex cursor-pointer items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold text-[#18181b]">AI 자동 백업 전환</p>
-                      <p className="text-[11px] text-[#71717a]">사용 중인 AI가 한도에 걸리거나 오류가 나면 보조 AI로 자동 전환</p>
+                      <p className="text-xs font-semibold text-lx-ink">AI 자동 백업 전환</p>
+                      <p className="text-[11.5px] text-lx-muted">사용 중인 AI가 한도에 걸리거나 오류가 나면 보조 AI로 자동 전환</p>
                     </div>
                     <input
                       type="checkbox"
@@ -2643,8 +2684,8 @@ export const AdminModal: React.FC<Props> = ({
 
                   <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-black/[0.06] pt-3">
                     <div>
-                      <p className="text-xs font-semibold text-[#18181b]">기본 이중 원문 재대조 활성화</p>
-                      <p className="text-[11px] text-[#71717a]">모든 질문에 대해 2차 원문 대조를 기본값으로 켭니다</p>
+                      <p className="text-xs font-semibold text-lx-ink">기본 이중 원문 재대조 활성화</p>
+                      <p className="text-[11.5px] text-lx-muted">모든 질문에 대해 2차 원문 대조를 기본값으로 켭니다</p>
                     </div>
                     <input
                       type="checkbox"
@@ -2656,7 +2697,7 @@ export const AdminModal: React.FC<Props> = ({
 
                   <div className="grid grid-cols-1 gap-3 border-t border-black/[0.06] pt-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#18181b]">동시 AI 처리 수</label>
+                      <label className="mb-1 block text-xs font-semibold text-lx-ink">동시 AI 처리 수</label>
                       <select
                         value={maxConcurrent}
                         onChange={(e) => setMaxConcurrent(Number(e.target.value))}
@@ -2670,7 +2711,7 @@ export const AdminModal: React.FC<Props> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#18181b]">고정 외부 도메인 URL (선택)</label>
+                      <label className="mb-1 block text-xs font-semibold text-lx-ink">고정 외부 도메인 URL (선택)</label>
                       <input
                         type="url"
                         value={customPublicUrl}
@@ -2685,7 +2726,7 @@ export const AdminModal: React.FC<Props> = ({
                     type="button"
                     disabled={busyAction}
                     onClick={() => void handleSaveSettings(false)}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a]"
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-xl bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface hover:opacity-90"
                   >
                     <Save className="h-3.5 w-3.5" />
                     <span>AI 연결 · 안정성 설정 저장</span>
@@ -2716,6 +2757,249 @@ export const AdminModal: React.FC<Props> = ({
             />
           ) : tab === 'security' ? (
             <div className="space-y-4">
+              {/* v12.0 Watchtower 5-Light Security & Health Panel */}
+              <div className="space-y-2.5 rounded-xl border border-lx-border bg-lx-surface p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Activity className="h-4 w-4 text-lx-accent" />
+                    <h4 className="text-xs font-semibold text-lx-ink">LEXIA 워치타워 (5대 보안·무결성 신호등)</h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void api.getWatchtowerStatus().then(setWatchtower).catch(() => {})}
+                    className="chip-nowrap rounded-md border border-lx-border bg-lx-rail px-2 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
+                  >
+                    점검
+                  </button>
+                </div>
+                {watchtower && watchtower.lights?.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                    {watchtower.lights.map((lt) => (
+                      <div key={lt.id} className="rounded-lg border border-lx-border bg-lx-rail p-2.5 text-xs">
+                        <div className="flex items-center gap-1.5 font-semibold text-lx-ink">
+                          <span
+                            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                              lt.status === 'green'
+                                ? 'bg-emerald-500'
+                                : lt.status === 'amber'
+                                  ? 'bg-amber-500'
+                                  : 'bg-red-500'
+                            }`}
+                          />
+                          <span className="truncate">{lt.label}</span>
+                        </div>
+                        <p className="mt-1 text-[11.5px] text-lx-muted">{lt.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11.5px] text-lx-muted">
+                    기본 PIN 변경, 백업 검증, 업데이트 서명, LAN 방화벽, DB 무결성 상태를 실시간 감시합니다.
+                  </p>
+                )}
+              </div>
+
+              {/* v12.0 QR 1-Time Pairing & Device Sessions */}
+              <div className="space-y-3 rounded-xl border border-lx-border bg-lx-surface p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-semibold text-lx-ink">1회용 QR 페어링 · 연결 기기 세션 관리</h4>
+                    <p className="text-[11.5px] text-lx-muted">
+                      PIN을 직접 공유하지 않고 5분간 유효한 1회용 페어링 코드로 태블릿·스마트폰을 승인합니다.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={async () => {
+                      setBusyAction(true);
+                      try {
+                        const res = await api.createQrPair({ role: 'member', label: '초대 기기' });
+                        setQrPairResult({ code: res.code, qr_data_uri: res.qr_data_uri, expires_in: res.expires_in });
+                      } catch (e) {
+                        setMsg(e instanceof Error ? e.message : 'QR 페어링 발급 실패');
+                      } finally {
+                        setBusyAction(false);
+                      }
+                    }}
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:opacity-90"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>1회용 페어링 코드 발급</span>
+                  </button>
+                </div>
+
+                {qrPairResult && (
+                  <div className="flex flex-wrap items-center gap-4 rounded-xl border border-lx-accent-border bg-lx-accent-soft p-3">
+                    {qrPairResult.qr_data_uri && (
+                      <img src={qrPairResult.qr_data_uri} alt="1회용 페어링 QR" className="h-24 w-24 rounded-lg bg-white p-1" />
+                    )}
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-lx-ink">
+                        1회용 코드: <code className="rounded bg-lx-elevated px-2 py-0.5 font-mono text-sm text-lx-accent">{qrPairResult.code}</code>
+                      </p>
+                      <p className="text-[11.5px] text-lx-muted">
+                        유효 시간: {Math.round((qrPairResult.expires_in || 300) / 60)}분 · 1회 사용 즉시 폐기됩니다.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {deviceSessions.length > 0 && (
+                  <div className="divide-y divide-lx-border rounded-lg border border-lx-border bg-lx-rail">
+                    {deviceSessions.map((dev) => (
+                      <div key={dev.session_id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-lx-ink">{dev.device_name || dev.device_id}</span>
+                          <span className="ml-2 text-[11.5px] text-lx-muted">
+                            {dev.role} · 최근 접속 {dev.last_seen_at.slice(5, 16).replace('T', ' ')}
+                          </span>
+                        </div>
+                        {!dev.revoked_at ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.revokeDeviceSession(dev.device_id);
+                              setDeviceSessions((prev) => prev.filter((x) => x.device_id !== dev.device_id));
+                              setMsg(`기기 "${dev.device_name || dev.device_id}" 세션을 폐기하고 오프라인 캐시 삭제 신호를 전송했습니다.`);
+                            }}
+                            className="chip-nowrap rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-danger-ink hover:bg-lx-danger-bg"
+                          >
+                            접근 차단
+                          </button>
+                        ) : (
+                          <span className="text-[11.5px] text-lx-muted">차단됨</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* v12.0 Church Vault Emergency Kit (.lexpack AES-256-GCM) */}
+              <div className="space-y-3 rounded-xl border border-lx-border bg-lx-surface p-4">
+                <div className="flex items-center gap-1.5">
+                  <PackageCheck className="h-4 w-4 text-lx-accent" />
+                  <h4 className="text-xs font-semibold text-lx-ink">교회 금고 비상 복구 키트 (AES-256-GCM .lexpack)</h4>
+                </div>
+                <p className="text-[11.5px] text-lx-muted">
+                  전체 DB 스냅샷·원문 마크다운·표준화실 자료·교회 프로필을 암호화 묶음과 1쪽 인쇄용 복구 카드로 내보내거나 1클릭 복구합니다.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="password"
+                    value={emergencyPassphrase}
+                    onChange={(e) => setEmergencyPassphrase(e.target.value)}
+                    placeholder="비상 키트 암호 (선택 · 미입력 시 자동 복구 키 발급)"
+                    className="lx-focus-ring min-w-[200px] flex-1 rounded-lg border border-lx-border bg-lx-rail px-3 py-1.5 text-xs text-lx-ink"
+                  />
+                  <button
+                    type="button"
+                    disabled={emergencyBusy}
+                    onClick={async () => {
+                      setEmergencyBusy(true);
+                      try {
+                        const res = await api.exportEmergencyKit(emergencyPassphrase);
+                        setEmergencyExportRes(res);
+                        setMsg('교회 금고 비상 복구 키트가 생성되었습니다.');
+                      } catch (e) {
+                        setMsg(e instanceof Error ? e.message : '비상 키트 생성 실패');
+                      } finally {
+                        setEmergencyBusy(false);
+                      }
+                    }}
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-3 py-1.5 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-45"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>비상 키트 내보내기</span>
+                  </button>
+                  <input
+                    ref={emergencyFileRef}
+                    type="file"
+                    accept=".lexpack,.zip"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!f) return;
+                      setEmergencyBusy(true);
+                      try {
+                        const res = await api.restoreEmergencyKit(f, emergencyPassphrase);
+                        setMsg(res.message || '비상 키트 복원이 완료되었습니다.');
+                        onNotebooksChanged();
+                      } catch (err) {
+                        setMsg(err instanceof Error ? err.message : '비상 키트 복원 실패');
+                      } finally {
+                        setEmergencyBusy(false);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={emergencyBusy}
+                    onClick={() => emergencyFileRef.current?.click()}
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-lx-border bg-lx-rail px-3 py-1.5 text-xs font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-45"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>.lexpack 복원</span>
+                  </button>
+                </div>
+                {emergencyExportRes && (
+                  <div className="space-y-2 rounded-lg border border-lx-border bg-lx-positive-bg p-3 text-xs text-lx-positive-ink">
+                    <p className="font-semibold">
+                      비상 키트 준비 완료 {emergencyExportRes.sha256 ? `(SHA-256: ${emergencyExportRes.sha256.slice(0, 16)}...)` : ''}
+                    </p>
+                    {emergencyExportRes.recovery_key && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-lx-border bg-lx-surface px-2.5 py-2 text-lx-ink">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11.5px] font-semibold text-lx-muted">자동 발급 복구 키 (안전한 곳에 별도 보관)</div>
+                          <code className="block break-all font-mono text-xs font-bold text-lx-ink">
+                            {emergencyExportRes.recovery_key}
+                          </code>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!emergencyExportRes.recovery_key) return;
+                            try {
+                              await navigator.clipboard.writeText(emergencyExportRes.recovery_key);
+                              setCopiedRecoveryKey(true);
+                              setTimeout(() => setCopiedRecoveryKey(false), 1800);
+                            } catch {
+                              // fallback ignored
+                            }
+                          }}
+                          className="chip-nowrap inline-flex items-center gap-1 rounded border border-lx-border bg-lx-rail px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover"
+                        >
+                          {copiedRecoveryKey ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          <span>{copiedRecoveryKey ? '복사됨' : '복구 키 복사'}</span>
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                      {emergencyExportRes.bundle_download_url && (
+                        <a
+                          href={emergencyExportRes.bundle_download_url}
+                          className="inline-flex items-center gap-1 font-semibold underline"
+                        >
+                          <Download className="h-3.5 w-3.5" /> .lexpack 파일 다운로드
+                        </a>
+                      )}
+                      {emergencyExportRes.recovery_card_html && (
+                        <button
+                          type="button"
+                          onClick={() => setShowRecoveryCardModal(true)}
+                          className="chip-nowrap inline-flex items-center gap-1 rounded border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>1쪽 복구 카드 보기 · 인쇄</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {cli?.is_default_pin && (
                 <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
@@ -2727,7 +3011,7 @@ export const AdminModal: React.FC<Props> = ({
 
               {/* PIN & Password Management */}
               <div className="space-y-3 rounded-xl border border-black/[0.08] p-4">
-                <h4 className="text-xs font-semibold text-[#191919]">PIN · 비밀번호 변경 (숫자 또는 영문 조합 4~32자리)</h4>
+                <h4 className="text-xs font-semibold text-lx-ink">PIN · 비밀번호 변경 (숫자 또는 영문 조합 4~32자리)</h4>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <input
                     type="password"
@@ -2744,7 +3028,7 @@ export const AdminModal: React.FC<Props> = ({
                     className="rounded-lg border border-black/[0.12] px-3 py-2 text-xs"
                   />
                 </div>
-                <label className="flex items-center gap-2 text-xs text-[#52514e]">
+                <label className="flex items-center gap-2 text-xs text-lx-ink-2">
                   <input
                     type="checkbox"
                     checked={revokeOnPinChange}
@@ -2758,7 +3042,7 @@ export const AdminModal: React.FC<Props> = ({
                     type="button"
                     disabled={busyAction || (!memberPin && !adminPin)}
                     onClick={() => void handleSavePins()}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-45"
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3.5 py-2 text-xs font-semibold text-lx-accent-ink disabled:opacity-45"
                   >
                     <KeyRound className="h-3.5 w-3.5" />
                     <span>암호 변경 적용</span>
@@ -2780,12 +3064,12 @@ export const AdminModal: React.FC<Props> = ({
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="text-xs font-semibold text-[#191919]">로컬 PC 실행 시 PIN 없이 바로 열기 (개인용 권장)</p>
-                      <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      <p className="text-xs font-semibold text-lx-ink">로컬 PC 실행 시 PIN 없이 바로 열기 (개인용 권장)</p>
+                      <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                         외부 기기는 PIN 필수
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-[#6e6e73]">
+                    <p className="mt-0.5 text-[11.5px] text-lx-muted">
                       켜면 내 PC에서 앱을 열 때 로그인 창 없이 즉시 진입합니다. 스마트폰·다른 PC 접속 시에는 항상 PIN이 요구됩니다.
                     </p>
                   </div>
@@ -2804,8 +3088,8 @@ export const AdminModal: React.FC<Props> = ({
 
                 <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-black/[0.06] pt-3">
                   <div>
-                    <p className="text-xs font-semibold text-[#191919]">새 대화 기본 공개 범위: 팀 전체 공유</p>
-                    <p className="text-[11px] text-[#6e6e73]">끄면(권장) 새 대화는 본인 기기에 비공개 저장되며 필요 시 개별 공유 가능</p>
+                    <p className="text-xs font-semibold text-lx-ink">새 대화 기본 공개 범위: 팀 전체 공유</p>
+                    <p className="text-[11.5px] text-lx-muted">끄면(권장) 새 대화는 본인 기기에 비공개 저장되며 필요 시 개별 공유 가능</p>
                   </div>
                   <input
                     type="checkbox"
@@ -2817,8 +3101,8 @@ export const AdminModal: React.FC<Props> = ({
 
                 <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-black/[0.06] pt-3">
                   <div>
-                    <p className="text-xs font-semibold text-[#191919]">보안 감사 로그 기록</p>
-                    <p className="text-[11px] text-[#6e6e73]">로그인·PIN 실패·문서 변경·질의 이력(메타데이터)을 기록합니다</p>
+                    <p className="text-xs font-semibold text-lx-ink">보안 감사 로그 기록</p>
+                    <p className="text-[11.5px] text-lx-muted">로그인·PIN 실패·문서 변경·질의 이력(메타데이터)을 기록합니다</p>
                   </div>
                   <input
                     type="checkbox"
@@ -2832,7 +3116,7 @@ export const AdminModal: React.FC<Props> = ({
                   type="button"
                   disabled={busyAction}
                   onClick={() => void handleSaveSettings(false)}
-                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#191919] px-3.5 py-1.5 text-xs font-semibold text-white"
+                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-3.5 py-1.5 text-xs font-semibold text-lx-surface"
                 >
                   <Save className="h-3.5 w-3.5" />
                   <span>보안 정책 저장</span>
@@ -2842,33 +3126,33 @@ export const AdminModal: React.FC<Props> = ({
               {/* Recent Audit Logs (Human-Readable Korean Event Labels) */}
               <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold text-[#18181b]">최근 사용 기록 ({auditLogs.length}건)</h4>
+                  <h4 className="text-xs font-semibold text-lx-ink">최근 사용 기록 ({auditLogs.length}건)</h4>
                   {auditLogs.length > 0 && (
                     <button
                       type="button"
                       onClick={() => void api.clearAuditLogs().then(() => setAuditLogs([]))}
-                      className="chip-nowrap text-[11px] font-medium text-[#71717a] hover:text-red-600"
+                      className="chip-nowrap text-[11.5px] font-medium text-lx-muted hover:text-red-600"
                     >
                       기록 비우기
                     </button>
                   )}
                 </div>
-                <div className="max-h-48 overflow-y-auto rounded-lg border border-black/[0.06] bg-[#fafaf9]">
+                <div className="max-h-48 overflow-y-auto rounded-lg border border-black/[0.06] bg-lx-surface">
                   {auditLogs.length === 0 ? (
-                    <p className="p-3 text-center text-[11px] text-[#8a8a8e]">기록된 활동 내역이 없습니다.</p>
+                    <LxEmptyState compact title="기록된 활동 내역이 없습니다" />
                   ) : (
                     auditLogs.map((lg) => (
                       <div
                         key={lg.id}
-                        className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.05] px-3 py-2 text-[11px] last:border-b-0"
+                        className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.05] px-3 py-2 text-[11.5px] last:border-b-0"
                       >
                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                          <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
+                          <span className="chip-nowrap rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                             {formatAuditEventLabel(lg.event_type)}
                           </span>
-                          <span className="truncate text-[#3f3f46]">{lg.detail}</span>
+                          <span className="truncate text-lx-ink-2">{lg.detail}</span>
                         </div>
-                        <span className="chip-nowrap text-[10px] text-[#8a8a8e]">
+                        <span className="chip-nowrap text-[11.5px] text-lx-faint">
                           {lg.actor_label} · {lg.created_at.slice(5, 16).replace('T', ' ')}
                         </span>
                       </div>
@@ -2923,6 +3207,65 @@ export const AdminModal: React.FC<Props> = ({
           if (act) await act();
         }}
       />
+
+      {showRecoveryCardModal && emergencyExportRes?.recovery_card_html && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="교회 금고 비상 복구 카드"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={() => setShowRecoveryCardModal(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setShowRecoveryCardModal(false);
+            }
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-[85dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-surface shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-lx-border px-4 py-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-lx-ink">
+                <Printer className="h-4 w-4 text-lx-accent" />
+                <span>1쪽 비상 복구 카드 미리보기</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      recoveryCardIframeRef.current?.contentWindow?.print();
+                    } catch {
+                      // fallback download if print blocked
+                    }
+                  }}
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>인쇄하기</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="복구 카드 닫기"
+                  onClick={() => setShowRecoveryCardModal(false)}
+                  className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              ref={recoveryCardIframeRef}
+              title="교회 금고 비상 복구 카드"
+              sandbox="allow-same-origin allow-modals"
+              srcDoc={emergencyExportRes.recovery_card_html}
+              className="h-full w-full flex-1 border-0 bg-white"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

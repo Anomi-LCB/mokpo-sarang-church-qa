@@ -19,17 +19,17 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
 }) => {
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-4 space-y-3">
+      <div className="rounded-xl border border-black/[0.08] bg-lx-surface p-4 space-y-3">
         <div>
-          <h4 className="text-xs font-semibold text-[#18181b]">서식 자동 작성용 내 기본 정보 (이 기기 전용 보관)</h4>
-          <p className="mt-0.5 text-[11px] text-[#71717a]">
+          <h4 className="text-xs font-semibold text-lx-ink">서식 자동 작성용 내 기본 정보 (이 기기 전용 보관)</h4>
+          <p className="mt-0.5 text-[11.5px] text-lx-muted">
             등록한 개인정보는 서버에 저장되지 않고 현재 기기에만 보관되며, 모든 청원서·신청서 작성 시 1클릭으로 자동 입력됩니다.
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">성명</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">성명</label>
             <input
               type="text"
               value={userProfile.name}
@@ -39,7 +39,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">직분 · 직책</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">직분 · 직책</label>
             <input
               type="text"
               value={userProfile.position}
@@ -49,7 +49,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">소속 부서 · 교구 · 셀</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">소속 부서 · 교구 · 셀</label>
             <input
               type="text"
               value={userProfile.department}
@@ -59,7 +59,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">생년월일</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">생년월일</label>
             <input
               type="text"
               value={userProfile.birthDate}
@@ -69,7 +69,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">입사년월일</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">입사년월일</label>
             <input
               type="text"
               value={userProfile.hireDate}
@@ -79,7 +79,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">연락처</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">연락처</label>
             <input
               type="text"
               value={userProfile.phone}
@@ -89,7 +89,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">이메일 (선택)</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">이메일 (선택)</label>
             <input
               type="text"
               value={userProfile.email}
@@ -99,7 +99,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">기본 수신처</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">기본 수신처</label>
             <input
               type="text"
               value={userProfile.recipient}
@@ -109,7 +109,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-[11px] font-medium text-[#52525b]">주소 (선택)</label>
+            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">주소 (선택)</label>
             <input
               type="text"
               value={userProfile.address}
@@ -124,12 +124,12 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
         <div className="space-y-2 border-t border-black/[0.06] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <CalendarDays className="h-3.5 w-3.5 text-[#0f4c81]" />
-              <span className="text-[11.5px] font-semibold text-[#18181b]">
+              <CalendarDays className="h-3.5 w-3.5 text-lx-accent" />
+              <span className="text-[11.5px] font-semibold text-lx-ink">
                 연도별 담당 부서 (매년 체크 · 변경 · 추가)
               </span>
               {userProfile.yearlyDepartments.length > 0 && (
-                <span className="chip-nowrap rounded-full bg-[#0f4c81]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
+                <span className="chip-nowrap rounded-full bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                   체크 {userProfile.yearlyDepartments.filter((y) => y.checked).length}건
                 </span>
               )}
@@ -151,7 +151,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
                   ],
                 });
               }}
-              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-[#0f4c81]/25 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0f4c81] hover:bg-[#0f4c81]/[0.06]"
+              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-accent-border bg-white px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent hover:bg-lx-accent/[0.06]"
             >
               <Plus className="h-3 w-3" />
               <span>연도 추가</span>
@@ -159,7 +159,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
           </div>
 
           {userProfile.yearlyDepartments.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-black/[0.1] bg-white px-3 py-2.5 text-[11px] text-[#71717a]">
+            <p className="rounded-lg border border-dashed border-black/[0.1] bg-white px-3 py-2.5 text-[11.5px] text-lx-muted">
               매년 맡은 부서를 연도별로 추가하고 체크해 두면 사역 이력과 서식 작성에 자동 반영됩니다. (예: 2026년 청년부, 2025년 행정실)
             </p>
           ) : (
@@ -169,8 +169,8 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
                   key={entry.id}
                   className={`flex flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 transition sm:flex-nowrap ${
                     entry.checked
-                      ? 'border-[#0f4c81]/25 bg-white'
-                      : 'border-black/[0.06] bg-[#f4f4f2] opacity-70'
+                      ? 'border-lx-accent-border bg-white'
+                      : 'border-black/[0.06] bg-lx-subtle opacity-70'
                   }`}
                 >
                   <input
@@ -244,7 +244,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
                         ),
                       })
                     }
-                    className="rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
+                    className="rounded p-1 text-lx-faint hover:bg-red-50 hover:text-red-600"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -257,7 +257,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
         {/* Custom extra profile fields */}
         <div className="space-y-1.5 border-t border-black/[0.06] pt-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-[#52525b]">추가 항목 (세례일 · 임직일 · 계좌 등)</span>
+            <span className="text-[11.5px] font-semibold text-lx-ink-2">추가 항목 (세례일 · 임직일 · 계좌 등)</span>
             <button
               type="button"
               onClick={() =>
@@ -266,7 +266,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
                   extras: [...userProfile.extras, { label: '', value: '' }],
                 })
               }
-              className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#0f4c81] hover:bg-black/[0.04]"
+              className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-lx-accent hover:bg-black/[0.04]"
             >
               <Plus className="h-3 w-3" />
               <span>항목 추가</span>
@@ -306,7 +306,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
                     extras: userProfile.extras.filter((_, idx) => idx !== i),
                   })
                 }
-                className="rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
+                className="rounded p-1 text-lx-faint hover:bg-red-50 hover:text-red-600"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -314,7 +314,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
           ))}
         </div>
 
-        <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-[#3f3f46]">
+        <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-lx-ink-2">
           <input
             type="checkbox"
             checked={userProfile.autoApply}
@@ -330,7 +330,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             saveUserProfile(userProfile);
             onSavedMessage('내 기본 정보가 기기에 안전하게 저장되었습니다. 이제 서식 작성에서 바로 적용됩니다.');
           }}
-          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a]"
+          className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface hover:opacity-90"
         >
           <Save className="h-3.5 w-3.5" />
           <span>내 기본 정보 저장</span>

@@ -306,15 +306,31 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 discoverBtn.setEnabled(true);
                 discoverBtn.setText("같은 Wi-Fi PC 자동 찾기");
-                String target = !fLan.isEmpty() ? fLan : fExt;
+                String target = "";
+                if (fExt.startsWith("https://")) {
+                    target = fExt;
+                } else if (isHttpsOrLocalMdns(fLan)) {
+                    target = fLan;
+                } else if (isHttpsOrLocalMdns(fExt)) {
+                    target = fExt;
+                }
                 if (!target.isEmpty()) {
                     SharedPreferences.Editor ed = getPrefs().edit();
-                    ed.putString(KEY_SERVER_URL, !fExt.isEmpty() ? fExt : fLan);
+                    ed.putString(KEY_SERVER_URL, target);
                     if (!fLan.isEmpty()) ed.putString(KEY_LAN_URL, fLan);
                     ed.apply();
-                    urlInput.setText(!fExt.isEmpty() ? fExt : fLan);
-                    Toast.makeText(MainActivity.this, fName + " 연결됨!", Toast.LENGTH_SHORT).show();
+                    urlInput.setText(target);
+                    Toast.makeText(MainActivity.this, fName + " HTTPS/안전 연결됨!", Toast.LENGTH_SHORT).show();
                     loadServer(target, false);
+                } else if (!fLan.isEmpty()) {
+                    SharedPreferences.Editor ed = getPrefs().edit();
+                    ed.putString(KEY_LAN_URL, fLan);
+                    ed.apply();
+                    urlInput.setText(fLan);
+                    statusLabel.setText(
+                            "PC(" + fLan + ")를 찾았지만 Android 보안 정책(cleartext HTTP 차단)으로 일반 HTTP LAN IP 직접 연결이 제한됩니다. "
+                            + "PC 앱의 [연결·QR]에서 HTTPS(Tailscale/외부 터널) 주소 또는 .local 호스트를 연결하거나 오프라인 모드를 이용하세요."
+                    );
                 } else {
                     statusLabel.setText("같은 Wi-Fi에서 실행 중인 PC를 찾지 못했습니다. PC 앱의 [연결·QR]을 스캔하거나 오프라인 모드를 사용하세요.");
                 }
@@ -322,13 +338,50 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private boolean isHttpsOrLocalMdns(String url) {
+        if (url == null || url.isEmpty()) return false;
+        if (url.startsWith("https://")) return true;
+        try {
+            Uri u = Uri.parse(url);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+            String host = u.getHost() == null ? "" : u.getHost().toLowerCase();
+            if (!"http".equals(scheme) || host.isEmpty()) return false;
+            return "127.0.0.1".equals(host) || "localhost".equals(host) || host.endsWith(".local");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private String normalizeUrl(String input) {
         String s = input == null ? "" : input.trim();
         if (s.isEmpty()) return "";
         if (!s.startsWith("http://") && !s.startsWith("https://")) {
-            s = "http://" + s;
+            s = "https://" + s;
         }
-        return s.replaceAll("/+$", "");
+        s = s.replaceAll("/+$", "");
+        return isSafeServerUrl(s) ? s : "";
+    }
+
+    private boolean isSafeServerUrl(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+            String host = u.getHost() == null ? "" : u.getHost().toLowerCase();
+            if (host.isEmpty()) return false;
+            if ("https".equals(scheme)) return true;
+            if ("http".equals(scheme)) {
+                return "127.0.0.1".equals(host)
+                        || "localhost".equals(host)
+                        || host.startsWith("192.168.")
+                        || host.startsWith("10.")
+                        || host.startsWith("100.")
+                        || host.endsWith(".local")
+                        || host.matches("^172\\.(1[6-9]|2\\d|3[0-1])\\..*");
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void showSetupView(String message) {
@@ -362,17 +415,33 @@ public class MainActivity extends Activity {
         ws.setDomStorageEnabled(true);
         ws.setDatabaseEnabled(true);
         ws.setAllowFileAccess(true);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
         ws.setLoadWithOverviewMode(true);
         ws.setUseWideViewPort(true);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
-        cm.setAcceptThirdPartyCookies(webView, true);
+        cm.setAcceptThirdPartyCookies(webView, false);
 
         webView.addJavascriptInterface(new Bridge(), "AndroidApp");
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri == null) return true;
+                String s = uri.toString();
+                if (s.startsWith("file:///android_asset/offline/")) {
+                    return false;
+                }
+                if (isSafeServerUrl(s)) {
+                    return false;
+                }
+                return true;
+            }
+
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame() && !inOfflineMode) {

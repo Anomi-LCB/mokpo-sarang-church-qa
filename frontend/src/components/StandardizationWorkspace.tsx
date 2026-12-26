@@ -22,6 +22,7 @@ import {
   Folder,
   FolderKanban,
   FolderUp,
+  GitFork,
   GitMerge,
   Image as ImageIcon,
   Layers,
@@ -30,6 +31,7 @@ import {
   Pencil,
   Plus,
   Presentation,
+  Radar,
   RefreshCw,
   RotateCcw,
   Save,
@@ -51,6 +53,7 @@ import type {
   CollabGroup,
   DocumentItem,
   QualityAuditReport,
+  SealVerificationResult,
   StdBoard,
   StdBoardDetail,
   StdBulkJobStatus,
@@ -68,7 +71,9 @@ import { QualityAuditModal } from './QualityAuditModal';
 import { StdConfigModal } from './StdConfigModal';
 import { StdDiffModal, StdManuscriptEditorModal } from './StdManuscriptEditorModal';
 import { StdProposalCompareModal } from './StdProposalCompareModal';
+import { StdBlastRadiusModal } from './std/StdBlastRadiusModal';
 import { StdCreateBoardModal } from './std/StdCreateBoardModal';
+import { LxEmptyState, LxSkeleton } from './ui/LxPrimitives';
 import {
   IMAGE_EXTS,
   STD_ACCEPT_ATTR,
@@ -225,6 +230,14 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const [publishReplaceMap, setPublishReplaceMap] = useState<Record<string, string>>({});
   const [stdQualityModal, setStdQualityModal] = useState<QualityAuditReport | null>(null);
   const [checkingStdQuality, setCheckingStdQuality] = useState(false);
+
+  // v12.0 Domain 2 & Flagship #1 state
+  const [showBlastRadius, setShowBlastRadius] = useState(false);
+  const [sealResults, setSealResults] = useState<Record<string, SealVerificationResult>>({});
+  const [compareLeftPubId, setCompareLeftPubId] = useState('');
+  const [compareRightPubId, setCompareRightPubId] = useState('');
+  const [comparingPubs, setComparingPubs] = useState(false);
+  const [retryingJob, setRetryingJob] = useState(false);
 
   // Group leader can fully manage their own group's boards (Pass-1 fix!)
   const canManageBoard = useMemo(() => {
@@ -1195,19 +1208,137 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     }
   };
 
+  const handleVerifySeal = async (pubId: string) => {
+    try {
+      const res = await api.stdVerifySeal(pubId).catch(() => api.stdGetSeal(pubId));
+      setSealResults((prev) => ({ ...prev, [pubId]: res }));
+      flashNotice(res.valid ? 'SHA-256 의결 봉인 해시가 무결성 검증을 통과했습니다.' : '봉인 검증에 주의가 필요합니다.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '봉인 검증 정보를 불러오지 못했습니다.');
+    }
+  };
+
+  const handleForkPub = async (pub: StdPublication) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.stdForkPublication(pub.id);
+      if (res.manuscript) {
+        setDraftSession({
+          version_label: `${pub.version_label}-rev`,
+          manuscript: res.manuscript,
+          law_audit: pub.law_audit || [],
+          vote_summary: [],
+          ai_engine: 'forked-revision',
+        });
+      }
+      await loadBoards(res.board_id || activeBoardId);
+      flashNotice(`"${pub.version_label}" 판본에서 새 개정 초안을 분기(Fork)했습니다.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '판본 분기에 실패했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCompareAnyPubs = async () => {
+    if (!detail || detail.publications.length < 2 || comparingPubs) return;
+    const leftId = compareLeftPubId || detail.publications[1]?.id || '';
+    const rightId = compareRightPubId || detail.publications[0]?.id || '';
+    if (!leftId || !rightId || leftId === rightId) return;
+    setComparingPubs(true);
+    try {
+      const res = await api.stdComparePublications(leftId, rightId);
+      const lPub = detail.publications.find((p) => p.id === leftId);
+      const rPub = detail.publications.find((p) => p.id === rightId);
+      setDiffModalState({
+        title: `${lPub?.version_label || 'A'} ↔ ${rPub?.version_label || 'B'}`,
+        diff: res.diff_report || {},
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '판본 간 비교를 불러오지 못했습니다.');
+    } finally {
+      setComparingPubs(false);
+    }
+  };
+
+  const handleRetryFailedJob = async (jobId: string) => {
+    if (retryingJob) return;
+    setRetryingJob(true);
+    try {
+      await api.stdRetryFailedJob(jobId);
+      flashNotice('실패한 항목의 재처리를 요청했습니다.');
+      await refreshActiveBoard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '실패 항목 재시도에 실패했습니다.');
+    } finally {
+      setRetryingJob(false);
+    }
+  };
+
   const pendingForCurrentBoard = useMemo(
     () => (detail?.memories || []).filter((m) => m.status === 'pending'),
     [detail]
   );
 
+  // D2 Keyboard Triage Shortcuts: j/ArrowDown, k/ArrowUp to step across boards/submissions, Escape to clear selection
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (showCreateModal || showConfigModal || compareProposal || draftSession || diffModalState || showBlastRadius || lightboxSub) return;
+
+      if (e.key === 'Escape') {
+        if (expandedSubId) setExpandedSubId('');
+        else if (selectedSubIds.length > 0) setSelectedSubIds([]);
+        else if (showGlobalMemoryView) setShowGlobalMemoryView(false);
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'ArrowUp' || e.key === 'k') {
+        const step = e.key === 'ArrowDown' || e.key === 'j' ? 1 : -1;
+        if (subTab === 'submissions' && detail && detail.submissions.length > 0) {
+          e.preventDefault();
+          const list = detail.submissions;
+          const curIdx = list.findIndex((s) => s.id === expandedSubId);
+          const nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, curIdx + step));
+          setExpandedSubId(list[nextIdx].id);
+        } else if (filteredBoards.length > 1) {
+          e.preventDefault();
+          const curIdx = filteredBoards.findIndex((b) => b.id === activeBoardId);
+          const nextIdx = curIdx < 0 ? 0 : (curIdx + step + filteredBoards.length) % filteredBoards.length;
+          void handleSelectBoard(filteredBoards[nextIdx].id);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    showCreateModal,
+    showConfigModal,
+    compareProposal,
+    draftSession,
+    diffModalState,
+    showBlastRadius,
+    lightboxSub,
+    expandedSubId,
+    selectedSubIds.length,
+    showGlobalMemoryView,
+    subTab,
+    detail,
+    filteredBoards,
+    activeBoardId,
+  ]);
+
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden bg-white">
       {/* Left Rail: Boards List & Global Cross-Memory */}
-      <aside className="flex w-[250px] shrink-0 flex-col border-r border-black/[0.07] bg-[#f7f7f5] max-md:hidden xl:w-[276px]">
+      <aside className="flex w-[250px] shrink-0 flex-col border-r border-black/[0.07] bg-lx-subtle max-md:hidden xl:w-[276px]">
         <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-3">
           <div className="flex items-center gap-1.5">
-            <FolderKanban className="h-4 w-4 text-[#0f4c81]" />
-            <span className="text-xs font-semibold text-[#18181b]">행정 표준화 과제</span>
+            <FolderKanban className="h-4 w-4 text-lx-accent" />
+            <span className="text-xs font-semibold text-lx-ink">행정 표준화 과제</span>
           </div>
           {canCreateBoard && (
             <div className="flex items-center gap-1">
@@ -1217,7 +1348,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                   onClick={() => setShowConfigModal(true)}
                   title="분류·부서 체계 및 교회 결재선·PDF 표지 설정"
                   aria-label="표준화실 규격 및 결재선 설정"
-                  className="rounded-md p-1.5 text-[#52525b] transition hover:bg-black/[0.06] hover:text-[#18181b]"
+                  className="rounded-md p-1.5 text-lx-ink-2 transition hover:bg-black/[0.06] hover:text-lx-ink"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                 </button>
@@ -1225,7 +1356,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={openCreateBoardModal}
-                className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#18181b] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#27272a]"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-ink px-2 py-1 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
               >
                 <Plus className="h-3 w-3" />
                 <span>새 모집</span>
@@ -1240,8 +1371,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setGroupFilter('all')}
-              className={`chip-nowrap rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
-                groupFilter === 'all' ? 'bg-[#18181b] text-white' : 'bg-white text-[#52525b] hover:bg-black/[0.05]'
+              className={`chip-nowrap rounded-md px-2 py-0.5 text-[11.5px] font-semibold transition ${
+                groupFilter === 'all' ? 'bg-lx-ink text-lx-surface' : 'bg-white text-lx-ink-2 hover:bg-black/[0.05]'
               }`}
             >
               전체
@@ -1249,8 +1380,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setGroupFilter('public')}
-              className={`chip-nowrap rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
-                groupFilter === 'public' ? 'bg-[#18181b] text-white' : 'bg-white text-[#52525b] hover:bg-black/[0.05]'
+              className={`chip-nowrap rounded-md px-2 py-0.5 text-[11.5px] font-semibold transition ${
+                groupFilter === 'public' ? 'bg-lx-ink text-lx-surface' : 'bg-white text-lx-ink-2 hover:bg-black/[0.05]'
               }`}
             >
               공용
@@ -1260,10 +1391,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                 key={g.id}
                 type="button"
                 onClick={() => setGroupFilter(g.id)}
-                className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-semibold transition ${
                   groupFilter === g.id
-                    ? 'bg-[#0f4c81] text-white'
-                    : 'bg-white text-[#0f4c81] ring-1 ring-[#0f4c81]/20 hover:bg-[#0f4c81]/5'
+                    ? 'bg-lx-accent text-lx-accent-ink'
+                    : 'bg-white text-lx-accent ring-1 ring-lx-accent-border hover:bg-lx-accent-soft'
                 }`}
               >
                 <Users className="h-2.5 w-2.5" />
@@ -1275,11 +1406,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
         <div className="flex-1 space-y-1 overflow-y-auto p-2.5">
           {loading ? (
-            <div className="flex justify-center py-8 text-[#8a8a8e]">
-              <Loader2 className="h-4 w-4 animate-spin" />
+            <div className="space-y-2 py-4 px-1" aria-label="표준화 과제 목록 불러오는 중">
+              <LxSkeleton className="h-9 w-full" />
+              <LxSkeleton className="h-9 w-full" />
+              <LxSkeleton className="h-9 w-5/6" />
             </div>
           ) : filteredBoards.length === 0 ? (
-            <p className="px-2 py-6 text-center text-xs text-[#8a8a8e]">등록된 모집 게시글이 없습니다</p>
+            <LxEmptyState compact title="등록된 표준화 과제가 없습니다" hint="상단의 '+ 새 모집'으로 첫 표준화 과제를 만들어 보세요." />
           ) : (
             filteredBoards.map((b) => {
               const active = !showGlobalMemoryView && b.id === activeBoardId;
@@ -1296,17 +1429,17 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                   <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${st.dot}`} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1">
-                      <p className={`truncate text-[12.5px] ${active ? 'font-semibold text-[#18181b]' : 'font-medium text-[#3f3f46]'}`}>
+                      <p className={`truncate text-[12.5px] ${active ? 'font-semibold text-lx-ink' : 'font-medium text-lx-ink-2'}`}>
                         {b.title}
                       </p>
                     </div>
-                    <p className="mt-0.5 truncate text-[10.5px] text-[#8a8a8e]">
+                    <p className="mt-0.5 truncate text-[11.5px] text-lx-faint">
                       {b.group_name ? `[${b.group_name}] ` : ''}
                       {b.category} · 자료 {b.submission_count} · 안건 {b.proposal_count}
                     </p>
                   </div>
                   {b.pending_memory_count > 0 && (
-                    <span className="chip-nowrap rounded-full bg-[#0f4c81]/12 px-1.5 py-0.5 text-[10px] font-bold text-[#0f4c81]">
+                    <span className="chip-nowrap rounded-full bg-lx-accent-soft px-1.5 py-0.5 text-[11.5px] font-bold text-lx-accent">
                       {b.pending_memory_count}
                     </span>
                   )}
@@ -1321,14 +1454,14 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             type="button"
             onClick={() => setShowGlobalMemoryView(true)}
             className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold transition ${
-              showGlobalMemoryView ? 'bg-[#18181b] text-white' : 'bg-white text-[#18181b] ring-1 ring-black/[0.08] hover:bg-[#ededeb]'
+              showGlobalMemoryView ? 'bg-lx-ink text-lx-surface' : 'bg-white text-lx-ink ring-1 ring-black/[0.08] hover:bg-lx-hover'
             }`}
           >
             <span className="inline-flex items-center gap-1.5">
               <ArrowRightLeft className="h-3.5 w-3.5" />
               <span>전체 교차 분류 기억함</span>
             </span>
-            <span className={`chip-nowrap rounded-full px-1.5 py-0.5 text-[10px] ${showGlobalMemoryView ? 'bg-white/20 text-white' : 'bg-[#0f4c81]/10 text-[#0f4c81]'}`}>
+            <span className={`chip-nowrap rounded-full px-1.5 py-0.5 text-[11.5px] ${showGlobalMemoryView ? 'bg-lx-surface/20 text-lx-surface' : 'bg-lx-accent-soft text-lx-accent'}`}>
               {globalMemories.length}
             </span>
           </button>
@@ -1338,7 +1471,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
       {/* Main Content Area */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
         {/* Mobile board switcher bar — includes Cross-Memory & Settings access! */}
-        <div className="flex items-center justify-between gap-1.5 border-b border-black/[0.07] bg-[#f7f7f5] px-3 py-2 md:hidden">
+        <div className="flex items-center justify-between gap-1.5 border-b border-black/[0.07] bg-lx-subtle px-3 py-2 md:hidden">
           <select
             value={activeBoardId}
             onChange={(e) => void handleSelectBoard(e.target.value)}
@@ -1361,8 +1494,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             aria-label="전체 교차 분류 기억함"
             className={`chip-nowrap inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold ${
               showGlobalMemoryView
-                ? 'border-[#18181b] bg-[#18181b] text-white'
-                : 'border-black/[0.1] bg-white text-[#18181b]'
+                ? 'border-lx-ink bg-lx-ink text-lx-surface'
+                : 'border-black/[0.1] bg-white text-lx-ink'
             }`}
           >
             <ArrowRightLeft className="h-3.5 w-3.5" />
@@ -1374,7 +1507,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
               onClick={() => setShowConfigModal(true)}
               title="표준화실 규격·결재선·표지 설정"
               aria-label="표준화실 설정"
-              className="rounded-lg border border-black/[0.1] bg-white p-1.5 text-[#52525b]"
+              className="rounded-lg border border-black/[0.1] bg-white p-1.5 text-lx-ink-2"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
@@ -1383,7 +1516,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             <button
               type="button"
               onClick={openCreateBoardModal}
-              className="chip-nowrap rounded-lg bg-[#18181b] px-2.5 py-1.5 text-xs font-semibold text-white"
+              className="chip-nowrap rounded-lg bg-lx-ink px-2.5 py-1.5 text-xs font-semibold text-lx-surface"
             >
               + 새 모집
             </button>
@@ -1410,40 +1543,40 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             <div className="mx-auto max-w-4xl space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-semibold text-[#18181b]">전체 교차 분류 AI 기억함</h2>
-                  <p className="mt-0.5 text-xs text-[#71717a]">
+                  <h2 className="text-base font-semibold text-lx-ink">전체 교차 분류 AI 기억함</h2>
+                  <p className="mt-0.5 text-xs text-lx-muted">
                     다른 분류로 이동·병행 복사·통합 병합이 필요하거나 향후 새 분류 개설을 위해 기억해 둔 모든 행정 파일입니다.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowGlobalMemoryView(false)}
-                  className="chip-nowrap rounded-lg border border-black/[0.1] px-3 py-1.5 text-xs font-medium text-[#3f3f46]"
+                  className="chip-nowrap rounded-lg border border-black/[0.1] px-3 py-1.5 text-xs font-medium text-lx-ink-2"
                 >
                   게시글로 돌아가기
                 </button>
               </div>
               {globalMemories.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-[#8a8a8e]">
+                <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-lx-faint">
                   대기 중인 교차 분류 제안이 없습니다.
                 </div>
               ) : (
                 <div className="space-y-2.5">
                   {globalMemories.map((m) => (
-                    <div key={m.id} className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-4 space-y-2">
+                    <div key={m.id} className="rounded-xl border border-black/[0.08] bg-lx-surface p-4 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0f4c81]">
+                          <span className="chip-nowrap rounded bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                             {m.action_type === 'move' ? '이동 추천' : m.action_type === 'copy' ? '병행 복사' : m.action_type === 'merge' ? '병합 추천' : `향후 분류 기억: ${m.suggested_category}`}
                           </span>
-                          <span className="text-xs font-semibold text-[#18181b]">{m.submission_title}</span>
-                          <span className="text-[11px] text-[#71717a]">신뢰도 {m.confidence}%</span>
+                          <span className="text-xs font-semibold text-lx-ink">{m.submission_title}</span>
+                          <span className="text-[11.5px] text-lx-muted">신뢰도 {m.confidence}%</span>
                         </div>
-                        <span className="text-[11px] text-[#8a8a8e]">
+                        <span className="text-[11.5px] text-lx-faint">
                           출처: {m.source_board_title}
                         </span>
                       </div>
-                      <p className="text-xs text-[#3f3f46]">{m.reason}</p>
+                      <p className="text-xs text-lx-ink-2">{m.reason}</p>
                       {(isAdmin || boards.some((b) => b.id === m.source_board_id && b.can_manage)) && (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <select
@@ -1460,10 +1593,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 </option>
                               ))}
                           </select>
-                          <button type="button" onClick={() => void handleApplyMemory(m, 'move')} className="chip-nowrap rounded-md bg-[#18181b] px-2.5 py-1 text-[11px] font-semibold text-white">이동</button>
-                          <button type="button" onClick={() => void handleApplyMemory(m, 'copy')} className="chip-nowrap rounded-md border border-black/[0.12] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181b]">병행 복사</button>
-                          <button type="button" onClick={() => void handleApplyMemory(m, 'merge')} className="chip-nowrap rounded-md bg-[#0f4c81] px-2.5 py-1 text-[11px] font-semibold text-white">통합 병합</button>
-                          <button type="button" onClick={() => void handleApplyMemory(m, 'dismiss')} className="chip-nowrap rounded-md px-2 py-1 text-[11px] text-[#71717a] hover:bg-black/[0.05]">보류</button>
+                          <button type="button" onClick={() => void handleApplyMemory(m, 'move')} className="chip-nowrap rounded-md bg-lx-ink px-2.5 py-1 text-[11.5px] font-semibold text-lx-surface">이동</button>
+                          <button type="button" onClick={() => void handleApplyMemory(m, 'copy')} className="chip-nowrap rounded-md border border-black/[0.12] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink">병행 복사</button>
+                          <button type="button" onClick={() => void handleApplyMemory(m, 'merge')} className="chip-nowrap rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink">통합 병합</button>
+                          <button type="button" onClick={() => void handleApplyMemory(m, 'dismiss')} className="chip-nowrap rounded-md px-2 py-1 text-[11.5px] text-lx-muted hover:bg-black/[0.05]">보류</button>
                         </div>
                       )}
                     </div>
@@ -1476,7 +1609,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           <div className="lx-paper-grain flex flex-1 flex-col items-center justify-center p-6 sm:p-10">
             <div className="w-full max-w-[680px] space-y-7 text-center">
               <div className="space-y-2.5">
-                <span className="inline-block rounded-full bg-lx-accent-soft px-3 py-1 font-mono text-[11px] font-semibold tracking-[0.08em] text-lx-accent uppercase">
+                <span className="inline-block rounded-full bg-lx-accent-soft px-3 py-1 font-mono text-[11.5px] font-semibold tracking-[0.08em] text-lx-accent uppercase">
                   Admin Standardization Studio
                 </span>
                 <h2 className="font-serif text-[26px] font-bold tracking-[-0.025em] text-lx-ink sm:text-[28px]">
@@ -1499,9 +1632,9 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                     key={s.step}
                     className="rounded-xl border border-lx-border bg-lx-elevated p-3.5 shadow-[var(--lx-shadow-xs)]"
                   >
-                    <span className="font-mono text-[11px] font-bold text-lx-accent">{s.step}</span>
+                    <span className="font-mono text-[11.5px] font-bold text-lx-accent">{s.step}</span>
                     <p className="mt-1 text-[12.5px] font-semibold text-lx-ink">{s.title}</p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-lx-muted">{s.desc}</p>
+                    <p className="mt-0.5 text-[11.5px] leading-snug text-lx-muted">{s.desc}</p>
                   </div>
                 ))}
               </div>
@@ -1516,7 +1649,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                     <Plus className="h-4 w-4" />
                     <span>첫 행정 표준화 모집 게시글 만들기</span>
                   </button>
-                  <p className="text-[11px] text-lx-faint">
+                  <p className="text-[11.5px] text-lx-faint">
                     권장 시작 과제: 임직·인사 규정 · 재정·회계 세칙 · 예배·교육 매뉴얼
                   </p>
                 </div>
@@ -1530,25 +1663,25 @@ export const StandardizationWorkspace: React.FC<Props> = ({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`chip-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${STATUS_META[detail.board.status].pill}`}>
+                    <span className={`chip-nowrap rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${STATUS_META[detail.board.status].pill}`}>
                       {STATUS_META[detail.board.status].label}
                     </span>
                     {detail.board.group_id && (
-                      <span className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#0f4c81] px-2 py-0.5 text-[11px] font-semibold text-white">
+                      <span className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent-ink">
                         <Users className="h-3 w-3" />
                         <span>{detail.board.group_name || '전용 그룹'}</span>
                       </span>
                     )}
-                    <span className="text-xs font-medium text-[#0f4c81]">{detail.board.category}</span>
-                    <span className="text-xs text-[#8a8a8e]">· {detail.board.work_type}</span>
+                    <span className="text-xs font-medium text-lx-accent">{detail.board.category}</span>
+                    <span className="text-xs text-lx-faint">· {detail.board.work_type}</span>
                     {detail.board.deadline && (
                       <span
-                        className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                        className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${
                           deadlineInfo?.expired
                             ? 'bg-red-50 text-red-700'
                             : deadlineInfo?.urgent
                               ? 'bg-amber-50 text-amber-800'
-                              : 'text-[#71717a]'
+                              : 'text-lx-muted'
                         }`}
                       >
                         <Calendar className="h-3 w-3" />
@@ -1556,7 +1689,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       </span>
                     )}
                     {!isAdmin && canManageBoard && (
-                      <span className="chip-nowrap rounded-md bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800">
+                      <span className="chip-nowrap rounded-md bg-emerald-50 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                         그룹장 관리 권한
                       </span>
                     )}
@@ -1566,7 +1699,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                     <p className="text-xs text-lx-muted">{detail.board.description}</p>
                   )}
                   {/* Compact Mono KPI Strip */}
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px] text-lx-muted tabular-nums-safe">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11.5px] text-lx-muted tabular-nums-safe">
                     <span>
                       수집 <strong className="font-semibold text-lx-ink">{detail.submissions.length}</strong>건
                       {boardMetrics.imageCount > 0 ? ` (이미지 ${boardMetrics.imageCount})` : ''}
@@ -1593,15 +1726,25 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {canManageBoard && (
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowBlastRadius(true)}
+                    title="이 표준화 과제 개정안이 다른 규정·서식·강의에 미치는 파급도 분석"
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-accent-border bg-lx-accent-soft px-2.5 py-1.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
+                  >
+                    <Radar className="h-3.5 w-3.5" />
+                    <span>파급도 레이더</span>
+                  </button>
+                  {canManageBoard && (
+                  <>
                     <select
                       aria-label="진행 단계"
                       value={detail.board.status}
                       onChange={(e) =>
                         void api.stdUpdateBoard(detail.board.id, { status: e.target.value }).then(() => refreshActiveBoard())
                       }
-                      className="rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1.5 text-xs font-semibold text-[#18181b]"
+                      className="rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1.5 text-xs font-semibold text-lx-ink"
                     >
                       <option value="collecting">① 수집 중</option>
                       <option value="voting">② 투표·개선 중</option>
@@ -1621,10 +1764,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             );
                           })
                       }
-                      className={`chip-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                      className={`chip-nowrap rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
                         detail.board.auto_route_enabled
-                          ? 'border-[#0f4c81] bg-[#0f4c81]/10 text-[#0f4c81]'
-                          : 'border-black/[0.1] bg-white text-[#52525b]'
+                          ? 'border-lx-accent bg-lx-accent-soft text-lx-accent'
+                          : 'border-black/[0.1] bg-white text-lx-ink-2'
                       }`}
                     >
                       AI 자동배치 {detail.board.auto_route_enabled ? 'ON' : 'OFF'}
@@ -1633,12 +1776,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       type="button"
                       onClick={() => setConfirmDeleteBoard({ id: detail.board.id, title: detail.board.title })}
                       title="게시글 삭제"
-                      className="rounded-lg p-1.5 text-[#8a8a8e] hover:bg-red-50 hover:text-red-600"
+                      className="rounded-lg p-1.5 text-lx-faint hover:bg-red-50 hover:text-red-600"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  </div>
-                )}
+                  </>
+                  )}
+                </div>
               </div>
 
               {/* Sub-Navigation Tabs */}
@@ -1676,21 +1820,21 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                   <>
                     {/* Cross-Board Pending Memory Wake-up Banner */}
                     {pendingForCurrentBoard.length > 0 && canManageBoard && (
-                      <div className="rounded-xl border border-[#0f4c81]/25 bg-[#0f4c81]/[0.04] p-3.5 space-y-2">
+                      <div className="rounded-xl border border-lx-accent-border bg-lx-accent/[0.04] p-3.5 space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0f4c81]">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-lx-accent">
                             <Sparkles className="h-4 w-4 shrink-0" />
                             <span>AI 교차 분류 기억 {pendingForCurrentBoard.length}건 감지 — 이동 · 병행 복사 · 병합 가능</span>
                           </div>
                           <button
                             type="button"
                             onClick={() => setSubTab('memory')}
-                            className="chip-nowrap rounded-md bg-[#0f4c81] px-2.5 py-1 text-[11px] font-semibold text-white"
+                            className="chip-nowrap rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink"
                           >
                             교차 정리함 열기
                           </button>
                         </div>
-                        <p className="text-[11.5px] text-[#3f3f46]">
+                        <p className="text-[11.5px] text-lx-ink-2">
                           {pendingForCurrentBoard[0].submission_title}: {pendingForCurrentBoard[0].reason}
                         </p>
                       </div>
@@ -1739,13 +1883,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           행정 파일 · 폴더 · ZIP 대량 제출
                         </span>
                         <div className="flex items-center gap-2">
-                          <span className="text-[11px] text-lx-muted">
+                          <span className="text-[11.5px] text-lx-muted">
                             문서 · PPTX · 이미지 · ZIP · 폴더 (최대 {STD_MAX_BULK_FILES}개, 총 500MB)
                           </span>
                           <button
                             type="button"
                             onClick={() => setShowSubComposer(false)}
-                            className="rounded px-2 py-0.5 text-[11px] text-lx-muted hover:bg-lx-hover"
+                            className="rounded px-2 py-0.5 text-[11.5px] text-lx-muted hover:bg-lx-hover"
                           >
                             접기
                           </button>
@@ -1781,7 +1925,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           onChange={(e) => setSubTitle(e.target.value)}
                           placeholder={subFiles.length > 1 ? '대량 제출은 파일명이 자동으로 제목이 됩니다' : '자료 제목 (파일명 자동 사용 시 비워두기)'}
                           disabled={subFiles.length > 1}
-                          className="rounded-lg border border-lx-border bg-lx-surface px-3 py-2 text-[16px] text-lx-ink outline-none focus:border-lx-accent disabled:opacity-60 lg:text-xs"
+                          className="rounded-lg border border-lx-border bg-lx-surface px-3 py-2 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent disabled:opacity-60 lg:text-xs"
                         />
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
@@ -1805,7 +1949,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
                       {subFiles.length > 0 && (
                         <div className="space-y-1.5 rounded-lg border border-lx-border bg-lx-surface p-2.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <div className="flex items-center justify-between gap-2 text-[11.5px]">
                             <span className="font-semibold text-lx-ink">
                               대기 중: <span className="font-mono text-lx-accent">{subFiles.length}개</span> · {formatFileSize(totalQueuedBytes)}
                             </span>
@@ -1828,7 +1972,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 <span
                                   key={`${rel || f.name}-${f.size}-${fIdx}`}
                                   title={rel || f.name}
-                                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11px] font-medium text-lx-ink"
+                                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11.5px] font-medium text-lx-ink"
                                 >
                                   {isZipFile(f.name) ? (
                                     <Layers className="h-3 w-3 text-lx-accent" />
@@ -1840,7 +1984,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     <FileText className="h-3 w-3 text-lx-muted" />
                                   )}
                                   <span className="max-w-[180px] truncate">{rel || f.name}</span>
-                                  <span className="text-[10px] text-lx-muted">{formatFileSize(f.size)}</span>
+                                  <span className="text-[11.5px] text-lx-muted">{formatFileSize(f.size)}</span>
                                   <button
                                     type="button"
                                     onClick={() => setSubFiles((prev) => prev.filter((_, i) => i !== fIdx))}
@@ -1853,7 +1997,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               );
                             })}
                             {subFiles.length > 8 && (
-                              <span className="chip-nowrap inline-flex items-center rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11px] font-medium text-lx-muted">
+                              <span className="chip-nowrap inline-flex items-center rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11.5px] font-medium text-lx-muted">
                                 + {subFiles.length - 8}개 더
                               </span>
                             )}
@@ -1866,11 +2010,11 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         value={subNotes}
                         onChange={(e) => setSubNotes(e.target.value)}
                         placeholder="공통 메모 또는 현장에서 사용 중인 규격 설명을 적어 주세요..."
-                        className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-2 text-[16px] leading-relaxed text-lx-ink outline-none focus:border-lx-accent lg:text-xs"
+                        className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-2 text-[16px] leading-relaxed text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                       />
 
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lx-border bg-lx-surface px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-3 text-[11.5px]">
                           <div className="inline-flex rounded-md border border-lx-border bg-lx-subtle p-0.5">
                             <button
                               type="button"
@@ -1905,14 +2049,14 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             <span>중복 파일 자동 건너뛰기</span>
                           </label>
                         </div>
-                        <span className="text-[11px] text-lx-muted">
+                        <span className="text-[11.5px] text-lx-muted">
                           {detail.board.submission_anonymous ? '익명 제출 게시글' : '실명 기록 게시글'}
                         </span>
                       </div>
 
                       {uploadProgressText && (
                         <div className="flex items-center gap-2 rounded-lg border border-lx-accent-border bg-lx-accent/5 px-3 py-2 text-xs font-medium text-lx-accent">
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-lx-accent" />
                           <span className="truncate">{uploadProgressText}</span>
                         </div>
                       )}
@@ -1940,7 +2084,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-2">
                             {bulkJob.status === 'running' ? (
-                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-lx-accent" />
+                              <span className="h-2 w-2 shrink-0 rounded-full bg-lx-accent" />
                             ) : bulkJob.status === 'done' ? (
                               <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                             ) : (
@@ -1956,7 +2100,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => void api.cancelJob(bulkJob.id).catch(() => {})}
-                                className="chip-nowrap rounded-md border border-lx-border bg-lx-subtle px-2 py-0.5 text-[11px] font-medium text-lx-ink hover:bg-lx-hover"
+                                className="chip-nowrap rounded-md border border-lx-border bg-lx-subtle px-2 py-0.5 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover"
                               >
                                 작업 취소
                               </button>
@@ -1984,7 +2128,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             style={{ width: `${Math.min(100, Math.max(0, bulkJob.progress))}%` }}
                           />
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-lx-muted">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-lx-muted">
                           <div className="flex flex-wrap items-center gap-2.5 font-mono tabular-nums-safe">
                             {typeof bulkJob.total === 'number' && (
                               <span>처리 {bulkJob.processed ?? 0}/{bulkJob.total}</span>
@@ -1996,7 +2140,17 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               <span>중복 제외 {bulkJob.skipped_duplicates}</span>
                             )}
                             {(bulkJob.failed || 0) > 0 && (
-                              <span className="text-red-600">실패 {bulkJob.failed}</span>
+                              <>
+                                <span className="text-red-600">실패 {bulkJob.failed}</span>
+                                <button
+                                  type="button"
+                                  disabled={retryingJob}
+                                  onClick={() => void handleRetryFailedJob(bulkJob.id)}
+                                  className="chip-nowrap rounded bg-red-600 px-2 py-0.5 text-[11.5px] font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                                >
+                                  {retryingJob ? '재시도 중...' : '실패 재시도'}
+                                </button>
+                              </>
                             )}
                             {(bulkJob.skipped_count || 0) > 0 && (
                               <button
@@ -2013,7 +2167,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           )}
                         </div>
                         {showSkippedDetails && bulkJob.skipped_items && bulkJob.skipped_items.length > 0 && (
-                          <div className="max-h-32 overflow-y-auto rounded-lg border border-lx-border bg-lx-subtle p-2 text-[11px] text-lx-muted">
+                          <div className="max-h-32 overflow-y-auto rounded-lg border border-lx-border bg-lx-subtle p-2 text-[11.5px] text-lx-muted">
                             {bulkJob.skipped_items.slice(0, 30).map((it, i) => (
                               <div key={`${it.path}-${i}`} className="flex justify-between gap-2 py-0.5">
                                 <span className="truncate">{it.path}</span>
@@ -2037,7 +2191,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               value={subSearch}
                               onChange={(e) => setSubSearch(e.target.value)}
                               placeholder="제목·파일명·폴더·요약·태그 검색"
-                              className="w-full rounded-md border border-lx-border bg-lx-subtle py-1.5 pl-8 pr-2.5 text-xs text-lx-ink outline-none focus:border-lx-accent"
+                              className="w-full rounded-md border border-lx-border bg-lx-subtle py-1.5 pl-8 pr-2.5 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
                             />
                           </div>
                           {folderSummary.length > 0 && (
@@ -2052,13 +2206,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             >
                               <Folder className="h-3.5 w-3.5" />
                               <span>폴더 트리</span>
-                              <span className="font-mono text-[10.5px] opacity-80">({folderSummary.length})</span>
+                              <span className="font-mono text-[11.5px] opacity-80">({folderSummary.length})</span>
                             </button>
                           )}
                           <select
                             value={subClusterFilter}
                             onChange={(e) => setSubClusterFilter(e.target.value)}
-                            className="rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-xs text-lx-ink outline-none"
+                            className="rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-xs text-lx-ink lx-focus-ring"
                           >
                             <option value="all">전체 묶음 ({detail.submissions.length})</option>
                             {clusterCounts.map(([k, cnt]) => (
@@ -2070,7 +2224,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           <select
                             value={subTypeFilter}
                             onChange={(e) => setSubTypeFilter(e.target.value)}
-                            className="rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-xs text-lx-ink outline-none"
+                            className="rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-xs text-lx-ink lx-focus-ring"
                           >
                             <option value="all">전체 형식</option>
                             <option value="pdf">PDF</option>
@@ -2079,7 +2233,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             <option value="pptx">PPTX</option>
                             <option value="image">이미지</option>
                           </select>
-                          <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-[11px] font-medium text-lx-ink">
+                          <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-lx-border bg-lx-subtle px-2 py-1.5 text-[11.5px] font-medium text-lx-ink">
                             <input
                               type="checkbox"
                               checked={subDupOnly}
@@ -2091,7 +2245,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           {canManageBoard && (
-                            <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-lx-ink">
+                            <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-lx-ink">
                               <input
                                 type="checkbox"
                                 checked={allFilteredSelected}
@@ -2123,7 +2277,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                   description: `가장 먼저 제출된 원본은 유지하고, 동일한 내용의 중복 파일 ${duplicateMeta.newerDupIds.size}건을 삭제하시겠습니까?`,
                                 })
                               }
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2.5 py-1 text-[11px] font-semibold text-lx-ink hover:bg-lx-hover"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover"
                             >
                               <Trash2 className="h-3 w-3 text-red-600" />
                               <span>중복 {duplicateMeta.newerDupIds.size}건 정리</span>
@@ -2143,7 +2297,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             }`}
                           >
                             <span>전체 폴더</span>
-                            <span className="font-mono text-[10.5px] opacity-80">{detail.submissions.length}</span>
+                            <span className="font-mono text-[11.5px] opacity-80">{detail.submissions.length}</span>
                           </button>
                           {folderSummary.map((f) => (
                             <button
@@ -2159,7 +2313,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             >
                               <Folder className="h-3 w-3 shrink-0 opacity-75" />
                               <span>{f.label}</span>
-                              <span className="font-mono text-[10.5px] opacity-75">{f.count}</span>
+                              <span className="font-mono text-[11.5px] opacity-75">{f.count}</span>
                             </button>
                           ))}
                         </div>
@@ -2177,7 +2331,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => setSelectedSubIds([])}
-                            className="text-[11px] text-lx-muted hover:text-lx-ink"
+                            className="text-[11.5px] text-lx-muted hover:text-lx-ink"
                           >
                             해제
                           </button>
@@ -2186,7 +2340,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           <select
                             value={batchTargetBoardId}
                             onChange={(e) => setBatchTargetBoardId(e.target.value)}
-                            className="rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-xs font-medium text-lx-ink outline-none"
+                            className="rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-xs font-medium text-lx-ink lx-focus-ring"
                           >
                             <option value="">대상 분류 게시글 선택...</option>
                             {boards
@@ -2202,13 +2356,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             value={batchMergedTitle}
                             onChange={(e) => setBatchMergedTitle(e.target.value)}
                             placeholder="병합 시 새 제목 (선택)"
-                            className="w-36 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-xs text-lx-ink outline-none"
+                            className="w-36 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-xs text-lx-ink lx-focus-ring"
                           />
                           <button
                             type="button"
                             disabled={!batchTargetBoardId || busy}
                             onClick={() => void handleBatchAction('move')}
-                            className="chip-nowrap rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                            className="chip-nowrap rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
                           >
                             이동
                           </button>
@@ -2216,7 +2370,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             type="button"
                             disabled={!batchTargetBoardId || busy}
                             onClick={() => void handleBatchAction('copy')}
-                            className="chip-nowrap rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                            className="chip-nowrap rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
                           >
                             병행 복사
                           </button>
@@ -2224,7 +2378,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             type="button"
                             disabled={!batchTargetBoardId || busy}
                             onClick={() => void handleBatchAction('merge')}
-                            className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11px] font-semibold text-lx-accent-ink hover:opacity-90 disabled:opacity-40"
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink hover:opacity-90 disabled:opacity-40"
                           >
                             <GitMerge className="h-3 w-3" />
                             <span>통합 병합</span>
@@ -2233,7 +2387,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleBulkAnalyzeSelected(selectedSubIds)}
-                            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
                           >
                             <Sparkles className="h-3 w-3 text-lx-accent" />
                             <span>선택 AI 일괄 정밀분석</span>
@@ -2248,7 +2402,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 description: `선택한 자료 ${selectedSubIds.length}건을 삭제하시겠습니까?`,
                               })
                             }
-                            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 disabled:opacity-40"
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-red-600 hover:bg-red-500/10 disabled:opacity-40"
                           >
                             <Trash2 className="h-3 w-3" />
                             <span>선택 일괄 삭제</span>
@@ -2314,13 +2468,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     <div className="flex flex-wrap items-center gap-1.5">
                                       <h3 className="text-[13.5px] font-semibold text-lx-ink">{s.title}</h3>
                                       {relFolder && (
-                                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-lx-subtle px-1.5 py-0.5 text-[10.5px] font-medium text-lx-muted">
+                                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-lx-subtle px-1.5 py-0.5 text-[11.5px] font-medium text-lx-muted">
                                           <Folder className="h-3 w-3 text-lx-accent" />
                                           <span className="max-w-[180px] truncate">{relFolder}</span>
                                         </span>
                                       )}
                                       {s.file_name && (
-                                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-lx-subtle px-1.5 py-0.5 text-[10.5px] font-medium text-lx-muted">
+                                        <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-lx-subtle px-1.5 py-0.5 text-[11.5px] font-medium text-lx-muted">
                                           {isImg ? (
                                             <ImageIcon className="h-3 w-3 text-lx-accent" />
                                           ) : isPptx ? (
@@ -2333,28 +2487,28 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         </span>
                                       )}
                                       {isDupItem && (
-                                        <span className="chip-nowrap rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                        <span className="chip-nowrap rounded bg-amber-500/15 px-1.5 py-0.5 text-[11.5px] font-semibold text-amber-700">
                                           중복
                                         </span>
                                       )}
                                       {isPptx && (s.meta?.slide_count || 0) > 0 && (
-                                        <span className="chip-nowrap rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                        <span className="chip-nowrap rounded bg-amber-500/15 px-1.5 py-0.5 text-[11.5px] font-semibold text-amber-700">
                                           슬라이드 {s.meta?.slide_count}장
                                           {(s.meta?.table_count || 0) > 0 ? ` · 표 ${s.meta?.table_count}` : ''}
                                         </span>
                                       )}
                                       {isImg && (s.meta?.ocr_chars || 0) > 0 && (
-                                        <span className="chip-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                        <span className="chip-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11.5px] font-semibold text-emerald-700">
                                           사진 글자인식 완료
                                         </span>
                                       )}
                                       {s.source_origin !== 'direct' && (
-                                        <span className="chip-nowrap rounded bg-lx-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-lx-accent">
+                                        <span className="chip-nowrap rounded bg-lx-accent/10 px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                                           {s.source_origin === 'moved' ? '이동됨' : s.source_origin === 'copied' ? '병행 복사본' : 'AI 통합 병합본'}
                                         </span>
                                       )}
                                     </div>
-                                    <p className="mt-0.5 text-[11px] text-lx-muted">
+                                    <p className="mt-0.5 text-[11.5px] text-lx-muted">
                                       {s.author_label} · {s.created_at.slice(0, 16).replace('T', ' ')}
                                       {s.ai_cluster_key ? ` · 묶음: ${s.ai_cluster_key}` : ''}
                                     </p>
@@ -2372,7 +2526,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         )
                                       }
                                       title="원본 파일 다운로드"
-                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11px] font-medium text-lx-ink hover:bg-lx-hover"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover"
                                     >
                                       <Download className="h-3 w-3" />
                                       <span>원본</span>
@@ -2388,7 +2542,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         )
                                       }
                                       title="Markdown(.md) 파일로 다운로드"
-                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11px] font-medium text-lx-ink hover:bg-lx-hover"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-subtle px-2 py-1 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover"
                                     >
                                       <Download className="h-3 w-3" />
                                       <span>.md</span>
@@ -2397,7 +2551,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                   <button
                                     type="button"
                                     onClick={() => void handleToggleExpandSub(s)}
-                                    className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+                                    className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
                                   >
                                     <Eye className="h-3.5 w-3.5" />
                                     <span>{expanded ? '접기' : '내용'}</span>
@@ -2473,7 +2627,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     <button
                                       type="button"
                                       onClick={() => setEditingSubId('')}
-                                      className="chip-nowrap rounded-md px-2.5 py-1 text-[11px] text-lx-muted"
+                                      className="chip-nowrap rounded-md px-2.5 py-1 text-[11.5px] text-lx-muted"
                                     >
                                       취소
                                     </button>
@@ -2481,7 +2635,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       type="button"
                                       disabled={busy}
                                       onClick={() => void handleSaveSubmissionEdit(s.id, false)}
-                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-ink px-2.5 py-1 text-[11px] font-semibold text-lx-surface"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-ink px-2.5 py-1 text-[11.5px] font-semibold text-lx-surface"
                                     >
                                       <Save className="h-3 w-3" />
                                       <span>저장</span>
@@ -2490,7 +2644,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       type="button"
                                       disabled={busy}
                                       onClick={() => void handleSaveSubmissionEdit(s.id, true)}
-                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11px] font-semibold text-lx-accent-ink"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink"
                                     >
                                       <Sparkles className="h-3 w-3" />
                                       <span>저장 + AI 재분석</span>
@@ -2505,7 +2659,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               {s.ai_tags.length > 0 && (
                                 <div className="flex flex-wrap gap-1 pl-6">
                                   {s.ai_tags.map((tag) => (
-                                    <span key={tag} className="chip-nowrap rounded bg-lx-subtle px-2 py-0.5 text-[10.5px] text-lx-muted">
+                                    <span key={tag} className="chip-nowrap rounded bg-lx-subtle px-2 py-0.5 text-[11.5px] text-lx-muted">
                                       #{tag}
                                     </span>
                                   ))}
@@ -2515,17 +2669,14 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 <div className="ml-6 rounded-lg border border-lx-border bg-lx-subtle p-3 text-xs leading-relaxed whitespace-pre-wrap text-lx-ink">
                                   {s.notes && <p className="mb-2 font-medium text-lx-accent">[제출 메모] {s.notes}</p>}
                                   {loadingSubTextId === s.id ? (
-                                    <span className="inline-flex items-center gap-1.5 text-lx-muted">
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                      전체 본문을 불러오는 중...
-                                    </span>
+                                    <LxSkeleton lines={3} />
                                   ) : expandedText ? (
                                     expandedText.slice(0, 8000)
                                   ) : (
                                     '추출된 본문 없음'
                                   )}
                                   {expandedText && expandedText.length > 8000 && (
-                                    <p className="mt-2 text-[11px] text-lx-muted">
+                                    <p className="mt-2 text-[11.5px] text-lx-muted">
                                       (총 {expandedText.length.toLocaleString()}자 중 앞 8,000자 미리보기 · 전체 내용은 원본 다운로드)
                                     </p>
                                   )}
@@ -2548,19 +2699,19 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             type="button"
                             disabled={safeSubPage <= 1}
                             onClick={() => setSubPage((p) => Math.max(1, p - 1))}
-                            className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                            className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-40"
                           >
                             <ChevronLeft className="h-3.5 w-3.5" />
                             <span>이전</span>
                           </button>
-                          <span className="px-2 font-mono text-[11px] tabular-nums-safe">
+                          <span className="px-2 font-mono text-[11.5px] tabular-nums-safe">
                             {safeSubPage} / {totalSubPages}
                           </span>
                           <button
                             type="button"
                             disabled={safeSubPage >= totalSubPages}
                             onClick={() => setSubPage((p) => Math.min(totalSubPages, p + 1))}
-                            className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                            className="inline-flex items-center gap-0.5 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-40"
                           >
                             <span>다음</span>
                             <ChevronRight className="h-3.5 w-3.5" />
@@ -2574,14 +2725,14 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                 {/* 2. VOTING & IMPROVEMENTS TAB */}
                 {subTab === 'voting' && (
                   <>
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#fafaf9] px-4 py-3">
-                      <div className="text-xs text-[#52525b]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-lx-surface px-4 py-3">
+                      <div className="text-xs text-lx-ink-2">
                         정책:{' '}
-                        <strong className="text-[#18181b]">
+                        <strong className="text-lx-ink">
                           {detail.board.vote_visibility === 'anonymous' ? '완전 익명 투표' : '실명 공개 투표'}
                         </strong>{' '}
                         ·{' '}
-                        <strong className="text-[#18181b]">
+                        <strong className="text-lx-ink">
                           {detail.board.allow_vote_change ? '마감 전 재투표 가능' : '1회 확정 변경 불가'}
                         </strong>
                       </div>
@@ -2591,7 +2742,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             type="button"
                             disabled={busy || detail.submissions.length === 0}
                             onClick={() => void handleGenerateProposals()}
-                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-40"
+                            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-40"
                           >
                             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                             <span>AI 유사 규격 묶기 · 개선안 자동 생성</span>
@@ -2599,7 +2750,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => setShowManualProposal((v) => !v)}
-                            className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181b]"
+                            className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-lx-ink"
                           >
                             + 안건 직접 추가
                           </button>
@@ -2639,14 +2790,14 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           />
                         </div>
                         <div className="flex justify-end gap-2">
-                          <button type="button" onClick={() => setShowManualProposal(false)} className="rounded-lg px-3 py-1.5 text-xs text-[#71717a]">취소</button>
-                          <button type="submit" className="rounded-lg bg-[#18181b] px-4 py-1.5 text-xs font-semibold text-white">안건 등록</button>
+                          <button type="button" onClick={() => setShowManualProposal(false)} className="rounded-lg px-3 py-1.5 text-xs text-lx-muted">취소</button>
+                          <button type="submit" className="rounded-lg bg-lx-ink px-4 py-1.5 text-xs font-semibold text-lx-surface">안건 등록</button>
                         </div>
                       </form>
                     )}
 
                     {detail.proposals.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-[#8a8a8e]">
+                      <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-lx-faint">
                         아직 투표 안건이 없습니다. 자료를 수집한 뒤 [AI 유사 규격 묶기] 또는 [+ 안건 직접 추가]를 실행하세요.
                       </div>
                     ) : (
@@ -2656,24 +2807,24 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <h3 className="text-sm font-semibold text-[#18181b]">{prop.cluster_title}</h3>
-                                  <span className="chip-nowrap rounded bg-[#f7f7f5] px-2 py-0.5 text-[10.5px] font-medium text-[#52525b]">
+                                  <h3 className="text-sm font-semibold text-lx-ink">{prop.cluster_title}</h3>
+                                  <span className="chip-nowrap rounded bg-lx-subtle px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2">
                                     총 {prop.total_votes}표
                                   </span>
                                   {prop.status === 'adopted' && (
-                                    <span className="chip-nowrap rounded bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800">
+                                    <span className="chip-nowrap rounded bg-emerald-50 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                                       채택 확정됨
                                     </span>
                                   )}
                                 </div>
-                                {prop.summary && <p className="mt-0.5 text-xs text-[#71717a]">{prop.summary}</p>}
+                                {prop.summary && <p className="mt-0.5 text-xs text-lx-muted">{prop.summary}</p>}
                               </div>
                               <div className="flex shrink-0 items-center gap-1.5">
                                 {prop.options.length >= 2 && (
                                   <button
                                     type="button"
                                     onClick={() => setCompareProposal(prop)}
-                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1 text-[11px] font-semibold text-[#0f4c81] hover:bg-[#0f4c81]/5"
+                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent hover:bg-lx-accent-soft"
                                   >
                                     <Columns2 className="h-3.5 w-3.5" />
                                     <span>나란히 비교</span>
@@ -2684,7 +2835,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     type="button"
                                     onClick={() => setConfirmDeleteProp(prop)}
                                     title="안건 삭제"
-                                    className="rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
+                                    className="rounded p-1 text-lx-faint hover:bg-red-50 hover:text-red-600"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
@@ -2699,7 +2850,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 value={voteComments[prop.id] || ''}
                                 onChange={(e) => setVoteComments({ ...voteComments, [prop.id]: e.target.value })}
                                 placeholder="투표 이유 한 줄 메모 (선택 — 입력 후 아래 '이 안 투표' 클릭 시 함께 기록)"
-                                className="w-full rounded-lg border border-black/[0.08] bg-[#fafaf9] px-3 py-1.5 text-xs text-[#18181b] outline-none focus:border-[#0f4c81]"
+                                className="w-full rounded-lg border border-black/[0.08] bg-lx-surface px-3 py-1.5 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
                               />
                             )}
 
@@ -2716,35 +2867,42 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       isWinner
                                         ? 'border-emerald-400 bg-emerald-50/40'
                                         : isMine
-                                          ? 'border-[#18181b] bg-[#fafaf9]'
+                                          ? 'border-lx-ink bg-lx-surface'
                                           : opt.is_ai_improved
-                                            ? 'border-[#0f4c81]/30 bg-[#0f4c81]/[0.02]'
+                                            ? 'border-lx-accent-border bg-lx-accent/[0.02]'
                                             : 'border-black/[0.08] bg-white'
                                     }`}
                                   >
                                     <div>
                                       <div className="flex items-center justify-between gap-2">
-                                        <span
-                                          className={`chip-nowrap rounded px-2 py-0.5 text-[10.5px] font-bold ${
-                                            opt.is_ai_improved
-                                              ? 'bg-[#0f4c81] text-white'
-                                              : 'bg-[#f0f0ee] text-[#18181b]'
-                                          }`}
-                                        >
-                                          {opt.label}
-                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span
+                                            className={`chip-nowrap rounded px-2 py-0.5 text-[11.5px] font-bold ${
+                                              opt.is_ai_improved
+                                                ? 'bg-lx-accent text-lx-accent-ink'
+                                                : 'bg-lx-subtle text-lx-ink'
+                                            }`}
+                                          >
+                                            {opt.label}
+                                          </span>
+                                          {opt.is_stale && (
+                                            <span className="chip-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-amber-900">
+                                              문구 수정됨(재투표 권장)
+                                            </span>
+                                          )}
+                                        </div>
                                         <div className="flex items-center gap-1.5">
                                           {opt.vote_count > 0 && (
                                             <button
                                               type="button"
                                               onClick={() => setExpandedVotersOptId(showVoters ? '' : opt.id)}
-                                              className="text-[11px] font-semibold text-[#0f4c81] hover:underline"
+                                              className="text-[11.5px] font-semibold text-lx-accent hover:underline"
                                             >
                                               {opt.vote_count}표 ({opt.vote_pct}%)
                                             </button>
                                           )}
                                           {opt.vote_count === 0 && (
-                                            <span className="text-xs font-semibold text-[#18181b]">0표 (0%)</span>
+                                            <span className="text-xs font-semibold text-lx-ink">0표 (0%)</span>
                                           )}
                                           {canManageBoard && (
                                             <button
@@ -2759,7 +2917,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                                 }
                                               }}
                                               title="후보안 문구 다듬기"
-                                              className="rounded p-1 text-[#71717a] hover:bg-black/[0.06] hover:text-[#18181b]"
+                                              className="rounded p-1 text-lx-muted hover:bg-black/[0.06] hover:text-lx-ink"
                                             >
                                               <Pencil className="h-3 w-3" />
                                             </button>
@@ -2785,7 +2943,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                             <button
                                               type="button"
                                               onClick={() => setEditingOptionId('')}
-                                              className="chip-nowrap rounded-md px-2.5 py-1 text-[11px] text-[#71717a]"
+                                              className="chip-nowrap rounded-md px-2.5 py-1 text-[11.5px] text-lx-muted"
                                             >
                                               취소
                                             </button>
@@ -2793,7 +2951,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                               type="button"
                                               disabled={busy}
                                               onClick={() => void handleSaveOptionEdit(opt.id)}
-                                              className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#0f4c81] px-2.5 py-1 text-[11px] font-semibold text-white"
+                                              className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink"
                                             >
                                               <Save className="h-3 w-3" />
                                               <span>문구 저장</span>
@@ -2810,11 +2968,11 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       )}
 
                                       {showVoters && opt.voters.length > 0 && (
-                                        <div className="mt-2 space-y-1 rounded-lg border border-black/[0.06] bg-[#fafaf9] p-2 text-[11px]">
+                                        <div className="mt-2 space-y-1 rounded-lg border border-black/[0.06] bg-lx-surface p-2 text-[11.5px]">
                                           {opt.voters.map((v, vi) => (
-                                            <div key={vi} className="flex items-start justify-between gap-2 text-[#3f3f46]">
+                                            <div key={vi} className="flex items-start justify-between gap-2 text-lx-ink-2">
                                               <span>
-                                                <strong className="text-[#18181b]">{v.voter_label}</strong>
+                                                <strong className="text-lx-ink">{v.voter_label}</strong>
                                                 {v.comment ? ` — ${v.comment}` : ''}
                                               </span>
                                             </div>
@@ -2826,7 +2984,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     <div className="mt-3 space-y-2 border-t border-black/[0.06] pt-2.5">
                                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06]">
                                         <div
-                                          className={`h-full rounded-full transition-all ${opt.is_ai_improved ? 'bg-[#0f4c81]' : 'bg-[#18181b]'}`}
+                                          className={`h-full rounded-full transition-all ${opt.is_ai_improved ? 'bg-lx-accent' : 'bg-lx-ink'}`}
                                           style={{ width: `${opt.vote_pct}%` }}
                                         />
                                       </div>
@@ -2837,8 +2995,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                           onClick={() => void handleVote(prop.id, opt.id)}
                                           className={`chip-nowrap inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-45 ${
                                             isMine
-                                              ? 'bg-[#18181b] text-white'
-                                              : 'border border-black/[0.12] bg-white text-[#18181b] hover:bg-[#f7f7f5]'
+                                              ? 'bg-lx-ink text-lx-surface'
+                                              : 'border border-black/[0.12] bg-white text-lx-ink hover:bg-lx-hover'
                                           }`}
                                         >
                                           <Check className="h-3.5 w-3.5" />
@@ -2856,7 +3014,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                                   flashNotice(`"${opt.title}"이(가) 최종 표준안으로 채택되었습니다.`);
                                                 })
                                             }
-                                            className="chip-nowrap rounded-lg px-2 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-50"
+                                            className="chip-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium text-emerald-800 hover:bg-emerald-50"
                                           >
                                             {isWinner ? '채택됨' : '최종 채택'}
                                           </button>
@@ -2873,9 +3031,9 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                     )}
 
                     {/* Improvement Comments Thread */}
-                    <div className="rounded-xl border border-black/[0.07] bg-[#fafaf9] p-4 space-y-3">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#18181b]">
-                        <MessageSquarePlus className="h-4 w-4 text-[#0f4c81]" />
+                    <div className="rounded-xl border border-black/[0.07] bg-lx-surface p-4 space-y-3">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-lx-ink">
+                        <MessageSquarePlus className="h-4 w-4 text-lx-accent" />
                         <span>개선 의견 · 수정 제안 ({detail.comments.length}건 — 최종 PDF 편찬 시 자동 반영)</span>
                       </div>
                       <form onSubmit={handleAddComment} className="flex flex-wrap items-center gap-2">
@@ -2893,12 +3051,12 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           value={commentText}
                           onChange={(e) => setCommentText(e.target.value)}
                           placeholder="규격이나 서식에서 보완할 점을 자유롭게 남겨 주세요..."
-                          className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[16px] outline-none focus:border-[#18181b] lg:text-xs"
+                          className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[16px] lx-focus-ring focus:border-lx-ink lg:text-xs"
                         />
                         <button
                           type="submit"
                           disabled={commentText.trim().length < 2 || busy}
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-ink px-3.5 py-2 text-xs font-semibold text-lx-surface disabled:opacity-40"
                         >
                           <Send className="h-3.5 w-3.5" />
                           <span>등록</span>
@@ -2908,11 +3066,11 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         <div className="divide-y divide-black/[0.05] rounded-lg border border-black/[0.06] bg-white">
                           {detail.comments.map((c) => (
                             <div key={c.id} className="px-3.5 py-2.5 text-xs">
-                              <div className="flex items-center justify-between gap-2 text-[11px] text-[#8a8a8e]">
-                                <span className="font-semibold text-[#18181b]">{c.author_label}</span>
+                              <div className="flex items-center justify-between gap-2 text-[11.5px] text-lx-faint">
+                                <span className="font-semibold text-lx-ink">{c.author_label}</span>
                                 <span>{c.created_at.slice(5, 16).replace('T', ' ')}</span>
                               </div>
-                              <p className="mt-1 text-[#27272a]">{c.content}</p>
+                              <p className="mt-1 text-lx-ink">{c.content}</p>
                             </div>
                           ))}
                         </div>
@@ -2924,10 +3082,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                 {/* 3. CROSS-BOARD MEMORY TAB */}
                 {subTab === 'memory' && (
                   <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-lx-surface p-3.5">
                       <div>
-                        <p className="text-xs font-semibold text-[#18181b]">AI 교차 분류 기억 및 이동·복사·병합</p>
-                        <p className="text-[11px] text-[#71717a]">
+                        <p className="text-xs font-semibold text-lx-ink">AI 교차 분류 기억 및 이동·복사·병합</p>
+                        <p className="text-[11.5px] text-lx-muted">
                           다른 분류에 속하거나 양쪽에 병행·통합해야 할 파일을 AI가 기억해 두고 1클릭 실행 및 되돌리기를 지원합니다.
                         </p>
                       </div>
@@ -2941,7 +3099,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               flashNotice(`전체 보류 기억 스캔 완료: 이 게시글과 연관된 항목 ${r.matched.length}건 확인`);
                             })
                           }
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181b] hover:bg-[#f7f7f5]"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-lx-ink hover:bg-lx-hover"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
                           <span>보류 기억 다시 스캔</span>
@@ -2950,7 +3108,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                     </div>
 
                     {detail.memories.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-[#8a8a8e]">
+                      <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-lx-faint">
                         이 게시글과 연결된 교차 분류 기억 항목이 없습니다.
                       </div>
                     ) : (
@@ -2958,13 +3116,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         <div key={m.id} className="rounded-xl border border-black/[0.08] bg-white p-4 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-2 py-0.5 text-[10.5px] font-semibold text-[#0f4c81]">
+                              <span className="chip-nowrap rounded bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                                 {m.action_type === 'move' ? '이동 추천' : m.action_type === 'copy' ? '병행 복사' : m.action_type === 'merge' ? '통합 병합' : `향후 분류 기억 (${m.suggested_category})`}
                               </span>
-                              <span className="text-xs font-semibold text-[#18181b]">{m.submission_title}</span>
-                              <span className="text-[11px] text-[#71717a]">신뢰도 {m.confidence}%</span>
+                              <span className="text-xs font-semibold text-lx-ink">{m.submission_title}</span>
+                              <span className="text-[11.5px] text-lx-muted">신뢰도 {m.confidence}%</span>
                             </div>
-                            <span className="chip-nowrap rounded-full bg-[#f7f7f5] px-2 py-0.5 text-[10.5px] font-semibold text-[#52525b]">
+                            <span className="chip-nowrap rounded-full bg-lx-subtle px-2 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
                               {m.status === 'pending'
                                 ? '승인 대기'
                                 : m.status === 'auto_applied'
@@ -2976,8 +3134,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       : '보류됨'}
                             </span>
                           </div>
-                          <p className="text-xs text-[#3f3f46]">{m.reason}</p>
-                          <p className="text-[11px] text-[#8a8a8e]">
+                          <p className="text-xs text-lx-ink-2">{m.reason}</p>
+                          <p className="text-[11.5px] text-lx-faint">
                             {m.source_board_title} → {m.target_board_title || `새 '${m.suggested_category}' 게시글 대기`}
                           </p>
                           {canManageBoard && m.status === 'pending' && (
@@ -2985,7 +3143,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               <select
                                 value={memTargetOverrides[m.id] || m.target_board_id || ''}
                                 onChange={(e) => setMemTargetOverrides({ ...memTargetOverrides, [m.id]: e.target.value })}
-                                className="rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1 text-xs"
+                                className="rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1 text-xs"
                               >
                                 <option value="">대상 게시글 선택...</option>
                                 {boards
@@ -2996,10 +3154,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     </option>
                                   ))}
                               </select>
-                              <button type="button" onClick={() => void handleApplyMemory(m, 'move')} className="chip-nowrap rounded-md bg-[#18181b] px-2.5 py-1 text-[11px] font-semibold text-white">이동</button>
-                              <button type="button" onClick={() => void handleApplyMemory(m, 'copy')} className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.12] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181b]"><Copy className="h-3 w-3" />병행 복사</button>
-                              <button type="button" onClick={() => void handleApplyMemory(m, 'merge')} className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-[#0f4c81] px-2.5 py-1 text-[11px] font-semibold text-white"><GitMerge className="h-3 w-3" />통합 병합</button>
-                              <button type="button" onClick={() => void handleApplyMemory(m, 'dismiss')} className="chip-nowrap rounded-md px-2 py-1 text-[11px] text-[#71717a] hover:bg-black/[0.05]">보류</button>
+                              <button type="button" onClick={() => void handleApplyMemory(m, 'move')} className="chip-nowrap rounded-md bg-lx-ink px-2.5 py-1 text-[11.5px] font-semibold text-lx-surface">이동</button>
+                              <button type="button" onClick={() => void handleApplyMemory(m, 'copy')} className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.12] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink"><Copy className="h-3 w-3" />병행 복사</button>
+                              <button type="button" onClick={() => void handleApplyMemory(m, 'merge')} className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink"><GitMerge className="h-3 w-3" />통합 병합</button>
+                              <button type="button" onClick={() => void handleApplyMemory(m, 'dismiss')} className="chip-nowrap rounded-md px-2 py-1 text-[11.5px] text-lx-muted hover:bg-black/[0.05]">보류</button>
                             </div>
                           )}
                           {canManageBoard && (m.status === 'applied' || m.status === 'auto_applied') && (
@@ -3007,7 +3165,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleApplyMemory(m, 'revert')}
-                                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900"
+                                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11.5px] font-semibold text-amber-900"
                               >
                                 <RotateCcw className="h-3 w-3" />
                                 <span>작업 되돌리기 (Undo)</span>
@@ -3024,11 +3182,11 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                 {subTab === 'publish' && (
                   <div className="space-y-4">
                     {canManageBoard && (
-                      <div className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-4 space-y-3">
+                      <div className="rounded-xl border border-black/[0.08] bg-lx-surface p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <Layers className="h-4 w-4 text-[#0f4c81]" />
-                            <h3 className="text-xs font-semibold text-[#18181b]">
+                            <Layers className="h-4 w-4 text-lx-accent" />
+                            <h3 className="text-xs font-semibold text-lx-ink">
                               4역할 전문가 위원회 정규 PDF · Word · 한글(HWPX) 편찬 스튜디오
                             </h3>
                           </div>
@@ -3049,24 +3207,24 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 }
                               }}
                               title="54항목 전문가 품질 점검 실행"
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181b] hover:bg-[#f7f7f5] disabled:opacity-50"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-50"
                             >
-                              <ShieldCheck className="h-3 w-3 text-[#0f4c81]" />
+                              <ShieldCheck className="h-3 w-3 text-lx-accent" />
                               <span>품질 점검</span>
                             </button>
                             {isAdmin && (
                               <button
                                 type="button"
                                 onClick={() => setShowConfigModal(true)}
-                                className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181b] hover:bg-[#f7f7f5]"
+                                className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover"
                               >
-                                <Stamp className="h-3 w-3 text-[#0f4c81]" />
+                                <Stamp className="h-3 w-3 text-lx-accent" />
                                 <span>표지 · 결재선 맞춤 설정</span>
                               </button>
                             )}
                           </div>
                         </div>
-                        <p className="text-[11.5px] leading-relaxed text-[#52525b]">
+                        <p className="text-[11.5px] leading-relaxed text-lx-ink-2">
                           ① 체계·목차 설계 → ② 총회헌법·정관·시행세칙 수치·결재권자 정밀 충돌 감사 → ③ 표준 서식·체크리스트·신·구조문 대조표 편집 → ④ A4 PDF · Word(.docx) · 한글(.hwpx) 3종 동시 조판
                         </p>
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -3104,11 +3262,11 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             value={compileCustomSlots}
                             onChange={(e) => setCompileCustomSlots(e.target.value)}
                             placeholder="결재 칸을 쉼표로 입력 (예: 총무, 부장, 지도교역자, 당회장)"
-                            className="w-full rounded-lg border border-[#0f4c81]/35 bg-white px-3 py-2 text-xs"
+                            className="w-full rounded-lg border border-lx-accent-border bg-white px-3 py-2 text-xs"
                           />
                         )}
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[#3f3f46]">
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-lx-ink-2">
                             <input
                               type="checkbox"
                               checked={compileIncludeImages}
@@ -3122,7 +3280,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               type="button"
                               disabled={compiling}
                               onClick={() => void handleCompilePdf('draft')}
-                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-[#0f4c81] bg-white px-3.5 py-2 text-xs font-semibold text-[#0f4c81] transition hover:bg-[#0f4c81]/5 disabled:opacity-50"
+                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-lx-accent bg-white px-3.5 py-2 text-xs font-semibold text-lx-accent transition hover:bg-lx-accent-soft disabled:opacity-50"
                             >
                               {compiling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileEdit className="h-3.5 w-3.5" />}
                               <span>초안 먼저 검토 · 직접 편집</span>
@@ -3131,7 +3289,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               type="button"
                               disabled={compiling}
                               onClick={() => void handleCompilePdf('direct')}
-                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#27272a] disabled:opacity-50"
+                              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface transition hover:opacity-90 disabled:opacity-50"
                             >
                               {compiling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookCheck className="h-3.5 w-3.5" />}
                               <span>{compiling ? '전문가 위원회 편찬 중...' : '원클릭 PDF · Word · HWPX 편찬'}</span>
@@ -3143,10 +3301,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           <div className="space-y-1.5 rounded-lg border border-black/[0.07] bg-white p-3">
                             {compileStages.map((st, idx) => (
                               <div key={idx} className="flex items-start gap-2 text-xs">
-                                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
+                                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-lx-accent" />
                                 <div>
-                                  <span className="font-semibold text-[#18181b]">[{st.stage}/4 {st.role}]</span>{' '}
-                                  <span className="text-[#52525b]">{st.message}</span>
+                                  <span className="font-semibold text-lx-ink">[{st.stage}/4 {st.role}]</span>{' '}
+                                  <span className="text-lx-ink-2">{st.message}</span>
                                 </div>
                               </div>
                             ))}
@@ -3155,9 +3313,50 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       </div>
                     )}
 
+                    {/* Arbitrary A <-> B Publication Compare Bar */}
+                    {detail.publications.length >= 2 && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-lx-border bg-lx-rail p-3">
+                        <span className="text-xs font-semibold text-lx-ink">판본 임의 대조 (A ↔ B)</span>
+                        <select
+                          aria-label="비교 기준 판본 A"
+                          value={compareLeftPubId || detail.publications[1]?.id || ''}
+                          onChange={(e) => setCompareLeftPubId(e.target.value)}
+                          className="rounded-lg border border-lx-border bg-lx-surface px-2.5 py-1.5 text-xs text-lx-ink"
+                        >
+                          {detail.publications.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.version_label} · {p.title}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-xs text-lx-muted">↔</span>
+                        <select
+                          aria-label="비교 대상 판본 B"
+                          value={compareRightPubId || detail.publications[0]?.id || ''}
+                          onChange={(e) => setCompareRightPubId(e.target.value)}
+                          className="rounded-lg border border-lx-border bg-lx-surface px-2.5 py-1.5 text-xs text-lx-ink"
+                        >
+                          {detail.publications.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.version_label} · {p.title}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={comparingPubs}
+                          onClick={() => void handleCompareAnyPubs()}
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:opacity-90 disabled:opacity-45"
+                        >
+                          <FileDiff className="h-3.5 w-3.5" />
+                          <span>{comparingPubs ? '비교 중...' : 'LCS 비교 열기'}</span>
+                        </button>
+                      </div>
+                    )}
+
                     {/* Published Versions List */}
                     {detail.publications.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-[#8a8a8e]">
+                      <div className="rounded-xl border border-dashed border-black/[0.12] p-10 text-center text-xs text-lx-faint">
                         아직 편찬된 정규 규정집 판본이 없습니다.
                       </div>
                     ) : (
@@ -3172,24 +3371,39 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                               <div className="flex flex-wrap items-start justify-between gap-2">
                                 <div>
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <span className="chip-nowrap rounded bg-[#18181b] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                                    <span className="chip-nowrap rounded bg-lx-ink px-2 py-0.5 text-[11.5px] font-bold text-lx-surface">
                                       {pub.version_label}
                                     </span>
-                                    <h4 className="text-sm font-semibold text-[#18181b]">{pub.title}</h4>
+                                    <h4 className="text-sm font-semibold text-lx-ink">{pub.title}</h4>
                                     {pub.published_doc_id && (
-                                      <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800">
+                                      <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                                         <FileCheck2 className="h-3 w-3" />
                                         행정 Q&A 편입 완료
                                       </span>
                                     )}
                                     {(pub.forms_registered || 0) > 0 && (
-                                      <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-[#0f4c81]/10 px-2 py-0.5 text-[10.5px] font-semibold text-[#0f4c81]">
+                                      <span className="chip-nowrap inline-flex items-center gap-1 rounded bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                                         <ClipboardCheck className="h-3 w-3" />
                                         서식 보관함 {pub.forms_registered}종 등록됨
                                       </span>
                                     )}
+                                    {(pub.seal_sha256 || sealResults[pub.id]?.seal_sha256) && (
+                                      <span
+                                        title={`SHA-256 봉인: ${sealResults[pub.id]?.seal_sha256 || pub.seal_sha256}`}
+                                        className={`chip-nowrap inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11.5px] font-semibold ${
+                                          sealResults[pub.id]?.valid === false
+                                            ? 'bg-red-50 text-red-700'
+                                            : 'bg-emerald-50 text-emerald-800'
+                                        }`}
+                                      >
+                                        <ShieldCheck className="h-3 w-3" />
+                                        <span>
+                                          SHA-256 {(sealResults[pub.id]?.seal_sha256 || pub.seal_sha256 || '').slice(0, 8)}
+                                        </span>
+                                      </span>
+                                    )}
                                   </div>
-                                  <p className="mt-1 text-[11px] text-[#8a8a8e]">
+                                  <p className="mt-1 text-[11.5px] text-lx-faint">
                                     편찬일: {pub.created_at.slice(0, 16).replace('T', ' ')} · {pub.committee_report.chapter_count || 0}개 장 · 표준 서식 {pub.committee_report.form_count || 0}종
                                     {(pub.committee_report.image_count || 0) > 0 ? ` · 참고 이미지 ${pub.committee_report.image_count}장` : ''}
                                     {' · '}PDF {Math.round((pub.committee_report.pdf_bytes || 0) / 1024)} KB
@@ -3203,7 +3417,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                   <button
                                     type="button"
                                     onClick={() => setPreviewPub(previewPub?.id === pub.id ? null : pub)}
-                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1.5 text-xs font-semibold text-[#18181b]"
+                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1.5 text-xs font-semibold text-lx-ink"
                                   >
                                     <Eye className="h-3.5 w-3.5" />
                                     <span>{previewPub?.id === pub.id ? '미리보기 닫기' : '미리보기'}</span>
@@ -3216,7 +3430,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         `${pub.title}_${pub.version_label}.pdf`
                                       )
                                     }
-                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white"
+                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-ink px-3 py-1.5 text-xs font-semibold text-lx-surface"
                                   >
                                     <Download className="h-3.5 w-3.5" />
                                     <span>정규 PDF</span>
@@ -3229,7 +3443,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                         `${pub.title}_${pub.version_label}.docx`
                                       )
                                     }
-                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#3f3f46]"
+                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-lx-ink-2"
                                   >
                                     <FileText className="h-3.5 w-3.5" />
                                     <span>Word</span>
@@ -3243,7 +3457,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                           `${pub.title}_${pub.version_label}.hwpx`
                                         )
                                       }
-                                      className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-[#0f4c81]/30 bg-[#0f4c81]/[0.05] px-2.5 py-1.5 text-xs font-semibold text-[#0f4c81]"
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-accent-border bg-lx-accent/[0.05] px-2.5 py-1.5 text-xs font-semibold text-lx-accent"
                                     >
                                       <FileSpreadsheet className="h-3.5 w-3.5" />
                                       <span>한글(HWPX)</span>
@@ -3259,13 +3473,32 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       <span>신·구조문 대조표</span>
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifySeal(pub.id)}
+                                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-surface px-2.5 py-1.5 text-xs font-semibold text-lx-ink hover:bg-lx-hover"
+                                  >
+                                    <ShieldCheck className="h-3.5 w-3.5 text-lx-accent" />
+                                    <span>봉인 검증</span>
+                                  </button>
+                                  {canManageBoard && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleForkPub(pub)}
+                                      className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-surface px-2.5 py-1.5 text-xs font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-45"
+                                    >
+                                      <GitFork className="h-3.5 w-3.5 text-lx-accent" />
+                                      <span>개정 포크</span>
+                                    </button>
+                                  )}
                                 </div>
                               </div>
 
                               {/* v4.0 Law Hierarchy Conflict Audit Summary */}
                               {pub.law_audit && pub.law_audit.length > 0 && (
-                                <div className="rounded-lg border border-black/[0.06] bg-[#fafaf9] p-3 space-y-1.5">
-                                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0f4c81]">
+                                <div className="rounded-lg border border-black/[0.06] bg-lx-surface p-3 space-y-1.5">
+                                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-lx-accent">
                                     <ShieldCheck className="h-3.5 w-3.5" />
                                     <span>상위 법규 위계 정밀 감사 결과 ({pub.law_audit.length}건 대조)</span>
                                   </div>
@@ -3273,7 +3506,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     const isConf = la.status.includes('충돌');
                                     const isWarn = la.status.includes('권고') || la.status.includes('보완');
                                     return (
-                                      <p key={i} className="flex items-start gap-1.5 text-[11px] text-[#3f3f46]">
+                                      <p key={i} className="flex items-start gap-1.5 text-[11.5px] text-lx-ink-2">
                                         {isConf ? (
                                           <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
                                         ) : isWarn ? (
@@ -3282,7 +3515,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
                                         )}
                                         <span>
-                                          <strong className={isConf ? 'text-red-700' : isWarn ? 'text-amber-800' : 'text-[#18181b]'}>
+                                          <strong className={isConf ? 'text-red-700' : isWarn ? 'text-amber-800' : 'text-lx-ink'}>
                                             [{la.status}] {la.source}
                                           </strong>{' '}
                                           — {la.note}
@@ -3299,7 +3532,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                   <select
                                     value={publishReplaceMap[pub.id] || ''}
                                     onChange={(e) => setPublishReplaceMap({ ...publishReplaceMap, [pub.id]: e.target.value })}
-                                    className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1.5 text-xs"
+                                    className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1.5 text-xs"
                                   >
                                     <option value="">새 공식 규정 문서로 [행정 Q&A]에 등록</option>
                                     {qaDocuments.map((d) => (
@@ -3312,7 +3545,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     type="button"
                                     disabled={busy}
                                     onClick={() => void handlePublishToQa(pub)}
-                                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-45"
+                                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-45"
                                   >
                                     <FileCheck2 className="h-3.5 w-3.5" />
                                     <span>행정 Q&A 편입</span>
@@ -3321,7 +3554,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                     type="button"
                                     disabled={busy}
                                     onClick={() => void handleRegisterFormsToVault(pub)}
-                                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-[#0f4c81] bg-white px-3 py-1.5 text-xs font-semibold text-[#0f4c81] hover:bg-[#0f4c81]/5 disabled:opacity-45"
+                                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-lx-accent bg-white px-3 py-1.5 text-xs font-semibold text-lx-accent hover:bg-lx-accent-soft disabled:opacity-45"
                                   >
                                     <ClipboardCheck className="h-3.5 w-3.5" />
                                     <span>서식 보관함 등록</span>
@@ -3331,7 +3564,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
                               {/* Live HTML Publication Preview Frame */}
                               {previewPub?.id === pub.id && (
-                                <div className="overflow-hidden rounded-xl border border-black/[0.12] bg-[#f4f4f2] p-2">
+                                <div className="overflow-hidden rounded-xl border border-black/[0.12] bg-lx-subtle p-2">
                                   <iframe
                                     title={`${pub.title} 미리보기`}
                                     sandbox="allow-same-origin"
@@ -3437,6 +3670,23 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           title={`${detail.board.title} 규정집`}
           report={stdQualityModal}
           onClose={() => setStdQualityModal(null)}
+        />
+      )}
+
+      {detail && (
+        <StdBlastRadiusModal
+          open={showBlastRadius}
+          boardId={detail.board.id}
+          boardTitle={detail.board.title}
+          onCreateFollowupFlag={async (summaryText) => {
+            await api.stdAddComment(detail.board.id, {
+              content: summaryText,
+              kind: 'decision',
+            });
+            await refreshActiveBoard();
+            flashNotice('파급도 수정 플래그가 과제 결정 기록에 등록되었습니다.');
+          }}
+          onClose={() => setShowBlastRadius(false)}
         />
       )}
 

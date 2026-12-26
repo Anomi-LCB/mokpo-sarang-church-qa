@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { ConfirmModal } from './ConfirmModal';
+import { LxSkeleton } from './ui/LxPrimitives';
 import type { CollabGroup, MemberDirectoryItem } from '../types';
 
 interface Props {
@@ -235,16 +236,16 @@ export const GroupsModal: React.FC<Props> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-lx-surface px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-lx-accent-soft text-lx-accent">
               <Users className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-[#18181b]">그룹 · 초대 협업 관리</h3>
-              <p className="text-[11px] text-[#71717a]">
-                초대된 그룹 멤버끼리 <strong className="text-[#18181b]">공동 채팅방</strong>과{' '}
-                <strong className="text-[#18181b]">행정 표준화 과제</strong>를 실시간으로 함께 작업합니다.
+              <h3 className="text-sm font-semibold text-lx-ink">그룹 · 초대 협업 관리</h3>
+              <p className="text-[11.5px] text-lx-muted">
+                초대된 그룹 멤버끼리 <strong className="text-lx-ink">공동 채팅방</strong>과{' '}
+                <strong className="text-lx-ink">행정 표준화 과제</strong>를 실시간으로 함께 작업합니다.
               </p>
             </div>
           </div>
@@ -252,19 +253,19 @@ export const GroupsModal: React.FC<Props> = ({
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1.5 text-[#71717a] hover:bg-black/[0.06]"
+            className="rounded-lg p-1.5 text-lx-muted hover:bg-black/[0.06]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Sub-tabs */}
-        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-black/[0.07] bg-[#f7f7f5] px-4 pt-2">
+        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-black/[0.07] bg-lx-subtle px-4 pt-2">
           <button
             type="button"
             onClick={() => setTab('groups')}
             className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
-              tab === 'groups' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+              tab === 'groups' ? 'border-lx-accent text-lx-accent' : 'border-transparent text-lx-muted hover:text-lx-ink'
             }`}
           >
             <Users className="h-3.5 w-3.5" />
@@ -275,7 +276,7 @@ export const GroupsModal: React.FC<Props> = ({
               type="button"
               onClick={() => setTab('permissions')}
               className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
-                tab === 'permissions' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+                tab === 'permissions' ? 'border-lx-accent text-lx-accent' : 'border-transparent text-lx-muted hover:text-lx-ink'
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -286,7 +287,7 @@ export const GroupsModal: React.FC<Props> = ({
             type="button"
             onClick={() => setTab('recovery')}
             className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
-              tab === 'recovery' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a] hover:text-[#18181b]'
+              tab === 'recovery' ? 'border-lx-accent text-lx-accent' : 'border-transparent text-lx-muted hover:text-lx-ink'
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
@@ -308,19 +309,19 @@ export const GroupsModal: React.FC<Props> = ({
           )}
 
           {loading ? (
-            <div className="flex h-40 items-center justify-center text-[#8a8a8e]">
-              <Loader2 className="h-5 w-5 animate-spin" />
+            <div className="py-4">
+              <LxSkeleton lines={4} />
             </div>
           ) : tab === 'groups' ? (
             <div className="space-y-4">
               {/* Join by 6-char invite code */}
               <form
                 onSubmit={handleJoin}
-                className="flex flex-wrap items-center gap-2 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3.5"
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-black/[0.08] bg-lx-surface p-3.5"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-[#18181b]">초대 코드로 그룹 참여하기</p>
-                  <p className="text-[11px] text-[#71717a]">전달받은 6자리 초대 코드를 입력하면 즉시 그룹에 참여됩니다.</p>
+                  <p className="text-xs font-semibold text-lx-ink">초대 코드로 그룹 참여하기</p>
+                  <p className="text-[11.5px] text-lx-muted">전달받은 6자리 초대 코드를 입력하면 즉시 그룹에 참여됩니다.</p>
                 </div>
                 <input
                   type="text"
@@ -328,12 +329,12 @@ export const GroupsModal: React.FC<Props> = ({
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   placeholder="초대 코드 (예: AB3K9P)"
                   maxLength={12}
-                  className="min-w-0 flex-1 rounded-lg border border-black/[0.12] bg-white px-3 py-2 font-mono text-[16px] font-semibold tracking-widest uppercase outline-none focus:border-[#0f4c81] sm:w-44 sm:flex-none sm:text-xs"
+                  className="min-w-0 flex-1 rounded-lg border border-black/[0.12] bg-white px-3 py-2 font-mono text-[16px] font-semibold tracking-widest uppercase lx-focus-ring focus:border-lx-accent sm:w-44 sm:flex-none sm:text-xs"
                 />
                 <button
                   type="submit"
                   disabled={joinCode.trim().length < 4 || busy}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-45"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3.5 py-2 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-45"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
                   <span>참여</span>
@@ -344,8 +345,8 @@ export const GroupsModal: React.FC<Props> = ({
               {canCreate ? (
                 <form onSubmit={handleCreate} className="space-y-2.5 rounded-xl border border-black/[0.08] p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold text-[#18181b]">새 협업 그룹 개설</h4>
-                    <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                    <h4 className="text-xs font-semibold text-lx-ink">새 협업 그룹 개설</h4>
+                    <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                       개설 권한 보유
                     </span>
                   </div>
@@ -356,28 +357,28 @@ export const GroupsModal: React.FC<Props> = ({
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
                       placeholder="그룹 이름 (예: 재정부 실무팀, 교역자 전체, 교육선교부)"
-                      className="rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] outline-none focus:border-[#18181b] sm:text-xs"
+                      className="rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] lx-focus-ring focus:border-lx-ink sm:text-xs"
                     />
                     <input
                       type="text"
                       value={newDesc}
                       onChange={(e) => setNewDesc(e.target.value)}
                       placeholder="간단한 설명 (선택)"
-                      className="rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] outline-none focus:border-[#18181b] sm:text-xs"
+                      className="rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] lx-focus-ring focus:border-lx-ink sm:text-xs"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={newName.trim().length < 2 || busy}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-45"
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-3.5 py-2 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-45"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>그룹 만들기</span>
                   </button>
                 </form>
               ) : (
-                <div className="flex items-center gap-2 rounded-xl border border-black/[0.07] bg-[#fafaf9] px-3.5 py-2.5 text-[11.5px] text-[#52525b]">
-                  <Shield className="h-4 w-4 shrink-0 text-[#0f4c81]" />
+                <div className="flex items-center gap-2 rounded-xl border border-black/[0.07] bg-lx-surface px-3.5 py-2.5 text-[11.5px] text-lx-ink-2">
+                  <Shield className="h-4 w-4 shrink-0 text-lx-accent" />
                   <span>
                     새 그룹 개설은 <strong>관리자 또는 그룹 개설 권한을 부여받은 담당자</strong>만 가능합니다. 위에서 초대 코드로 그룹에 참여하거나 관리자에게 권한 부여를 요청하세요.
                   </span>
@@ -386,7 +387,7 @@ export const GroupsModal: React.FC<Props> = ({
 
               {/* Joined / Managed Groups List */}
               {groups.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-black/[0.12] p-8 text-center text-xs text-[#8a8a8e]">
+                <div className="rounded-xl border border-dashed border-black/[0.12] p-8 text-center text-xs text-lx-faint">
                   아직 참여 중인 그룹이 없습니다. 초대 코드를 입력하거나 새 그룹을 개설해 보세요.
                 </div>
               ) : (
@@ -400,30 +401,30 @@ export const GroupsModal: React.FC<Props> = ({
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <h4 className="text-sm font-semibold text-[#18181b]">{g.name}</h4>
-                              <span className="chip-nowrap rounded-full bg-[#f7f7f5] px-2 py-0.5 text-[10.5px] font-semibold text-[#52525b]">
+                              <h4 className="text-sm font-semibold text-lx-ink">{g.name}</h4>
+                              <span className="chip-nowrap rounded-full bg-lx-subtle px-2 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
                                 멤버 {g.member_count}명
                               </span>
                               {g.my_role === 'leader' && (
-                                <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f4c81]">
+                                <span className="chip-nowrap rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                                   그룹장
                                 </span>
                               )}
                             </div>
-                            {g.description && <p className="mt-0.5 text-xs text-[#71717a]">{g.description}</p>}
+                            {g.description && <p className="mt-0.5 text-xs text-lx-muted">{g.description}</p>}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <div className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5">
-                              <span className="text-[10.5px] text-[#71717a]">초대코드</span>
-                              <code className="font-mono text-xs font-bold tracking-wider text-[#0f4c81]">
+                            <div className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.1] bg-lx-surface px-2.5">
+                              <span className="text-[11.5px] text-lx-muted">초대코드</span>
+                              <code className="font-mono text-xs font-bold tracking-wider text-lx-accent">
                                 {g.invite_code}
                               </code>
                               <button
                                 type="button"
                                 onClick={() => copyText(g.id, g.invite_code)}
                                 title="초대 코드 복사"
-                                className="rounded p-0.5 text-[#52525b] hover:bg-black/[0.06]"
+                                className="rounded p-0.5 text-lx-ink-2 hover:bg-black/[0.06]"
                               >
                                 {copiedId === g.id ? (
                                   <Check className="h-3 w-3 text-emerald-600" />
@@ -436,7 +437,7 @@ export const GroupsModal: React.FC<Props> = ({
                               type="button"
                               onClick={() => void handleShowQr(g.id)}
                               title="초대 QR / 링크 보기"
-                              className="chip-nowrap inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
+                              className="chip-nowrap inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
                             >
                               <QrCode className="h-3.5 w-3.5" />
                               <span>QR</span>
@@ -450,7 +451,7 @@ export const GroupsModal: React.FC<Props> = ({
                                     void api.regenerateGroupCode(g.id).then(() => loadAll())
                                   }
                                   title="초대 코드 재발급"
-                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.1] bg-white text-[#71717a] hover:bg-[#f7f7f5] hover:text-[#18181b]"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.1] bg-white text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
                                 >
                                   <RefreshCw className="h-3.5 w-3.5" />
                                 </button>
@@ -459,7 +460,7 @@ export const GroupsModal: React.FC<Props> = ({
                                   disabled={busy}
                                   onClick={() => setDeleteTarget({ id: g.id, name: g.name })}
                                   title="그룹 삭제"
-                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.1] bg-white text-[#8a8a8e] hover:bg-red-50 hover:text-red-600"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.1] bg-white text-lx-faint hover:bg-red-50 hover:text-red-600"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -470,7 +471,7 @@ export const GroupsModal: React.FC<Props> = ({
 
                         {/* QR Invite Box */}
                         {qrMap[g.id] && (
-                          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-black/[0.07] bg-[#fafaf9] p-3">
+                          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-black/[0.07] bg-lx-surface p-3">
                             <img
                               data-paper="a4"
                               src={qrMap[g.id].qr_data_url}
@@ -478,15 +479,15 @@ export const GroupsModal: React.FC<Props> = ({
                               className="h-24 w-24 rounded-lg border border-black/[0.08] bg-white p-1"
                             />
                             <div className="min-w-0 flex-1 space-y-1.5">
-                              <p className="text-xs font-semibold text-[#18181b]">초대 링크 · QR로 바로 참여</p>
+                              <p className="text-xs font-semibold text-lx-ink">초대 링크 · QR로 바로 참여</p>
                               <div className="flex items-center gap-1.5">
-                                <code className="min-w-0 flex-1 truncate rounded bg-white px-2 py-1 text-[11px] ring-1 ring-black/[0.07]">
+                                <code className="min-w-0 flex-1 truncate rounded bg-white px-2 py-1 text-[11.5px] ring-1 ring-black/[0.07]">
                                   {qrMap[g.id].join_url}
                                 </code>
                                 <button
                                   type="button"
                                   onClick={() => copyText(`url_${g.id}`, qrMap[g.id].join_url)}
-                                  className="chip-nowrap rounded-md bg-[#18181b] px-2.5 py-1 text-[11px] font-semibold text-white"
+                                  className="chip-nowrap rounded-md bg-lx-ink px-2.5 py-1 text-[11.5px] font-semibold text-lx-surface"
                                 >
                                   {copiedId === `url_${g.id}` ? '복사됨' : '링크 복사'}
                                 </button>
@@ -500,10 +501,10 @@ export const GroupsModal: React.FC<Props> = ({
                           {g.members.map((m) => (
                             <span
                               key={m.owner_id}
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-[#fafaf9] px-2.5 py-1 text-[11px] text-[#27272a]"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-lx-surface px-2.5 py-1 text-[11.5px] text-lx-ink"
                             >
                               <span className="font-medium">{m.member_label}</span>
-                              {m.role === 'leader' && <span className="text-[10px] text-[#0f4c81]">(장)</span>}
+                              {m.role === 'leader' && <span className="text-[11.5px] text-lx-accent">(장)</span>}
                               {(isLeaderOrAdmin || m.owner_id === currentOwnerId) && m.role !== 'leader' && (
                                 <button
                                   type="button"
@@ -514,7 +515,7 @@ export const GroupsModal: React.FC<Props> = ({
                                     })
                                   }
                                   title={m.owner_id === currentOwnerId ? '그룹 나가기' : '멤버 제외'}
-                                  className="text-[#a1a1aa] hover:text-red-600"
+                                  className="text-lx-faint hover:text-red-600"
                                 >
                                   {m.owner_id === currentOwnerId ? (
                                     <LogOut className="h-3 w-3" />
@@ -533,7 +534,7 @@ export const GroupsModal: React.FC<Props> = ({
                             <select
                               value={inviteSelectMap[g.id] || ''}
                               onChange={(e) => setInviteSelectMap({ ...inviteSelectMap, [g.id]: e.target.value })}
-                              className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1.5 text-xs"
+                              className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1.5 text-xs"
                             >
                               <option value="">접속 이력이 있는 교역자·팀원 직접 초대...</option>
                               {invitable.map((im) => (
@@ -546,7 +547,7 @@ export const GroupsModal: React.FC<Props> = ({
                               type="button"
                               disabled={!inviteSelectMap[g.id] || busy}
                               onClick={() => void handleInviteMember(g.id)}
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-ink px-3 py-1.5 text-xs font-semibold text-lx-surface disabled:opacity-40"
                             >
                               <UserPlus className="h-3.5 w-3.5" />
                               <span>직접 초대</span>
@@ -561,28 +562,28 @@ export const GroupsModal: React.FC<Props> = ({
             </div>
           ) : tab === 'permissions' && isAdmin ? (
             <div className="space-y-3">
-              <div className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3.5 text-xs text-[#3f3f46]">
+              <div className="rounded-xl border border-black/[0.08] bg-lx-surface p-3.5 text-xs text-lx-ink-2">
                 <strong>그룹 개설 권한 관리 (관리자 전용):</strong> 아래에서 승인된 담당자·교역자만 새 협업 그룹을 개설할 수 있습니다. 권한이 없는 팀원은 초대 코드로 참여만 가능합니다.
               </div>
               {membersDir.length === 0 ? (
-                <p className="py-8 text-center text-xs text-[#8a8a8e]">아직 접속한 팀원 기록이 없습니다.</p>
+                <p className="py-8 text-center text-xs text-lx-faint">아직 접속한 팀원 기록이 없습니다.</p>
               ) : (
                 <div className="divide-y divide-black/[0.06] rounded-xl border border-black/[0.08] bg-white">
                   {membersDir.map((m) => (
                     <div key={m.owner_id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-[#18181b]">{m.label}</span>
-                          <span className="chip-nowrap rounded bg-[#f7f7f5] px-1.5 py-0.5 text-[10px] font-medium text-[#52525b]">
+                          <span className="text-xs font-semibold text-lx-ink">{m.label}</span>
+                          <span className="chip-nowrap rounded bg-lx-subtle px-1.5 py-0.5 text-[11.5px] font-medium text-lx-ink-2">
                             {m.role === 'admin' ? '관리자' : '교역자/팀원'}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[10.5px] text-[#8a8a8e]">
+                        <p className="mt-0.5 text-[11.5px] text-lx-faint">
                           참여 그룹 {m.group_count || 0}개 · 최근 접속 {m.last_seen_at.slice(0, 16).replace('T', ' ')}
                         </p>
                       </div>
                       {m.role === 'admin' ? (
-                        <span className="chip-nowrap rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+                        <span className="chip-nowrap rounded-full bg-emerald-100 px-2.5 py-1 text-[11.5px] font-semibold text-emerald-800">
                           관리자 기본 보유
                         </span>
                       ) : (
@@ -593,7 +594,7 @@ export const GroupsModal: React.FC<Props> = ({
                           className={`chip-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                             m.can_create_group
                               ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-red-50 hover:border-red-200 hover:text-red-700'
-                              : 'bg-[#18181b] text-white hover:bg-[#27272a]'
+                              : 'bg-lx-ink text-lx-surface hover:opacity-90'
                           }`}
                         >
                           {m.can_create_group ? '개설 권한 보유 중 (회수)' : '그룹 개설 권한 부여'}
@@ -606,15 +607,15 @@ export const GroupsModal: React.FC<Props> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3.5 text-xs leading-relaxed text-[#3f3f46]">
+              <div className="rounded-xl border border-black/[0.08] bg-lx-surface p-3.5 text-xs leading-relaxed text-lx-ink-2">
                 별도 회원가입 없이 기기마다 식별되는 환경에서, <strong>개인 복구 코드</strong>를 한 번 정해 두면 다른 PC나 스마트폰으로 옮겨도 내가 참여한 그룹과 비공개 대화를 그대로 이어서 사용할 수 있습니다.
               </div>
 
               <div className="space-y-2.5 rounded-xl border border-black/[0.08] p-4">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold text-[#18181b]">1. 내 기기 복구 코드 등록 · 변경</h4>
+                  <h4 className="text-xs font-semibold text-lx-ink">1. 내 기기 복구 코드 등록 · 변경</h4>
                   {hasRecovery && (
-                    <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                    <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                       등록됨
                     </span>
                   )}
@@ -631,7 +632,7 @@ export const GroupsModal: React.FC<Props> = ({
                     type="button"
                     disabled={newRecovery.trim().length < 4 || busy}
                     onClick={() => void handleSetRecovery()}
-                    className="chip-nowrap rounded-lg bg-[#18181b] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                    className="chip-nowrap rounded-lg bg-lx-ink px-3.5 py-2 text-xs font-semibold text-lx-surface disabled:opacity-40"
                   >
                     코드 저장
                   </button>
@@ -639,7 +640,7 @@ export const GroupsModal: React.FC<Props> = ({
               </div>
 
               <div className="space-y-2.5 rounded-xl border border-black/[0.08] p-4">
-                <h4 className="text-xs font-semibold text-[#18181b]">2. 다른 기기에서 등록한 내 그룹 불러오기</h4>
+                <h4 className="text-xs font-semibold text-lx-ink">2. 다른 기기에서 등록한 내 그룹 불러오기</h4>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="password"
@@ -652,7 +653,7 @@ export const GroupsModal: React.FC<Props> = ({
                     type="button"
                     disabled={claimRecovery.trim().length < 4 || busy}
                     onClick={() => void handleClaimRecovery()}
-                    className="chip-nowrap rounded-lg bg-[#0f4c81] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                    className="chip-nowrap rounded-lg bg-lx-accent px-3.5 py-2 text-xs font-semibold text-lx-accent-ink disabled:opacity-40"
                   >
                     내 그룹 연결
                   </button>

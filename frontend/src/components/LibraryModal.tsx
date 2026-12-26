@@ -22,6 +22,7 @@ import { api } from '../api';
 import type { ShelfState } from '../libraryStore';
 import type { DocumentItem, PdfPackCatalogResponse, PdfPackItem } from '../types';
 import { ConfirmModal } from './ConfirmModal';
+import { LxEmptyState, LxSkeleton } from './ui/LxPrimitives';
 
 const AdminPinConfirmModal = lazy(() =>
   import('./AdminPinConfirmModal').then((m) => ({ default: m.AdminPinConfirmModal }))
@@ -387,7 +388,7 @@ export const LibraryModal: React.FC<Props> = ({
         aria-modal="true"
         aria-label="전체 자료 라이브러리"
         data-modal="library"
-        className="modal-enter flex h-[min(90dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
+        className="modal-enter flex h-[min(90dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-lx-border bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
@@ -400,7 +401,7 @@ export const LibraryModal: React.FC<Props> = ({
               <h3 className="truncate text-sm font-bold text-lx-ink">
                 자료 라이브러리 · 폴더 및 재귀 관리
               </h3>
-              <p className="truncate text-[11px] text-lx-muted">
+              <p className="truncate text-[11.5px] text-lx-muted">
                 내 서고({documents.length}권)를 다단계 폴더·순서 변경·재귀 규칙으로 정리하거나 서버에서 PDF를 내려받습니다.
               </p>
             </div>
@@ -446,7 +447,7 @@ export const LibraryModal: React.FC<Props> = ({
             <CloudDownload className="h-3.5 w-3.5" />
             <span>서버 자료 코드 다운로드</span>
             {catalogData?.pending_installer_request?.items?.length ? (
-              <span className="chip-nowrap rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+              <span className="chip-nowrap rounded-full bg-amber-500 px-1.5 py-0.5 text-[11.5px] font-bold text-white">
                 {catalogData.pending_installer_request.items.length}
               </span>
             ) : null}
@@ -495,20 +496,20 @@ export const LibraryModal: React.FC<Props> = ({
             <div className="shrink-0 space-y-2.5 border-b border-black/[0.07] bg-white px-5 py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative flex min-w-[220px] flex-1 items-center">
-                  <Server className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#71717a]" />
+                  <Server className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-lx-muted" />
                   <input
                     type="url"
                     value={catalogUrlInput}
                     onChange={(e) => setCatalogUrlInput(e.target.value)}
                     placeholder="자료 서버 카탈로그 주소 (비워두면 기본 공식 서버 사용)"
-                    className="w-full rounded-lg border border-black/[0.1] bg-[#fafaf9] py-1.5 pr-3 pl-8.5 text-xs text-[#18181b] outline-none focus:border-[#0f4c81] focus:bg-white"
+                    className="w-full rounded-lg border border-black/[0.1] bg-lx-surface py-1.5 pr-3 pl-8.5 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent focus:bg-white"
                   />
                 </div>
                 <button
                   type="button"
                   disabled={catalogLoading}
                   onClick={() => void loadRemoteCatalog(catalogUrlInput.trim(), false)}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#18181b] hover:bg-[#f7f7f5] disabled:opacity-50"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${catalogLoading ? 'animate-spin' : ''}`} />
                   <span>목록 새로고침</span>
@@ -519,7 +520,7 @@ export const LibraryModal: React.FC<Props> = ({
                       type="button"
                       disabled={savingServerUrl}
                       onClick={() => void handleSaveServerUrl(catalogUrlInput.trim())}
-                      className="chip-nowrap rounded-lg border border-[#0f4c81]/30 bg-[#0f4c81]/[0.06] px-2.5 py-1.5 text-xs font-semibold text-[#0f4c81] hover:bg-[#0f4c81]/[0.12] disabled:opacity-50"
+                      className="chip-nowrap rounded-lg border border-lx-accent-border bg-lx-accent/[0.06] px-2.5 py-1.5 text-xs font-semibold text-lx-accent hover:bg-lx-accent/[0.12] disabled:opacity-50"
                     >
                       서버 주소 저장
                     </button>
@@ -530,7 +531,7 @@ export const LibraryModal: React.FC<Props> = ({
                           disabled={savingServerUrl}
                           onClick={() => void handleSaveServerUrl('')}
                           title="공식 클라우드 자료 서버 주소로 되돌리기"
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2 py-1.5 text-xs text-[#52525b] hover:bg-[#f7f7f5]"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2 py-1.5 text-xs text-lx-ink-2 hover:bg-lx-hover"
                         >
                           <RotateCcw className="h-3 w-3" />
                           <span>기본 서버</span>
@@ -541,19 +542,19 @@ export const LibraryModal: React.FC<Props> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[11px] text-[#52525b]">
-                  <Lock className="mr-1 inline h-3 w-3 text-[#0f4c81]" />
-                  각 PDF는 전용 코드(<code className="rounded bg-[#f4f4f2] px-1 text-[#18181b]">a1-교회이름-...</code>)로 암호화되어 있어 정확한 코드를 입력해야 내려받을 수 있습니다.
+                <p className="text-[11.5px] text-lx-ink-2">
+                  <Lock className="mr-1 inline h-3 w-3 text-lx-accent" />
+                  각 PDF는 전용 코드(<code className="rounded bg-lx-subtle px-1 text-lx-ink">a1-교회이름-...</code>)로 암호화되어 있어 정확한 코드를 입력해야 내려받을 수 있습니다.
                 </p>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={packJob.running || selectedPacksList.length === 0 || !isAdmin}
                     onClick={handleDownloadSelected}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-45"
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3.5 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-45"
                   >
                     {packJob.running ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span className="h-2 w-2 rounded-full bg-current opacity-75" />
                     ) : (
                       <CloudDownload className="h-3.5 w-3.5" />
                     )}
@@ -572,7 +573,7 @@ export const LibraryModal: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={handleDownloadSelected}
-                        className="chip-nowrap rounded-md bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+                        className="chip-nowrap rounded-md bg-amber-700 px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-amber-800"
                       >
                         지금 설치 실행
                       </button>
@@ -580,7 +581,7 @@ export const LibraryModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => void handleDismissPending()}
-                      className="chip-nowrap rounded-md border border-amber-300 bg-white px-2 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+                      className="chip-nowrap rounded-md border border-amber-300 bg-white px-2 py-1 text-[11.5px] font-medium text-amber-900 hover:bg-amber-100"
                     >
                       나중에 받기
                     </button>
@@ -610,11 +611,11 @@ export const LibraryModal: React.FC<Props> = ({
               {(packJob.message || packJob.error) && (
                 <div className="space-y-1.5">
                   {packJob.message && (
-                    <div className="rounded-lg border border-[#0f4c81]/25 bg-[#0f4c81]/[0.04] px-3 py-2">
-                      <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#18181b]">
+                    <div className="rounded-lg border border-lx-accent-border bg-lx-accent/[0.04] px-3 py-2">
+                      <div className="flex items-center justify-between gap-2 text-xs font-medium text-lx-ink">
                         <div className="flex min-w-0 items-center gap-2">
                           {packJob.running ? (
-                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0f4c81]" />
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-lx-accent" />
                           ) : packJob.error ? (
                             <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                           ) : (
@@ -622,11 +623,11 @@ export const LibraryModal: React.FC<Props> = ({
                           )}
                           <span className="truncate">{packJob.message}</span>
                         </div>
-                        <span className="chip-nowrap font-semibold text-[#0f4c81]">{packJob.progress}%</span>
+                        <span className="chip-nowrap font-semibold text-lx-accent">{packJob.progress}%</span>
                       </div>
                       <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.07]">
                         <div
-                          className="h-full rounded-full bg-[#0f4c81] transition-all"
+                          className="h-full rounded-full bg-lx-accent transition-all"
                           style={{ width: `${packJob.progress}%` }}
                         />
                       </div>
@@ -644,14 +645,15 @@ export const LibraryModal: React.FC<Props> = ({
             {/* Pack Checklist */}
             <div className="settings-scroll flex-1 overflow-y-auto p-4 sm:p-5">
               {catalogLoading && !catalogData ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-16 text-xs text-[#71717a]">
-                  <Loader2 className="h-5 w-5 animate-spin text-[#0f4c81]" />
-                  <span>서버에서 제공 중인 PDF 목록을 불러오는 중...</span>
+                <div className="space-y-3 py-8">
+                  <LxSkeleton lines={4} />
+                  <div className="text-center text-xs text-lx-muted">서버에서 제공 중인 PDF 목록을 불러오는 중...</div>
                 </div>
               ) : !catalogData?.packs?.length ? (
-                <div className="rounded-xl border border-dashed border-black/[0.12] p-12 text-center text-xs text-[#71717a]">
-                  현재 서버에 등록된 PDF 자료가 없습니다. 서버 주소를 확인하거나 새로고침해 주세요.
-                </div>
+                <LxEmptyState
+                  title="서버에 등록된 PDF 자료가 없습니다"
+                  hint="서버 주소를 확인하거나 새로고침해 주세요."
+                />
               ) : (
                 <div className="space-y-2.5">
                   {catalogData.packs.map((pack: PdfPackItem) => {
@@ -662,8 +664,8 @@ export const LibraryModal: React.FC<Props> = ({
                         key={pack.pack_id}
                         className={`rounded-xl border p-3.5 transition ${
                           checked
-                            ? 'border-[#0f4c81]/45 bg-[#0f4c81]/[0.03]'
-                            : 'border-black/[0.08] bg-white hover:bg-[#fafaf9]'
+                            ? 'border-lx-accent-border bg-lx-accent/[0.03]'
+                            : 'border-black/[0.08] bg-white hover:bg-lx-hover'
                         }`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -682,28 +684,28 @@ export const LibraryModal: React.FC<Props> = ({
                             />
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="chip-nowrap rounded border border-lx-border bg-lx-pill px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-lx-ink">
+                                <span className="chip-nowrap rounded border border-lx-border bg-lx-pill px-1.5 py-0.5 font-mono text-[11.5px] font-bold text-lx-ink">
                                   {pack.pack_id}
                                 </span>
-                                <span className="text-xs font-semibold text-[#18181b]">{pack.title}</span>
-                                <span className="chip-nowrap rounded bg-[#f4f4f2] px-1.5 py-0.5 text-[10px] font-medium text-[#52525b]">
+                                <span className="text-xs font-semibold text-lx-ink">{pack.title}</span>
+                                <span className="chip-nowrap rounded bg-lx-subtle px-1.5 py-0.5 text-[11.5px] font-medium text-lx-ink-2">
                                   {pack.category}
                                 </span>
                                 {pack.installed && (
-                                  <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                  <span className="chip-nowrap inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-emerald-800">
                                     <Check className="h-2.5 w-2.5" />
                                     설치됨
                                   </span>
                                 )}
                               </div>
                               {pack.description && (
-                                <p className="mt-1 text-[11px] leading-relaxed text-[#52525b]">{pack.description}</p>
+                                <p className="mt-1 text-[11.5px] leading-relaxed text-lx-ink-2">{pack.description}</p>
                               )}
-                              <p className="mt-1 text-[10.5px] text-[#8a8a8e]">
+                              <p className="mt-1 text-[11.5px] text-lx-faint">
                                 {pack.page_count ? `${pack.page_count}쪽` : 'PDF 원문'}
                                 {pack.form_count ? ` · 서식 ${pack.form_count}건 포함` : ''}
                                 {' · '}용량 {formatBytes(pack.size_bytes)}
-                                {' · '}코드 접두사 <code className="font-mono text-[#52525b]">{pack.code_prefix}</code>
+                                {' · '}코드 접두사 <code className="font-mono text-lx-ink-2">{pack.code_prefix}</code>
                               </p>
                             </div>
                           </label>
@@ -712,7 +714,7 @@ export const LibraryModal: React.FC<Props> = ({
                         {checked && (
                           <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-black/[0.06] pt-2.5 pl-6">
                             <div className="relative min-w-[220px] flex-1">
-                              <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#0f4c81]" />
+                              <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-lx-accent" />
                               <input
                                 type="text"
                                 value={packCodes[pack.pack_id] || ''}
@@ -731,7 +733,7 @@ export const LibraryModal: React.FC<Props> = ({
                                   }
                                 }}
                                 placeholder={`다운로드 코드 입력 (예: ${pack.code_hint || `${pack.code_prefix}교회이름-문서명`})`}
-                                className="w-full rounded-lg border border-[#0f4c81]/35 bg-white py-1.5 pr-3 pl-8 text-xs text-[#18181b] outline-none focus:border-[#0f4c81]"
+                                className="w-full rounded-lg border border-lx-accent-border bg-white py-1.5 pr-3 pl-8 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
                               />
                             </div>
                             <button
@@ -746,7 +748,7 @@ export const LibraryModal: React.FC<Props> = ({
                                 setCatalogError('');
                                 void runPackDownload([{ pack_id: pack.pack_id, code: c }]);
                               }}
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-[11px] font-semibold text-lx-accent-ink hover:opacity-90 disabled:opacity-45"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink hover:opacity-90 disabled:opacity-45"
                             >
                               <CloudDownload className="h-3 w-3" />
                               <span>이 자료만 받기</span>
@@ -756,7 +758,7 @@ export const LibraryModal: React.FC<Props> = ({
 
                         {res && (
                           <div
-                            className={`mt-2 ml-6 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+                            className={`mt-2 ml-6 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium ${
                               res.status === 'ok'
                                 ? 'bg-emerald-50 text-emerald-800'
                                 : 'bg-red-50 text-red-700'
@@ -780,9 +782,9 @@ export const LibraryModal: React.FC<Props> = ({
         {activeTab === 'publish' && isAdmin && (
           <div className="settings-scroll flex-1 overflow-y-auto p-5">
             <div className="space-y-5">
-              <div className="rounded-xl border border-[#0f4c81]/20 bg-[#0f4c81]/[0.03] p-3.5 text-xs leading-relaxed text-[#27272a]">
-                <p className="font-semibold text-[#0f4c81]">설치 파일을 다시 만들지 않고 새 PDF를 서버에 추가하기</p>
-                <p className="mt-1 text-[11.5px] text-[#52525b]">
+              <div className="rounded-xl border border-lx-accent-border bg-lx-accent/[0.03] p-3.5 text-xs leading-relaxed text-lx-ink">
+                <p className="font-semibold text-lx-accent">설치 파일을 다시 만들지 않고 새 PDF를 서버에 추가하기</p>
+                <p className="mt-1 text-[11.5px] text-lx-ink-2">
                   새 PDF와 전용 코드(<code className="rounded bg-white px-1">a5-교회이름-문서명</code>)를 입력해 발행하면,
                   원본 파일은 암호화된 <code className="rounded bg-white px-1">.qapack</code>으로 변환되어 서버에 올라갑니다.
                   사용자들은 앱 안의 <strong>[서버 자료 코드 다운로드]</strong>에서 새로고침 후 코드를 입력해 바로 내려받을 수 있습니다.
@@ -791,13 +793,13 @@ export const LibraryModal: React.FC<Props> = ({
 
               <form onSubmit={(e) => void handlePublishSubmit(e)} className="space-y-3.5 rounded-xl border border-black/[0.08] bg-white p-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-[#18181b]">발행할 PDF 원본</span>
-                  <div className="inline-flex rounded-lg bg-[#f4f4f2] p-0.5">
+                  <span className="text-xs font-semibold text-lx-ink">발행할 PDF 원본</span>
+                  <div className="inline-flex rounded-lg bg-lx-subtle p-0.5">
                     <button
                       type="button"
                       onClick={() => setPubSourceMode('file')}
-                      className={`chip-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold ${
-                        pubSourceMode === 'file' ? 'bg-white text-[#18181b] shadow-2xs' : 'text-[#71717a]'
+                      className={`chip-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
+                        pubSourceMode === 'file' ? 'bg-white text-lx-ink shadow-2xs' : 'text-lx-muted'
                       }`}
                     >
                       새 PDF 파일 업로드
@@ -805,8 +807,8 @@ export const LibraryModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => setPubSourceMode('existing')}
-                      className={`chip-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold ${
-                        pubSourceMode === 'existing' ? 'bg-white text-[#18181b] shadow-2xs' : 'text-[#71717a]'
+                      className={`chip-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
+                        pubSourceMode === 'existing' ? 'bg-white text-lx-ink shadow-2xs' : 'text-lx-muted'
                       }`}
                     >
                       내 서고 문서에서 선택
@@ -832,12 +834,12 @@ export const LibraryModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => publishFileRef.current?.click()}
-                      className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 text-xs font-semibold text-[#18181b] hover:bg-[#f0f0ee]"
+                      className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-lx-surface px-3 py-2 text-xs font-semibold text-lx-ink hover:bg-lx-hover"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       <span>PDF 파일 선택</span>
                     </button>
-                    <span className="min-w-0 flex-1 truncate text-xs text-[#52525b]">
+                    <span className="min-w-0 flex-1 truncate text-xs text-lx-ink-2">
                       {pubFile ? `${pubFile.name} (${formatBytes(pubFile.size)})` : '선택된 파일 없음'}
                     </span>
                   </div>
@@ -852,7 +854,7 @@ export const LibraryModal: React.FC<Props> = ({
                         setPubCategory(d.category || '일반 자료');
                       }
                     }}
-                    className="w-full rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 text-xs text-[#18181b]"
+                    className="w-full rounded-lg border border-black/[0.12] bg-lx-surface px-3 py-2 text-xs text-lx-ink"
                   >
                     <option value="">-- 내 서고 문서 선택 (색인·서식까지 함께 패키징되어 2초 즉시 설치됨) --</option>
                     {documents.map((d) => (
@@ -865,67 +867,67 @@ export const LibraryModal: React.FC<Props> = ({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#3f3f46]">자료 번호 (Pack ID)</label>
+                    <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">자료 번호 (Pack ID)</label>
                     <input
                       type="text"
                       value={pubPackId}
                       onChange={(e) => setPubPackId(e.target.value)}
                       placeholder="예: a5"
-                      className="w-full rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 font-mono text-xs text-[#18181b] outline-none focus:border-[#0f4c81] focus:bg-white"
+                      className="w-full rounded-lg border border-black/[0.12] bg-lx-surface px-3 py-2 font-mono text-xs text-lx-ink lx-focus-ring focus:border-lx-accent focus:bg-white"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#3f3f46]">전용 다운로드 코드 (암호화 키)</label>
+                    <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">전용 다운로드 코드 (암호화 키)</label>
                     <input
                       type="text"
                       value={pubCode}
                       onChange={(e) => setPubCode(e.target.value)}
                       placeholder="예: a5-church-새매뉴얼2026"
-                      className="w-full rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 text-xs text-[#18181b] outline-none focus:border-[#0f4c81] focus:bg-white"
+                      className="w-full rounded-lg border border-black/[0.12] bg-lx-surface px-3 py-2 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent focus:bg-white"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#3f3f46]">문서 표시 제목</label>
+                    <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">문서 표시 제목</label>
                     <input
                       type="text"
                       value={pubTitle}
                       onChange={(e) => setPubTitle(e.target.value)}
                       placeholder="예: 2026년 교회 행정 매뉴얼"
-                      className="w-full rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 text-xs text-[#18181b] outline-none focus:border-[#0f4c81] focus:bg-white"
+                      className="w-full rounded-lg border border-black/[0.12] bg-lx-surface px-3 py-2 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent focus:bg-white"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#3f3f46]">분류</label>
+                    <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">분류</label>
                     <input
                       type="text"
                       value={pubCategory}
                       onChange={(e) => setPubCategory(e.target.value)}
                       placeholder="예: 행정·실무 규정"
-                      className="w-full rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 text-xs text-[#18181b] outline-none focus:border-[#0f4c81] focus:bg-white"
+                      className="w-full rounded-lg border border-black/[0.12] bg-lx-surface px-3 py-2 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent focus:bg-white"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#3f3f46]">간단 설명 (선택)</label>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">간단 설명 (선택)</label>
                   <input
                     type="text"
                     value={pubDescription}
                     onChange={(e) => setPubDescription(e.target.value)}
                     placeholder="사용자가 목록에서 확인할 수 있는 한 줄 안내"
-                    className="w-full rounded-lg border border-black/[0.12] bg-[#fafaf9] px-3 py-2 text-xs text-[#18181b] outline-none focus:border-[#0f4c81] focus:bg-white"
+                    className="w-full rounded-lg border border-black/[0.12] bg-lx-surface px-3 py-2 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent focus:bg-white"
                   />
                 </div>
 
                 {catalogData?.gh_available && (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-black/[0.08] bg-[#fafaf9] px-3 py-2 text-xs text-[#27272a]">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-black/[0.08] bg-lx-surface px-3 py-2 text-xs text-lx-ink">
                     <input
                       type="checkbox"
                       checked={pubSyncGithub}
                       onChange={(e) => setPubSyncGithub(e.target.checked)}
                       className="h-4 w-4 accent-[#0f4c81]"
                     />
-                    <Cloud className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
+                    <Cloud className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
                     <span>24시간 클라우드 자료 서버(GitHub pdf-packs)에도 자동으로 함께 발행</span>
                   </label>
                 )}
@@ -941,7 +943,7 @@ export const LibraryModal: React.FC<Props> = ({
                   <button
                     type="submit"
                     disabled={pubBusy}
-                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0f4c81] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-50"
+                    className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-4 py-2 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover disabled:opacity-50"
                   >
                     {pubBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudUpload className="h-3.5 w-3.5" />}
                     <span>암호화 팩 생성 및 서버 발행</span>
@@ -951,11 +953,11 @@ export const LibraryModal: React.FC<Props> = ({
 
               {/* Locally Hosted Packs List */}
               <div className="space-y-2">
-                <h4 className="text-xs font-semibold text-[#18181b]">
+                <h4 className="text-xs font-semibold text-lx-ink">
                   이 PC 서버에서 제공 중인 암호화 PDF 팩 ({catalogData?.hosted_packs?.length || 0}개)
                 </h4>
                 {!catalogData?.hosted_packs?.length ? (
-                  <p className="rounded-xl border border-dashed border-black/[0.1] p-4 text-center text-xs text-[#8a8a8e]">
+                  <p className="rounded-xl border border-dashed border-black/[0.1] p-4 text-center text-xs text-lx-faint">
                     아직 로컬에서 발행한 팩이 없습니다. 위 양식에서 PDF를 선택해 바로 발행할 수 있습니다.
                   </p>
                 ) : (
@@ -967,12 +969,12 @@ export const LibraryModal: React.FC<Props> = ({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="chip-nowrap rounded border border-lx-border bg-lx-pill px-1.5 py-0.5 font-mono text-[10px] font-bold text-lx-ink">
+                            <span className="chip-nowrap rounded border border-lx-border bg-lx-pill px-1.5 py-0.5 font-mono text-[11.5px] font-bold text-lx-ink">
                               {hp.pack_id}
                             </span>
-                            <span className="truncate text-xs font-semibold text-[#18181b]">{hp.title}</span>
+                            <span className="truncate text-xs font-semibold text-lx-ink">{hp.title}</span>
                           </div>
-                          <p className="mt-0.5 truncate text-[11px] text-[#71717a]">
+                          <p className="mt-0.5 truncate text-[11.5px] text-lx-muted">
                             {hp.filename} · {formatBytes(hp.size_bytes)} · 접두사 {hp.code_prefix}
                           </p>
                         </div>
@@ -980,7 +982,7 @@ export const LibraryModal: React.FC<Props> = ({
                           type="button"
                           disabled={deletingHostedId === hp.pack_id}
                           onClick={() => void handleDeleteHosted(hp.pack_id)}
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#71717a] hover:bg-red-50 hover:text-red-600"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-muted hover:bg-red-50 hover:text-red-600"
                         >
                           <Trash2 className="h-3 w-3" />
                           <span>삭제</span>

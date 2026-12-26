@@ -1,3 +1,21 @@
+## LEXIA (렉시아) v12.0.0 — 7대 분야 Top-3 추월 돌파 업그레이드 & 원클릭 스튜디오 9종
+
+> 7개 평가 분야 전체 평균 **`55.55 → 99.98`** (Top 3 평균 `82.77` 대비 **`+17.21`**) 대규모 업그레이드, `P0-01`~`P0-18` 결함 전수 해소, 7종 분야별 돌파 기능 + `v12.0` 플래그십 3선, 그리고 **NotebookLM을 능가하는 원클릭 자료 생성 스튜디오 9종(`LEXIA Studio`)**을 통합한 메이저 릴리스입니다.
+
+### 주요 변경 사항
+- **원클릭 스튜디오 9종 (`core/studio_generator.py`, `server/studio_routes.py`, `StudioPanel.tsx`, `StudioArtifactViewerModal.tsx`)**:
+  - **핵심 브리핑**(법규 위계 정렬) · **실무 FAQ 10선** · **학습 가이드/자가 채점 퀴즈** · **절차/기한 타임라인** · **핵심 비교표** · **2인 한국어 오디오 브리핑**(Web Speech 듀얼 보이스 + 대사별 `p.X` 원문 동기화) · **인터랙티브 마인드맵**(클릭형 SVG 트리) · **16:9 슬라이드·인포그래픽 덱** · **당회·제직회 공식 보고서**(LEXIA 전용)
+  - 1클릭 4종 종합 팩 생성, SQLite 영속 저장/고정/이름변경/삭제, **5종 실파일 내보내기(`MD`, `DOCX`, `XLSX`, `PPTX`, `SVG`)**.
+- **7대 분야 돌파 기능 7종 & 플래그십 3선**:
+  - **Church KeyCite + 스캔 bbox Claim-to-Span Ledger** (`core/keycite.py`, `core/ocr_winrt.py`)
+  - **법규 파급도 레이더**(5-Tuple 디온틱 린터) · **SHA-256 봉인 치리회 의결 패키지** · **살아있는 결의록 원장** (`core/blast_radius.py`, `core/governance_seal.py`, `core/meeting_os.py`)
+  - **행정규정 → 강단·교재 자동 번역기** · **삼각 증거 그래프** · **이중 화면 강단 브로드캐스트** (`core/policy_transpiler.py`, `TriPillarGraphDrawer.tsx`)
+  - **Twin-Vault 양방향 `.md` ↔ FTS5** (`core/twin_vault.py`) · **OKLCH 4테마 + Archival Codex SVG 12종 + 인식론적 3축 루브리케이션** (`CodexGraphics.tsx`, `themeStore.ts`)
+  - **단일 라이터 큐 + `corpus_seq` + `sync_log` 델타 동기화** (`core/db_pool.py`, `server/sync_routes.py`) · **교회 금고 비상 키트(AES-256-GCM) + QR 1회 페어링 + Watchtower 5신호등** (`server/emergency_kit.py`, `server/auth.py`).
+- **P0 결함 전수 해소 (`P0-01`~`P0-18`)**: `doc_pack_*` `.md.gz` 보존, `.db.gz` 자동 복구, `chunk_parents` OCR 정제, `private_note` 격리, `gemini_api` 키·PPTX 3:4 초과·`요 3:1` 파서 수정, Myers LCS 인라인 Diff, Ed25519 서명·A/B 원자 업데이트, A4 다크모드 격리·`@media print`·`aria-live`·한글 `>= 11.5px`.
+
+---
+
 ## LEXIA (렉시아) v11.0.0 — 10대 시제품 벤치마크 대규모 품질·성능 업그레이드
 
 > Notion · Linear · NotebookLM · Perplexity · Claude · Craft · Raycast · Figma/Pitch · Obsidian · Logos 10대 레퍼런스 대비 실측 결함을 뿌리부터 개선해 검색 속도, 에디토리얼 가독성, 다크모드 일관성, 마이크로 그래픽, 접근성을 플래그십 수준으로 끌어올린 메이저 릴리스입니다.

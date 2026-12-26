@@ -486,3 +486,53 @@ export async function countCachedFormPdfs(): Promise<number> {
     return 0;
   }
 }
+
+/**
+ * P0-05: Purge all offline caches (IndexedDB bundles, CacheStorage PDFs, and ETag keys)
+ * on logout, HTTP 401, or X-Lexia-Wipe-Offline: 1 header.
+ */
+export async function purgeAllOfflineData(): Promise<void> {
+  // 1. Close & delete IndexedDB ('church_search_offline_db')
+  try {
+    if (_idbPromise) {
+      const db = await _idbPromise.catch(() => null);
+      db?.close();
+      _idbPromise = null;
+    }
+    if (typeof indexedDB !== 'undefined') {
+      await new Promise<void>((resolve) => {
+        const req = indexedDB.deleteDatabase(DB_NAME);
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+      });
+    }
+  } catch {
+    // ignore
+  }
+
+  // 2. Delete CacheStorage ('church-search-offline-pdfs-v1')
+  try {
+    if (typeof caches !== 'undefined') {
+      await caches.delete(OFFLINE_PDF_CACHE);
+    }
+  } catch {
+    // ignore
+  }
+
+  // 3. Remove ETag & legacy auth keys from localStorage
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('church_search_offline_etag_') || k === 'church_search_auth_token')) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    }
+  } catch {
+    // ignore
+  }
+}

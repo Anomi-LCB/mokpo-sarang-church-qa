@@ -29,9 +29,11 @@ import { api, authHeaders, isIOS, isStandalonePWA, setStoredToken } from './api'
 import type { AdminTab } from './components/AdminModal';
 import { ChatPanel } from './components/ChatPanel';
 import { FormsVault } from './components/FormsVault';
+import { StudioPanel } from './components/StudioPanel';
 import { LexiaLogo } from './components/LexiaLogo';
 import { PinGate } from './components/PinGate';
 import { SourcesPanel } from './components/SourcesPanel';
+import { LxLiveRegion, announceLive } from './components/ui/LxPrimitives';
 import {
   loadShelfState,
   resolveShelfDocuments,
@@ -39,7 +41,15 @@ import {
   type ShelfState,
 } from './libraryStore';
 import { loadUserProfile } from './profileStore';
-import { applyThemeMode, loadThemeMode, resolveIsDark, type ThemeMode } from './themeStore';
+import {
+  applyThemeId,
+  applyThemeMode,
+  loadThemeId,
+  loadThemeMode,
+  resolveIsDark,
+  THEME_META,
+  type ThemeMode,
+} from './themeStore';
 
 // Lazy-loaded heavy modals & secondary workspace for 2x faster cold boot
 const AdminModal = lazy(() => import('./components/AdminModal').then((m) => ({ default: m.AdminModal })));
@@ -80,6 +90,7 @@ import type {
   DocumentItem,
   FormItem,
   Notebook,
+  ThemeId,
   UpdateCheckResponse,
 } from './types';
 
@@ -132,7 +143,7 @@ const ToolbarTip: React.FC<{
       {children}
       <div
         role="tooltip"
-        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 hidden rounded-lg border border-black/[0.08] bg-[#18181b] px-2.5 py-1 text-[11px] leading-snug font-medium text-white opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:visible group-has-[:focus-visible]/tip:opacity-100 lg:block dark:border-white/12 dark:bg-[#222936] dark:text-[#eff2f6] ${
+        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 hidden rounded-lg border border-black/[0.08] bg-lx-ink px-2.5 py-1 text-[11.5px] leading-snug font-medium text-lx-surface opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:visible group-has-[:focus-visible]/tip:opacity-100 lg:block dark:border-white/12 bg-lx-elevated text-lx-ink ${
           compact ? 'whitespace-nowrap' : 'max-w-[300px] whitespace-normal'
         } ${
           align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
@@ -210,6 +221,8 @@ export function App() {
     }
   });
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
+  const [inspectorTab, setInspectorTab] = useState<'studio' | 'forms'>('studio');
+  const [themeId, setThemeId] = useState<ThemeId>(() => loadThemeId());
   const [isDark, setIsDark] = useState<boolean>(() => resolveIsDark(loadThemeMode()));
   const [showStudioMenu, setShowStudioMenu] = useState(false);
   const studioMenuRef = useRef<HTMLDivElement>(null);
@@ -251,13 +264,13 @@ export function App() {
     : mobileDrawer === 'inspector' || mobileTab === 'forms';
 
   useEffect(() => {
-    setIsDark(applyThemeMode(themeMode));
+    setIsDark(applyThemeId(themeId));
     if (themeMode !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => setIsDark(applyThemeMode('system'));
     mq.addEventListener?.('change', onChange);
     return () => mq.removeEventListener?.('change', onChange);
-  }, [themeMode]);
+  }, [themeId, themeMode]);
 
   useEffect(() => {
     if (!showStudioMenu) return;
@@ -277,10 +290,47 @@ export function App() {
     };
   }, [showStudioMenu]);
 
-  const handleThemeModeChange = useCallback((next: ThemeMode) => {
-    setThemeMode(next);
-    setIsDark(applyThemeMode(next));
+  const runViewTransition = useCallback((fn: () => void) => {
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const doc = typeof document !== 'undefined'
+      ? (document as Document & { startViewTransition?: (cb: () => void) => void })
+      : null;
+    if (!reduced && doc && typeof doc.startViewTransition === 'function') {
+      doc.startViewTransition(fn);
+    } else {
+      fn();
+    }
   }, []);
+
+  const switchWorkspace = useCallback(
+    (next: 'qa' | 'std' | 'lecture') => {
+      runViewTransition(() => setWorkspace(next));
+    },
+    [runViewTransition]
+  );
+
+  const handleThemeModeChange = useCallback((next: ThemeMode) => {
+    runViewTransition(() => {
+      setThemeMode(next);
+      const dark = applyThemeMode(next);
+      setIsDark(dark);
+      setThemeId(loadThemeId());
+      announceLive(dark ? '다크 테마로 변경되었습니다.' : '라이트 테마로 변경되었습니다.');
+    });
+  }, [runViewTransition]);
+
+  const handleThemeIdChange = useCallback((nextId: ThemeId) => {
+    runViewTransition(() => {
+      setThemeId(nextId);
+      const dark = applyThemeId(nextId);
+      setIsDark(dark);
+      setThemeMode(dark ? 'dark' : 'light');
+      announceLive(`${THEME_META[nextId].label} 테마가 적용되었습니다.`);
+    });
+  }, [runViewTransition]);
 
   const toggleSidebar = () => {
     if (!isDesktopLg) {
@@ -345,14 +395,14 @@ export function App() {
     }
   };
 
-  const handleTokenSaverMode = (enabled: boolean) => {
+  const handleTokenSaverMode = useCallback((enabled: boolean) => {
     setTokenSaverMode(enabled);
     try {
       localStorage.setItem('church_search_token_saver', enabled ? '1' : '0');
     } catch {
       // ignore
     }
-  };
+  }, []);
 
   const [viewerTarget, setViewerTarget] = useState<{
     docId: string;
@@ -406,6 +456,7 @@ export function App() {
 
   const flashGlobalNotice = useCallback((msg: string) => {
     setGlobalNotice(msg);
+    announceLive(msg);
     if (globalNoticeTimerRef.current !== null) {
       window.clearTimeout(globalNoticeTimerRef.current);
     }
@@ -885,38 +936,38 @@ export function App() {
     await loadNotebookData(nbId, true);
   };
 
-  const handleNewChat = () => {
+  const handleNewChat = useCallback(() => {
     chatAbortRef.current?.abort();
     setMessages([]);
     setSessionId(null);
     try {
-      localStorage.removeItem(lastSessionKey(activeNbId));
+      localStorage.removeItem(lastSessionKey(activeNbIdRef.current));
     } catch {
       // ignore
     }
     setMobileTab('chat');
-  };
+  }, []);
 
-  const handleRenameSession = async (sid: string, title: string) => {
+  const handleRenameSession = useCallback(async (sid: string, title: string) => {
     await api.updateSession(sid, { title });
-    await refreshSessions(activeNbId);
-  };
+    await refreshSessions(activeNbIdRef.current);
+  }, [refreshSessions]);
 
-  const handleSetSessionScope = async (
+  const handleSetSessionScope = useCallback(async (
     sid: string,
     scope: { is_shared: boolean; group_id: string }
   ) => {
     await api.updateSession(sid, { is_shared: scope.is_shared, group_id: scope.group_id });
-    await refreshSessions(activeNbId);
-  };
+    await refreshSessions(activeNbIdRef.current);
+  }, [refreshSessions]);
 
-  const handleDeleteSession = async (sid: string) => {
+  const handleDeleteSession = useCallback(async (sid: string) => {
     await api.deleteSession(sid);
-    if (sessionId === sid) {
+    if (sessionIdRef.current === sid) {
       handleNewChat();
     }
-    await refreshSessions(activeNbId);
-  };
+    await refreshSessions(activeNbIdRef.current);
+  }, [handleNewChat, refreshSessions]);
 
   const { pinnedDocs, loadedDocs, allShelfDocs } = useMemo(
     () => resolveShelfDocuments(documents, shelf),
@@ -936,30 +987,33 @@ export function App() {
     [activeNbId]
   );
 
-  const handleToggleUserPin = (docId: string) => {
-    const currentlyPinned = shelf.pinnedIds.includes(docId);
-    updateShelf((prev) => ({
-      pinnedIds: currentlyPinned
-        ? prev.pinnedIds.filter((id) => id !== docId)
-        : [...prev.pinnedIds, docId],
-      loadedIds: currentlyPinned ? prev.loadedIds : prev.loadedIds.filter((id) => id !== docId),
-      unloadedIds: prev.unloadedIds.filter((id) => id !== docId),
-    }));
+  const handleToggleUserPin = useCallback((docId: string) => {
+    let currentlyPinned = false;
+    updateShelf((prev) => {
+      currentlyPinned = prev.pinnedIds.includes(docId);
+      return {
+        pinnedIds: currentlyPinned
+          ? prev.pinnedIds.filter((id) => id !== docId)
+          : [...prev.pinnedIds, docId],
+        loadedIds: currentlyPinned ? prev.loadedIds : prev.loadedIds.filter((id) => id !== docId),
+        unloadedIds: prev.unloadedIds.filter((id) => id !== docId),
+      };
+    });
     if (!currentlyPinned) {
       setSelectedDocIds((prev) => (prev.includes(docId) ? prev : [...prev, docId]));
     }
-  };
+  }, [updateShelf]);
 
-  const handleUnloadFromShelf = (docId: string) => {
+  const handleUnloadFromShelf = useCallback((docId: string) => {
     updateShelf((prev) => ({
       pinnedIds: prev.pinnedIds.filter((id) => id !== docId),
       loadedIds: prev.loadedIds.filter((id) => id !== docId),
       unloadedIds: prev.unloadedIds.includes(docId) ? prev.unloadedIds : [...prev.unloadedIds, docId],
     }));
     setSelectedDocIds((prev) => prev.filter((id) => id !== docId));
-  };
+  }, [updateShelf]);
 
-  const handleToggleShelfLoad = (docId: string) => {
+  const handleToggleShelfLoad = useCallback((docId: string) => {
     if (shelfDocIds.has(docId)) {
       handleUnloadFromShelf(docId);
     } else {
@@ -970,9 +1024,9 @@ export function App() {
       }));
       setSelectedDocIds((prev) => (prev.includes(docId) ? prev : [...prev, docId]));
     }
-  };
+  }, [shelfDocIds, handleUnloadFromShelf, updateShelf]);
 
-  const handleBatchLoadToShelf = (docIds: string[], replaceLoaded = false) => {
+  const handleBatchLoadToShelf = useCallback((docIds: string[], replaceLoaded = false) => {
     const unique = Array.from(new Set(docIds));
     updateShelf((prev) => {
       const baseLoaded = replaceLoaded ? [] : prev.loadedIds;
@@ -992,15 +1046,15 @@ export function App() {
     });
     setSelectedDocIds((prev) => Array.from(new Set([...prev, ...unique])));
     flashGlobalNotice(`${unique.length}건의 자료를 왼쪽 작업대에 불러왔습니다.`);
-  };
+  }, [documents, updateShelf, flashGlobalNotice]);
 
-  const handleToggleDoc = (docId: string) => {
+  const handleToggleDoc = useCallback((docId: string) => {
     setSelectedDocIds((prev) => (prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]));
-  };
+  }, []);
 
-  const handleSelectAllDocs = (all: boolean) => {
+  const handleSelectAllDocs = useCallback((all: boolean) => {
     setSelectedDocIds(all ? allShelfDocs.filter((d) => d.status === 'ready').map((d) => d.id) : []);
-  };
+  }, [allShelfDocs]);
 
   const streamChatIntoMessage = async (
     aiMsgId: string,
@@ -1259,6 +1313,65 @@ export function App() {
     }
   };
 
+  // P0-08: Stable ref-backed callbacks so streaming deltas & state updates never break React.memo on sidebars/panels
+  const handleSendRef = useRef(handleSend);
+  handleSendRef.current = handleSend;
+  const handleUpgradeRef = useRef(handleUpgradeMessageWithAi);
+  handleUpgradeRef.current = handleUpgradeMessageWithAi;
+
+  const onStableSend = useCallback((q: string) => {
+    void handleSendRef.current(q);
+  }, []);
+  const onStableStopStream = useCallback(() => {
+    chatAbortRef.current?.abort();
+  }, []);
+  const onStableUpgradeWithAi = useCallback((msgId: string, q: string) => {
+    void handleUpgradeRef.current(msgId, q);
+  }, []);
+  const onStableModeChange = useCallback((m: AnswerMode) => {
+    setMode(m);
+    if (!isOfflineMode) setInstantMode(false);
+  }, [isOfflineMode]);
+  const onStableInstantToggle = useCallback((v: boolean) => {
+    if (!isOfflineMode) setInstantMode(v);
+  }, [isOfflineMode]);
+  const onStableOpenAiSettings = useCallback(() => setAdminModalTab('cli'), []);
+  const onStableOpenPackDownload = useCallback(
+    () => setLibraryModal({ open: true, tab: 'download', autoRunPending: false }),
+    []
+  );
+  const onStableOpenLibrary = useCallback((tab?: 'library' | 'download' | 'publish') => {
+    setMobileDrawer('none');
+    setLibraryModal({ open: true, tab: tab || 'library', autoRunPending: false });
+  }, []);
+  const onStableOpenGroups = useCallback(() => {
+    setMobileDrawer('none');
+    setShowGroupsModal(true);
+  }, []);
+  const onStableOpenViewer = useCallback((docId: string, pageNo: number, highlightText?: string) => {
+    setMobileDrawer('none');
+    setViewerTarget({ docId, pageNo, highlightText });
+  }, []);
+  const onStableSelectSession = useCallback(
+    (sid: string) => {
+      chatAbortRef.current?.abort();
+      setMobileDrawer('none');
+      void loadSessionMessages(sid, activeNbIdRef.current);
+    },
+    [loadSessionMessages]
+  );
+  const onStableNewChat = useCallback(() => {
+    setMobileDrawer('none');
+    handleNewChat();
+  }, [handleNewChat]);
+  const onStableRefreshNotebooks = useCallback(() => {
+    void loadNotebooks(activeNbIdRef.current, false);
+  }, [loadNotebooks]);
+  const onStableOpenAutofill = useCallback((form: FormItem) => {
+    setMobileDrawer('none');
+    setAutofillTarget(form);
+  }, []);
+
   if (auth === null) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-lx-canvas px-4">
@@ -1266,7 +1379,7 @@ export function App() {
         <div className="h-[2px] w-36 overflow-hidden rounded-full bg-lx-border">
           <div className="lx-skeleton h-full w-full rounded-full bg-lx-accent/70" />
         </div>
-        <span className="font-mono text-[11px] tracking-[0.08em] text-lx-muted">
+        <span className="font-mono text-[11.5px] tracking-[0.08em] text-lx-muted">
           ARCHIVE INITIALIZING
         </span>
       </div>
@@ -1293,8 +1406,9 @@ export function App() {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-lx-canvas">
-      {/* LEXIA v9.0 Calm 4-Slot Monograph Header (48px) */}
-      <header className="safe-top relative z-50 flex min-h-[48px] shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-canvas px-2.5 py-1 sm:px-4">
+      <LxLiveRegion />
+      {/* LEXIA v12.0 Calm 4-Slot Monograph Header (48px) */}
+      <header className="safe-top safe-x relative z-50 flex min-h-[48px] shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-canvas px-2.5 py-1 sm:px-4">
         {/* Left: Sidebar Toggle + L-Folio Brand + Sole Workspace Switcher (NO overflow-x-auto so tooltips never clip!) */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           {workspace === 'qa' && (
@@ -1330,7 +1444,7 @@ export function App() {
               <ToolbarTip label="법규·행정 원문 검색" align="left">
                 <button
                   type="button"
-                  onClick={() => setWorkspace('qa')}
+                  onClick={() => switchWorkspace('qa')}
                   className={`chip-nowrap rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'qa'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
@@ -1343,7 +1457,7 @@ export function App() {
               <ToolbarTip label="자료 수집 · 투표 · PDF 편찬" align="left">
                 <button
                   type="button"
-                  onClick={() => setWorkspace('std')}
+                  onClick={() => switchWorkspace('std')}
                   className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'std'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
@@ -1357,7 +1471,7 @@ export function App() {
               <ToolbarTip label="교재 원문 해부 · 강의안 집필" align="left">
                 <button
                   type="button"
-                  onClick={() => setWorkspace('lecture')}
+                  onClick={() => switchWorkspace('lecture')}
                   className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'lecture'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
@@ -1377,7 +1491,7 @@ export function App() {
               title="검색할 노트북 선택"
               value={activeNbId}
               onChange={(e) => void handleNotebookSwitch(e.target.value)}
-              className="hidden min-w-0 max-w-[160px] truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[12px] font-medium text-lx-muted outline-none transition hover:bg-lx-hover hover:text-lx-ink focus:border-lx-border sm:block xl:max-w-[200px]"
+              className="lx-focus-ring hidden min-w-0 max-w-[160px] truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[12px] font-medium text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink focus:border-lx-border sm:block xl:max-w-[200px]"
             >
               {notebooks.map((nb) => (
                 <option key={nb.id} value={nb.id}>
@@ -1396,7 +1510,7 @@ export function App() {
                 type="button"
                 onClick={() => void checkAuth()}
                 aria-label="오프라인 모드 재연결"
-                className="inline-flex items-center gap-1 rounded-lg bg-lx-warn-bg px-2 py-1 text-[11px] font-semibold text-lx-warn-ink transition hover:opacity-90"
+                className="inline-flex items-center gap-1 rounded-lg bg-lx-warn-bg px-2 py-1 text-[11.5px] font-semibold text-lx-warn-ink transition hover:opacity-90"
               >
                 <WifiOff className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">오프라인</span>
@@ -1415,7 +1529,7 @@ export function App() {
               >
                 <Search className="h-3.5 w-3.5" />
                 <span className="hidden text-[11.5px] font-medium md:inline">검색</span>
-                <kbd className="hidden rounded bg-lx-pill px-1 py-0.5 font-mono text-[10px] font-medium text-lx-ink-2 md:inline">
+                <kbd className="hidden rounded bg-lx-pill px-1 py-0.5 font-mono text-[11px] font-medium text-lx-ink-2 md:inline">
                   Ctrl K
                 </kbd>
               </button>
@@ -1451,7 +1565,7 @@ export function App() {
                   : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:border-lx-border-strong hover:text-lx-ink'
               }`}
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-lx-accent text-[10.5px] font-semibold text-lx-accent-ink">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-lx-accent text-[11.5px] font-semibold text-lx-accent-ink">
                 {(profileName || auth.label || 'L').trim().slice(0, 1).toUpperCase()}
               </span>
               <span className="hidden max-w-[72px] truncate sm:inline">
@@ -1472,24 +1586,26 @@ export function App() {
                 role="menu"
                 className="lx-popover-enter fixed right-3 top-[52px] z-[80] w-64 rounded-2xl border border-lx-border-strong bg-lx-elevated p-2 shadow-[var(--lx-shadow-popover)] sm:absolute sm:right-0 sm:top-[calc(100%+8px)]"
               >
-                {/* 3-Way Theme Segmented Control */}
+                {/* 4-Theme OKLCH Engine Selector */}
                 <div className="mb-2 px-1.5 pt-1">
-                  <div className="mb-1.5 text-[10.5px] font-semibold text-lx-muted">화면 테마</div>
-                  <div className="grid grid-cols-3 gap-0.5 rounded-lg border border-lx-border bg-lx-rail p-0.5 text-[11px]">
+                  <div className="mb-1.5 text-[11.5px] font-semibold text-lx-muted">화면 테마 (OKLCH)</div>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-lx-border bg-lx-rail p-1 text-[11.5px]">
                     {(
                       [
-                        { id: 'light', label: '라이트', icon: <Sun className="h-3 w-3" /> },
-                        { id: 'dark', label: '다크', icon: <Moon className="h-3 w-3" /> },
-                        { id: 'system', label: '시스템', icon: null },
+                        { id: 'ivory', label: '상아색 주간', icon: <Sun className="h-3 w-3" /> },
+                        { id: 'midnight', label: '심야 다크', icon: <Moon className="h-3 w-3" /> },
+                        { id: 'parchment', label: '따뜻한 양피지', icon: null },
+                        { id: 'high-contrast', label: '고대비 강단', icon: null },
                       ] as const
                     ).map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => handleThemeModeChange(opt.id)}
-                        className={`inline-flex items-center justify-center gap-1 rounded-[6px] py-1 font-medium transition ${
-                          themeMode === opt.id
-                            ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                        title={THEME_META[opt.id].desc}
+                        onClick={() => handleThemeIdChange(opt.id)}
+                        className={`inline-flex items-center justify-center gap-1 rounded-[6px] px-1.5 py-1 font-medium transition ${
+                          themeId === opt.id
+                            ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)] ring-1 ring-lx-accent-border'
                             : 'text-lx-muted hover:text-lx-ink'
                         }`}
                       >
@@ -1585,7 +1701,7 @@ export function App() {
                         <span>환경 설정</span>
                       </span>
                       {isAdmin && auth.is_default_pin && (
-                        <span className="rounded bg-lx-warn-bg px-1.5 py-0.5 text-[10px] font-semibold text-lx-warn-ink">
+                        <span className="rounded bg-lx-warn-bg px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-warn-ink">
                           PIN 권장
                         </span>
                       )}
@@ -1635,12 +1751,12 @@ export function App() {
 
       {/* Subtle iOS Safari Home-Screen Install Tip (shown ONLY on non-standalone iOS) */}
       {showIosInstallBanner && (
-        <div className="flex items-center justify-between gap-2 border-b border-black/[0.07] bg-[#f7f7f5] px-3.5 py-1.5 text-[11.5px] text-[#3f3f46]">
+        <div className="flex items-center justify-between gap-2 border-b border-black/[0.07] bg-lx-subtle px-3.5 py-1.5 text-[11.5px] text-lx-ink-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <Share className="h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
+            <Share className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
             <span className="truncate">
               Safari 하단 <strong>공유</strong> →{' '}
-              <PlusSquare className="inline h-3 w-3 align-text-bottom text-[#0f4c81]" />{' '}
+              <PlusSquare className="inline h-3 w-3 align-text-bottom text-lx-accent" />{' '}
               <strong>홈 화면에 추가</strong>로 오프라인 앱 설치
             </span>
           </div>
@@ -1655,7 +1771,7 @@ export function App() {
               }
             }}
             aria-label="안내 닫기"
-            className="shrink-0 rounded p-0.5 text-[#71717a] hover:bg-black/[0.06]"
+            className="shrink-0 rounded p-0.5 text-lx-muted hover:bg-black/[0.06]"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1663,7 +1779,7 @@ export function App() {
       )}
 
       {globalNotice && (
-        <div className="flex items-center justify-between gap-2 border-b border-[#0f4c81]/20 bg-[#0f4c81]/[0.06] px-4 py-1.5 text-xs font-medium text-[#0f4c81]">
+        <div className="flex items-center justify-between gap-2 border-b border-lx-accent-border bg-lx-accent/[0.06] px-4 py-1.5 text-xs font-medium text-lx-accent">
           <span className="truncate">{globalNotice}</span>
           <button
             type="button"
@@ -1773,31 +1889,15 @@ export function App() {
             onSelectAll={handleSelectAllDocs}
             onToggleUserPin={handleToggleUserPin}
             onUnloadFromShelf={handleUnloadFromShelf}
-            onOpenLibrary={(tab) => {
-              setMobileDrawer('none');
-              setLibraryModal({ open: true, tab: tab || 'library', autoRunPending: false });
-            }}
-            onOpenGroups={() => {
-              setMobileDrawer('none');
-              setShowGroupsModal(true);
-            }}
-            onOpenViewer={(docId, pageNo) => {
-              setMobileDrawer('none');
-              setViewerTarget({ docId, pageNo });
-            }}
-            onSelectSession={(sid) => {
-              chatAbortRef.current?.abort();
-              setMobileDrawer('none');
-              void loadSessionMessages(sid, activeNbId);
-            }}
-            onNewChat={() => {
-              setMobileDrawer('none');
-              handleNewChat();
-            }}
+            onOpenLibrary={onStableOpenLibrary}
+            onOpenGroups={onStableOpenGroups}
+            onOpenViewer={onStableOpenViewer}
+            onSelectSession={onStableSelectSession}
+            onNewChat={onStableNewChat}
             onRenameSession={handleRenameSession}
             onSetSessionScope={handleSetSessionScope}
             onDeleteSession={handleDeleteSession}
-            onRefresh={() => void loadNotebooks(activeNbId, false)}
+            onRefresh={onStableRefreshNotebooks}
           />
         </aside>
 
@@ -1819,26 +1919,17 @@ export function App() {
             totalDocCount={allShelfDocs.length}
             citationDisplayMode={citationDisplayMode}
             busy={busy}
-            onModeChange={(m) => {
-              setMode(m);
-              if (!isOfflineMode) setInstantMode(false);
-            }}
-            onInstantToggle={(v) => {
-              if (!isOfflineMode) setInstantMode(v);
-            }}
+            onModeChange={onStableModeChange}
+            onInstantToggle={onStableInstantToggle}
             onTokenSaverToggle={handleTokenSaverMode}
             onDoubleVerifyToggle={setDoubleVerify}
-            onSend={(q) => void handleSend(q)}
-            onStopStream={() => chatAbortRef.current?.abort()}
-            onUpgradeWithAi={(msgId, q) => void handleUpgradeMessageWithAi(msgId, q)}
-            onOpenAiSettings={() => setAdminModalTab('cli')}
-            onOpenPackDownload={() =>
-              setLibraryModal({ open: true, tab: 'download', autoRunPending: false })
-            }
-            onOpenViewer={(docId, pageNo, highlightText) =>
-              setViewerTarget({ docId, pageNo, highlightText })
-            }
-            onOpenAutofill={(form) => setAutofillTarget(form)}
+            onSend={onStableSend}
+            onStopStream={onStableStopStream}
+            onUpgradeWithAi={onStableUpgradeWithAi}
+            onOpenAiSettings={onStableOpenAiSettings}
+            onOpenPackDownload={onStableOpenPackDownload}
+            onOpenViewer={onStableOpenViewer}
+            onOpenAutofill={onStableOpenAutofill}
           />
         </section>
 
@@ -1855,17 +1946,47 @@ export function App() {
                     : 'hidden'
             } min-h-0 min-w-0 shrink-0 flex-col border-l border-lx-border bg-lx-rail`}
           >
-            <FormsVault
-              forms={forms}
-              onOpenViewer={(docId, pageNo) => {
-                setMobileDrawer('none');
-                setViewerTarget({ docId, pageNo });
-              }}
-              onOpenAutofill={(form) => {
-                setMobileDrawer('none');
-                setAutofillTarget(form);
-              }}
-            />
+            <div className="flex shrink-0 items-center gap-1 border-b border-lx-border bg-lx-rail px-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('studio')}
+                className={`chip-nowrap flex-1 border-b-2 pb-2 text-[12px] font-semibold transition ${
+                  inspectorTab === 'studio'
+                    ? 'border-lx-accent text-lx-ink'
+                    : 'border-transparent text-lx-muted hover:text-lx-ink'
+                }`}
+              >
+                스튜디오
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('forms')}
+                className={`chip-nowrap flex-1 border-b-2 pb-2 text-[12px] font-semibold transition ${
+                  inspectorTab === 'forms'
+                    ? 'border-lx-accent text-lx-ink'
+                    : 'border-transparent text-lx-muted hover:text-lx-ink'
+                }`}
+              >
+                서식 · 표 ({forms.length})
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {inspectorTab === 'studio' ? (
+                <StudioPanel
+                  notebookId={activeNbId}
+                  selectedDocIds={selectedDocIds}
+                  totalDocCount={documents.length}
+                  onOpenViewer={onStableOpenViewer}
+                  onAskInChat={onStableSend}
+                />
+              ) : (
+                <FormsVault
+                  forms={forms}
+                  onOpenViewer={onStableOpenViewer}
+                  onOpenAutofill={onStableOpenAutofill}
+                />
+              )}
+            </div>
           </aside>
         )}
       </main>
@@ -1882,7 +2003,7 @@ export function App() {
             setMobileDrawer('none');
             setMobileTab('chat');
           }}
-          className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold transition ${
+          className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11.5px] font-semibold transition ${
             mobileTab === 'chat' ? 'text-lx-accent' : 'text-lx-muted'
           }`}
         >
@@ -1896,7 +2017,7 @@ export function App() {
             setMobileDrawer('none');
             setMobileTab('sources');
           }}
-          className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold transition ${
+          className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11.5px] font-semibold transition ${
             mobileTab === 'sources' ? 'text-lx-accent' : 'text-lx-muted'
           }`}
         >
@@ -1911,7 +2032,7 @@ export function App() {
               setMobileDrawer('none');
               setMobileTab('forms');
             }}
-            className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold transition ${
+            className={`chip-nowrap relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11.5px] font-semibold transition ${
               mobileTab === 'forms' ? 'text-lx-accent' : 'text-lx-muted'
             }`}
           >
@@ -1927,7 +2048,7 @@ export function App() {
       <Suspense
         fallback={
           <div className="pointer-events-none fixed inset-x-0 top-14 z-50 flex justify-center">
-            <div className="rounded-full bg-[#18181b]/90 px-3 py-1 text-xs font-medium text-white shadow">
+            <div className="rounded-full bg-lx-ink/90 px-3 py-1 text-xs font-medium text-lx-surface shadow">
               화면 불러오는 중...
             </div>
           </div>
@@ -1936,6 +2057,7 @@ export function App() {
         {viewerTarget && (
           <PageViewerModal
             docId={viewerTarget.docId}
+            notebookId={activeNbId}
             initialPage={viewerTarget.pageNo}
             highlightText={viewerTarget.highlightText}
             offlineBundle={offlineBundle}

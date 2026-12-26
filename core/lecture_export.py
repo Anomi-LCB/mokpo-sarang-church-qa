@@ -21,6 +21,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Pt, RGBColor
+from PIL import Image
 import pymupdf
 from pptx import Presentation
 from pptx.dml.color import RGBColor as PptRGB
@@ -138,17 +139,21 @@ def _commit_tmp(tmp_path: Path, out_path: Path) -> Path:
 
 
 def cleanup_stale_exports(max_age_days: int = 7) -> int:
-    """Remove stale cached export files older than max_age_days (never deletes user assets/)."""
+    """Remove stale cached export files and leftover temp files older than max_age_days (never deletes user assets/)."""
     cutoff = time.time() - max(1, max_age_days) * 86400
+    tmp_cutoff = time.time() - 300
     removed = 0
     base = get_lecture_exports_dir()
-    for sub in ("docx", "pdf", "hwpx", "pptx", "infographic"):
+    for sub in ("docx", "pdf", "hwpx", "pptx", "infographic", "infographics"):
         d = base / sub
         if not d.exists():
             continue
         for f in d.iterdir():
             try:
-                if f.is_file() and f.stat().st_mtime < cutoff:
+                if not f.is_file():
+                    continue
+                is_stale_tmp = f.name.startswith(".") and f.name.endswith(".tmp") and f.stat().st_mtime < tmp_cutoff
+                if is_stale_tmp or f.stat().st_mtime < cutoff:
                     f.unlink(missing_ok=True)
                     removed += 1
             except OSError:
@@ -173,19 +178,108 @@ def _private_notes(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return [b for b in _all_blocks(plan) if b.get("type") == "private_note" or b.get("private")]
 
 
+def _private_tokens(plan: dict[str, Any]) -> list[str]:
+    tokens: list[str] = []
+    for b in _private_notes(plan):
+        for field in (b.get("title"), b.get("body"), b.get("quote")):
+            raw = str(field or "").strip()
+            if not raw:
+                continue
+            if len(raw) >= 4:
+                tokens.append(raw)
+            for ln in raw.splitlines():
+                ln_s = ln.strip()
+                if len(ln_s) >= 4 and ln_s not in tokens:
+                    tokens.append(ln_s)
+    return tokens
+
+
+_PRIVATE_MARKER_RE = re.compile(r"\[비공개\][^\n]*")
+
+
+def _scrub_private_text(text: Any, priv_tokens: list[str]) -> str:
+    s = str(text or "")
+    if not s:
+        return ""
+    s = _PRIVATE_MARKER_RE.sub("", s)
+    for tok in priv_tokens:
+        if tok and tok in s:
+            s = s.replace(tok, "")
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip()
+
+
+def _has_private_leak(text: Any, priv_tokens: list[str]) -> bool:
+    s = str(text or "")
+    if not s:
+        return False
+    if "[비공개]" in s:
+        return True
+    return any(tok in s for tok in priv_tokens if len(tok) >= 4)
+
+
 def _resolved_worksheet(plan: dict[str, Any]) -> dict[str, Any]:
     ws = plan.get("worksheet")
+    priv_tokens = _private_tokens(plan)
     if isinstance(ws, dict) and (ws.get("items") or ws.get("reflection_questions")):
-        # Still scrub any accidental private markers by rebuilding if needed
-        return ws
+        clean_items: list[dict[str, Any]] = []
+        for it in ws.get("items") or []:
+            if not isinstance(it, dict):
+                continue
+            prompt = str(it.get("prompt_with_blank") or "")
+            ans = str(it.get("answer") or "")
+            if _has_private_leak(prompt, priv_tokens) or _has_private_leak(ans, priv_tokens):
+                continue
+            clean_items.append({**it, "prompt_with_blank": _scrub_private_text(prompt, priv_tokens)})
+        clean_refl = [
+            _scrub_private_text(q, priv_tokens)
+            for q in (ws.get("reflection_questions") or [])
+            if str(q or "").strip() and not _has_private_leak(q, priv_tokens)
+        ]
+        if clean_items or clean_refl:
+            return {
+                **ws,
+                "title": _scrub_private_text(ws.get("title") or "", priv_tokens),
+                "instructions": _scrub_private_text(ws.get("instructions") or "", priv_tokens),
+                "items": clean_items,
+                "reflection_questions": clean_refl,
+            }
     return derive_aux_from_blocks({**plan, "blocks": _public_blocks(plan)})["worksheet"]
 
 
 def _resolved_homework(plan: dict[str, Any]) -> dict[str, Any]:
     hw = plan.get("homework")
+    priv_tokens = _private_tokens(plan)
     if isinstance(hw, dict) and (hw.get("daily_missions") or hw.get("memory_verse")):
-        return hw
+        clean_missions = [
+            _scrub_private_text(m, priv_tokens)
+            for m in (hw.get("daily_missions") or [])
+            if str(m or "").strip() and not _has_private_leak(m, priv_tokens)
+        ]
+        mv = str(hw.get("memory_verse") or "")
+        mv_clean = "" if _has_private_leak(mv, priv_tokens) else _scrub_private_text(mv, priv_tokens)
+        if clean_missions or mv_clean:
+            return {
+                **hw,
+                "theme": _scrub_private_text(hw.get("theme") or "한 주간 생활 적용", priv_tokens),
+                "memory_verse": mv_clean,
+                "daily_missions": clean_missions,
+                "next_week_share_prompt": _scrub_private_text(hw.get("next_week_share_prompt") or "", priv_tokens),
+            }
     return derive_aux_from_blocks({**plan, "blocks": _public_blocks(plan)})["homework"]
+
+
+def _fit_contain_dims(img_path: Path, max_w: float, max_h: float) -> tuple[float, float]:
+    """Compute aspect-ratio-preserving fit-contain dimensions (w, h) strictly inside (max_w, max_h)."""
+    try:
+        with Image.open(img_path) as im:
+            pw, ph = im.size
+        if pw > 0 and ph > 0:
+            scale = min(float(max_w) / float(pw), float(max_h) / float(ph))
+            return float(pw) * scale, float(ph) * scale
+    except Exception:
+        pass
+    return float(max_w), float(max_h)
 
 
 def _fill_blank_with_answer(prompt_with_blank: str, answer: str) -> str:
@@ -377,9 +471,10 @@ def export_lecture_docx(
             img_path = _resolve_block_image_path(plan, b)
             if img_path is not None:
                 try:
+                    w_cm, h_cm = _fit_contain_dims(img_path, 13.5, 10.0)
                     p_img = doc.add_paragraph()
                     p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                    p_img.add_run().add_picture(str(img_path), width=Cm(13.5))
+                    p_img.add_run().add_picture(str(img_path), width=Cm(w_cm), height=Cm(h_cm))
                     if b.get("image_caption"):
                         p_cap = doc.add_paragraph()
                         p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -388,8 +483,12 @@ def export_lecture_docx(
                     pass
 
     tmp_docx = _atomic_tmp_path(out_path)
-    doc.save(str(tmp_docx))
-    return _commit_tmp(tmp_docx, out_path)
+    try:
+        doc.save(str(tmp_docx))
+        return _commit_tmp(tmp_docx, out_path)
+    except Exception:
+        tmp_docx.unlink(missing_ok=True)
+        raise
 
 
 # ── 2. HTML Handout Preview (Academy 2-col Workbook / B&W Copier) ────────────
@@ -585,9 +684,12 @@ def export_lecture_pdf(
             page.insert_text((42, y), wrapped, fontname="korea", fontsize=10.5)
             y += 17
         y += 4
-    pdf.save(str(out_path))
-    pdf.close()
-    return out_path
+    tmp_pdf = _atomic_tmp_path(out_path)
+    try:
+        pdf.save(str(tmp_pdf))
+    finally:
+        pdf.close()
+    return _commit_tmp(tmp_pdf, out_path)
 
 
 def _filter_blocks_for_variant(blocks: list[dict[str, Any]], variant: str) -> list[dict[str, Any]]:
@@ -677,6 +779,7 @@ def export_lecture_hwpx(
         _hwpx_para(f"{plan.get('doc_title', '')} (p.{plan.get('page_start', 1)}~{plan.get('page_end', 1)}) · {plan.get('duration_minutes', 50)}분", para_pr_id=0, char_pr_id=1),
         _hwpx_para("", para_pr_id=0, char_pr_id=2),
     ]
+    embedded_images: list[dict[str, Any]] = []
     if variant in ("student_worksheet", "teacher_answer_key"):
         is_key = variant == "teacher_answer_key"
         rows = [["번호", "핵심 빈칸 채우기" + (" (정답 포함)" if is_key else ""), "쪽수"]]
@@ -700,17 +803,92 @@ def export_lecture_hwpx(
                 parts.append(_hwpx_para(f'“{b["quote"]}”', para_pr_id=0, char_pr_id=4))
             if b.get("body"):
                 parts.append(_hwpx_para(str(b["body"]), para_pr_id=0, char_pr_id=2))
+            img_path = _resolve_block_image_path(plan, b)
+            if img_path is not None and img_path.exists():
+                bin_id = f"BIN{len(embedded_images) + 1:04d}"
+                ext = img_path.suffix.lower() or ".png"
+                mime = "image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png")
+                w_cm, h_cm = _fit_contain_dims(img_path, 13.0, 9.0)
+                w_hu = max(1000, int(round(w_cm * 2834.65)))
+                h_hu = max(1000, int(round(h_cm * 2834.65)))
+                embedded_images.append({
+                    "id": bin_id,
+                    "href": f"BinData/{bin_id}{ext}",
+                    "media_type": mime,
+                    "bytes": img_path.read_bytes(),
+                })
+                pic_xml = (
+                    '<hp:p id="0" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">'
+                    "<hp:run charPrIDRef=\"2\">"
+                    f'<hp:pic id="{len(embedded_images)}" zOrder="0" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="{len(embedded_images)}" reverse="0">'
+                    f'<hp:sz width="{w_hu}" widthRelTo="ABSOLUTE" height="{h_hu}" heightRelTo="ABSOLUTE" protect="0"/>'
+                    f'<hc:img binaryItemIDRef="{xml_escape(bin_id)}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/>'
+                    "</hp:pic>"
+                    "</hp:run></hp:p>"
+                )
+                parts.append(pic_xml)
+                if b.get("image_caption"):
+                    parts.append(_hwpx_para(str(b["image_caption"]), para_pr_id=1, char_pr_id=1))
             parts.append(_hwpx_para("", para_pr_id=0, char_pr_id=2))
 
     tmp_hwpx = _atomic_tmp_path(out_path)
-    write_hwpx_package(tmp_hwpx, str(plan.get("title") or "강의안"), parts)
-    return _commit_tmp(tmp_hwpx, out_path)
+    try:
+        write_hwpx_package(tmp_hwpx, str(plan.get("title") or "강의안"), parts)
+        if embedded_images:
+            _inject_hwpx_images(tmp_hwpx, embedded_images)
+        return _commit_tmp(tmp_hwpx, out_path)
+    except Exception:
+        tmp_hwpx.unlink(missing_ok=True)
+        raise
+
+
+def _inject_hwpx_images(hwpx_path: Path, embedded_images: list[dict[str, Any]]) -> None:
+    """Embed BinData images and manifest/binDataItem references into a valid KS X 6101 HWPX ZIP."""
+    with zipfile.ZipFile(str(hwpx_path), "r") as zin:
+        entries = [(info.filename, zin.read(info.filename), info.compress_type) for info in zin.infolist()]
+
+    manifest_items = "".join(
+        f'<opf:item id="{xml_escape(img["id"])}" href="{xml_escape(img["href"])}" media-type="{xml_escape(img["media_type"])}" isEmbeded="1"/>'
+        for img in embedded_images
+    )
+    bin_items = "".join(
+        f'<hh:binDataItem id="{xml_escape(img["id"])}" type="EMBEDDED" format="{xml_escape(Path(img["href"]).suffix.lstrip(".").upper())}"/>'
+        for img in embedded_images
+    )
+
+    tmp_out = hwpx_path.with_suffix(".imgtmp")
+    try:
+        with zipfile.ZipFile(str(tmp_out), "w") as zout:
+            for fname, data, ctype in entries:
+                if fname == "Contents/content.hpf":
+                    txt = data.decode("utf-8")
+                    txt = txt.replace("</opf:manifest>", f"{manifest_items}</opf:manifest>")
+                    data = txt.encode("utf-8")
+                elif fname == "Contents/header.xml":
+                    txt = data.decode("utf-8")
+                    if "<hh:binDataList" not in txt and "</hh:refList>" in txt:
+                        txt = txt.replace(
+                            "</hh:refList>",
+                            f'<hh:binDataList itemCnt="{len(embedded_images)}">{bin_items}</hh:binDataList></hh:refList>',
+                        )
+                        data = txt.encode("utf-8")
+                zout.writestr(fname, data, compress_type=ctype)
+            for img in embedded_images:
+                zout.writestr(img["href"], img["bytes"], compress_type=zipfile.ZIP_DEFLATED)
+        os.replace(str(tmp_out), str(hwpx_path))
+    except Exception:
+        tmp_out.unlink(missing_ok=True)
+        raise
 
 
 # ── 5. 16:9 PPTX Exporter (Sanctuary Dark Default + Editorial + Academy) ─────
 
-def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> Path:
-    """Export publication-grade 16:9 PPTX. Private notes go ONLY into adjacent slide speaker notes."""
+def export_lecture_pptx(
+    plan: dict[str, Any],
+    theme: str = "sanctuary_dark",
+    include_private_notes: bool = False,
+) -> Path:
+    """Export publication-grade 16:9 PPTX. Private notes go into speaker notes ONLY if include_private_notes=True."""
     t_key = theme if theme in PPTX_THEMES else "sanctuary_dark"
     th = PPTX_THEMES[t_key]
     all_blocks = normalize_blocks(plan.get("blocks") or [])
@@ -723,11 +901,12 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
     for blk in all_blocks:
         is_priv = blk.get("type") == "private_note" or bool(blk.get("private"))
         if is_priv:
-            note_txt = f"[강사 전용 메모] {blk.get('title', '')}\n{blk.get('body', '')}".strip()
-            if public_entries:
-                public_entries[-1]["notes"].append(note_txt)
-            else:
-                cover_notes.append(note_txt)
+            if include_private_notes:
+                note_txt = f"[강사 전용 메모] {blk.get('title', '')}\n{blk.get('body', '')}".strip()
+                if public_entries:
+                    public_entries[-1]["notes"].append(note_txt)
+                else:
+                    cover_notes.append(note_txt)
         else:
             public_entries.append({"block": blk, "notes": []})
 
@@ -766,7 +945,7 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
     total_slides = len(slide_specs) + 1
     out_dir = get_lecture_exports_dir() / "pptx"
     out_dir.mkdir(parents=True, exist_ok=True)
-    uid = hashlib.sha1(f"{plan.get('id')}:{t_key}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
+    uid = hashlib.sha1(f"{plan.get('id')}:{t_key}:{int(bool(include_private_notes))}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{t_key}_{uid}.pptx"
     if out_path.exists() and out_path.stat().st_size > 1000:
         return out_path
@@ -844,9 +1023,14 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
         block_img = _resolve_block_image_path(plan, b) if spec["part"] == 1 else None
         # Distinct editorial slide layouts: Spotlight Quote/Scripture, Image Feature, 2-Column Discussion/Application, Standard Thesis
         if block_img is not None:
-            # Layout E: Editorial Visual Split (left text, right framed illustration/card)
+            # Layout E: Editorial Visual Split (left text, right framed illustration/card with fit-contain)
             try:
-                sl.shapes.add_picture(str(block_img), Inches(7.15), Inches(2.4), width=Inches(5.2))
+                box_x, box_y = 7.15, 2.4
+                max_w_in, max_h_in = 5.2, 3.45
+                w_in, h_in = _fit_contain_dims(block_img, max_w_in, max_h_in)
+                x_in = box_x + (max_w_in - w_in) / 2.0
+                y_in = box_y + (max_h_in - h_in) / 2.0
+                sl.shapes.add_picture(str(block_img), Inches(x_in), Inches(y_in), width=Inches(w_in), height=Inches(h_in))
                 if b.get("image_caption"):
                     _add_text(sl, 7.15, 6.05, 5.2, 0.4, str(b["image_caption"]), 11, False, th["muted"], PP_ALIGN.CENTER)
             except Exception:
@@ -923,5 +1107,9 @@ def export_lecture_pptx(plan: dict[str, Any], theme: str = "sanctuary_dark") -> 
             sl.notes_slide.notes_text_frame.text = "\n\n".join(spec["notes"])
 
     tmp_pptx = _atomic_tmp_path(out_path)
-    prs.save(str(tmp_pptx))
-    return _commit_tmp(tmp_pptx, out_path)
+    try:
+        prs.save(str(tmp_pptx))
+        return _commit_tmp(tmp_pptx, out_path)
+    except Exception:
+        tmp_pptx.unlink(missing_ok=True)
+        raise

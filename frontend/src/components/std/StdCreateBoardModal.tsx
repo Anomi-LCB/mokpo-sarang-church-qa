@@ -78,12 +78,12 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-black/[0.07] pb-3">
-          <h3 className="text-sm font-semibold text-[#18181b]">새 행정 표준화 모집 게시글 개설</h3>
+          <h3 className="text-sm font-semibold text-lx-ink">새 행정 표준화 모집 게시글 개설</h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1 text-[#71717a] hover:bg-black/[0.05]"
+            className="rounded-lg p-1 text-lx-muted hover:bg-black/[0.05]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -91,24 +91,24 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
 
         <form onSubmit={onSubmit} className="mt-4 space-y-3.5">
           <div>
-            <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">모집 게시글 제목</label>
+            <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">모집 게시글 제목</label>
             <input
               type="text"
               required
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="예: 2026 재정·지출결의서 행정 표준화"
-              className="w-full rounded-lg border border-black/[0.1] px-3 py-2 text-xs outline-none focus:border-[#18181b]"
+              className="w-full rounded-lg border border-black/[0.1] px-3 py-2 text-xs lx-focus-ring focus:border-lx-ink"
             />
           </div>
 
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
-              <label className="text-[11.5px] font-semibold text-[#52525b]">교회 부서 · 행정 분류</label>
+              <label className="text-[11.5px] font-semibold text-lx-ink-2">교회 부서 · 행정 분류</label>
               <button
                 type="button"
                 onClick={onOpenConfig}
-                className="text-[10.5px] font-medium text-[#0f4c81] hover:underline"
+                className="text-[11.5px] font-medium text-lx-accent hover:underline"
               >
                 분류·결재선 편집
               </button>
@@ -119,8 +119,8 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
                   key={c}
                   type="button"
                   onClick={() => setNewCat(c)}
-                  className={`chip-nowrap rounded-md px-2 py-1 text-[11px] font-medium ${
-                    newCat === c ? 'bg-[#18181b] text-white' : 'bg-[#f7f7f5] text-[#52525b]'
+                  className={`chip-nowrap rounded-md px-2 py-1 text-[11.5px] font-medium ${
+                    newCat === c ? 'bg-lx-ink text-lx-surface' : 'bg-lx-subtle text-lx-ink-2'
                   }`}
                 >
                   {c}
@@ -137,7 +137,7 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">작업 형태</label>
+              <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">작업 형태</label>
               <select
                 value={newWorkType}
                 onChange={(e) => setNewWorkType(e.target.value)}
@@ -149,7 +149,7 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">수집·투표 마감일 (선택)</label>
+              <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">수집·투표 마감일 (선택)</label>
               <input
                 type="date"
                 value={newDeadline}
@@ -160,7 +160,7 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
           </div>
 
           <div>
-            <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">목표 투표 정족수 인원 (선택 · 0이면 표시 안 함)</label>
+            <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">목표 투표 정족수 인원 (선택 · 0이면 표시 안 함)</label>
             <input
               type="number"
               min={0}
@@ -175,7 +175,7 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
           {/* Group Visibility Scope */}
           {(isAdmin || leaderGroups.length > 0) && (
             <div>
-              <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">참여 범위 (공개 / 전용 그룹)</label>
+              <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">참여 범위 (공개 / 전용 그룹)</label>
               <select
                 value={newGroupId}
                 onChange={(e) => setNewGroupId(e.target.value)}
@@ -192,7 +192,7 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
           )}
 
           <div>
-            <label className="mb-1 block text-[11.5px] font-semibold text-[#52525b]">수집 안내 및 목표</label>
+            <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink-2">수집 안내 및 목표</label>
             <textarea
               rows={2}
               value={newDesc}
@@ -203,8 +203,8 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
           </div>
 
           {/* Voting & Routing Policies */}
-          <div className="space-y-2 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3">
-            <p className="text-[11px] font-semibold text-[#18181b]">투표 · 참여 · AI 자동배치 정책</p>
+          <div className="space-y-2 rounded-xl border border-black/[0.08] bg-lx-surface p-3">
+            <p className="text-[11.5px] font-semibold text-lx-ink">투표 · 참여 · AI 자동배치 정책</p>
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={newVoteVis}
@@ -223,24 +223,24 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
                 <option value="0">1회 확정 변경 불가</option>
               </select>
             </div>
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-[#3f3f46]">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-lx-ink-2">
               <input type="checkbox" checked={newSubAnon} onChange={(e) => setNewSubAnon(e.target.checked)} className="accent-[#18181b]" />
               <span>제출자 익명 표시 (관리자 외 팀원에게 &apos;익명 교역자&apos;로 표시)</span>
             </label>
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-[#3f3f46]">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-lx-ink-2">
               <input type="checkbox" checked={newAutoRoute} onChange={(e) => setNewAutoRoute(e.target.checked)} className="accent-[#0f4c81]" />
               <span>AI 고신뢰도(85%↑) 타 분류 자동 이동·복사 허용 (언제든 되돌리기 가능)</span>
             </label>
           </div>
 
           <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={onClose} className="rounded-lg px-3.5 py-2 text-xs font-medium text-[#71717a]">
+            <button type="button" onClick={onClose} className="rounded-lg px-3.5 py-2 text-xs font-medium text-lx-muted">
               취소
             </button>
             <button
               type="submit"
               disabled={!newTitle.trim() || busy}
-              className="chip-nowrap rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-45"
+              className="chip-nowrap rounded-lg bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-45"
             >
               모집 게시글 개설
             </button>

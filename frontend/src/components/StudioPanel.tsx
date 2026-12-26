@@ -1,0 +1,312 @@
+import React, { memo, useCallback, useEffect, useState } from 'react';
+import {
+  Clock,
+  FileBarChart2,
+  FileText,
+  GraduationCap,
+  Headphones,
+  HelpCircle,
+  Loader2,
+  Network,
+  Pin,
+  PinOff,
+  Presentation,
+  Scale,
+  Sparkles,
+  Table2,
+  Trash2,
+} from 'lucide-react';
+import { api } from '../api';
+import type {
+  StudioArtifactDetail,
+  StudioArtifactSummary,
+  StudioArtifactType,
+} from '../types';
+import { StudioArtifactViewerModal } from './StudioArtifactViewerModal';
+import { LxEmptyState } from './ui/LxPrimitives';
+
+interface Props {
+  notebookId: string;
+  selectedDocIds: string[];
+  totalDocCount: number;
+  onOpenViewer: (docId: string, pageNo: number, highlightText?: string) => void;
+  onAskInChat: (query: string) => void;
+}
+
+const STUDIO_CARDS: Array<{
+  type: StudioArtifactType;
+  label: string;
+  badge: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+}> = [
+  { type: 'briefing', label: '브리핑', badge: '위계', icon: FileText },
+  { type: 'faq', label: 'FAQ', badge: '10선', icon: HelpCircle },
+  { type: 'study_guide', label: '퀴즈', badge: '학습', icon: GraduationCap },
+  { type: 'timeline', label: '타임라인', badge: '기한', icon: Clock },
+  { type: 'matrix', label: '비교표', badge: 'XLSX', icon: Table2 },
+  { type: 'audio_overview', label: '오디오', badge: '2인', icon: Headphones },
+  { type: 'mindmap', label: '마인드맵', badge: 'SVG', icon: Network },
+  { type: 'visual_deck', label: '슬라이드', badge: 'PPTX', icon: Presentation },
+  { type: 'governance_brief', label: '당회보고', badge: '전용', icon: Scale },
+];
+
+const CARD_LABEL_MAP = Object.fromEntries(STUDIO_CARDS.map((c) => [c.type, c.label]));
+
+export const StudioPanel: React.FC<Props> = memo(({
+  notebookId,
+  selectedDocIds,
+  totalDocCount,
+  onOpenViewer,
+  onAskInChat,
+}) => {
+  const [topic, setTopic] = useState('');
+  const [items, setItems] = useState<StudioArtifactSummary[]>([]);
+  const [generatingType, setGeneratingType] = useState<string>('');
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState<StudioArtifactDetail | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string>('');
+  const [notice, setNotice] = useState('');
+
+  const loadList = useCallback(async () => {
+    if (!notebookId) return;
+    try {
+      const res = await api.listStudioArtifacts(notebookId);
+      setItems(res.items || []);
+    } catch {
+      /* ignore transient fetch errors */
+    }
+  }, [notebookId]);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  const handleGenerate = async (atype: StudioArtifactType) => {
+    if (selectedDocIds.length === 0 || generatingType || batchBusy) return;
+    setGeneratingType(atype);
+    setNotice('');
+    try {
+      const res = await api.generateStudioArtifact({
+        notebook_id: notebookId,
+        artifact_type: atype,
+        doc_ids: selectedDocIds,
+        topic: topic.trim(),
+      });
+      setActiveArtifact(res.artifact);
+      await loadList();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : '자료 생성 실패');
+    } finally {
+      setGeneratingType('');
+    }
+  };
+
+  const handleBatchPack = async () => {
+    if (selectedDocIds.length === 0 || generatingType || batchBusy) return;
+    setBatchBusy(true);
+    setNotice('');
+    try {
+      const res = await api.generateStudioBatch({
+        notebook_id: notebookId,
+        artifact_types: ['briefing', 'faq', 'audio_overview', 'mindmap'],
+        doc_ids: selectedDocIds,
+        topic: topic.trim(),
+      });
+      await loadList();
+      if (res.artifacts?.length) {
+        setActiveArtifact(res.artifacts[0]);
+        setNotice(`4종 종합 팩(${res.artifacts.length}건)이 즉시 생성되었습니다.`);
+      }
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : '팩 생성 실패');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleOpenItem = async (id: string) => {
+    try {
+      const res = await api.getStudioArtifact(id);
+      setActiveArtifact(res.artifact);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : '자료를 불러오지 못했습니다.');
+    }
+  };
+
+  const handleTogglePin = async (item: StudioArtifactSummary) => {
+    try {
+      await api.updateStudioArtifact(item.id, { pinned: !item.pinned });
+      await loadList();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await api.deleteStudioArtifact(id);
+      setConfirmDeleteId('');
+      await loadList();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-lx-rail">
+      <div className="space-y-2.5 border-b border-lx-border px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-[12px] font-semibold tracking-tight text-lx-ink">원클릭 스튜디오</h2>
+            <span className="chip-nowrap rounded-full bg-lx-accent-soft px-1.5 py-0.5 font-mono text-[11.5px] font-semibold text-lx-accent tabular-nums-safe">
+              9종
+            </span>
+          </div>
+          <span className="font-mono text-[11.5px] text-lx-muted tabular-nums-safe">
+            {selectedDocIds.length}/{totalDocCount}권
+          </span>
+        </div>
+
+        <input
+          type="text"
+          value={topic}
+          onChange={(e) => setTopic(e.target.value)}
+          placeholder="주제 집중 (선택: 장로 임직, 휴가...)"
+          aria-label="스튜디오 주제 집중 키워드"
+          className="w-full rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[12px] text-lx-ink placeholder:text-lx-faint transition focus:border-lx-accent-border lx-focus-ring"
+        />
+
+        {/* 3x3 Clean One-Click Studio Grid */}
+        <div className="grid grid-cols-3 gap-1.5">
+          {STUDIO_CARDS.map(({ type, label, badge, icon: Icon }) => {
+            const busy = generatingType === type;
+            return (
+              <button
+                key={type}
+                type="button"
+                disabled={selectedDocIds.length === 0 || Boolean(generatingType) || batchBusy}
+                onClick={() => void handleGenerate(type)}
+                className="group flex flex-col items-start rounded-xl border border-lx-border bg-lx-elevated px-2 py-2 text-left transition hover:border-lx-accent-border hover:bg-lx-accent-soft/40 disabled:opacity-45 lx-focus-ring"
+              >
+                <div className="flex w-full items-center justify-between gap-1">
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-lx-accent" />
+                  ) : (
+                    <Icon className="h-3.5 w-3.5 text-lx-accent" strokeWidth={1.75} />
+                  )}
+                  <span className="font-mono text-[11.5px] font-medium text-lx-muted">
+                    {badge}
+                  </span>
+                </div>
+                <span className="mt-1.5 truncate text-[11.5px] font-semibold text-lx-ink">
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          disabled={selectedDocIds.length === 0 || Boolean(generatingType) || batchBusy}
+          onClick={() => void handleBatchPack()}
+          className="chip-nowrap flex w-full items-center justify-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-[12px] font-semibold text-lx-accent-ink transition hover:opacity-90 disabled:opacity-45"
+        >
+          {batchBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+          <span>{batchBusy ? '4종 팩 생성 중...' : '1클릭 4종 종합 팩 생성'}</span>
+        </button>
+
+        {notice && (
+          <p className="rounded-lg bg-lx-accent-soft px-2.5 py-1.5 text-[11.5px] font-medium text-lx-accent">
+            {notice}
+          </p>
+        )}
+      </div>
+
+      {/* Saved Studio Artifacts List */}
+      <div className="flex-1 overflow-y-auto px-2 py-2">
+        <div className="mb-1.5 flex items-center justify-between px-1.5">
+          <span className="text-[11.5px] font-semibold text-lx-muted">
+            생성된 자료 ({items.length})
+          </span>
+        </div>
+
+        {items.length === 0 ? (
+          <LxEmptyState
+            compact
+            icon={FileBarChart2}
+            title="아직 생성된 자료가 없습니다"
+            hint="위 카드를 누르면 원문 검증 기반으로 1초 내 즉시 생성됩니다."
+          />
+        ) : (
+          <div className="space-y-1">
+            {items.map((it) => (
+              <div
+                key={it.id}
+                className="group rounded-xl border border-transparent px-2.5 py-2 transition hover:border-lx-border hover:bg-lx-elevated"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenItem(it.id)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <p className="truncate text-[12px] font-semibold text-lx-ink">{it.title}</p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-lx-muted tabular-nums-safe">
+                      <span className="text-lx-accent">{CARD_LABEL_MAP[it.artifact_type] || it.artifact_type}</span>
+                      <span>·</span>
+                      <span>검증 {it.grounding_score.toFixed(0)}%</span>
+                      <span>·</span>
+                      <span>{Math.round(it.generation_ms)}ms</span>
+                    </div>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePin(it)}
+                      aria-label={it.pinned ? '고정 해제' : '상단 고정'}
+                      className={`rounded p-1 transition hover:bg-lx-hover ${
+                        it.pinned ? 'text-lx-accent' : 'text-lx-faint mac-hover-reveal'
+                      }`}
+                    >
+                      {it.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                    </button>
+                    {confirmDeleteId === it.id ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(it.id)}
+                        className="chip-nowrap rounded bg-lx-danger-bg px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-danger-ink"
+                      >
+                        삭제확인
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(it.id)}
+                        aria-label="자료 삭제"
+                        className="rounded p-1 text-lx-faint transition hover:bg-lx-danger-bg hover:text-lx-danger-ink mac-hover-reveal"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {activeArtifact && (
+        <StudioArtifactViewerModal
+          artifact={activeArtifact}
+          onOpenViewer={onOpenViewer}
+          onAskInChat={onAskInChat}
+          onClose={() => setActiveArtifact(null)}
+        />
+      )}
+    </div>
+  );
+});
+StudioPanel.displayName = 'StudioPanel';

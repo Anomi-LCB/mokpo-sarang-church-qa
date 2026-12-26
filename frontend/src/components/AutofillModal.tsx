@@ -276,20 +276,20 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
     >
       <div
         data-modal="autofill"
-        className="flex h-[min(92dvh,820px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-[#fafaf9] shadow-2xl"
+        className="flex h-[min(92dvh,820px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-lx-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Studio Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.07] bg-white px-4 py-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#18181b] text-white">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lx-ink text-lx-surface">
               <FileEdit className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="truncate text-sm font-semibold tracking-tight text-[#18181b]">
+              <h3 className="truncate text-sm font-semibold tracking-tight text-lx-ink">
                 서식 작성 · 실시간 미리보기 — {form.title}
               </h3>
-              <p className="truncate text-[11px] text-[#71717a]">
+              <p className="truncate text-[11.5px] text-lx-muted">
                 {form.doc_title} · p.{form.page_start}
               </p>
             </div>
@@ -298,7 +298,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="shrink-0 rounded-lg p-1.5 text-[#71717a] transition hover:bg-black/[0.05] hover:text-[#18181b]"
+            className="shrink-0 rounded-lg p-1.5 text-lx-muted transition hover:bg-black/[0.05] hover:text-lx-ink"
           >
             <X className="h-4 w-4" />
           </button>
@@ -309,18 +309,18 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
           {/* LEFT: Personal Profile + Direct Field Editor + AI Helper */}
           <div className="space-y-4 border-b border-black/[0.07] bg-white p-4 sm:p-5 lg:col-span-5 lg:overflow-y-auto lg:border-r lg:border-b-0">
             {/* Saved Personal Profile Strip */}
-            <div className="rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3">
+            <div className="rounded-xl border border-black/[0.08] bg-lx-surface p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <UserCheck className="h-4 w-4 shrink-0 text-[#0f4c81]" />
-                  <span className="truncate text-xs font-semibold text-[#18181b]">내 기본 정보 프로필</span>
+                  <UserCheck className="h-4 w-4 shrink-0 text-lx-accent" />
+                  <span className="truncate text-xs font-semibold text-lx-ink">내 기본 정보 프로필</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {profileConfigured && (
                     <button
                       type="button"
                       onClick={() => applyProfileToDraft()}
-                      className="chip-nowrap rounded-md bg-[#18181b] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#27272a]"
+                      className="chip-nowrap rounded-md bg-lx-ink px-2.5 py-1 text-[11.5px] font-medium text-lx-surface transition hover:opacity-90"
                     >
                       바로 적용
                     </button>
@@ -328,7 +328,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                   <button
                     type="button"
                     onClick={() => setShowProfileEditor((v) => !v)}
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2 py-1 text-[11px] font-medium text-[#3f3f46] transition hover:bg-black/[0.04]"
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2 py-1 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-black/[0.04]"
                   >
                     <UserCog className="h-3 w-3" />
                     <span>{showProfileEditor ? '접기' : profileConfigured ? '수정' : '등록'}</span>
@@ -337,7 +337,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
               </div>
 
               {!showProfileEditor && (
-                <p className="mt-1.5 truncate text-[11.5px] text-[#71717a]">
+                <p className="mt-1.5 truncate text-[11.5px] text-lx-muted">
                   {profileConfigured
                     ? [profile.name, profile.position, profile.department, profile.hireDate ? `입사 ${profile.hireDate}` : '', profile.phone]
                         .filter(Boolean)
@@ -354,54 +354,54 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                       value={profile.name}
                       onChange={(e) => setProfile({ ...profile, name: e.target.value })}
                       placeholder="성명 (예: 홍길동)"
-                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                     />
                     <input
                       type="text"
                       value={profile.position}
                       onChange={(e) => setProfile({ ...profile, position: e.target.value })}
                       placeholder="직분 (예: 목사, 장로, 간사)"
-                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                     />
                     <input
                       type="text"
                       value={profile.department}
                       onChange={(e) => setProfile({ ...profile, department: e.target.value })}
                       placeholder="소속 부서·교구·셀"
-                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                     />
                     <input
                       type="text"
                       value={profile.birthDate}
                       onChange={(e) => setProfile({ ...profile, birthDate: e.target.value })}
                       placeholder="생년월일 (1985-03-15)"
-                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                     />
                     <input
                       type="text"
                       value={profile.hireDate}
                       onChange={(e) => setProfile({ ...profile, hireDate: e.target.value })}
                       placeholder="입사년월일 (2021-03-01)"
-                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                     />
                     <input
                       type="text"
                       value={profile.phone}
                       onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
                       placeholder="연락처 (010-0000-0000)"
-                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                      className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                     />
                     <input
                       type="text"
                       value={profile.email}
                       onChange={(e) => setProfile({ ...profile, email: e.target.value })}
                       placeholder="이메일 (선택)"
-                      className="col-span-2 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                      className="col-span-2 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                     />
                   </div>
                   <div className="space-y-1.5 rounded-lg border border-black/[0.06] bg-white p-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-[#52525b]">연도별 담당 부서</span>
+                      <span className="text-[11.5px] font-semibold text-lx-ink-2">연도별 담당 부서</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -415,7 +415,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                             yearlyDepartments: [...profile.yearlyDepartments, createYearlyDepartmentEntry(nextYear)],
                           });
                         }}
-                        className="chip-nowrap inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-[#0f4c81] hover:underline"
+                        className="chip-nowrap inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-lx-accent hover:underline"
                       >
                         <Plus className="h-3 w-3" />
                         <span>연도 추가</span>
@@ -448,7 +448,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                             })
                           }
                           placeholder="연도"
-                          className="w-16 shrink-0 rounded border border-black/[0.1] px-1.5 py-1 text-[11px]"
+                          className="w-16 shrink-0 rounded border border-black/[0.1] px-1.5 py-1 text-[11.5px]"
                         />
                         <input
                           type="text"
@@ -462,7 +462,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                             })
                           }
                           placeholder="담당 부서"
-                          className="min-w-0 flex-1 rounded border border-black/[0.1] px-2 py-1 text-[11px]"
+                          className="min-w-0 flex-1 rounded border border-black/[0.1] px-2 py-1 text-[11.5px]"
                         />
                         <button
                           type="button"
@@ -472,7 +472,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                               yearlyDepartments: profile.yearlyDepartments.filter((y) => y.id !== entry.id),
                             })
                           }
-                          className="rounded p-0.5 text-[#a1a1aa] hover:text-red-600"
+                          className="rounded p-0.5 text-lx-faint hover:text-red-600"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -484,16 +484,16 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                     value={profile.address}
                     onChange={(e) => setProfile({ ...profile, address: e.target.value })}
                     placeholder="주소 (선택)"
-                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                   />
                   <input
                     type="text"
                     value={profile.recipient}
                     onChange={(e) => setProfile({ ...profile, recipient: e.target.value })}
                     placeholder="기본 수신처 (예: ○○교회 당회장 귀하)"
-                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                   />
-                  <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[#52525b]">
+                  <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-lx-ink-2">
                     <input
                       type="checkbox"
                       checked={profile.autoApply}
@@ -503,11 +503,11 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                     <span>서식 창을 열 때 내 기본 정보 자동으로 채우기</span>
                   </label>
                   <div className="flex items-center justify-between pt-1">
-                    <span className="text-[10.5px] text-[#71717a]">현재 기기 브라우저에만 안전하게 저장됩니다</span>
+                    <span className="text-[11.5px] text-lx-muted">현재 기기 브라우저에만 안전하게 저장됩니다</span>
                     <button
                       type="button"
                       onClick={handleSaveProfile}
-                      className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68]"
+                      className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover"
                     >
                       {profileSavedToast ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
                       <span>저장 · 즉시 적용</span>
@@ -520,11 +520,11 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
             {/* Live Direct Field Editor */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-[#18181b]">서식 항목 직접 입력</span>
+                <span className="text-xs font-semibold text-lx-ink">서식 항목 직접 입력</span>
                 <button
                   type="button"
                   onClick={addCustomField}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-black/[0.05] hover:text-lx-ink"
                 >
                   <Plus className="h-3 w-3" />
                   <span>항목 추가</span>
@@ -539,20 +539,20 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                       value={f.label}
                       onChange={(e) => updateField(idx, 'label', e.target.value)}
                       aria-label="항목명"
-                      className="w-24 shrink-0 rounded-lg border border-black/[0.08] bg-[#fafaf9] px-2 py-1.5 text-xs font-medium text-[#3f3f46] outline-none focus:border-[#0f4c81] focus:bg-white"
+                      className="w-24 shrink-0 rounded-lg border border-black/[0.08] bg-lx-surface px-2 py-1.5 text-xs font-medium text-lx-ink-2 lx-focus-ring focus:border-lx-accent focus:bg-white"
                     />
                     <input
                       type="text"
                       value={f.value}
                       onChange={(e) => updateField(idx, 'value', e.target.value)}
                       placeholder={`${f.label} 입력`}
-                      className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                      className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => removeField(idx)}
                       aria-label="항목 삭제"
-                      className="shrink-0 rounded p-1 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
+                      className="shrink-0 rounded p-1 text-lx-faint hover:bg-red-50 hover:text-red-600"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -562,41 +562,41 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
 
               <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-[#71717a]">작성일</label>
+                  <label className="mb-1 block text-[11.5px] font-medium text-lx-muted">작성일</label>
                   <input
                     type="text"
                     value={draft.date_line}
                     onChange={(e) => setDraft({ ...draft, date_line: e.target.value })}
-                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-[#18181b] outline-none focus:border-[#0f4c81]"
+                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-[#71717a]">제출자 서명란</label>
+                  <label className="mb-1 block text-[11.5px] font-medium text-lx-muted">제출자 서명란</label>
                   <input
                     type="text"
                     value={draft.signer_line}
                     onChange={(e) => setDraft({ ...draft, signer_line: e.target.value })}
-                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-[#18181b] outline-none focus:border-[#0f4c81]"
+                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-[#71717a]">본문 사유 · 추가 내용 (선택)</label>
+                <label className="mb-1 block text-[11.5px] font-medium text-lx-muted">본문 사유 · 추가 내용 (선택)</label>
                 <textarea
                   rows={2}
                   value={bodyText}
                   onChange={(e) => setBodyText(e.target.value)}
                   placeholder="위와 같이 신청(청원)하오니 허락하여 주시기 바랍니다."
-                  className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] leading-relaxed text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                  className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[16px] leading-relaxed text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
                 />
               </div>
             </div>
 
             {/* AI Natural Language Assistant */}
-            <form onSubmit={handleAiFill} className="space-y-2 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3">
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#18181b]">
-                <Sparkles className="h-3.5 w-3.5 text-[#0f4c81]" />
+            <form onSubmit={handleAiFill} className="space-y-2 rounded-xl border border-black/[0.08] bg-lx-surface p-3">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-lx-ink">
+                <Sparkles className="h-3.5 w-3.5 text-lx-accent" />
                 <span>AI 자연어 자동 기입 (선택)</span>
               </label>
               <textarea
@@ -604,12 +604,12 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
                 placeholder="예: 12월 1일부터 14일까지 가족 돌봄 사유로 청원휴가 신청 문구를 정중하게 채워줘"
-                className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-[16px] leading-relaxed text-[#18181b] outline-none focus:border-[#0f4c81] lg:text-xs"
+                className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-2 text-[16px] leading-relaxed text-lx-ink lx-focus-ring focus:border-lx-accent lg:text-xs"
               />
               <button
                 type="submit"
                 disabled={aiLoading}
-                className="chip-nowrap flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0f4c81] py-2 text-xs font-semibold text-white transition hover:bg-[#0c3d68] disabled:opacity-50"
+                className="chip-nowrap flex w-full items-center justify-center gap-1.5 rounded-lg bg-lx-accent py-2 text-xs font-semibold text-lx-accent-ink transition hover:bg-lx-accent-hover disabled:opacity-50"
               >
                 {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                 <span>{aiLoading ? 'AI가 항목·문구 구성 중...' : '내 정보 + 요청으로 AI 자동 채우기'}</span>
@@ -629,14 +629,14 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
           </div>
 
           {/* RIGHT: Live A4 Document Preview + Original PDF Comparison */}
-          <div className="flex min-h-[380px] flex-col bg-[#f4f4f2] p-4 sm:p-5 lg:col-span-7 lg:overflow-y-auto">
+          <div className="flex min-h-[380px] flex-col bg-lx-subtle p-4 sm:p-5 lg:col-span-7 lg:overflow-y-auto">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex rounded-lg bg-black/[0.06] p-0.5">
                 <button
                   type="button"
                   onClick={() => setPreviewTab('draft')}
                   className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                    previewTab === 'draft' ? 'bg-white text-[#18181b] shadow-2xs' : 'text-[#71717a]'
+                    previewTab === 'draft' ? 'bg-white text-lx-ink shadow-2xs' : 'text-lx-muted'
                   }`}
                 >
                   <FileText className="h-3.5 w-3.5" />
@@ -646,7 +646,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                   type="button"
                   onClick={() => setPreviewTab('original')}
                   className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                    previewTab === 'original' ? 'bg-white text-[#18181b] shadow-2xs' : 'text-[#71717a]'
+                    previewTab === 'original' ? 'bg-white text-lx-ink shadow-2xs' : 'text-lx-muted'
                   }`}
                 >
                   <Eye className="h-3.5 w-3.5" />
@@ -658,7 +658,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                 <button
                   type="button"
                   onClick={() => void triggerTicketDownload(`/api/forms/${form.id}/download/pdf`, `${form.title}.pdf`)}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-black/[0.03]"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-black/[0.03]"
                 >
                   <Download className="h-3 w-3" />
                   <span>빈 원본 PDF</span>
@@ -666,7 +666,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                 <button
                   type="button"
                   onClick={handlePrintPreview}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-black/[0.03]"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-black/[0.03]"
                 >
                   <Printer className="h-3 w-3" />
                   <span>인쇄</span>
@@ -680,12 +680,12 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                 className="mx-auto w-full max-w-[560px] rounded-lg border border-black/[0.1] bg-white px-6 py-8 shadow-[0_8px_28px_rgba(0,0,0,0.08)] sm:px-9 sm:py-10"
               >
                 {/* Official Korean Document Sheet */}
-                <div className="border-b-2 border-[#18181b] pb-3 text-center">
+                <div className="border-b-2 border-lx-ink pb-3 text-center">
                   <input
                     type="text"
                     value={draft.document_title}
                     onChange={(e) => setDraft({ ...draft, document_title: e.target.value })}
-                    className="w-full bg-transparent text-center text-lg font-bold tracking-[0.1em] text-[#18181b] outline-none sm:text-xl"
+                    className="w-full bg-transparent text-center text-lg font-bold tracking-[0.1em] text-lx-ink lx-focus-ring sm:text-xl"
                   />
                 </div>
 
@@ -693,14 +693,14 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                   <tbody>
                     {effectiveDraft.fields.map((f, idx) => (
                       <tr key={idx}>
-                        <th className="w-[30%] border border-[#3f3f46] bg-[#f8f8f7] px-3 py-2.5 text-left font-semibold text-[#18181b]">
+                        <th className="w-[30%] border border-lx-ink-2 bg-lx-surface px-3 py-2.5 text-left font-semibold text-lx-ink">
                           {f.label}
                         </th>
-                        <td className="border border-[#3f3f46] px-3 py-2.5 text-[#18181b]">
+                        <td className="border border-lx-ink-2 px-3 py-2.5 text-lx-ink">
                           {f.value ? (
                             f.value
                           ) : (
-                            <span className="text-[11px] text-[#a1a1aa]">(미입력 · 공란 유지)</span>
+                            <span className="text-[11.5px] text-lx-faint">(미입력 · 공란 유지)</span>
                           )}
                         </td>
                       </tr>
@@ -709,7 +709,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                 </table>
 
                 {effectiveDraft.body_paragraphs.length > 0 && (
-                  <div className="mt-5 space-y-2 rounded border border-black/[0.06] bg-[#fafaf9] p-3.5 text-[13px] leading-7 text-[#27272a]">
+                  <div className="mt-5 space-y-2 rounded border border-black/[0.06] bg-lx-surface p-3.5 text-[13px] leading-7 text-lx-ink">
                     {effectiveDraft.body_paragraphs.map((p, i) => (
                       <p key={i}>{p}</p>
                     ))}
@@ -717,13 +717,13 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                 )}
 
                 <div className="mt-9 space-y-4">
-                  <p className="text-center text-xs font-medium text-[#27272a] sm:text-[13.5px]">
+                  <p className="text-center text-xs font-medium text-lx-ink sm:text-[13.5px]">
                     {effectiveDraft.date_line}
                   </p>
-                  <p className="text-right text-xs font-semibold text-[#18181b] sm:text-[13.5px]">
+                  <p className="text-right text-xs font-semibold text-lx-ink sm:text-[13.5px]">
                     {effectiveDraft.signer_line}
                   </p>
-                  <p className="pt-4 text-center text-sm font-bold tracking-wide text-[#18181b] sm:text-base">
+                  <p className="pt-4 text-center text-sm font-bold tracking-wide text-lx-ink sm:text-base">
                     {effectiveDraft.recipient_line}
                   </p>
                 </div>
@@ -738,8 +738,8 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                     className="w-full rounded border border-black/[0.06] bg-white"
                   />
                 ) : (
-                  <div className="space-y-2 p-4 text-xs leading-relaxed text-[#52525b]">
-                    <p className="font-semibold text-[#18181b]">원본 서식 텍스트 미리보기</p>
+                  <div className="space-y-2 p-4 text-xs leading-relaxed text-lx-ink-2">
+                    <p className="font-semibold text-lx-ink">원본 서식 텍스트 미리보기</p>
                     <p className="whitespace-pre-wrap">{form.sample_text || '오프라인 상태에서는 원본 이미지 대신 텍스트가 표시됩니다.'}</p>
                   </div>
                 )}
@@ -750,14 +750,14 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
 
         {/* Sticky Studio Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.07] bg-white px-4 py-3 sm:px-5">
-          <span className="text-[11px] text-[#71717a]">
+          <span className="text-[11.5px] text-lx-muted">
             미리보기에 표시된 내용 그대로 깔끔한 A4 맑은 고딕 Word(.docx) 파일로 저장됩니다
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-medium text-[#52525b] hover:bg-black/[0.04]"
+              className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-medium text-lx-ink-2 hover:bg-black/[0.04]"
             >
               닫기
             </button>
@@ -765,7 +765,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
               type="button"
               disabled={exporting}
               onClick={() => void handleDownloadHwpx()}
-              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3.5 py-2 text-xs font-semibold text-[#18181b] transition hover:bg-black/[0.04] disabled:opacity-50"
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.12] bg-white px-3.5 py-2 text-xs font-semibold text-lx-ink transition hover:bg-black/[0.04] disabled:opacity-50"
             >
               {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
               <span>한글(.hwpx) 저장</span>
@@ -774,7 +774,7 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
               type="button"
               disabled={exporting}
               onClick={() => void handleDownloadDocx()}
-              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#27272a] disabled:opacity-50"
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface transition hover:opacity-90 disabled:opacity-50"
             >
               {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
               <span>Word(.docx) 저장</span>

@@ -339,6 +339,8 @@ def render_infographic_html(
         main_section = f'<div class="cards-grid">{cards_html}</div>'
 
     action_pills = "".join(f'<div class="act-item">☑ {_esc(a)}</div>' for a in ig["weekly_action"][:3])
+    hl_len = len(ig["headline"])
+    h1_fs = 28 if hl_len <= 24 else (23 if hl_len <= 42 else 19)
 
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -355,6 +357,7 @@ def render_infographic_html(
     padding: 20px;
     line-height: 1.65;
     word-break: keep-all;
+    overflow-wrap: anywhere;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }}
@@ -392,11 +395,12 @@ def render_infographic_html(
     font-weight: 700;
   }}
   .hero h1 {{
-    font-size: 28px;
+    font-size: {h1_fs}px;
     line-height: 1.3;
     font-weight: 800;
     margin-bottom: 8px;
     word-break: keep-all;
+    overflow-wrap: anywhere;
   }}
   .hero-sub {{
     font-size: 14px;

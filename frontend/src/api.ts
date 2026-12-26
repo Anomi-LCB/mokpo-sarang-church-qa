@@ -1,15 +1,19 @@
 import type {
   AiConnectionMode,
   AiTestResult,
+  AnnotationItem,
   AuditLogItem,
   AuthState,
   BackupItem,
+  BlastRadiusReport,
   BookBlueprint,
   ChatSession,
   ChurchProfile,
   Citation,
   CliSettings,
   CollabGroup,
+  DeviceSessionInfo,
+  DocVersionItem,
   DocumentItem,
   EngineStatus,
   FeedbackCategory,
@@ -18,6 +22,8 @@ import type {
   FeedbackStatus,
   FormItem,
   GroupsResponse,
+  KeyCiteStatus,
+  LecternBroadcastState,
   LectureAiDiff,
   LectureBlock,
   LectureBookSummary,
@@ -35,6 +41,7 @@ import type {
   NetworkReachability,
   NetworkSummary,
   Notebook,
+  OcrBbox,
   OcrCleanReport,
   OllamaStatus,
   PdfPackCatalogResponse,
@@ -42,7 +49,9 @@ import type {
   QualityAuditReport,
   QuickSearchResult,
   RegulationDiffResponse,
+  ResolutionLedgerItem,
   ScriptureLookupResponse,
+  SealVerificationResult,
   StdBoard,
   StdBoardDetail,
   StdComment,
@@ -55,15 +64,24 @@ import type {
   StdPublication,
   StdSubmission,
   StructuredFormDraft,
+  TriPillarGraph,
+  TripleContextGraph,
+  TwinVaultSyncResult,
   UpdateCheckResponse,
   UpdateProgress,
   UpdateSettings,
   VerificationResult,
+  WatchtowerStatus,
+  StudioArtifactDetail,
+  StudioArtifactSummary,
+  StudioArtifactType,
+  StudioArtifactTypeInfo,
 } from './types';
-import { cacheFormPdfBlob, getCachedFormPdf, type OfflineBundle } from './offlineStore';
+import { cacheFormPdfBlob, getCachedFormPdf, purgeAllOfflineData, type OfflineBundle } from './offlineStore';
 
-const TOKEN_STORAGE_KEY = 'church_search_auth_token';
+const LEGACY_TOKEN_STORAGE_KEY = 'church_search_auth_token';
 const CLIENT_ID_KEY = 'church_search_client_id';
+let _memoryAuthToken = '';
 
 export function isIOS(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -96,19 +114,25 @@ export function getClientId(): string {
 }
 
 export function getStoredToken(): string {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
+  return _memoryAuthToken;
 }
 
 export function setStoredToken(token: string): void {
+  _memoryAuthToken = token || '';
   try {
-    if (token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    // P0-05: Never persist auth tokens in localStorage; purge any legacy key
+    localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function handleWipeResponseHeaders(res: Response): void {
+  try {
+    const wipeHeader = res.headers.get('X-Lexia-Wipe-Offline');
+    if (wipeHeader === '1' || res.status === 401) {
+      _memoryAuthToken = '';
+      void purgeAllOfflineData();
     }
   } catch {
     // ignore
@@ -262,6 +286,7 @@ async function reqJson<T>(url: string, init: RequestInit = {}, timeoutMs = 0): P
     if (timer !== null) window.clearTimeout(timer);
     if (controller && init.signal) init.signal.removeEventListener('abort', onExternalAbort);
   }
+  handleWipeResponseHeaders(res);
   if (!res.ok) {
     let msg = `요청 오류 (${res.status})`;
     try {
@@ -295,6 +320,7 @@ export const api = {
   },
   logout: async () => {
     setStoredToken('');
+    await purgeAllOfflineData();
     await reqJson('/api/auth/logout', { method: 'POST' }).catch(() => {});
   },
   updatePins: async (member_pin?: string, admin_pin?: string, revoke_existing = true) => {
@@ -354,6 +380,7 @@ export const api = {
       credentials: 'include',
       headers: hdrs,
     });
+    handleWipeResponseHeaders(res);
     if (res.status === 304) {
       return { notModified: true, etag: res.headers.get('ETag') || etag };
     }
@@ -770,7 +797,24 @@ export const api = {
       is_ocr: boolean;
       has_original?: boolean;
       text: string;
+      bboxes?: OcrBbox[];
+      page_offset?: number;
+      keycite?: KeyCiteStatus;
     }>(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}/text`),
+  getPageDetail: (docId: string, pageNo: number) =>
+    reqJson<{
+      doc_id: string;
+      doc_title?: string;
+      file_type?: string;
+      page_count?: number;
+      page_no: number;
+      is_ocr?: boolean;
+      has_original?: boolean;
+      text?: string;
+      bboxes?: OcrBbox[];
+      page_offset?: number;
+      keycite?: KeyCiteStatus;
+    }>(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}`),
 
   listSessions: (notebookId: string) =>
     reqJson<ChatSession[]>(`/api/notebooks/${encodeURIComponent(notebookId)}/sessions`),
@@ -1662,4 +1706,219 @@ export const api = {
     reqJson<{ diff: RegulationDiffResponse }>(
       `/api/admin-os/diff?old_doc_id=${encodeURIComponent(oldDocId)}&new_doc_id=${encodeURIComponent(newDocId)}`
     ),
+
+  // ---- v12.0 Section 4.2 Extensions (Library Twin-Vault, Annotations, Standardization Flagships, Lecture Broadcast/Transpiler, Watchtower/QR/Emergency Kit) ----
+  syncTwinVault: (notebookId: string) =>
+    reqJson<TwinVaultSyncResult>('/api/library/twin-vault/sync', {
+      method: 'POST',
+      body: JSON.stringify({ notebook_id: notebookId }),
+    }),
+  getLibraryGraph: (notebookId: string, docId?: string) => {
+    const qs = new URLSearchParams({ notebook_id: notebookId });
+    if (docId) qs.set('doc_id', docId);
+    return reqJson<TripleContextGraph>(`/api/library/graph?${qs.toString()}`);
+  },
+  listDocAnnotations: async (docId: string): Promise<{ annotations: AnnotationItem[] }> => {
+    const res = await reqJson<AnnotationItem[] | { annotations: AnnotationItem[] }>(
+      `/api/documents/${encodeURIComponent(docId)}/annotations`
+    );
+    return Array.isArray(res) ? { annotations: res } : res;
+  },
+  createDocAnnotation: (
+    docId: string,
+    payload: { notebook_id: string; page_no: number; quote_selector: string; color?: string; note: string; parent_key?: string; bbox_json?: string }
+  ) =>
+    reqJson<{ annotation: AnnotationItem }>(`/api/documents/${encodeURIComponent(docId)}/annotations`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteDocAnnotation: (docId: string, annotationId: string) =>
+    reqJson<{ ok: boolean }>(`/api/documents/${encodeURIComponent(docId)}/annotations?annotation_id=${encodeURIComponent(annotationId)}`, {
+      method: 'DELETE',
+    }),
+  listDocVersions: (docId: string) =>
+    reqJson<{ versions: DocVersionItem[] }>(`/api/documents/${encodeURIComponent(docId)}/versions`),
+
+  stdBlastRadius: (payload: { doc_id?: string; board_id?: string; edited_clauses?: Array<Record<string, unknown>> }) =>
+    reqJson<BlastRadiusReport>('/api/std/blast-radius', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  stdForkPublication: (pubId: string) =>
+    reqJson<{ ok: boolean; board_id?: string; manuscript?: StdManuscriptDraft }>(`/api/std/publications/${encodeURIComponent(pubId)}/fork`, {
+      method: 'POST',
+    }),
+  stdGetSeal: (pubId: string) =>
+    reqJson<SealVerificationResult>(`/api/std/publications/${encodeURIComponent(pubId)}/seal`),
+  stdVerifySeal: (pubId: string) =>
+    reqJson<SealVerificationResult>(`/api/std/publications/${encodeURIComponent(pubId)}/verify-seal`, {
+      method: 'POST',
+    }),
+  stdComparePublications: (leftId: string, rightId: string) =>
+    reqJson<{ diff_report: StdDiffReport }>(
+      `/api/std/publications/compare?left_id=${encodeURIComponent(leftId)}&right_id=${encodeURIComponent(rightId)}`
+    ),
+  stdRetryFailedJob: (jobId: string) =>
+    reqJson<{ ok: boolean; job_id: string }>(`/api/std/jobs/${encodeURIComponent(jobId)}/retry-failed`, {
+      method: 'POST',
+    }),
+
+  listResolutionLedger: () =>
+    reqJson<{ resolutions: ResolutionLedgerItem[] }>('/api/admin-os/resolutions/ledger'),
+  supersedeResolution: (id: string, supersededById: string) =>
+    reqJson<{ ok: boolean }>(`/api/admin-os/resolutions/${encodeURIComponent(id)}/supersede`, {
+      method: 'POST',
+      body: JSON.stringify({ superseded_by_id: supersededById }),
+    }),
+
+  lectureTriPillarGraph: (params: { ref?: string; doc_id?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.ref) qs.set('ref', params.ref);
+    if (params.doc_id) qs.set('doc_id', params.doc_id);
+    return reqJson<TriPillarGraph>(`/api/lecture/tri-pillar-graph?${qs.toString()}`);
+  },
+  lectureTranspileFromPolicy: (payload: {
+    pub_id?: string;
+    doc_id?: string;
+    meeting_id?: string;
+    target_audience: string;
+    duration_minutes: number;
+  }) =>
+    reqJson<{ plan: LecturePlan; generated_outputs?: Record<string, unknown> }>('/api/lecture/transpile-from-policy', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  lectureGetLecternState: async (planId: string): Promise<LecternBroadcastState> => {
+    const res = await reqJson<LecternBroadcastState | { ok?: boolean; state?: LecternBroadcastState }>(
+      `/api/lecture/lectern/${encodeURIComponent(planId)}/state`
+    );
+    return (res as { state?: LecternBroadcastState })?.state ?? (res as LecternBroadcastState);
+  },
+  lectureSetLecternState: async (planId: string, state: Partial<LecternBroadcastState>): Promise<LecternBroadcastState> => {
+    const res = await reqJson<LecternBroadcastState | { ok?: boolean; state?: LecternBroadcastState }>(
+      `/api/lecture/lectern/${encodeURIComponent(planId)}/state`,
+      {
+        method: 'POST',
+        body: JSON.stringify(state),
+      }
+    );
+    return (res as { state?: LecternBroadcastState })?.state ?? (res as LecternBroadcastState);
+  },
+  lectureAutosaveBlocksVersioned: (
+    planId: string,
+    payload: {
+      blocks: LectureBlock[];
+      title?: string;
+      subtitle?: string;
+      bound_docs?: LectureBoundDoc[];
+      duration_minutes?: number;
+      status?: string;
+      expected_version?: number;
+    }
+  ) =>
+    reqJson<{ plan: LecturePlan }>(`/api/lecture/plans/${encodeURIComponent(planId)}/blocks`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  syncDelta: (since: number, notebookId = '') => {
+    const qs = new URLSearchParams({ since: String(since) });
+    if (notebookId) qs.set('notebook_id', notebookId);
+    return reqJson<{ latest_seq: number; corpus_seq: number; events: Array<Record<string, unknown>> }>(`/api/sync?${qs.toString()}`);
+  },
+  createQrPair: (payload: { role?: 'member' | 'admin'; label?: string } = {}) =>
+    reqJson<{ ok: boolean; code: string; qr_data_uri?: string; qr_url?: string; expires_in?: number }>('/api/auth/qr-pair/create', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  redeemQrPair: async (code: string, deviceName = '') => {
+    const res = await reqJson<{
+      ok: boolean;
+      role: 'member' | 'admin';
+      label: string;
+      owner_id: string;
+      is_default_pin?: boolean;
+      token?: string;
+    }>('/api/auth/qr-pair/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ code, device_name: deviceName, client_id: getClientId() }),
+    });
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
+  listDeviceSessions: () =>
+    reqJson<{ devices: DeviceSessionInfo[] }>('/api/auth/devices'),
+  revokeDeviceSession: (deviceId: string) =>
+    reqJson<{ ok: boolean }>(`/api/auth/devices/${encodeURIComponent(deviceId)}`, {
+      method: 'DELETE',
+    }),
+  exportEmergencyKit: async (passphrase = '') => {
+    const resp = await fetch('/api/vault/emergency-kit/export', {
+      method: 'POST',
+      credentials: 'include',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ passphrase }),
+    });
+    handleWipeResponseHeaders(resp);
+    if (!resp.ok) throw new Error(`비상 키트 생성 실패 (${resp.status})`);
+    return resp.json() as Promise<{
+      ok: boolean;
+      bundle_download_url?: string;
+      recovery_card_html?: string;
+      sha256?: string;
+      recovery_key?: string;
+    }>;
+  },
+  restoreEmergencyKit: (file: File, passphrase = '') => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (passphrase) fd.append('passphrase', passphrase);
+    return reqJson<{ ok: boolean; message?: string }>('/api/vault/emergency-kit/restore', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  getWatchtowerStatus: () =>
+    reqJson<WatchtowerStatus>('/api/admin/watchtower'),
+
+  // ---- LEXIA One-Click Studio Suite ----
+  getStudioTypes: () =>
+    reqJson<{ types: StudioArtifactTypeInfo[] }>('/api/studio/types'),
+  listStudioArtifacts: (notebookId: string, limit = 40) =>
+    reqJson<{ items: StudioArtifactSummary[]; total: number }>(
+      `/api/studio/artifacts?notebook_id=${encodeURIComponent(notebookId)}&limit=${limit}`
+    ),
+  generateStudioArtifact: (payload: {
+    notebook_id: string;
+    artifact_type: StudioArtifactType;
+    doc_ids?: string[];
+    topic?: string;
+    title?: string;
+    use_ai?: boolean;
+  }) =>
+    reqJson<{ ok: boolean; artifact: StudioArtifactDetail }>('/api/studio/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  generateStudioBatch: (payload: {
+    notebook_id: string;
+    artifact_types?: StudioArtifactType[];
+    doc_ids?: string[];
+    topic?: string;
+  }) =>
+    reqJson<{ ok: boolean; artifacts: StudioArtifactDetail[]; errors: string[] }>('/api/studio/generate-batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getStudioArtifact: (artifactId: string) =>
+    reqJson<{ artifact: StudioArtifactDetail }>(`/api/studio/artifacts/${encodeURIComponent(artifactId)}`),
+  updateStudioArtifact: (artifactId: string, patch: { title?: string; pinned?: boolean }) =>
+    reqJson<{ ok: boolean; artifact: StudioArtifactDetail }>(
+      `/api/studio/artifacts/${encodeURIComponent(artifactId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) }
+    ),
+  deleteStudioArtifact: (artifactId: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/artifacts/${encodeURIComponent(artifactId)}`, {
+      method: 'DELETE',
+    }),
 };

@@ -90,7 +90,7 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
           {/* Overall Score Strip */}
           <div className="flex items-center justify-between gap-4 border-b border-lx-border pb-4">
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-lx-muted">
+              <div className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-lx-muted">
                 종합 전문가 평균
               </div>
               <div className="mt-0.5 flex items-baseline gap-1.5">
@@ -118,7 +118,7 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
 
           {/* 6 Domain Breakdown */}
           <div className="space-y-2.5">
-            <h4 className="text-[11.5px] font-semibold text-[#52525b] dark:text-[#bdbbb5]">
+            <h4 className="text-[11.5px] font-semibold text-lx-ink-2">
               영역별 점수 (각 9개 항목 평균)
             </h4>
             <div className="space-y-2">
@@ -128,21 +128,21 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
                 return (
                   <div key={dom} className="space-y-1">
                     <div className="flex items-center justify-between text-[12px]">
-                      <span className="font-medium text-[#27272a] dark:text-[#e8e8e6]">
+                      <span className="font-medium text-lx-ink">
                         {DOMAIN_LABELS[dom] || dom}
                       </span>
                       <span
                         className={`tabular-nums-safe font-semibold ${
-                          ok ? 'text-[#0f4c81] dark:text-[#7cb3e0]' : 'text-amber-700 dark:text-amber-300'
+                          ok ? 'text-lx-accent' : 'text-amber-700 dark:text-amber-300'
                         }`}
                       >
                         {sc.toFixed(1)}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#efeee9] dark:bg-[#2c2c34]">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-lx-pill bg-lx-pill">
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${
-                          ok ? 'bg-[#0f4c81] dark:bg-[#7cb3e0]' : 'bg-amber-500'
+                          ok ? 'bg-lx-accent bg-lx-accent' : 'bg-amber-500'
                         }`}
                         style={{ width: `${Math.max(4, Math.min(100, sc))}%` }}
                       />
@@ -154,8 +154,8 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
           </div>
 
           {/* Actionable Weak Items */}
-          <div className="space-y-2 border-t border-[#e6e3dc] pt-4 dark:border-[#333330]">
-            <h4 className="text-[11.5px] font-semibold text-[#52525b] dark:text-[#bdbbb5]">
+          <div className="space-y-2 border-t border-lx-border pt-4 border-lx-border">
+            <h4 className="text-[11.5px] font-semibold text-lx-ink-2">
               95점 미만 진단 항목 ({report.below_95.length}건)
             </h4>
             {report.below_95.length === 0 ? (
@@ -163,18 +163,18 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
                 모든 {report.criteria_count}개 항목이 95점 이상입니다. 출판·배포 기준을 충족했습니다.
               </div>
             ) : (
-              <div className="divide-y divide-[#eceae4] rounded-lg border border-[#eceae4] dark:divide-[#333330] dark:border-[#333330]">
+              <div className="divide-y divide-[#eceae4] rounded-lg border border-lx-border dark:divide-[#333330] border-lx-border">
                 {report.below_95.map((item) => (
                   <div key={item.id} className="px-3.5 py-2.5">
                     <div className="flex items-center justify-between gap-2 text-[12px]">
-                      <span className="font-semibold text-[#18181b] dark:text-[#f0f0ee]">
+                      <span className="font-semibold text-lx-ink">
                         {item.label}
                       </span>
                       <span className="tabular-nums-safe font-semibold text-amber-700 dark:text-amber-300">
                         {item.score.toFixed(0)}점
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#6b6a66] dark:text-[#a1a1aa]">
+                    <p className="mt-0.5 text-[11.5px] leading-relaxed text-lx-muted text-lx-faint">
                       {item.advice}
                     </p>
                   </div>
@@ -184,23 +184,23 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
           </div>
         </div>
         {/* Sticky Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#e6e3dc] bg-[#fafaf9] px-5 py-3 dark:border-[#333330] dark:bg-[#23232a]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-lx-border bg-lx-surface px-5 py-3 border-lx-border bg-lx-elevated">
           {report.below_95.length > 0 ? (
             <button
               type="button"
               onClick={handleCopyIssues}
-              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-[12px] font-medium text-[#18181b] hover:bg-[#f7f7f5]"
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-[12px] font-medium text-lx-ink hover:bg-lx-hover"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copied ? '복사됨' : `보완 항목 복사 (${report.below_95.length})`}</span>
             </button>
           ) : (
-            <span className="text-[11.5px] text-[#6b6a66]">모든 품질 기준 통과</span>
+            <span className="text-[11.5px] text-lx-muted">모든 품질 기준 통과</span>
           )}
           <button
             type="button"
             onClick={onClose}
-            className="chip-nowrap rounded-lg bg-[#18181b] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-black"
+            className="chip-nowrap rounded-lg bg-lx-ink px-4 py-1.5 text-[12px] font-semibold text-lx-surface hover:bg-black"
           >
             닫기
           </button>

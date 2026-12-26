@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -16,6 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.config import APP_NAME, APP_VERSION, DEFAULT_UPDATE_REPO
+from server.updater import sign_manifest
 
 APP_EXEC_NAME = "목포사랑의교회 행정Q&A"
 
@@ -96,6 +99,7 @@ def write_manifest(
     installer_exe: Path | None = None,
     apk_file: Path | None = None,
     base_download_url: str | None = None,
+    require_signature: bool = False,
 ) -> dict:
     base_url = (base_download_url or f"https://github.com/{repo}/releases/download/v{version}").rstrip("/")
     highlights = []
@@ -141,6 +145,17 @@ def write_manifest(
         "release_url": f"https://github.com/{repo}/releases/tag/v{version}",
         "assets": assets,
     }
+    priv_raw = (os.environ.get("LEXIA_UPDATE_PRIVATE_KEY") or "").strip()
+    if priv_raw:
+        if re.fullmatch(r"[0-9a-fA-F]{64}", priv_raw):
+            sk_bytes = bytes.fromhex(priv_raw)
+        else:
+            sk_bytes = base64.b64decode(priv_raw)
+        manifest = sign_manifest(manifest, sk_bytes)
+    elif require_signature:
+        raise RuntimeError(
+            "LEXIA_UPDATE_PRIVATE_KEY 환경변수가 설정되지 않아 Ed25519 서명 없이 릴리즈를 발행할 수 없습니다. (--allow-unsigned 사용 시 예외)"
+        )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest
@@ -203,7 +218,14 @@ def main() -> None:
     ap.add_argument("--notes-file", default="", help="업데이트 내용 마크다운 파일 경로")
     ap.add_argument("--skip-build", action="store_true", help="프론트엔드/EXE 재빌드 생략")
     ap.add_argument("--local-only", action="store_true", help="GitHub 업로드 생략 (로컬 data/releases/ 만 갱신)")
+    ap.add_argument("--allow-unsigned", action="store_true", help="Ed25519 개인키 없이 서명 없는 릴리즈 허용 (비권장)")
     args = ap.parse_args()
+
+    require_sig = (not args.local_only) and (not args.allow_unsigned)
+    if require_sig and not (os.environ.get("LEXIA_UPDATE_PRIVATE_KEY") or "").strip():
+        raise RuntimeError(
+            "LEXIA_UPDATE_PRIVATE_KEY 환경변수가 설정되지 않아 Ed25519 서명 없이 릴리즈를 발행할 수 없습니다. (--allow-unsigned 사용 시 예외)"
+        )
 
     version = args.version.strip().lstrip("vV")
     sync_version_files(version)
@@ -237,6 +259,7 @@ def main() -> None:
         repo=args.repo,
         patch_zip=patch_zip,
         out_path=manifest_path,
+        require_signature=require_sig,
     )
 
     # Also mirror into local data/releases/ so Tailscale/LAN custom update feed works immediately

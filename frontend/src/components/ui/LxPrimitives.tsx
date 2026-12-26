@@ -1,5 +1,70 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen } from 'lucide-react';
+
+/**
+ * Global polite live-region announcer for screen readers & keyboard users.
+ */
+export function announceLive(message: string): void {
+  if (typeof window === 'undefined' || !message) return;
+  window.dispatchEvent(new CustomEvent('lexia:announce', { detail: message }));
+}
+
+export const LxLiveRegion: React.FC = () => {
+  const [text, setText] = useState('');
+
+  useEffect(() => {
+    let timer: number | null = null;
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (!detail) return;
+      setText('');
+      window.setTimeout(() => setText(String(detail)), 20);
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => setText(''), 5000);
+    };
+    window.addEventListener('lexia:announce', handler);
+    return () => {
+      window.removeEventListener('lexia:announce', handler);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      className="sr-only"
+    >
+      {text}
+    </div>
+  );
+};
+
+/**
+ * Epistemic 3-Axis Rubrication Badge ('원문 엄격' | '실무 정리' | '적용·제안')
+ */
+export const EpistemicBadge: React.FC<{ axis: 'strict' | 'practical' | 'advisory' }> = ({ axis }) => {
+  if (axis === 'strict') {
+    return (
+      <span className="chip-nowrap inline-flex items-center gap-1 rounded border border-lx-scripture-rule/40 bg-lx-scripture-bg px-2 py-0.5 text-[11.5px] font-semibold text-lx-scripture-ink tabular-nums-safe">
+        원문 엄격
+      </span>
+    );
+  }
+  if (axis === 'practical') {
+    return (
+      <span className="chip-nowrap inline-flex items-center gap-1 rounded border border-lx-accent-border bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
+        실무 정리
+      </span>
+    );
+  }
+  return (
+    <span className="chip-nowrap inline-flex items-center gap-1 rounded border border-dashed border-lx-border-strong bg-lx-subtle px-2 py-0.5 font-mono text-[11.5px] font-medium text-lx-muted">
+      적용·제안
+    </span>
+  );
+};
 
 /**
  * Reflow broken mid-word Korean PDF wraps (e.g. "공동의회 날\n짜(2월...)\n나\n이)이하로")
@@ -32,27 +97,25 @@ export function reflowKoreanPdfText(raw: string): string {
       continue;
     }
     const prev = out[out.length - 1];
-    // Preserve markdown table rows & heading lines
     if (prev.startsWith('|') || prev.startsWith('#')) {
       out.push(cur);
       continue;
     }
-    // Check if previous line ended mid-word/clause (no sentence-ending punctuation)
-    const prevEndsSentence = /[.?!:」』)\]"'다요음함임]\s*$/.test(prev) && !/[가-힣A-Za-z0-9][다요]$/.test(prev)
-      ? true
-      : /[.?!。]\s*$/.test(prev);
+    const prevEndsSentence =
+      /[.?!:」』)\]"'다요음함임]\s*$/.test(prev) && !/[가-힣A-Za-z0-9][다요]$/.test(prev)
+        ? true
+        : /[.?!。]\s*$/.test(prev);
     if (prevEndsSentence || prev.endsWith('다.') || prev.endsWith('함.') || prev.endsWith('임.')) {
       out.push(cur);
       continue;
     }
-    // If Hangul syllable breaks right into Hangul syllable/closing paren, join cleanly without space if short fragment
     const lastChar = prev.slice(-1);
     const firstChar = cur.slice(0, 1);
     const isShortWrapTail =
       /^[가-힣]{1,2}[)）,.]?(\s|$)/.test(cur) &&
       /[가-힣]$/.test(lastChar) &&
       !/[을를이가은는에의로과와도만]\s*$/.test(prev);
-    if (isShortWrapTail || (/^[)）,.\]]/.test(firstChar))) {
+    if (isShortWrapTail || /^[)）,.\]]/.test(firstChar)) {
       out[out.length - 1] = `${prev}${cur}`;
     } else {
       out[out.length - 1] = `${prev} ${cur}`;
@@ -93,33 +156,54 @@ export function renderHighlightedText(text: string, query: string): React.ReactN
 }
 
 /** Restrained editorial shimmer skeleton placeholder */
-export const LxSkeleton: React.FC<{ className?: string }> = ({ className = 'h-4 w-full' }) => (
-  <div aria-hidden="true" className={`lx-skeleton ${className}`} />
-);
+export const LxSkeleton: React.FC<{ className?: string; lines?: number }> = ({
+  className = 'h-4 w-full',
+  lines = 1,
+}) => {
+  if (lines <= 1) {
+    return <div aria-hidden="true" className={`lx-skeleton ${className}`} />;
+  }
+  const widths = ['w-full', 'w-11/12', 'w-4/5', 'w-5/6', 'w-2/3', 'w-3/4'];
+  return (
+    <div aria-hidden="true" className="space-y-2.5">
+      {Array.from({ length: lines }).map((_, idx) => (
+        <div
+          key={idx}
+          className={`lx-skeleton h-3.5 ${widths[idx % widths.length]} ${idx === 0 ? className : ''}`}
+        />
+      ))}
+    </div>
+  );
+};
 
 /** Crisp monochrome editorial empty state with optional action */
 export const LxEmptyState: React.FC<{
   icon?: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  graphic?: React.ReactNode;
   title: string;
   hint?: string;
   action?: React.ReactNode;
   compact?: boolean;
-}> = ({ icon: Icon = BookOpen, title, hint, action, compact = false }) => (
+}> = ({ icon: Icon = BookOpen, graphic, title, hint, action, compact = false }) => (
   <div
     className={`flex flex-col items-center justify-center text-center ${
       compact ? 'px-3 py-6' : 'px-6 py-10'
     }`}
   >
-    <div
-      className={`mb-2.5 flex items-center justify-center rounded-xl border border-lx-border bg-lx-subtle text-lx-faint ${
-        compact ? 'h-9 w-9' : 'h-11 w-11'
-      }`}
-    >
-      <Icon className={compact ? 'h-4 w-4' : 'h-5 w-5'} strokeWidth={1.65} />
-    </div>
-    <p className={`font-medium text-lx-ink-2 ${compact ? 'text-[12px]' : 'text-[13px]'}`}>{title}</p>
+    {graphic ? (
+      <div className="mb-2.5 text-lx-muted">{graphic}</div>
+    ) : (
+      <div
+        className={`mb-2.5 flex items-center justify-center rounded-xl border border-lx-border bg-lx-subtle text-lx-faint ${
+          compact ? 'h-9 w-9' : 'h-11 w-11'
+        }`}
+      >
+        <Icon className={compact ? 'h-4 w-4' : 'h-5 w-5'} strokeWidth={1.65} />
+      </div>
+    )}
+    <p className={`font-medium text-lx-ink-2 ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>{title}</p>
     {hint && (
-      <p className={`mt-1 max-w-[260px] leading-relaxed text-lx-muted ${compact ? 'text-[11px]' : 'text-[12px]'}`}>
+      <p className={`mt-1 max-w-[260px] leading-relaxed text-lx-muted ${compact ? 'text-[11.5px]' : 'text-[12.5px]'}`}>
         {hint}
       </p>
     )}
@@ -139,7 +223,7 @@ export const LxConfidenceBar: React.FC<{ confidence?: number }> = ({ confidence 
         : 'bg-lx-warn-ink';
   return (
     <span
-      className="chip-nowrap inline-flex items-center gap-1.5 text-[11px] font-medium tabular-nums-safe text-lx-muted"
+      className="chip-nowrap inline-flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums-safe text-lx-muted"
       title={`원문 근거 적합도 ${pct}%`}
     >
       <span className="h-1.5 w-10 overflow-hidden rounded-full bg-lx-pill">

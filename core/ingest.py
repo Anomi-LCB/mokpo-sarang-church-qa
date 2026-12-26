@@ -15,7 +15,11 @@ import pymupdf
 from core.config import DEFAULT_NOTEBOOK_ID, SEED_ARCHIVES, get_base_dir, get_docs_dir
 from core.database import Database
 from core.forms import detect_forms_for_non_pdf, detect_forms_for_pdf
-from core.ocr_winrt import ocr_pdf_pages, postprocess_ocr_text
+from core.ocr_winrt import (
+    extract_native_pdf_bboxes,
+    ocr_pdf_pages_with_bboxes,
+    postprocess_ocr_text,
+)
 
 SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md", ".docx", ".xlsx", ".hwpx", ".zip"}
 
@@ -38,7 +42,7 @@ def _extract_markdown_tables(page: pymupdf.Page) -> list[str]:
         except TypeError:
             finder = page.find_tables()
         tables = getattr(finder, "tables", None) or []
-        for tbl in tables[:4]:
+        for tbl in tables:
             rows = tbl.extract() or []
             cleaned_rows: list[list[str]] = []
             for r in rows:
@@ -53,7 +57,7 @@ def _extract_markdown_tables(page: pymupdf.Page) -> list[str]:
             norm_rows = [r + [""] * (max_cols - len(r)) for r in cleaned_rows]
             header = "| " + " | ".join(norm_rows[0]) + " |"
             sep = "| " + " | ".join("---" for _ in range(max_cols)) + " |"
-            body = ["| " + " | ".join(r) + " |" for r in norm_rows[1:40]]
+            body = ["| " + " | ".join(r) + " |" for r in norm_rows[1:]]
             md_tables.append(clean_text("\n".join([header, sep, *body])))
     except Exception:
         pass
@@ -85,6 +89,17 @@ def _file_hash(path: Path) -> str:
     return h.hexdigest()[:16]
 
 
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            b = f.read(1024 * 1024)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
 def _extract_pdf_pages(
     pdf_path: Path,
     progress_cb: Callable[[int, int, str], None] | None = None,
@@ -102,15 +117,18 @@ def _extract_pdf_pages(
             has_img = len(page.get_images()) > 0
             drawings = len(page.get_drawings())
             has_table = drawings >= 15
+            bboxes: list[dict[str, Any]] = []
             if len(txt) < 25 and has_img:
                 ocr_needed.append(pno)
-            elif len(txt) >= 25 and drawings >= 8:
-                md_tables = _extract_markdown_tables(page)
-                if md_tables:
-                    has_table = True
-                    # Append structured Markdown table block for cell-accurate table retrieval
-                    tbl_block = "\n\n[구조화 표]\n" + "\n\n".join(md_tables)
-                    if len(tbl_block) <= 4500:
+            else:
+                if len(txt) >= 25:
+                    bboxes = extract_native_pdf_bboxes(page)
+                if len(txt) >= 25 and drawings >= 8:
+                    md_tables = _extract_markdown_tables(page)
+                    if md_tables:
+                        has_table = True
+                        # Append structured Markdown table block for cell-accurate table retrieval
+                        tbl_block = "\n\n[구조화 표]\n" + "\n\n".join(md_tables)
                         txt = txt + tbl_block
             raw_pages.append(
                 {
@@ -119,13 +137,14 @@ def _extract_pdf_pages(
                     "is_ocr": False,
                     "has_table": has_table,
                     "has_form": False,
+                    "ocr_bboxes": bboxes,
                 }
             )
     finally:
         doc.close()
 
     if ocr_needed:
-        ocr_map = ocr_pdf_pages(
+        ocr_map, bbox_map = ocr_pdf_pages_with_bboxes(
             pdf_path=pdf_path,
             page_numbers_1based=ocr_needed,
             dpi=ocr_dpi,
@@ -133,11 +152,14 @@ def _extract_pdf_pages(
             progress_cb=progress_cb,
         )
         for p in raw_pages:
-            if p["page_no"] in ocr_map:
-                ocr_txt = postprocess_ocr_text(ocr_map[p["page_no"]])
+            pno = p["page_no"]
+            if pno in ocr_map:
+                ocr_txt = postprocess_ocr_text(ocr_map[pno])
                 if len(ocr_txt) > len(p["text"]):
                     p["text"] = ocr_txt
                     p["is_ocr"] = True
+                    if pno in bbox_map and bbox_map[pno]:
+                        p["ocr_bboxes"] = bbox_map[pno]
 
     return raw_pages, len(ocr_needed)
 
@@ -271,13 +293,14 @@ def chunk_pages(
     """
     # Pass 1: Build logical parent articles / sections first
     articles: list[dict[str, Any]] = []
+    seen_pkeys: set[str] = set()
     cur_part = ""
     cur_chapter = ""
     cur_article = ""
     cur_lines: list[tuple[int, str]] = []
 
-    def _close_article() -> None:
-        nonlocal cur_lines
+    def _close_article(from_overflow: bool = False) -> None:
+        nonlocal cur_lines, cur_article
         if not cur_lines:
             return
         body = "\n".join(t for _, t in cur_lines).strip()
@@ -287,7 +310,13 @@ def chunk_pages(
             sec_path = " > ".join(x for x in (cur_part, cur_chapter) if x)
             heading = cur_article or cur_chapter or cur_part
             art_id_m = re.search(r"(제\s*\d+\s*조(?:\s*의\s*\d+)?|별표\s*\d*|부칙|문\s*\d+)", heading or "")
-            p_key = re.sub(r"\s+", "", art_id_m.group(1)) if art_id_m else f"p{p_start}_{len(articles)}"
+            raw_pkey = re.sub(r"\s+", "", art_id_m.group(1)) if art_id_m else f"p{p_start}_{len(articles)}"
+            # Prevent parent_key collisions across chapters (e.g. multiple 제4조 in one book)
+            if raw_pkey in seen_pkeys:
+                p_key = f"{raw_pkey}#p{p_start}_{len(articles)}"
+            else:
+                p_key = raw_pkey
+            seen_pkeys.add(p_key)
             articles.append(
                 {
                     "page_start": p_start,
@@ -300,6 +329,8 @@ def chunk_pages(
                 }
             )
         cur_lines = []
+        if from_overflow:
+            cur_article = ""
 
     for p in pages:
         pno = int(p["page_no"])
@@ -333,7 +364,7 @@ def chunk_pages(
             cur_lines.append((pno, s))
             # Prevent runaway mega-sections without explicit article headings from exceeding 2400 chars
             if not is_boundary and sum(len(x) + 1 for _, x in cur_lines) >= 2400:
-                _close_article()
+                _close_article(from_overflow=True)
 
     _close_article()
 
@@ -465,6 +496,7 @@ def ingest_file(
             shutil.rmtree(extract_dir, ignore_errors=True)
 
     fhash = _file_hash(source_path)
+    content_sha256 = _file_sha256(source_path)
     doc_id = _doc_id_for(notebook_id, source_path.name, fhash)
     docs_dir = get_docs_dir(notebook_id)
     safe_name = re.sub(r'[\\/:*?"<>|]+', "_", source_path.name)
@@ -486,6 +518,7 @@ def ingest_file(
             "file_type": ext.lstrip("."),
             "category": doc_category,
             "priority": priority,
+            "content_hash": content_sha256,
             "status": "indexing",
         }
     )
@@ -529,6 +562,7 @@ def ingest_file(
             "file_type": ext.lstrip("."),
             "category": doc_category,
             "priority": priority,
+            "content_hash": content_sha256,
             "page_count": len(pages),
             "ocr_pages": ocr_pages,
             "total_chars": total_chars,
@@ -642,6 +676,7 @@ def replace_document_file(
     docs_dir = get_docs_dir(notebook_id)
     safe_name = re.sub(r'[\\/:*?"<>|]+', "_", actual_source.name)
     fhash = _file_hash(actual_source)
+    content_sha256 = _file_sha256(actual_source)
     new_stored_path = docs_dir / f"{doc_id}_{fhash[:6]}_{safe_name}"
     if actual_source.resolve() != new_stored_path.resolve():
         shutil.copy2(str(actual_source), str(new_stored_path))
@@ -692,6 +727,7 @@ def replace_document_file(
         "file_type": ext.lstrip("."),
         "category": doc_category,
         "priority": doc_priority,
+        "content_hash": content_sha256,
         "page_count": len(pages),
         "ocr_pages": ocr_pages,
         "total_chars": total_chars,
@@ -835,10 +871,9 @@ def reindex_notebook_v4(
                             md_tables = _extract_markdown_tables(page_obj)
                             if md_tables:
                                 tbl_block = "\n\n[구조화 표]\n" + "\n\n".join(md_tables)
-                                if len(tbl_block) <= 4500:
-                                    p["text"] = txt + tbl_block
-                                    p["has_table"] = 1
-                                    upgraded_tables += len(md_tables)
+                                p["text"] = txt + tbl_block
+                                p["has_table"] = 1
+                                upgraded_tables += len(md_tables)
                 finally:
                     pdf.close()
             except Exception:

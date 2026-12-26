@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -555,6 +556,8 @@ async def analyze_submission_and_cross_routes(
         ai_tags=[str(t) for t in result["tags"][:8]],
         ai_cluster_key=result["cluster_key"],
     )
+    # Prevent duplicate pending memories on reanalyze
+    store.clear_pending_cross_memories_for_submission(submission["id"])
 
     valid_board_ids = {b["id"] for b in all_boards if b["id"] != board["id"]}
     created_memories: list[dict[str, Any]] = []
@@ -686,11 +689,21 @@ def execute_cross_action_sync(
         mem = store.get_cross_memory(memory_id)
         if not mem:
             return None
+        applied_ids = list(mem.get("applied_submission_ids") or [])
+        if mem.get("applied_submission_id") and mem["applied_submission_id"] not in applied_ids:
+            applied_ids.append(mem["applied_submission_id"])
         if mem["action_type"] == "move":
-            store.move_submission_board(mem["submission_id"], mem["source_board_id"], origin_tag="direct")
-        elif mem["applied_submission_id"]:
-            store.delete_submission(mem["applied_submission_id"])
-        return store.update_cross_memory(memory_id, status="reverted", applied_submission_id="")
+            for sid in (applied_ids or [mem["submission_id"]]):
+                store.move_submission_board(sid, mem["source_board_id"], origin_tag="direct")
+        else:
+            for sid in applied_ids:
+                store.delete_submission(sid)
+        return store.update_cross_memory(
+            memory_id,
+            status="reverted",
+            applied_submission_id="",
+            applied_submission_ids=[],
+        )
 
     target_board = store.get_board(target_board_id)
     if not target_board:
@@ -704,8 +717,11 @@ def execute_cross_action_sync(
 
     if action == "move":
         moved_last = None
+        moved_ids: list[str] = []
         for s in subs:
             moved_last = store.move_submission_board(s["id"], target_board_id, origin_tag="moved")
+            if moved_last:
+                moved_ids.append(moved_last["id"])
         if memory_id and moved_last:
             store.update_cross_memory(
                 memory_id,
@@ -713,11 +729,13 @@ def execute_cross_action_sync(
                 target_board_id=target_board_id,
                 action_type="move",
                 applied_submission_id=moved_last["id"],
+                applied_submission_ids=moved_ids,
             )
         return moved_last
 
     if action == "copy":
         created_last = None
+        created_ids: list[str] = []
         for s in subs:
             new_stored = ""
             if s.get("stored_path") and Path(s["stored_path"]).exists():
@@ -740,7 +758,12 @@ def execute_cross_action_sync(
                 ai_cluster_key=s["ai_cluster_key"],
                 source_origin="copied",
                 origin_submission_id=s["id"],
+                file_hash=str(s.get("file_hash") or ""),
+                file_size=int(s.get("file_size") or 0),
+                meta=dict(s.get("meta") or {}),
             )
+            if created_last:
+                created_ids.append(created_last["id"])
         if memory_id and created_last:
             store.update_cross_memory(
                 memory_id,
@@ -748,6 +771,7 @@ def execute_cross_action_sync(
                 target_board_id=target_board_id,
                 action_type="copy",
                 applied_submission_id=created_last["id"],
+                applied_submission_ids=created_ids,
             )
         return created_last
 
@@ -766,6 +790,7 @@ def execute_cross_action_sync(
             for t in s.get("ai_tags", []):
                 if t not in all_tags:
                     all_tags.append(t)
+        merged_bytes = merged_text.encode("utf-8")
         merged_sub = store.create_submission(
             board_id=target_board_id,
             title=title,
@@ -782,6 +807,9 @@ def execute_cross_action_sync(
             ai_cluster_key=subs[0].get("ai_cluster_key") or target_board["category"],
             source_origin="merged",
             origin_submission_id=",".join(s["id"] for s in subs)[:40],
+            file_hash=hashlib.sha256(merged_bytes).hexdigest(),
+            file_size=len(merged_bytes),
+            meta={"merged_from_ids": [s["id"] for s in subs]},
         )
         if memory_id:
             store.update_cross_memory(
@@ -790,6 +818,7 @@ def execute_cross_action_sync(
                 target_board_id=target_board_id,
                 action_type="merge",
                 applied_submission_id=merged_sub["id"],
+                applied_submission_ids=[merged_sub["id"]],
             )
         return merged_sub
 

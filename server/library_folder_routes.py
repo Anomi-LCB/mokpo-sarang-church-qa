@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from core.neural_engine import neural_engine
 from core.database import Database
+from core.db_pool import shared_pool
 from server.backup import create_backup
 from core.ingest import SUPPORTED_EXTENSIONS, ingest_file
 from core.library_folders import (
@@ -489,6 +490,7 @@ async def api_upload_folder_recursive(
             job_state["error"] = str(exc)
             job_state["message"] = f"오류 발생: {exc}"
         finally:
+            shared_pool.release_thread_conn()
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     asyncio.get_running_loop().run_in_executor(None, _worker)

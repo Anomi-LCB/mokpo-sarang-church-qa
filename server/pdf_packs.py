@@ -30,8 +30,15 @@ from core.config import (
 )
 from core.database import Database
 from core.ingest import ingest_file
+from server.emergency_kit import (
+    EmergencyKitError,
+    LEXPACK_V2_MAGIC,
+    decrypt_lexpack_v2,
+    encrypt_lexpack_v2,
+)
 
-PACK_MAGIC = b"MSQP01\x00\x00"  # Mokpo Sarang QA Encrypted Pack v1
+PACK_MAGIC = b"MSQP01\x00\x00"  # Mokpo Sarang QA Encrypted Pack v1 (legacy decrypt supported)
+PACK_MAGIC_V2 = LEXPACK_V2_MAGIC  # LEXIA v2 AES-256-GCM AEAD
 PBKDF2_ROUNDS = 200_000
 CHUNK_SIZE = 1024 * 1024  # 1 MiB streaming keystream blocks
 PENDING_PACKS_FILENAME = "pending_pdf_packs.json"
@@ -113,11 +120,16 @@ def _xor_stream(data: bytes, enc_key: bytes, nonce: bytes) -> bytes:
     return bytes(out)
 
 
-def encrypt_pack_bytes(plain_bytes: bytes, code: str) -> bytes:
-    """Encrypt pack archive using PBKDF2-HMAC-SHA256 + SHAKE256-CTR + Encrypt-then-MAC (HMAC-SHA256)."""
+def encrypt_pack_bytes(plain_bytes: bytes, code: str, *, version: int = 2) -> bytes:
+    """Encrypt pack archive: v2 uses AES-256-GCM AEAD (LEXPK02); v1 uses SHAKE256-CTR + HMAC-SHA256."""
+    norm = normalize_pack_code(code)
+    if len(norm) < 3:
+        raise InvalidPackCodeError("다운로드 코드가 너무 짧습니다.")
+    if version == 2:
+        return encrypt_lexpack_v2(plain_bytes, norm)
     salt = secrets.token_bytes(16)
     nonce = secrets.token_bytes(16)
-    enc_key, mac_key = _derive_keys(code, salt)
+    enc_key, mac_key = _derive_keys(norm, salt)
     ciphertext = _xor_stream(plain_bytes, enc_key, nonce)
     header = PACK_MAGIC + salt + nonce
     tag = hmac.new(mac_key, header + ciphertext, hashlib.sha256).digest()
@@ -125,7 +137,18 @@ def encrypt_pack_bytes(plain_bytes: bytes, code: str) -> bytes:
 
 
 def decrypt_pack_bytes(enc_bytes: bytes, code: str) -> bytes:
-    """Verify HMAC-SHA256 authentication tag and decrypt pack archive with the exact code."""
+    """Decrypt and authenticate pack archive (supports both v2 AES-256-GCM AEAD and v1 MSQP01)."""
+    if enc_bytes.startswith(PACK_MAGIC_V2):
+        norm = normalize_pack_code(code)
+        if len(norm) < 3:
+            raise InvalidPackCodeError("다운로드 코드가 너무 짧습니다.")
+        try:
+            return decrypt_lexpack_v2(enc_bytes, norm)
+        except EmergencyKitError as exc:
+            raise InvalidPackCodeError(
+                "다운로드 코드가 일치하지 않습니다. 대소문자·교회이름·번호를 다시 확인해 주세요."
+            ) from exc
+
     min_len = len(PACK_MAGIC) + 16 + 16 + 32
     if len(enc_bytes) < min_len or not enc_bytes.startswith(PACK_MAGIC):
         raise ValueError("손상되었거나 지원하지 않는 PDF 팩 파일 형식입니다.")
@@ -529,8 +552,13 @@ def import_decrypted_pack_into_db(
     refs = dump.get("chunk_refs") or []
     now = datetime.now(timezone.utc).isoformat()
 
-    with db.connect() as conn:
-        from core.database import fts_delete_by_doc, is_chunks_fts_contentless
+    with db.write_tx() as conn:
+        from core.database import (
+            append_sync_log,
+            bump_corpus_seq,
+            fts_delete_by_doc,
+            is_chunks_fts_contentless,
+        )
 
         contentless = is_chunks_fts_contentless(conn)
         # Cleanly replace any prior copy of this same document ID (FTS MUST delete before chunks!)
@@ -718,6 +746,24 @@ def import_decrypted_pack_into_db(
                     for f in forms
                 ],
             )
+
+        bump_corpus_seq(conn, notebook_id)
+        append_sync_log(
+            conn,
+            notebook_id,
+            "document",
+            doc_id,
+            "pack_import",
+            {
+                "pack_id": manifest.get("pack_id", ""),
+                "title": str(manifest.get("title") or doc_row.get("title") or ""),
+                "chunks": len(chunks),
+            },
+        )
+
+    from core.retriever import clear_retrieval_cache
+
+    clear_retrieval_cache()
 
     return {
         "ok": True,

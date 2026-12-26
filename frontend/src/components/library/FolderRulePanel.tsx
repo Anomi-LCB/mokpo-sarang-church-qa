@@ -32,21 +32,21 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
   onClose,
 }) => {
   return (
-    <div className="rounded-lg border border-[#eceae4] bg-[#f7f6f3] p-3.5 text-[12px]">
+    <div className="rounded-lg border border-lx-border bg-lx-subtle p-3.5 text-[12px]">
       <div className="flex items-center justify-between">
-        <div className="font-bold text-[#191919]">
+        <div className="font-bold text-lx-ink">
           &ldquo;{selectedFolder.name}&rdquo; 재귀적 로직 및 규칙 설정
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="rounded p-1 text-[#787774] hover:bg-[#efeee9]"
+          className="rounded p-1 text-lx-muted hover:bg-lx-hover"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
       <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-        <label className="flex items-center gap-2 rounded-md border border-[#eceae4] bg-white px-2.5 py-2 font-medium text-[#37352f]">
+        <label className="flex items-center gap-2 rounded-md border border-lx-border bg-white px-2.5 py-2 font-medium text-lx-ink-2">
           <input
             type="checkbox"
             checked={ruleDraft.recursive_include}
@@ -57,7 +57,7 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           <span>기본으로 하위 폴더 재귀 포함</span>
         </label>
 
-        <label className="flex items-center gap-2 rounded-md border border-[#eceae4] bg-white px-2.5 py-2 font-medium text-[#37352f]">
+        <label className="flex items-center gap-2 rounded-md border border-lx-border bg-white px-2.5 py-2 font-medium text-lx-ink-2">
           <input
             type="checkbox"
             checked={ruleDraft.inherit_rules}
@@ -68,14 +68,14 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           <span>상위 폴더 규칙 자동 상속</span>
         </label>
 
-        <label className="flex items-center justify-between gap-2 rounded-md border border-[#eceae4] bg-white px-2.5 py-1.5 font-medium text-[#37352f]">
+        <label className="flex items-center justify-between gap-2 rounded-md border border-lx-border bg-white px-2.5 py-1.5 font-medium text-lx-ink-2">
           <span>최대 재귀 깊이</span>
           <select
             value={ruleDraft.max_depth}
             onChange={(e) =>
               setRuleDraft((p) => ({ ...p, max_depth: Number(e.target.value) || 0 }))
             }
-            className="rounded border border-[#dcdad3] bg-[#fbfbf9] px-2 py-0.5 text-[11.5px]"
+            className="rounded border border-lx-border bg-lx-surface px-2 py-0.5 text-[11.5px]"
           >
             <option value={0}>무제한</option>
             <option value={1}>1단계 (직속만)</option>
@@ -85,7 +85,7 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           </select>
         </label>
 
-        <label className="block space-y-1 text-[11px] font-semibold text-[#52514e]">
+        <label className="block space-y-1 text-[11.5px] font-semibold text-lx-ink-2">
           <span>기본 분류(카테고리)</span>
           <input
             type="text"
@@ -94,11 +94,11 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
               setRuleDraft((p) => ({ ...p, default_category: e.target.value }))
             }
             placeholder="예: 행정 규정, 제자훈련"
-            className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
+            className="w-full rounded-md border border-lx-border bg-white px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
           />
         </label>
 
-        <label className="block space-y-1 text-[11px] font-semibold text-[#52514e]">
+        <label className="block space-y-1 text-[11.5px] font-semibold text-lx-ink-2">
           <span>기본 중요도 (0~100)</span>
           <input
             type="number"
@@ -109,11 +109,11 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
               setRuleDraft((p) => ({ ...p, default_priority: e.target.value }))
             }
             placeholder="비우면 유지"
-            className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
+            className="w-full rounded-md border border-lx-border bg-white px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
           />
         </label>
 
-        <label className="block space-y-1 text-[11px] font-semibold text-[#52514e]">
+        <label className="block space-y-1 text-[11.5px] font-semibold text-lx-ink-2">
           <span>필수 고정 규칙</span>
           <select
             value={ruleDraft.auto_pin}
@@ -123,7 +123,7 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
                 auto_pin: e.target.value as 'none' | 'true' | 'false',
               }))
             }
-            className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12px] font-normal text-[#191919]"
+            className="w-full rounded-md border border-lx-border bg-white px-2.5 py-1.5 text-[12px] font-normal text-lx-ink"
           >
             <option value="none">기존 상태 유지</option>
             <option value="true">필수 고정 (ON)</option>
@@ -131,7 +131,7 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           </select>
         </label>
 
-        <label className="block space-y-1 text-[11px] font-semibold text-[#52514e] sm:col-span-2 lg:col-span-3">
+        <label className="block space-y-1 text-[11.5px] font-semibold text-lx-ink-2 sm:col-span-2 lg:col-span-3">
           <span>제외 폴더·파일 패턴 (쉼표 구분)</span>
           <input
             type="text"
@@ -140,7 +140,7 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
               setRuleDraft((p) => ({ ...p, exclude_patterns: e.target.value }))
             }
             placeholder="예: 백업, 임시, 초안, .git"
-            className="w-full rounded-md border border-[#dcdad3] bg-white px-2.5 py-1.5 text-[12px] font-normal text-[#191919] outline-none focus:border-[#2f3437]"
+            className="w-full rounded-md border border-lx-border bg-white px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
           />
         </label>
       </div>
@@ -150,7 +150,7 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           type="button"
           disabled={savingRules}
           onClick={onSaveRules}
-          className="rounded-md bg-[#2f3437] px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-[#191919] disabled:opacity-45"
+          className="rounded-md bg-lx-ink px-3 py-1.5 text-[11.5px] font-semibold text-lx-surface hover:bg-lx-ink disabled:opacity-45"
         >
           {savingRules ? '저장 중...' : '폴더 설정 저장'}
         </button>
@@ -158,7 +158,7 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           type="button"
           disabled={savingRules}
           onClick={onApplyRulesRecursive}
-          className="inline-flex items-center gap-1 rounded-md border border-[#2f3437] bg-white px-3 py-1.5 text-[11.5px] font-semibold text-[#191919] hover:bg-[#efeee9] disabled:opacity-45"
+          className="inline-flex items-center gap-1 rounded-md border border-lx-ink bg-white px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-45"
         >
           <GitBranch className="h-3.5 w-3.5" />
           <span>하위 폴더·자료에 일괄 재귀 적용</span>

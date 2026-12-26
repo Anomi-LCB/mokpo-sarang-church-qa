@@ -52,7 +52,7 @@ const FormRow = memo<{
             onToggleActive(f.id);
           }
         }}
-        className="flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--lx-focus-ring)] rounded-xl"
+        className="flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2.5 lx-focus-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--lx-focus-ring)] rounded-xl"
       >
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <div className={`mt-0.5 shrink-0 ${isActive ? 'text-lx-accent' : 'text-lx-muted group-hover:text-lx-accent'}`}>
@@ -64,7 +64,7 @@ const FormRow = memo<{
           </div>
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-[12.5px] font-medium text-lx-ink">{f.title}</h3>
-            <p className="mt-0.5 truncate font-mono text-[11px] text-lx-muted">
+            <p className="mt-0.5 truncate font-mono text-[11.5px] text-lx-muted">
               {f.doc_title} · p.{f.page_start}
             </p>
           </div>
@@ -92,7 +92,7 @@ const FormRow = memo<{
                 onOpenAutofill(f);
               }}
               title="서식 항목 입력 및 실시간 A4 미리보기"
-              className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg bg-lx-accent px-2 py-1.5 text-[11px] font-semibold text-lx-accent-ink transition hover:opacity-90"
+              className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg bg-lx-accent px-2 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink transition hover:opacity-90"
             >
               <FileEdit className="h-3 w-3 shrink-0" />
               <span>작성·미리보기</span>
@@ -104,7 +104,7 @@ const FormRow = memo<{
                 void triggerTicketDownload(`/api/forms/${f.id}/download/pdf`, `${f.title}.pdf`);
               }}
               title="원본 서식 PDF 다운로드"
-              className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg border border-lx-border bg-lx-surface px-2 py-1.5 text-[11px] font-semibold text-lx-ink transition hover:bg-lx-hover"
+              className="chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg border border-lx-border bg-lx-surface px-2 py-1.5 text-[11.5px] font-semibold text-lx-ink transition hover:bg-lx-hover"
             >
               <Download className="h-3 w-3 shrink-0 text-lx-accent" />
               <span>PDF 다운</span>
@@ -119,7 +119,7 @@ const FormRow = memo<{
                 void triggerTicketDownload(`/api/forms/${f.id}/download/docx`, `${f.title}.docx`);
               }}
               title="편집용 워드(DOCX) 파일 다운로드"
-              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[10px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
+              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[11.5px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
             >
               DOCX
             </button>
@@ -130,7 +130,7 @@ const FormRow = memo<{
                 void triggerTicketDownload(`/api/forms/${f.id}/download/hwpx`, `${f.title}.hwpx`);
               }}
               title="한컴 한글(HWPX) 편집 서식 다운로드"
-              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[10px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
+              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[11.5px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
             >
               HWPX
             </button>
@@ -141,7 +141,7 @@ const FormRow = memo<{
                 void triggerTicketDownload(`/api/forms/${f.id}/download/xlsx`, `${f.title}.xlsx`);
               }}
               title="엑셀(XLSX) 표 파일 다운로드"
-              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[10px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
+              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 font-mono text-[11.5px] font-semibold text-lx-ink-2 transition hover:bg-lx-accent-soft hover:text-lx-accent"
             >
               XLSX
             </button>
@@ -153,7 +153,7 @@ const FormRow = memo<{
               }}
               title="원본 PDF 페이지 보기"
               aria-label="원본 페이지 보기"
-              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 text-[10px] font-semibold text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
+              className="chip-nowrap inline-flex items-center justify-center rounded-md bg-lx-pill px-1 py-1.5 text-[11.5px] font-semibold text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
             >
               <Eye className="h-3.5 w-3.5" />
             </button>
@@ -216,7 +216,7 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <h2 className="text-[12px] font-semibold tracking-tight text-lx-ink">서식 · 표</h2>
-            <span className="chip-nowrap tabular-nums-safe font-mono text-[11px] font-medium text-lx-muted">{filtered.length}</span>
+            <span className="chip-nowrap tabular-nums-safe font-mono text-[11.5px] font-medium text-lx-muted">{filtered.length}</span>
           </div>
         </div>
 
@@ -228,7 +228,7 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="서식 검색..."
-            className="w-full rounded-lg border border-lx-border bg-lx-elevated py-1.5 pr-3 pl-8 text-[16px] text-lx-ink placeholder:text-lx-faint outline-none transition focus:border-lx-accent-border lg:text-xs"
+            className="w-full rounded-lg border border-lx-border bg-lx-elevated py-1.5 pr-3 pl-8 text-[16px] text-lx-ink placeholder:text-lx-faint lx-focus-ring transition focus:border-lx-accent-border lg:text-xs"
           />
         </div>
 
@@ -241,7 +241,7 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
                 setCategory(cat);
                 setActiveFormId(null);
               }}
-              className={`chip-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              className={`chip-nowrap rounded-md px-2 py-1 text-[11.5px] font-medium transition ${
                 category === cat
                   ? 'bg-lx-ink text-lx-surface'
                   : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'

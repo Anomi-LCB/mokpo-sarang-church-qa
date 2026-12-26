@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from core.config import DEFAULT_HIERARCHY, DEFAULT_NOTEBOOK_ID
-from core.database import Database
+from core.database import Database, append_sync_log
 
 PROFILE_SETTING_KEY = "church_profile_json"
 
@@ -135,6 +135,8 @@ def save_church_profile(
             current["hierarchy"] = clean_h
 
     db.set_setting(PROFILE_SETTING_KEY, json.dumps(current, ensure_ascii=False))
+    with db.write_tx() as conn:
+        append_sync_log(conn, "global", "church_profile", "default", "update", {"church_name": current["church_name"]})
 
     if sync_default_notebook:
         nb = db.get_notebook(DEFAULT_NOTEBOOK_ID)

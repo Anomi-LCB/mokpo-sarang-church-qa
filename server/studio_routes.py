@@ -1,0 +1,218 @@
+"""REST API routes for LEXIA One-Click Studio Artifact Generation & Export."""
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from core.config import DEFAULT_NOTEBOOK_ID
+from core.database import Database
+from core.studio_generator import (
+    STUDIO_ARTIFACT_TYPES,
+    delete_studio_artifact,
+    export_artifact_docx,
+    export_artifact_markdown,
+    export_artifact_pptx,
+    export_artifact_svg,
+    export_artifact_xlsx,
+    generate_studio_artifact,
+    get_studio_artifact,
+    list_studio_artifacts,
+    update_studio_artifact,
+)
+from server.auth import AuthUser, get_client_ip, require_user
+
+router = APIRouter(tags=["studio"])
+
+
+class StudioGenerateReq(BaseModel):
+    notebook_id: str = Field(default=DEFAULT_NOTEBOOK_ID, max_length=80)
+    artifact_type: str = Field(..., max_length=40)
+    doc_ids: list[str] | None = None
+    topic: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=120)
+    use_ai: bool = False
+
+
+class StudioBatchGenerateReq(BaseModel):
+    notebook_id: str = Field(default=DEFAULT_NOTEBOOK_ID, max_length=80)
+    artifact_types: list[str] = Field(
+        default_factory=lambda: ["briefing", "faq", "audio_overview", "mindmap"],
+        min_length=1,
+        max_length=9,
+    )
+    doc_ids: list[str] | None = None
+    topic: str = Field(default="", max_length=200)
+
+
+class StudioUpdateReq(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    pinned: bool | None = None
+
+
+@router.get("/api/studio/types")
+def api_studio_types(_: AuthUser = Depends(require_user)) -> dict[str, Any]:
+    return {"types": STUDIO_ARTIFACT_TYPES}
+
+
+@router.get("/api/studio/artifacts")
+async def api_list_studio_artifacts(
+    request: Request,
+    notebook_id: str = Query(default=DEFAULT_NOTEBOOK_ID, max_length=80),
+    limit: int = Query(default=40, ge=1, le=100),
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    items = await asyncio.to_thread(list_studio_artifacts, db, notebook_id, limit)
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/api/studio/generate")
+async def api_generate_studio_artifact(
+    body: StudioGenerateReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    try:
+        art = await asyncio.to_thread(
+            generate_studio_artifact,
+            db,
+            body.notebook_id,
+            body.artifact_type,
+            body.doc_ids,
+            body.topic,
+            body.title,
+            user.label,
+            body.use_ai,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.log_audit(
+        "studio_generate",
+        user.role,
+        user.label,
+        get_client_ip(request),
+        f"유형={body.artifact_type} · 제목={art['title'][:40]} · 근거={art['verified_citations']}건",
+    )
+    return {"ok": True, "artifact": art}
+
+
+@router.post("/api/studio/generate-batch")
+async def api_generate_studio_batch(
+    body: StudioBatchGenerateReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    created: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for atype in body.artifact_types:
+        try:
+            art = await asyncio.to_thread(
+                generate_studio_artifact,
+                db,
+                body.notebook_id,
+                atype,
+                body.doc_ids,
+                body.topic,
+                "",
+                user.label,
+                False,
+            )
+            created.append(art)
+        except Exception as exc:
+            errors.append(f"{atype}: {exc}")
+    if not created and errors:
+        raise HTTPException(status_code=400, detail="; ".join(errors))
+    return {"ok": True, "artifacts": created, "errors": errors}
+
+
+@router.get("/api/studio/artifacts/{artifact_id}")
+async def api_get_studio_artifact(
+    artifact_id: str,
+    request: Request,
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    art = await asyncio.to_thread(get_studio_artifact, db, artifact_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="스튜디오 자료를 찾을 수 없습니다.")
+    return {"artifact": art}
+
+
+@router.patch("/api/studio/artifacts/{artifact_id}")
+async def api_update_studio_artifact(
+    artifact_id: str,
+    body: StudioUpdateReq,
+    request: Request,
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    art = await asyncio.to_thread(update_studio_artifact, db, artifact_id, body.title, body.pinned)
+    if not art:
+        raise HTTPException(status_code=404, detail="스튜디오 자료를 찾을 수 없습니다.")
+    return {"ok": True, "artifact": art}
+
+
+@router.delete("/api/studio/artifacts/{artifact_id}")
+async def api_delete_studio_artifact(
+    artifact_id: str,
+    request: Request,
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    ok = await asyncio.to_thread(delete_studio_artifact, db, artifact_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="스튜디오 자료를 찾을 수 없습니다.")
+    return {"ok": True}
+
+
+@router.get("/api/studio/artifacts/{artifact_id}/export/{fmt}")
+async def api_export_studio_artifact(
+    artifact_id: str,
+    fmt: str,
+    request: Request,
+    _: AuthUser = Depends(require_user),
+) -> Response:
+    db: Database = request.app.state.db
+    art = await asyncio.to_thread(get_studio_artifact, db, artifact_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="스튜디오 자료를 찾을 수 없습니다.")
+
+    fmt_l = fmt.lower().strip()
+    safe_base = "".join(ch if ch.isalnum() or ch in " -_()" else "_" for ch in art["title"]).strip()[:60] or art["id"]
+
+    if fmt_l == "md":
+        data = export_artifact_markdown(art)
+        media = "text/markdown; charset=utf-8"
+        ext = "md"
+    elif fmt_l == "docx":
+        data = await asyncio.to_thread(export_artifact_docx, art)
+        media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ext = "docx"
+    elif fmt_l == "xlsx":
+        data = await asyncio.to_thread(export_artifact_xlsx, art)
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ext = "xlsx"
+    elif fmt_l == "pptx":
+        data = await asyncio.to_thread(export_artifact_pptx, art)
+        media = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        ext = "pptx"
+    elif fmt_l == "svg":
+        data = export_artifact_svg(art)
+        media = "image/svg+xml; charset=utf-8"
+        ext = "svg"
+    else:
+        raise HTTPException(status_code=400, detail=f"지원하지 않는 내보내기 형식입니다: {fmt}")
+
+    encoded_name = quote(f"{safe_base}.{ext}")
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}"},
+    )

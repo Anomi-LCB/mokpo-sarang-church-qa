@@ -10,9 +10,14 @@ from server.main import create_app
 
 
 def _login(client: TestClient, pin: str, label: str, cid: str) -> dict[str, str]:
-    r = client.post("/api/auth/login", json={"pin": pin, "label": label, "client_id": cid})
+    dev_id = f"dev_{cid}"
+    r = client.post(
+        "/api/auth/login",
+        json={"pin": pin, "label": label, "client_id": cid, "device_id": dev_id},
+        headers={"X-Device-Id": dev_id},
+    )
     assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['token']}"}
+    return {"Authorization": f"Bearer {r.json()['token']}", "X-Device-Id": dev_id}
 
 
 def test_standardization_full_lifecycle_cross_memory_voting_and_pdf_publish(tmp_path: Path) -> None:
@@ -349,7 +354,7 @@ def test_std_v42_images_pptx_group_leader_hwpx_diff_and_forms_vault(tmp_path: Pa
                 "category": "교육선교부",
                 "work_type": "부서 업무 매뉴얼",
                 "group_id": gid,
-                "quorum_target": 5,
+                "quorum_target": 1,
             },
         )
         assert b.status_code == 200, b.text

@@ -350,6 +350,121 @@ def verify_block_citations(
     return out
 
 
+def detect_and_heal_plan_citations(
+    db: Database,
+    store: LectureStore,
+    plan_id: str,
+    auto_heal: bool = True,
+) -> dict[str, Any]:
+    """Detect citation drift after source PDF replacement and optionally auto-heal page numbers.
+
+    Sets drift_status on lecture_plans to 'verified' | 'shifted' | 'missing'.
+    """
+    plan = store.get_plan(plan_id)
+    if not plan:
+        raise ValueError("강의안을 찾을 수 없습니다.")
+
+    blocks = normalize_blocks(plan.get("blocks") or [])
+    default_doc_id = str(plan.get("doc_id") or "")
+    doc_ids = {default_doc_id} if default_doc_id else set()
+    for b in blocks:
+        for c in b.get("citations") or []:
+            did = str(c.get("doc_id") or default_doc_id).strip()
+            if did:
+                doc_ids.add(did)
+
+    # Load normalized page maps for involved docs
+    doc_pages: dict[str, dict[int, str]] = {}
+    doc_exists: dict[str, bool] = {}
+    with db.connect() as conn:
+        for did in doc_ids:
+            doc = db.get_document(did)
+            doc_exists[did] = doc is not None
+            if doc is None:
+                doc_pages[did] = {}
+                continue
+            rows = conn.execute(
+                "SELECT page_no, text FROM pages WHERE doc_id = ? ORDER BY page_no ASC",
+                (did,),
+            ).fetchall()
+            doc_pages[did] = {
+                int(r["page_no"]): _norm_for_match(strip_indesign_slugs(str(r["text"] or "")))
+                for r in rows
+            }
+
+    shifted: list[dict[str, Any]] = []
+    missing: list[dict[str, Any]] = []
+    healed_count = 0
+    total_cites = 0
+
+    for b in blocks:
+        new_cites: list[dict[str, Any]] = []
+        for c in b.get("citations") or []:
+            total_cites += 1
+            did = str(c.get("doc_id") or default_doc_id).strip()
+            pno = max(1, int(c.get("page") or 1))
+            excerpt = str(c.get("excerpt") or b.get("quote") or "").strip()
+
+            if not did or not doc_exists.get(did):
+                missing.append({"block_id": b["id"], "doc_id": did, "page": pno, "reason": "document_missing"})
+                new_cites.append({**c, "verified": False})
+                continue
+
+            pmap = doc_pages.get(did, {})
+            if not excerpt:
+                if pno in pmap:
+                    new_cites.append({**c, "verified": True})
+                else:
+                    missing.append({"block_id": b["id"], "doc_id": did, "page": pno, "reason": "page_out_of_range"})
+                    new_cites.append({**c, "verified": False})
+                continue
+
+            if pno in pmap and _excerpt_matches_page(excerpt, pmap[pno]):
+                new_cites.append({**c, "verified": True})
+                continue
+
+            # Search nearby pages first, then full document for shifted quote
+            found_page: int | None = None
+            candidate_pages = sorted(pmap.keys(), key=lambda kp: (abs(kp - pno), kp))
+            for cand in candidate_pages:
+                if _excerpt_matches_page(excerpt, pmap[cand]):
+                    found_page = cand
+                    break
+
+            if found_page is not None:
+                shifted.append({"block_id": b["id"], "doc_id": did, "old_page": pno, "new_page": found_page})
+                if auto_heal:
+                    new_cites.append({**c, "page": found_page, "verified": True})
+                    healed_count += 1
+                else:
+                    new_cites.append({**c, "verified": False})
+            else:
+                missing.append({"block_id": b["id"], "doc_id": did, "page": pno, "reason": "excerpt_not_found"})
+                new_cites.append({**c, "verified": False})
+        b["citations"] = new_cites
+
+    if missing:
+        drift_status = "missing"
+    elif shifted and not auto_heal:
+        drift_status = "shifted"
+    else:
+        drift_status = "verified"
+
+    updates: dict[str, Any] = {"drift_status": drift_status}
+    if healed_count > 0:
+        updates["blocks"] = blocks
+        updates.update(derive_aux_from_blocks({**plan, "blocks": blocks}))
+    updated_plan = store.update_plan(plan_id, updates)
+    return {
+        "plan": updated_plan,
+        "drift_status": drift_status,
+        "total_citations": total_cites,
+        "healed_count": healed_count,
+        "shifted_citations": shifted,
+        "missing_citations": missing,
+    }
+
+
 def build_kakao_notice_v2(plan: dict[str, Any]) -> dict[str, str]:
     """Generate clean KakaoTalk pre/post notices strictly from non-private blocks (zero hymn bloat)."""
     safe_blocks = strip_private_blocks(plan.get("blocks") or [])
@@ -389,6 +504,10 @@ def build_kakao_notice_v2(plan: dict[str, Any]) -> dict[str, str]:
 def derive_aux_from_blocks(plan: dict[str, Any]) -> dict[str, Any]:
     """Derive clean worksheet, summary_3lines, kakao_cards, and infographic strictly from non-private blocks."""
     safe_blocks = strip_private_blocks(plan.get("blocks") or [])
+    for sb in safe_blocks:
+        for k in ("title", "body", "quote"):
+            if "[비공개]" in str(sb.get(k) or ""):
+                sb[k] = re.sub(r"\[비공개\][^\n]*", "", str(sb.get(k) or "")).strip()
     title = str(plan.get("title") or "강의안")
     quotes_pool = [b for b in safe_blocks if b.get("quote") or b["type"] in ("quote", "thesis")]
     keywords = extract_keywords_offline(" ".join(f"{b.get('title','')} {b.get('body','')} {b.get('quote','')}" for b in safe_blocks), top_k=10)

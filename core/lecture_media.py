@@ -314,6 +314,15 @@ def _extract_plan_highlights(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _fit_font(text: str, base: int, medium_thresh: int, medium_px: int, long_thresh: int, long_px: int) -> int:
+    n = len((text or "").strip())
+    if n <= medium_thresh:
+        return base
+    if n <= long_thresh:
+        return medium_px
+    return long_px
+
+
 def _build_visual_html(
     preset: dict[str, Any],
     style: dict[str, Any],
@@ -325,15 +334,14 @@ def _build_visual_html(
 ) -> str:
     w, h = int(preset["width"]), int(preset["height"])
     pid = preset["id"]
-    is_dark = style["id"] == "fine_art" or bool(bg_data_uri)
     ink = "#F8F6F1" if bg_data_uri else style["ink"]
     muted = "rgba(248,246,241,0.82)" if bg_data_uri else style["muted"]
     accent = "#E0BF80" if bg_data_uri else style["accent"]
     panel_bg = "rgba(18,22,29,0.58)" if bg_data_uri else style["surface"]
     panel_bd = "rgba(255,255,255,0.22)" if bg_data_uri else f"{style['ink']}22"
 
-    title = (custom_title or info["title"]).strip()[:80]
-    subtitle = (custom_subtitle or info["subtitle"] or f"{info['doc_title']} · {info['pages']}").strip()[:120]
+    title = (custom_title or info["title"]).strip()[:140]
+    subtitle = (custom_subtitle or info["subtitle"] or f"{info['doc_title']} · {info['pages']}").strip()[:180]
     body_txt = (custom_body or "").strip()
 
     bg_layer = ""
@@ -347,21 +355,22 @@ def _build_visual_html(
 
     inner = ""
     if pid == "diagram_visual":
+        t_fs = _fit_font(title, 44, 24, 36, 44, 29)
         cards = "".join(
-            f'<div style="flex:1;background:{panel_bg};border:1.5px solid {panel_bd};border-top:4px solid {accent};padding:26px 24px;display:flex;flex-direction:column;justify-content:space-between;">'
-            f'<div><div style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.08em;margin-bottom:10px;">STEP {st["no"]}</div>'
-            f'<div style="font-size:23px;font-weight:700;color:{ink};line-height:1.32;margin-bottom:12px;">{_esc(st["title"])}</div>'
-            f'<div style="font-size:15px;color:{muted};line-height:1.58;">{_esc(st["desc"])}</div></div>'
+            f'<div style="flex:1;min-width:0;background:{panel_bg};border:1.5px solid {panel_bd};border-top:4px solid {accent};padding:22px 20px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">'
+            f'<div><div style="font-size:14px;font-weight:700;color:{accent};letter-spacing:0.08em;margin-bottom:8px;">STEP {st["no"]}</div>'
+            f'<div data-autofit data-min-px="14" style="font-size:21px;font-weight:700;color:{ink};line-height:1.32;margin-bottom:10px;overflow-wrap:anywhere;">{_esc(st["title"])}</div>'
+            f'<div data-autofit data-min-px="12" style="font-size:14.5px;color:{muted};line-height:1.52;overflow-wrap:anywhere;">{_esc(st["desc"])}</div></div>'
             f"</div>"
             for st in (info["steps"] or [{"no": "01", "title": title, "desc": subtitle}])[:4]
         )
         inner = (
             f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
-            f'<div><div style="font-size:14px;font-weight:700;color:{accent};letter-spacing:0.14em;margin-bottom:12px;">LEXIA · CONCEPT FLOW</div>'
-            f'<h1 style="margin:0;font-size:44px;line-height:1.22;font-weight:800;letter-spacing:-0.025em;color:{ink};">{_esc(title)}</h1>'
-            f'<p style="margin:10px 0 0;font-size:20px;color:{muted};">{_esc(subtitle)}</p></div>'
-            f'<div style="display:flex;gap:18px;margin-top:26px;flex:1;max-height:330px;">{cards}</div>'
-            f'<div style="display:flex;justify-content:space-between;font-size:14px;color:{muted};margin-top:18px;">'
+            f'<div><div style="font-size:14px;font-weight:700;color:{accent};letter-spacing:0.14em;margin-bottom:10px;">LEXIA · CONCEPT FLOW</div>'
+            f'<h1 data-autofit data-min-px="22" style="margin:0;font-size:{t_fs}px;line-height:1.22;font-weight:800;letter-spacing:-0.025em;color:{ink};overflow-wrap:anywhere;">{_esc(title)}</h1>'
+            f'<p data-autofit data-min-px="14" style="margin:8px 0 0;font-size:19px;color:{muted};overflow-wrap:anywhere;">{_esc(subtitle)}</p></div>'
+            f'<div style="display:flex;gap:16px;margin-top:22px;flex:1;min-height:0;max-height:340px;">{cards}</div>'
+            f'<div style="display:flex;justify-content:space-between;font-size:14px;color:{muted};margin-top:16px;">'
             f'<span>{_esc(info["doc_title"])} · {_esc(info["pages"])}</span><span>{_esc(info["duration"])} 강의</span></div>'
             f"</div>"
         )
@@ -369,16 +378,17 @@ def _build_visual_html(
         q_text = body_txt or (info["scripture_body"] if pid == "scripture_card" and info["scripture_body"] else info["quote"]) or subtitle
         kicker = "SCRIPTURE MEDITATION" if pid == "scripture_card" else "KEY EXCERPT"
         sub_label = custom_subtitle or (info["scripture_title"] if pid == "scripture_card" and info["scripture_title"] else info["doc_title"])
-        q_fs = 38 if len(q_text) <= 75 else (31 if len(q_text) <= 130 else 26)
+        q_fs = _fit_font(q_text, 38, 75, 30, 140, 23)
+        t_fs = _fit_font(title, 21, 32, 18, 55, 16)
         inner = (
             f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
             f'<div style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.16em;">{kicker}</div>'
-            f'<div style="margin:auto 0;padding:10px 0;">'
-            f'<div style="font-family:Georgia, serif;font-size:96px;line-height:0.6;color:{accent};opacity:0.7;margin-bottom:24px;">“</div>'
-            f'<div style="font-family:\'Gowun Batang\',\'Batang\',serif;font-size:{q_fs}px;line-height:1.58;font-weight:600;color:{ink};word-break:keep-all;">{_esc(q_text)}</div>'
-            f'<div style="width:72px;height:3px;background:{accent};margin:34px 0 18px;"></div>'
-            f'<div style="font-size:21px;font-weight:600;color:{ink};">{_esc(title)}</div>'
-            f'<div style="font-size:17px;color:{muted};margin-top:6px;">{_esc(sub_label)} · {_esc(info["pages"])}</div>'
+            f'<div data-autofit-container style="margin:auto 0;padding:8px 0;min-height:0;">'
+            f'<div style="font-family:Georgia, serif;font-size:88px;line-height:0.6;color:{accent};opacity:0.7;margin-bottom:20px;">“</div>'
+            f'<div data-autofit data-min-px="16" style="font-family:\'Gowun Batang\',\'Batang\',serif;font-size:{q_fs}px;line-height:1.54;font-weight:600;color:{ink};word-break:keep-all;overflow-wrap:anywhere;">{_esc(q_text)}</div>'
+            f'<div style="width:72px;height:3px;background:{accent};margin:28px 0 16px;"></div>'
+            f'<div data-autofit data-min-px="14" style="font-size:{t_fs}px;font-weight:600;color:{ink};overflow-wrap:anywhere;">{_esc(title)}</div>'
+            f'<div style="font-size:16px;color:{muted};margin-top:6px;">{_esc(sub_label)} · {_esc(info["pages"])}</div>'
             f"</div>"
             f'<div style="display:flex;justify-content:space-between;font-size:14px;color:{muted};border-top:1px solid {panel_bd};padding-top:16px;">'
             f'<span>LEXIA LECTURE STUDIO</span><span>{_esc(info["pages"])}</span></div>'
@@ -386,63 +396,91 @@ def _build_visual_html(
         )
     elif pid == "weekly_challenge":
         rows = [ln.strip() for ln in body_txt.splitlines() if ln.strip()][:5] if body_txt else info["missions"]
+        t_fs = _fit_font(title, 46, 22, 36, 40, 28)
+        r_fs = 22 if len(rows) <= 3 else (19 if len(rows) == 4 else 17)
+        row_pad = "20px 22px" if len(rows) <= 4 else "15px 18px"
         row_html = "".join(
-            f'<div style="display:flex;align-items:flex-start;gap:18px;padding:22px 24px;background:{panel_bg};border:1px solid {panel_bd};border-left:4px solid {accent};">'
-            f'<div style="width:26px;height:26px;border:2px solid {accent};border-radius:4px;flex-shrink:0;margin-top:4px;"></div>'
-            f'<div style="font-size:23px;line-height:1.46;color:{ink};font-weight:500;">{_esc(r)}</div></div>'
+            f'<div style="display:flex;align-items:flex-start;gap:16px;padding:{row_pad};background:{panel_bg};border:1px solid {panel_bd};border-left:4px solid {accent};">'
+            f'<div style="width:24px;height:24px;border:2px solid {accent};border-radius:4px;flex-shrink:0;margin-top:3px;"></div>'
+            f'<div data-autofit data-min-px="13" style="font-size:{r_fs}px;line-height:1.44;color:{ink};font-weight:500;overflow-wrap:anywhere;">{_esc(r)}</div></div>'
             for r in rows
         )
         inner = (
             f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
-            f'<div><div style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.16em;margin-bottom:14px;">WEEKLY PRACTICE</div>'
-            f'<h1 style="margin:0;font-size:48px;line-height:1.22;font-weight:800;color:{ink};">{_esc(title)}</h1>'
-            f'<p style="margin:12px 0 0;font-size:21px;color:{muted};">{_esc(subtitle)}</p></div>'
-            f'<div style="display:flex;flex-direction:column;gap:16px;margin:auto 0;padding:24px 0;">{row_html}</div>'
-            f'<div style="display:flex;justify-content:space-between;font-size:15px;color:{muted};border-top:1px solid {panel_bd};padding-top:18px;">'
+            f'<div><div style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.16em;margin-bottom:12px;">WEEKLY PRACTICE</div>'
+            f'<h1 data-autofit data-min-px="22" style="margin:0;font-size:{t_fs}px;line-height:1.22;font-weight:800;color:{ink};overflow-wrap:anywhere;">{_esc(title)}</h1>'
+            f'<p data-autofit data-min-px="14" style="margin:10px 0 0;font-size:20px;color:{muted};overflow-wrap:anywhere;">{_esc(subtitle)}</p></div>'
+            f'<div style="display:flex;flex-direction:column;gap:14px;margin:auto 0;padding:18px 0;min-height:0;">{row_html}</div>'
+            f'<div style="display:flex;justify-content:space-between;font-size:15px;color:{muted};border-top:1px solid {panel_bd};padding-top:16px;">'
             f'<span>{_esc(info["doc_title"])}</span><span>한 주간 실천 체크카드</span></div>'
             f"</div>"
         )
     elif pid == "promo_poster":
         pts = body_txt or info["quote"] or "원문의 핵심 논지와 삶의 실천을 깊이 있게 나눕니다."
+        t_fs = _fit_font(title, 56, 20, 44, 40, 34)
+        s_fs = _fit_font(subtitle, 24, 50, 20, 95, 17)
+        b_fs = _fit_font(pts[:280], 20, 120, 17, 200, 15)
         inner = (
             f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
-            f'<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid {panel_bd};padding-bottom:18px;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid {panel_bd};padding-bottom:16px;">'
             f'<span style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.16em;">LECTURE INVITATION</span>'
             f'<span style="font-size:15px;font-weight:600;color:{ink};">{_esc(info["duration"])}</span></div>'
-            f'<div style="margin:auto 0;">'
-            f'<div style="font-size:20px;color:{accent};font-weight:600;margin-bottom:18px;">{_esc(info["doc_title"])} · {_esc(info["pages"])}</div>'
-            f'<h1 style="margin:0;font-family:\'Gowun Batang\',\'Batang\',serif;font-size:60px;line-height:1.24;font-weight:700;color:{ink};letter-spacing:-0.02em;word-break:keep-all;">{_esc(title)}</h1>'
-            f'<div style="width:90px;height:4px;background:{accent};margin:30px 0;"></div>'
-            f'<p style="margin:0;font-size:25px;line-height:1.58;color:{muted};word-break:keep-all;">{_esc(subtitle)}</p>'
-            f'<div style="margin-top:34px;padding:24px 28px;background:{panel_bg};border:1px solid {panel_bd};font-size:20px;line-height:1.62;color:{ink};word-break:keep-all;">{_esc(pts[:200])}</div>'
+            f'<div data-autofit-container style="margin:auto 0;min-height:0;">'
+            f'<div style="font-size:19px;color:{accent};font-weight:600;margin-bottom:14px;">{_esc(info["doc_title"])} · {_esc(info["pages"])}</div>'
+            f'<h1 data-autofit data-min-px="26" style="margin:0;font-family:\'Gowun Batang\',\'Batang\',serif;font-size:{t_fs}px;line-height:1.24;font-weight:700;color:{ink};letter-spacing:-0.02em;word-break:keep-all;overflow-wrap:anywhere;">{_esc(title)}</h1>'
+            f'<div style="width:90px;height:4px;background:{accent};margin:24px 0;"></div>'
+            f'<p data-autofit data-min-px="15" style="margin:0;font-size:{s_fs}px;line-height:1.54;color:{muted};word-break:keep-all;overflow-wrap:anywhere;">{_esc(subtitle)}</p>'
+            f'<div data-autofit data-min-px="13" style="margin-top:26px;padding:22px 26px;background:{panel_bg};border:1px solid {panel_bd};font-size:{b_fs}px;line-height:1.58;color:{ink};word-break:keep-all;overflow-wrap:anywhere;">{_esc(pts[:280])}</div>'
             f"</div>"
-            f'<div style="display:flex;justify-content:space-between;font-size:16px;color:{muted};border-top:2px solid {accent};padding-top:18px;">'
+            f'<div style="display:flex;justify-content:space-between;font-size:16px;color:{muted};border-top:2px solid {accent};padding-top:16px;">'
             f'<span>LEXIA LECTURE SERIES</span><span>일시·장소 안내와 함께 배포하세요</span></div>'
             f"</div>"
         )
     else:
         # cover_banner (16:9)
-        t_fs = 58 if len(title) <= 24 else (46 if len(title) <= 42 else 38)
+        t_fs = _fit_font(title, 56, 24, 44, 42, 34)
+        b_disp = body_txt or subtitle
+        b_fs = _fit_font(b_disp, 23, 80, 19, 150, 16)
         inner = (
             f'<div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">'
             f'<div style="display:flex;justify-content:space-between;align-items:center;">'
             f'<span style="font-size:15px;font-weight:700;color:{accent};letter-spacing:0.18em;">LEXIA · LECTURE COVER</span>'
             f'<span style="font-size:15px;color:{muted};">{_esc(info["duration"])}</span></div>'
-            f'<div style="margin:auto 0;max-width:980px;">'
-            f'<div style="font-size:20px;color:{accent};font-weight:600;margin-bottom:14px;">{_esc(info["doc_title"])} · {_esc(info["pages"])}</div>'
-            f'<h1 style="margin:0;font-family:\'Gowun Batang\',\'Batang\',serif;font-size:{t_fs}px;line-height:1.24;font-weight:700;color:{ink};letter-spacing:-0.025em;word-break:keep-all;">{_esc(title)}</h1>'
-            f'<div style="width:84px;height:3.5px;background:{accent};margin:24px 0;"></div>'
-            f'<p style="margin:0;font-size:23px;line-height:1.5;color:{muted};word-break:keep-all;">{_esc(body_txt or subtitle)}</p>'
+            f'<div data-autofit-container style="margin:auto 0;max-width:980px;min-height:0;">'
+            f'<div style="font-size:19px;color:{accent};font-weight:600;margin-bottom:12px;">{_esc(info["doc_title"])} · {_esc(info["pages"])}</div>'
+            f'<h1 data-autofit data-min-px="24" style="margin:0;font-family:\'Gowun Batang\',\'Batang\',serif;font-size:{t_fs}px;line-height:1.24;font-weight:700;color:{ink};letter-spacing:-0.025em;word-break:keep-all;overflow-wrap:anywhere;">{_esc(title)}</h1>'
+            f'<div style="width:84px;height:3.5px;background:{accent};margin:20px 0;"></div>'
+            f'<p data-autofit data-min-px="14" style="margin:0;font-size:{b_fs}px;line-height:1.5;color:{muted};word-break:keep-all;overflow-wrap:anywhere;">{_esc(b_disp)}</p>'
             f"</div>"
             f'<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid {panel_bd};padding-top:16px;font-size:15px;color:{muted};">'
             f'<span>{_esc(info["doc_title"])}</span><span>{_esc(style["label"])}</span></div>'
             f"</div>"
         )
 
-    pad = "64px 72px" if w >= h else "76px 72px"
-    font_link = ""  # avoid slow external fetch timeouts in headless render; system Korean fonts always present
+    pad = "58px 68px" if w >= h else "68px 68px"
+    autofit_script = (
+        "<script>(function(){"
+        "var stage=document.querySelector('.stage');"
+        "if(!stage)return;"
+        "var items=Array.prototype.slice.call(document.querySelectorAll('[data-autofit]'));"
+        "for(var pass=0;pass<14;pass++){"
+        "  var overflow=stage.scrollHeight>stage.clientHeight+2;"
+        "  if(!overflow){"
+        "    overflow=items.some(function(el){return el.scrollHeight>el.clientHeight+2||el.scrollWidth>el.clientWidth+2;});"
+        "  }"
+        "  if(!overflow)break;"
+        "  var changed=false;"
+        "  items.forEach(function(el){"
+        "    var minPx=parseFloat(el.getAttribute('data-min-px')||'13');"
+        "    var cur=parseFloat(window.getComputedStyle(el).fontSize);"
+        "    if(cur>minPx){el.style.fontSize=Math.max(minPx,cur-2)+'px';changed=true;}"
+        "  });"
+        "  if(!changed)break;"
+        "}"
+        "})();</script>"
+    )
     return (
-        f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/>{font_link}'
+        f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/>'
         f"<style>"
         f"*{{box-sizing:border-box;}}"
         f"html,body{{margin:0;padding:0;width:{w}px;height:{h}px;overflow:hidden;background:{style['bg']};"
@@ -451,8 +489,52 @@ def _build_visual_html(
         f"</style></head><body>"
         f'<div class="stage">{bg_layer}'
         f'<div style="position:relative;z-index:2;width:100%;height:100%;">{inner}</div>'
-        f"</div></body></html>"
+        f"</div>{autofit_script}</body></html>"
     )
+
+
+def export_card_news_svg(
+    plan: dict[str, Any],
+    preset_id: str = "scripture_card",
+    style_id: str = "swiss_line",
+    custom_title: str = "",
+    custom_body: str = "",
+) -> Path:
+    """Export an offline publication-grade SVG card-news file with wrapped Korean lines."""
+    preset = PRESET_BY_ID.get(preset_id, PRESET_BY_ID["scripture_card"])
+    style = STYLE_BY_ID.get(style_id, VISUAL_STYLES[0])
+    info = _extract_plan_highlights(plan)
+    w, h = int(preset["width"]), int(preset["height"])
+    title = (custom_title or info["title"]).strip()[:80]
+    body = (custom_body or info["quote"] or info["subtitle"] or "").strip()[:220]
+    wrapped_title = [title[i : i + 18] for i in range(0, len(title), 18)][:3]
+    wrapped_body = [body[i : i + 26] for i in range(0, len(body), 26)][:6]
+
+    t_svg = "".join(
+        f'<text x="84" y="{240 + idx * 54}" font-size="40" font-weight="700" fill="{style["ink"]}">{_esc(ln)}</text>'
+        for idx, ln in enumerate(wrapped_title)
+    )
+    b_y0 = 260 + len(wrapped_title) * 54 + 36
+    b_svg = "".join(
+        f'<text x="84" y="{b_y0 + idx * 38}" font-size="24" fill="{style["muted"]}">{_esc(ln)}</text>'
+        for idx, ln in enumerate(wrapped_body)
+    )
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">'
+        f'<rect width="{w}" height="{h}" fill="{style["bg"]}"/>'
+        f'<rect x="44" y="44" width="{w - 88}" height="{h - 88}" fill="{style["surface"]}" stroke="{style["accent"]}" stroke-width="2"/>'
+        f'<rect x="44" y="44" width="{w - 88}" height="10" fill="{style["accent"]}"/>'
+        f'<text x="84" y="130" font-size="18" font-weight="700" fill="{style["accent"]}" letter-spacing="2">LEXIA · CARD NEWS</text>'
+        f"{t_svg}"
+        f'<line x1="84" y1="{b_y0 - 20}" x2="180" y2="{b_y0 - 20}" stroke="{style["accent"]}" stroke-width="3"/>'
+        f"{b_svg}"
+        f'<text x="84" y="{h - 88}" font-size="16" fill="{style["muted"]}">{_esc(info["doc_title"])} · {_esc(info["pages"])}</text>'
+        f"</svg>"
+    )
+    out_dir = get_plan_assets_dir(str(plan.get("id") or "card"))
+    out_svg = out_dir / f"card_{preset['id']}_{uuid.uuid4().hex[:8]}.svg"
+    out_svg.write_text(svg, encoding="utf-8")
+    return out_svg
 
 
 def _render_html_to_png(html_str: str, out_png: Path, width: int, height: int) -> bool:
@@ -522,15 +604,19 @@ def _render_pillow_fallback_png(
     return out_png
 
 
-async def _try_generate_ai_background(db: Database, prompt: str, preset: dict[str, Any]) -> tuple[bytes | None, str]:
-    """Attempt OpenAI gpt-image-1 or Gemini imagen-3.0-generate-002 background artwork when configured."""
+async def _try_generate_ai_background_ex(
+    db: Database,
+    prompt: str,
+    preset: dict[str, Any],
+) -> tuple[bytes | None, str, str]:
+    """Attempt OpenAI gpt-image-1 or Gemini imagen-3.0-generate-002 background artwork, surfacing real errors."""
     ai_cfg = load_ai_config(db)
-    api_keys = getattr(ai_cfg, "api_keys", {}) or {}
     w, h = int(preset["width"]), int(preset["height"])
     oa_size = "1024x1024" if w == h else ("1536x1024" if w > h else "1024x1536")
     gm_ratio = preset["ratio"]
+    errors: list[str] = []
 
-    oa_key = (api_keys.get("openai") or os.environ.get("OPENAI_API_KEY") or "").strip()
+    oa_key = (ai_cfg.get_api_key("openai") or os.environ.get("OPENAI_API_KEY") or "").strip()
     if oa_key:
         try:
             async with httpx.AsyncClient(timeout=45) as client:
@@ -542,16 +628,22 @@ async def _try_generate_ai_background(db: Database, prompt: str, preset: dict[st
             if r.status_code == 200:
                 b64 = ((r.json().get("data") or [{}])[0]).get("b64_json") or ""
                 if b64:
-                    return base64.b64decode(b64), "openai:gpt-image-1"
+                    return base64.b64decode(b64), "openai:gpt-image-1", ""
+                errors.append("OpenAI 응답에 이미지 데이터가 비어 있습니다.")
+            else:
+                errors.append(f"OpenAI 이미지 생성 오류 (HTTP {r.status_code}: {r.text[:160]})")
         except Exception as exc:
-            logger.debug("OpenAI image generation fallback: %s", exc)
+            logger.warning("OpenAI image generation error: %s", exc)
+            errors.append(f"OpenAI 요청 실패: {exc}")
 
-    gm_key = (api_keys.get("gemini") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    # P0-14: Use canonical provider id 'gemini_api' (with GEMINI_API_KEY env fallback)
+    gm_key = (ai_cfg.get_api_key("gemini_api") or os.environ.get("GEMINI_API_KEY") or "").strip()
     if gm_key:
         try:
             async with httpx.AsyncClient(timeout=45) as client:
                 r = await client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={gm_key}",
+                    "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict",
+                    headers={"x-goog-api-key": gm_key, "Content-Type": "application/json"},
                     json={
                         "instances": [{"prompt": prompt}],
                         "parameters": {"sampleCount": 1, "aspectRatio": gm_ratio},
@@ -561,11 +653,20 @@ async def _try_generate_ai_background(db: Database, prompt: str, preset: dict[st
                 preds = r.json().get("predictions") or []
                 b64 = (preds[0].get("bytesBase64Encoded") if preds else "") or ""
                 if b64:
-                    return base64.b64decode(b64), "gemini:imagen-3"
+                    return base64.b64decode(b64), "gemini:imagen-3", ""
+                errors.append("Gemini Imagen 응답에 이미지 데이터가 비어 있습니다.")
+            else:
+                errors.append(f"Gemini Imagen 오류 (HTTP {r.status_code}: {r.text[:160]})")
         except Exception as exc:
-            logger.debug("Gemini Imagen generation fallback: %s", exc)
+            logger.warning("Gemini Imagen generation error: %s", exc)
+            errors.append(f"Gemini 요청 실패: {exc}")
 
-    return None, "offline_editorial"
+    return None, "offline_editorial", "; ".join(errors)
+
+
+async def _try_generate_ai_background(db: Database, prompt: str, preset: dict[str, Any]) -> tuple[bytes | None, str]:
+    raw, eng, _err = await _try_generate_ai_background_ex(db, prompt, preset)
+    return raw, eng
 
 
 async def generate_visual_asset(
@@ -589,12 +690,13 @@ async def generate_visual_asset(
 
     bg_data_uri = ""
     engine = "offline_editorial"
+    ai_error = ""
     if use_ai:
         art_prompt = (
             f"{style['prompt_hint']}. Subject inspired by: {custom_prompt.strip() or info['title']}. "
             "Absolutely zero text, letters, numbers, watermarks, or logos in the image."
         )
-        raw_bg, eng = await _try_generate_ai_background(db, art_prompt, preset)
+        raw_bg, eng, ai_error = await _try_generate_ai_background_ex(db, art_prompt, preset)
         if raw_bg:
             bg_data_uri = f"data:image/png;base64,{base64.b64encode(raw_bg).decode('ascii')}"
             engine = eng
@@ -621,7 +723,7 @@ async def generate_visual_asset(
         engine = f"{engine}+pillow"
 
     size_bytes = out_png.stat().st_size if out_png.exists() else 0
-    asset = {
+    asset: dict[str, Any] = {
         "id": aid,
         "kind": "generated",
         "preset_id": preset["id"],
@@ -639,6 +741,9 @@ async def generate_visual_asset(
         "url": f"/api/lecture/plans/{plan['id']}/assets/{aid}/file",
         "created_at": _now_iso(),
     }
+    if ai_error:
+        asset["ai_error"] = ai_error
+        asset["status_message"] = f"AI 배경 생성 실패로 기본 에디토리얼 디자인으로 대체했습니다 ({ai_error})."
     assets = list(plan.get("visual_assets") or [])
     assets.insert(0, asset)
     store.update_plan(plan["id"], {"visual_assets": assets[:40]})

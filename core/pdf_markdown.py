@@ -144,13 +144,15 @@ def build_document_markdown(
     doc: dict[str, Any],
     pages: list[dict[str, Any]],
     include_toc: bool = True,
+    extra_meta: dict[str, Any] | None = None,
 ) -> str:
-    """Build a complete archival Markdown document with YAML frontmatter, TOC, and page markers."""
+    """Build a complete archival Markdown document with lossless Twin-Vault YAML frontmatter, full TOC, and page markers."""
     title = str(doc.get("title") or doc.get("original_filename") or "문서").strip()
     page_count = len(pages) if pages else int(doc.get("page_count") or 0)
     ocr_pages = sum(1 for p in pages if p.get("is_ocr")) if pages else int(doc.get("ocr_pages") or 0)
     total_chars = sum(len(str(p.get("text") or "")) for p in pages) if pages else int(doc.get("total_chars") or 0)
     generated_at = _now_iso()
+    meta = extra_meta or {}
 
     page_sections: list[str] = []
     all_headings: list[tuple[int, str, int]] = []
@@ -166,6 +168,17 @@ def build_document_markdown(
         else:
             page_sections.append(f"<!-- page: {pno} -->\n{marker}\n\n*(추출된 본문 없음)*")
 
+    tags = meta.get("tags") if "tags" in meta else (doc.get("tags") or [])
+    folder_path = str(meta.get("folder_path") or "")
+    content_hash = str(meta.get("content_hash") if "content_hash" in meta else (doc.get("content_hash") or ""))
+    effective_from = str(doc.get("effective_from") or "")
+    effective_to = str(doc.get("effective_to") or "")
+    superseded_by = str(doc.get("superseded_by") or "")
+    next_review_at = str(doc.get("next_review_at") or "")
+    page_offset = int(doc.get("page_offset") or 0)
+    form_titles: list[str] = list(meta.get("forms") or [])
+    chunk_ref_links: list[str] = list(meta.get("chunk_refs") or [])
+
     fm_lines = [
         "---",
         f"title: {_yaml_scalar(title)}",
@@ -173,6 +186,16 @@ def build_document_markdown(
         f"notebook_id: {_yaml_scalar(doc.get('notebook_id') or '')}",
         f"category: {_yaml_scalar(doc.get('category') or '일반 자료')}",
         f"priority: {int(doc.get('priority') or 50)}",
+        f"tags: [{', '.join(_yaml_scalar(t) for t in tags)}]",
+        f"folder_path: {_yaml_scalar(folder_path)}",
+        f"content_hash: {_yaml_scalar(content_hash)}",
+        f"effective_from: {_yaml_scalar(effective_from)}",
+        f"effective_to: {_yaml_scalar(effective_to)}",
+        f"superseded_by: {_yaml_scalar(superseded_by)}",
+        f"next_review_at: {_yaml_scalar(next_review_at)}",
+        f"page_offset: {page_offset}",
+        f"forms: [{', '.join(_yaml_scalar(ft) for ft in form_titles)}]",
+        f"chunk_refs: [{', '.join(_yaml_scalar(lk) for lk in chunk_ref_links)}]",
         f"file_type: {_yaml_scalar(doc.get('file_type') or 'pdf')}",
         f"source_file: {_yaml_scalar(doc.get('original_filename') or '')}",
         f"page_count: {page_count}",
@@ -195,12 +218,14 @@ def build_document_markdown(
 
     if include_toc and all_headings:
         toc_lines = ["## 목차", ""]
-        for lvl, htxt, pno in all_headings[:80]:
+        for lvl, htxt, pno in all_headings:
             indent = "  " * max(0, lvl - 2)
             toc_lines.append(f"{indent}- {htxt} *(p.{pno})*")
-        if len(all_headings) > 80:
-            toc_lines.append(f"- *…외 {len(all_headings) - 80}개 항목*")
         parts.append("\n".join(toc_lines))
+
+    if chunk_ref_links:
+        ref_lines = ["## 조항 교차참조", ""] + [f"- {lk}" for lk in chunk_ref_links]
+        parts.append("\n".join(ref_lines))
 
     if page_sections:
         parts.append("\n\n---\n\n".join(page_sections))
@@ -238,6 +263,57 @@ def get_document_markdown_path(doc: dict[str, Any]) -> Path | None:
     return raw_matches[0] if raw_matches else None
 
 
+def _collect_doc_extra_meta(db: Database, doc: dict[str, Any]) -> dict[str, Any]:
+    """Gather lossless Twin-Vault metadata (folder_path, forms, [[doc#clause]] wikilinks)."""
+    nb_id = str(doc.get("notebook_id") or "")
+    doc_id = str(doc.get("id") or "")
+    folder_path = ""
+    fid = str(doc.get("folder_id") or "")
+    if fid and nb_id:
+        try:
+            from core.library_folders import list_folders
+
+            for f in list_folders(db, nb_id):
+                if f["id"] == fid:
+                    folder_path = str(f.get("path") or f.get("name") or "")
+                    break
+        except Exception:
+            pass
+
+    forms: list[str] = []
+    chunk_refs: list[str] = []
+    try:
+        with db.connect() as conn:
+            f_rows = conn.execute(
+                "SELECT title FROM forms_catalog WHERE doc_id = ? ORDER BY page_start ASC",
+                (doc_id,),
+            ).fetchall()
+            forms = [str(r["title"]) for r in f_rows if r["title"]]
+            r_rows = conn.execute(
+                "SELECT DISTINCT ref_target, target_doc_hint FROM chunk_refs WHERE doc_id = ? ORDER BY id ASC",
+                (doc_id,),
+            ).fetchall()
+            seen_links: set[str] = set()
+            for r in r_rows:
+                target = str(r["ref_target"] or "").strip()
+                hint = str(r["target_doc_hint"] or "").strip() or str(doc.get("title") or doc_id)
+                if target:
+                    wl = f"[[{hint}#{target}]]"
+                    if wl not in seen_links:
+                        seen_links.add(wl)
+                        chunk_refs.append(wl)
+    except Exception:
+        pass
+
+    return {
+        "tags": doc.get("tags") or [],
+        "folder_path": folder_path,
+        "content_hash": str(doc.get("content_hash") or ""),
+        "forms": forms,
+        "chunk_refs": chunk_refs,
+    }
+
+
 def save_document_markdown(
     db: Database,
     doc_id: str,
@@ -256,7 +332,8 @@ def save_document_markdown(
             compress = True
 
     page_rows = pages if pages is not None else db.get_document_pages(doc_id)
-    md_text = build_document_markdown(doc, page_rows, include_toc=True)
+    extra_meta = _collect_doc_extra_meta(db, doc)
+    md_text = build_document_markdown(doc, page_rows, include_toc=True, extra_meta=extra_meta)
     raw_bytes = md_text.encode("utf-8")
 
     md_dir = get_markdown_dir(doc["notebook_id"])

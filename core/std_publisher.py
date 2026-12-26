@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import difflib
 import hashlib
 import html
 import io
@@ -29,11 +30,11 @@ import pymupdf
 
 from core.church_profile import load_church_profile
 from core.config import DEFAULT_NOTEBOOK_ID
-from core.database import Database
+from core.database import Database, append_sync_log
 from core.forms import _hwpx_para, _hwpx_table
 from core.ingest import ingest_file
 from core.quality_rubric import ANTI_AI_STYLE_CHARTER, polish_korean_prose
-from core.retriever import retrieve
+from core.retriever import clear_retrieval_cache, retrieve
 from core.std_config import DEFAULT_PDF_TEMPLATE, load_std_config, resolve_approval_preset
 from core.std_engine import IMAGE_EXTENSIONS
 from core.std_store import StandardizationStore, get_std_publications_dir
@@ -120,22 +121,55 @@ def _collect_board_image_attachments(submissions: list[dict[str, Any]], max_imag
     return attachments
 
 
+def _compute_lcs_inline_diff(before_text: str, after_text: str) -> list[dict[str, str]]:
+    """Compute Myers/LCS-aligned word/token-level inline diff segments without Set() order loss."""
+    b_tokens = re.findall(r"\S+|\s+", before_text or "")
+    a_tokens = re.findall(r"\S+|\s+", after_text or "")
+    sm = difflib.SequenceMatcher(None, b_tokens, a_tokens, autojunk=False)
+    segments: list[dict[str, str]] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            txt = "".join(b_tokens[i1:i2])
+            if txt:
+                segments.append({"op": "equal", "text": txt})
+        elif tag == "delete":
+            txt = "".join(b_tokens[i1:i2])
+            if txt:
+                segments.append({"op": "delete", "text": txt})
+        elif tag == "insert":
+            txt = "".join(a_tokens[j1:j2])
+            if txt:
+                segments.append({"op": "insert", "text": txt})
+        elif tag == "replace":
+            del_txt = "".join(b_tokens[i1:i2])
+            ins_txt = "".join(a_tokens[j1:j2])
+            if del_txt:
+                segments.append({"op": "delete", "text": del_txt})
+            if ins_txt:
+                segments.append({"op": "insert", "text": ins_txt})
+    return segments
+
+
 def _flatten_manuscript_articles(manuscript: dict[str, Any] | None) -> list[dict[str, str]]:
     if not isinstance(manuscript, dict):
         return []
     out: list[dict[str, str]] = []
-    for ch in manuscript.get("chapters") or []:
+    for ch_idx, ch in enumerate(manuscript.get("chapters") or [], start=1):
         ch_title = str(ch.get("title") or "")
-        for art in ch.get("articles") or []:
+        for a_idx, art in enumerate(ch.get("articles") or [], start=1):
             num = str(art.get("number") or "").strip()
             title = str(art.get("title") or "").strip()
             body = str(art.get("body") or "").strip()
             pts = [str(x).strip() for x in (art.get("points") or []) if str(x).strip()]
             full_text = body + ("\n" + "\n".join(f"· {x}" for x in pts) if pts else "")
-            key = re.sub(r"\s+", "", title).lower() or re.sub(r"\s+", "", num).lower()
+            explicit_uid = str(art.get("article_uid") or art.get("uid") or "").strip()
+            key = explicit_uid or re.sub(r"\s+", "", title).lower() or re.sub(r"\s+", "", num).lower() or f"ch{ch_idx}_a{a_idx}"
             out.append(
                 {
+                    "uid": explicit_uid,
                     "key": key,
+                    "norm_num": re.sub(r"\s+", "", num).lower(),
+                    "norm_title": re.sub(r"\s+", "", title).lower(),
                     "chapter": ch_title,
                     "label": f"{num} ({title})" if (num and title) else (num or title or "조항"),
                     "text": full_text.strip(),
@@ -150,36 +184,105 @@ def build_manuscript_diff_report(
     prev_version: str = "",
     curr_version: str = "",
 ) -> dict[str, Any]:
-    """Generate a Korean 신·구조문 대조표 (before vs after comparison table) across manuscript revisions."""
+    """Generate an untruncated Korean 신·구조문 대조표 using article_uid + similarity matching + LCS inline diff."""
     if not prev_manuscript or not prev_manuscript.get("chapters"):
         return {}
     prev_items = _flatten_manuscript_articles(prev_manuscript)
     curr_items = _flatten_manuscript_articles(curr_manuscript)
-    prev_map = {x["key"]: x for x in prev_items if x["key"]}
-    curr_map = {x["key"]: x for x in curr_items if x["key"]}
 
-    rows: list[dict[str, str]] = []
+    # Multi-tier matching: 1) explicit uid, 2) key (title/num), 3) norm_num fallback if same title similarity, 4) LCS similarity >= 0.55
+    matched_prev_indices: set[int] = set()
+    matched_pair_by_curr: dict[int, int] = {}
+
+    # Pass 1: exact uid or key
+    prev_by_uid = {it["uid"]: i for i, it in enumerate(prev_items) if it["uid"]}
+    prev_by_key = {}
+    for i, it in enumerate(prev_items):
+        if it["key"] and it["key"] not in prev_by_key:
+            prev_by_key[it["key"]] = i
+
+    for ci, c_it in enumerate(curr_items):
+        pi: int | None = None
+        if c_it["uid"] and c_it["uid"] in prev_by_uid and prev_by_uid[c_it["uid"]] not in matched_prev_indices:
+            pi = prev_by_uid[c_it["uid"]]
+        elif c_it["key"] and c_it["key"] in prev_by_key and prev_by_key[c_it["key"]] not in matched_prev_indices:
+            pi = prev_by_key[c_it["key"]]
+        if pi is not None:
+            matched_prev_indices.add(pi)
+            matched_pair_by_curr[ci] = pi
+
+    # Pass 2: similarity matching for renamed/renumbered articles
+    for ci, c_it in enumerate(curr_items):
+        if ci in matched_pair_by_curr:
+            continue
+        best_pi: int | None = None
+        best_sim = 0.0
+        c_blob = f"{c_it['label']} {c_it['text']}"
+        for pi, p_it in enumerate(prev_items):
+            if pi in matched_prev_indices:
+                continue
+            p_blob = f"{p_it['label']} {p_it['text']}"
+            sim = difflib.SequenceMatcher(None, p_blob, c_blob, autojunk=False).ratio()
+            if c_it["norm_num"] and c_it["norm_num"] == p_it["norm_num"]:
+                sim = max(sim, difflib.SequenceMatcher(None, p_it["text"], c_it["text"], autojunk=False).ratio() + 0.12)
+            if sim >= 0.55 and sim > best_sim:
+                best_sim = sim
+                best_pi = pi
+        if best_pi is not None:
+            matched_prev_indices.add(best_pi)
+            matched_pair_by_curr[ci] = best_pi
+
+    rows: list[dict[str, Any]] = []
     added = modified = removed = unchanged = 0
 
-    for item in curr_items:
-        k = item["key"]
-        if k not in prev_map:
+    for ci, item in enumerate(curr_items):
+        pi = matched_pair_by_curr.get(ci)
+        if pi is None:
             added += 1
-            rows.append({"article": item["label"], "status": "신설", "before": "(신설)", "after": item["text"]})
+            rows.append(
+                {
+                    "article": item["label"],
+                    "article_uid": item["uid"] or item["key"],
+                    "status": "신설",
+                    "before": "(신설)",
+                    "after": item["text"],
+                    "inline_diff": [{"op": "insert", "text": item["text"]}],
+                }
+            )
         else:
-            old = prev_map[k]
+            old = prev_items[pi]
             norm_old = re.sub(r"\s+", " ", old["text"]).strip()
             norm_new = re.sub(r"\s+", " ", item["text"]).strip()
-            if norm_old == norm_new:
+            title_changed = old["norm_title"] != item["norm_title"] and bool(old["norm_title"] or item["norm_title"])
+            if norm_old == norm_new and not title_changed:
                 unchanged += 1
             else:
                 modified += 1
-                rows.append({"article": item["label"], "status": "개정", "before": old["text"], "after": item["text"]})
+                lbl = item["label"] if old["label"] == item["label"] else f"{old['label']} → {item['label']}"
+                rows.append(
+                    {
+                        "article": lbl,
+                        "article_uid": item["uid"] or item["key"],
+                        "status": "개정",
+                        "before": old["text"],
+                        "after": item["text"],
+                        "inline_diff": _compute_lcs_inline_diff(old["text"], item["text"]),
+                    }
+                )
 
-    for item in prev_items:
-        if item["key"] and item["key"] not in curr_map:
+    for pi, item in enumerate(prev_items):
+        if pi not in matched_prev_indices:
             removed += 1
-            rows.append({"article": item["label"], "status": "삭제", "before": item["text"], "after": "(삭제)"})
+            rows.append(
+                {
+                    "article": item["label"],
+                    "article_uid": item["uid"] or item["key"],
+                    "status": "삭제",
+                    "before": item["text"],
+                    "after": "(삭제)",
+                    "inline_diff": [{"op": "delete", "text": item["text"]}],
+                }
+            )
 
     return {
         "prev_version": prev_version,
@@ -188,7 +291,7 @@ def build_manuscript_diff_report(
         "modified_count": modified,
         "removed_count": removed,
         "unchanged_count": unchanged,
-        "rows": rows[:60],
+        "rows": rows,
     }
 
 
@@ -267,13 +370,30 @@ def run_v4_law_conflict_audit(
     board: dict[str, Any],
     submissions: list[dict[str, Any]],
     vote_summary: list[dict[str, Any]],
+    manuscript: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Cross-audit draft materials against superior church laws (총회헌법 > 정관 > 시행세칙) using Engine v4.0."""
+    """Cross-audit draft materials (and edited manuscript clauses) against superior church laws (총회헌법 > 정관 > 시행세칙)."""
+    ms_texts: list[str] = []
+    if isinstance(manuscript, dict):
+        if manuscript.get("title"):
+            ms_texts.append(str(manuscript["title"]))
+        if manuscript.get("executive_summary"):
+            ms_texts.append(str(manuscript["executive_summary"]))
+        for ch in manuscript.get("chapters") or []:
+            if not isinstance(ch, dict):
+                continue
+            ms_texts.append(str(ch.get("title") or ""))
+            for art in ch.get("articles") or []:
+                if isinstance(art, dict):
+                    ms_texts.append(f"{art.get('number', '')} {art.get('title', '')} {art.get('body', '')}")
+
     query_seed = (
         f"{board['title']} {board['category']} "
         + " ".join(v["cluster_title"] for v in vote_summary[:5])
         + " "
         + " ".join(s["title"] for s in submissions[:10])
+        + " "
+        + " ".join(ms_texts[:8])
     ).strip()
     law_retrieval = retrieve(db, DEFAULT_NOTEBOOK_ID, query_seed, None, 7)
 
@@ -281,6 +401,7 @@ def run_v4_law_conflict_audit(
         [board.get("title", ""), board.get("description", "")]
         + [v.get("adopted_content", "") for v in vote_summary]
         + [(s.get("notes") or "") + "\n" + (s.get("extracted_text") or "")[:600] for s in submissions[:150]]
+        + ms_texts
     )
     draft_nums = {re.sub(r"\s+", "", m.group(0)) for m in _NUM_RULE_RE.finditer(draft_blob)}
     draft_auths = {t for t in _AUTH_TERMS if t in draft_blob}
@@ -1505,6 +1626,30 @@ def _render_manuscript_hwpx(
         body_blocks.append(_hwpx_para(str(manuscript["executive_summary"]), para_pr_id=0, char_pr_id=2))
         body_blocks.append(_hwpx_para("", para_pr_id=0, char_pr_id=2))
 
+    # Table of Contents (parity with PDF & DOCX)
+    hwpx_chapters = list(manuscript.get("chapters") or [])
+    hwpx_forms = list(manuscript.get("standard_forms") or [])
+    hwpx_checks = list(manuscript.get("checklists") or [])
+    hwpx_diff_rows = (diff_report or {}).get("rows") or []
+    toc_rows_hwpx: list[list[str]] = [["구분", "장 / 부록 제목", "구성"]]
+    for c_idx, ch in enumerate(hwpx_chapters, start=1):
+        toc_rows_hwpx.append(
+            [f"제{c_idx}장", str(ch.get("title") or f"제{c_idx}장"), f"{len(ch.get('articles') or [])}개 조항"]
+        )
+    if hwpx_forms:
+        toc_rows_hwpx.append(["부록 1", "표준 행정 서식 및 결재 양식", f"{len(hwpx_forms)}종"])
+    if hwpx_checks:
+        toc_rows_hwpx.append(["부록 2", "실무 절차 점검표 (체크리스트)", f"{len(hwpx_checks)}개 영역"])
+    toc_rows_hwpx.append(["부록 3", "교회 법규 위계 검수 결과 및 투표 합의 이력", f"{len(vote_summary)}건 합의"])
+    if hwpx_diff_rows:
+        toc_rows_hwpx.append(
+            ["부록 4", f"신·구조문 대조표 ({(diff_report or {}).get('prev_version', '')} → {version_label})", f"{len(hwpx_diff_rows)}건 변경"]
+        )
+    if len(toc_rows_hwpx) > 1:
+        body_blocks.append(_hwpx_para("목 차 (Table of Contents)", para_pr_id=0, char_pr_id=0))
+        body_blocks.append(_hwpx_table(toc_rows_hwpx, header_row=True))
+        body_blocks.append(_hwpx_para("", para_pr_id=0, char_pr_id=2))
+
     # Law Audit Table
     if law_audit:
         body_blocks.append(_hwpx_para("[상위 법규 위계 검수 결과]", para_pr_id=0, char_pr_id=3))
@@ -1694,7 +1839,7 @@ def _build_offline_manuscript(
         }
     ]
 
-    # Chapter 2: Adopted Consensus Standards from Voting
+    # Chapter 2: Adopted Consensus Standards from Voting (NO AI tie-break auto-promotion)
     adopted_articles: list[dict[str, Any]] = []
     for idx, p in enumerate(proposals, start=1):
         opts = p.get("options") or []
@@ -1702,7 +1847,13 @@ def _build_offline_manuscript(
         if p.get("winning_option_id"):
             winner = next((o for o in opts if o["id"] == p["winning_option_id"]), None)
         if not winner and opts:
-            winner = max(opts, key=lambda o: (o.get("vote_count", 0), 1 if o.get("is_ai_improved") else 0))
+            max_v = max((int(o.get("vote_count") or 0) for o in opts), default=0)
+            if max_v > 0:
+                top_opts = [o for o in opts if int(o.get("vote_count") or 0) == max_v]
+                if len(top_opts) == 1:
+                    winner = top_opts[0]
+            elif len(opts) == 1:
+                winner = opts[0]
         if winner:
             clean_body = re.sub(r"[#*`]+", "", winner.get("content_md", "")).strip()
             adopted_articles.append(
@@ -1859,12 +2010,19 @@ async def generate_committee_draft_stream(
         if p.get("winning_option_id"):
             winner = next((o for o in opts if o["id"] == p["winning_option_id"]), None)
         if not winner and opts:
-            winner = max(opts, key=lambda o: (o.get("vote_count", 0), 1 if o.get("is_ai_improved") else 0))
+            max_v = max((int(o.get("vote_count") or 0) for o in opts), default=0)
+            if max_v > 0:
+                top_opts = [o for o in opts if int(o.get("vote_count") or 0) == max_v]
+                if len(top_opts) > 1:
+                    raise ValueError(
+                        f"안건 '{p['cluster_title']}'의 득표가 동률({max_v}표)입니다. 채택안 지정 또는 재투표 후 편찬하세요."
+                    )
+                winner = top_opts[0]
         vote_summary.append(
             {
                 "cluster_title": p["cluster_title"],
-                "adopted_label": winner["label"] if winner else "-",
-                "adopted_title": winner["title"] if winner else "-",
+                "adopted_label": winner["label"] if winner else "미결",
+                "adopted_title": winner["title"] if winner else "투표 미확정",
                 "votes": winner.get("vote_count", 0) if winner else 0,
                 "total_votes": p.get("total_votes", 0),
                 "adopted_content": (winner.get("content_md", "") if winner else "")[:1500],
@@ -2101,6 +2259,17 @@ async def typeset_manuscript_to_publication(
         else {}
     )
 
+    # Always re-run v4.0 law conflict audit over the edited/final manuscript!
+    fresh_law_audit = await asyncio.to_thread(
+        run_v4_law_conflict_audit,
+        db,
+        board,
+        submissions,
+        vote_summary,
+        manuscript,
+    )
+    effective_law_audit = fresh_law_audit if fresh_law_audit else law_audit
+
     image_attachments = (
         await asyncio.to_thread(_collect_board_image_attachments, submissions)
         if include_images
@@ -2110,7 +2279,7 @@ async def typeset_manuscript_to_publication(
     pub_html = _render_publication_html(
         board=board,
         manuscript=manuscript,
-        law_audit=law_audit,
+        law_audit=effective_law_audit,
         vote_summary=vote_summary,
         version_label=version_label,
         created_by=created_by,
@@ -2134,7 +2303,7 @@ async def typeset_manuscript_to_publication(
             _render_manuscript_docx,
             board,
             manuscript,
-            law_audit,
+            effective_law_audit,
             vote_summary,
             version_label,
             docx_path,
@@ -2147,7 +2316,7 @@ async def typeset_manuscript_to_publication(
             _render_manuscript_hwpx,
             board,
             manuscript,
-            law_audit,
+            effective_law_audit,
             vote_summary,
             version_label,
             hwpx_path,
@@ -2182,12 +2351,19 @@ async def typeset_manuscript_to_publication(
         hwpx_path=str(hwpx_path),
         html_snapshot=pub_html,
         committee_report=committee_report,
-        law_audit=law_audit,
+        law_audit=effective_law_audit,
         created_by=created_by,
         manuscript=manuscript,
         diff_report=diff_report,
     )
-    return pub
+    if prev_pub and prev_pub["id"] != pub["id"]:
+        store.mark_publication_superseded(prev_pub["id"], pub["id"])
+
+    from core.governance_seal import seal_publication
+
+    seal_publication(store, pub["id"], db=db)
+    refreshed_pub = store.get_publication(pub["id"])
+    return refreshed_pub or pub
 
 
 async def stream_committee_compile(
@@ -2339,4 +2515,14 @@ def register_publication_forms_to_vault(
 
     count = db.upsert_document_forms(doc_id, existing_doc["notebook_id"], form_entries)
     store.mark_publication_forms_registered(pub["id"], count)
+    with db.write_tx() as conn:
+        append_sync_log(
+            conn,
+            existing_doc["notebook_id"],
+            "forms_catalog",
+            doc_id,
+            "register_from_publication",
+            {"pub_id": pub["id"], "count": count},
+        )
+    clear_retrieval_cache()
     return {"document": existing_doc, "registered_count": count, "forms": form_entries}

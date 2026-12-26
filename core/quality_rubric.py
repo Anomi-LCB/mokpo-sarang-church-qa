@@ -351,20 +351,51 @@ def evaluate_deliverable_quality(
         scores["low_repetition_ratio"] = 98.0 if combined else 60.0
 
     # ── Domain 2: grounding_accuracy ───────────────────────────────────────
+    qa_verification = payload.get("verification") if isinstance(payload.get("verification"), dict) else (
+        ctx.get("verification") if isinstance(ctx.get("verification"), dict) else None
+    )
+    qa_citations = payload.get("citations") if isinstance(payload.get("citations"), list) else (
+        ctx.get("citations") if isinstance(ctx.get("citations"), list) else None
+    )
+
     has_cite = bool(re.search(r"p\.\s*\d+|제\s*\d+\s*조|출처|근거", combined)) or any(
         bool(b.get("citations")) for b in blocks if isinstance(b, dict)
-    )
+    ) or bool(qa_citations)
     scores["citation_presence"] = 100.0 if has_cite else (96.0 if dtype == "kakao" else 70.0)
 
     all_cites = [c for b in blocks if isinstance(b, dict) for c in (b.get("citations") or []) if isinstance(c, dict)]
     if all_cites:
         ver_ratio = sum(1 for c in all_cites if c.get("verified", True)) / len(all_cites)
         scores["verified_citation_ratio"] = _clamp(ver_ratio * 100.0)
+    elif dtype == "qa" and (qa_verification is not None or qa_citations is not None):
+        v_dict = qa_verification or {}
+        v_status = str(v_dict.get("status") or "")
+        unv_refs = list(v_dict.get("unverified_refs") or [])
+        pol_conf = list(v_dict.get("polarity_conflicts") or [])
+        ledger = list(v_dict.get("claim_ledger") or [])
+        if qa_citations is not None and len(qa_citations) == 0 and v_status != "no_evidence":
+            scores["verified_citation_ratio"] = 55.0
+        elif v_status == "unverified":
+            scores["verified_citation_ratio"] = _clamp(45.0 - len(unv_refs) * 10.0 - len(pol_conf) * 15.0)
+        elif v_status == "partial":
+            scores["verified_citation_ratio"] = _clamp(78.0 - len(unv_refs) * 8.0 - len(pol_conf) * 12.0)
+        elif ledger:
+            ent_ratio = sum(1 for it in ledger if it.get("entailed", True) and it.get("polarity_ok", True)) / len(ledger)
+            scores["verified_citation_ratio"] = _clamp(ent_ratio * 100.0)
+        else:
+            scores["verified_citation_ratio"] = 99.0 if has_cite else 76.0
     else:
         scores["verified_citation_ratio"] = 98.0 if has_cite or dtype in ("kakao", "infographic", "form", "meeting") else 78.0
 
     has_nums_or_unit = bool(re.search(r"\d+\s*(?:분|명|원|일|년|%|조|쪽|p\.|장|절)|p\.\d+", combined))
-    scores["numeric_precision"] = 99.0 if has_nums_or_unit else 88.0
+    if dtype == "qa" and qa_verification is not None:
+        unv_nums = list(qa_verification.get("unverified_numbers") or [])
+        if unv_nums:
+            scores["numeric_precision"] = _clamp(88.0 - len(unv_nums) * 22.0)
+        else:
+            scores["numeric_precision"] = 99.0 if has_nums_or_unit else 92.0
+    else:
+        scores["numeric_precision"] = 99.0 if has_nums_or_unit else 88.0
 
     if dtype in ("qa", "manual"):
         has_hier = bool(re.search(r"헌법|정관|시행세칙|위계|상위\s*법규", combined))

@@ -13,6 +13,17 @@ from typing import Any, Iterator
 logger = logging.getLogger(__name__)
 
 from core.config import get_data_dir, get_db_path
+from core.db_pool import shared_pool
+
+
+class PlanVersionConflictError(ValueError):
+    """Raised when optimistic locking expected_version does not match stored lecture_plans.version."""
+    def __init__(self, current_version: int, expected_version: int) -> None:
+        self.current_version = int(current_version)
+        self.expected_version = int(expected_version)
+        super().__init__(
+            f"다른 사용자가 먼저 강의안을 수정했습니다 (현재 v{self.current_version}, 요청 v{self.expected_version}). 새로고침 후 다시 저장하세요."
+        )
 
 BLOCK_TYPES: tuple[str, ...] = (
     "thesis",
@@ -158,12 +169,23 @@ CREATE TABLE IF NOT EXISTS lecture_plans (
     owner_label TEXT NOT NULL DEFAULT '교역자',
     version INTEGER NOT NULL DEFAULT 1,
     ai_engine TEXT NOT NULL DEFAULT 'offline',
+    drift_status TEXT NOT NULL DEFAULT 'verified',
+    source_pub_id TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_lecture_plans_course ON lecture_plans(course_id, week_no);
 CREATE INDEX IF NOT EXISTS idx_lecture_plans_group ON lecture_plans(group_id, is_shared, updated_at);
+
+CREATE TABLE IF NOT EXISTS lecture_lectern_states (
+    plan_id TEXT PRIMARY KEY,
+    active_block_idx INTEGER NOT NULL DEFAULT 0,
+    black_screen INTEGER NOT NULL DEFAULT 0,
+    pushed_citation_json TEXT NOT NULL DEFAULT 'null',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS lecture_snapshots (
     id TEXT PRIMARY KEY,
@@ -443,6 +465,67 @@ def convert_v1_segments_to_blocks(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return normalize_blocks(blocks)
 
 
+def merge_preserving_private_blocks(existing_blocks: Any, incoming_blocks: Any) -> list[dict[str, Any]]:
+    """Preserve existing private_note blocks in their original relative positions when a non-owner edits public blocks."""
+    existing = normalize_blocks(existing_blocks or [])
+    incoming_public = strip_private_blocks(incoming_blocks or [])
+
+    priv_entries: list[dict[str, Any]] = []
+    for idx, b in enumerate(existing):
+        if b.get("type") == "private_note" or b.get("private"):
+            prev_pub_id = ""
+            for j in range(idx - 1, -1, -1):
+                if existing[j].get("type") != "private_note" and not existing[j].get("private"):
+                    prev_pub_id = str(existing[j].get("id") or "")
+                    break
+            next_pub_id = ""
+            for j in range(idx + 1, len(existing)):
+                if existing[j].get("type") != "private_note" and not existing[j].get("private"):
+                    next_pub_id = str(existing[j].get("id") or "")
+                    break
+            priv_entries.append(
+                {
+                    "block": dict(b),
+                    "orig_idx": idx,
+                    "prev_pub_id": prev_pub_id,
+                    "next_pub_id": next_pub_id,
+                }
+            )
+
+    if not priv_entries:
+        return incoming_public
+
+    merged: list[dict[str, Any]] = [dict(b) for b in incoming_public]
+    # Insert in forward original order; anchor by prev_pub_id -> next_pub_id -> clamped orig_idx
+    for entry in priv_entries:
+        p_blk = entry["block"]
+        prev_id = entry["prev_pub_id"]
+        next_id = entry["next_pub_id"]
+        insert_at: int | None = None
+        if prev_id:
+            for k, mb in enumerate(merged):
+                if str(mb.get("id") or "") == prev_id:
+                    insert_at = k + 1
+                    # Keep consecutive private notes in order right after anchor
+                    while insert_at < len(merged) and (
+                        merged[insert_at].get("type") == "private_note" or merged[insert_at].get("private")
+                    ):
+                        insert_at += 1
+                    break
+        if insert_at is None and next_id:
+            for k, mb in enumerate(merged):
+                if str(mb.get("id") or "") == next_id:
+                    insert_at = k
+                    break
+        if insert_at is None:
+            insert_at = min(len(merged), int(entry["orig_idx"]))
+        merged.insert(insert_at, p_blk)
+
+    for idx, b in enumerate(merged):
+        b["order"] = idx
+    return merged
+
+
 def sanitize_plan_for_viewer(
     plan: dict[str, Any],
     viewer_owner_id: str = "",
@@ -470,64 +553,31 @@ class LectureStore:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._local = threading.local()
-        self._all_conns: set[sqlite3.Connection] = set()
         self._init_schema()
 
-    def _open_conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.execute("PRAGMA temp_store = MEMORY")
-        conn.execute("PRAGMA cache_size = -16000")
-        conn.execute("PRAGMA busy_timeout = 15000")
-        return conn
-
     def close_pooled_connections(self) -> None:
-        with self._lock:
-            conns = list(self._all_conns)
-            self._all_conns.clear()
-        for c in conns:
-            try:
-                c.close()
-            except Exception:
-                pass
-        if hasattr(self._local, "conn"):
-            self._local.conn = None
+        shared_pool.close_all(self.db_path)
+
+    def release_thread_conn(self) -> None:
+        shared_pool.release_thread_conn(self.db_path)
+
+    def get_conn(self) -> sqlite3.Connection:
+        return shared_pool.get_conn(self.db_path)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None:
-            try:
-                conn.execute("SELECT 1")
-            except sqlite3.Error:
-                conn = None
-                self._local.conn = None
-        if conn is None:
-            conn = self._open_conn()
-            self._local.conn = conn
-            with self._lock:
-                self._all_conns.add(conn)
-        try:
+        with shared_pool.connect(self.db_path) as conn:
             yield conn
-            if conn.in_transaction:
-                conn.commit()
-        except Exception:
-            try:
-                if conn.in_transaction:
-                    conn.rollback()
-            except Exception:
-                pass
-            raise
+
+    @contextmanager
+    def write_tx(self) -> Iterator[sqlite3.Connection]:
+        with shared_pool.write_tx(self.db_path) as conn:
+            yield conn
 
     def _init_schema(self) -> None:
-        with self._lock, self.connect() as conn:
-            conn.execute("PRAGMA journal_mode = WAL")
+        with self.write_tx() as conn:
             conn.executescript(LECTURE_SCHEMA_SQL)
-            # Non-destructive v2 column migrations for existing databases
+            # Non-destructive v2/v3 column migrations for existing databases
             _ensure_column(conn, "lecture_blueprints", "toc_source", "TEXT NOT NULL DEFAULT 'legacy'")
             _ensure_column(conn, "lecture_blueprints", "toc_locked", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "lecture_blueprints", "page_offset", "INTEGER NOT NULL DEFAULT 0")
@@ -550,6 +600,8 @@ class LectureStore:
             _ensure_column(conn, "lecture_plans", "last_opened_at", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "lecture_plans", "quality_report_json", "TEXT NOT NULL DEFAULT '{}'")
             _ensure_column(conn, "lecture_plans", "visual_assets_json", "TEXT NOT NULL DEFAULT '[]'")
+            _ensure_column(conn, "lecture_plans", "drift_status", "TEXT NOT NULL DEFAULT 'verified'")
+            _ensure_column(conn, "lecture_plans", "source_pub_id", "TEXT NOT NULL DEFAULT ''")
 
     # ── Book Blueprints ──────────────────────────────────────────────────────
 
@@ -615,7 +667,7 @@ class LectureStore:
             page_offset_val = int(existing.get("page_offset") or 0)
             toc_locked = True
 
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO lecture_blueprints (
@@ -707,7 +759,7 @@ class LectureStore:
                 }
             )
         now = _now_iso()
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 UPDATE lecture_blueprints
@@ -755,7 +807,7 @@ class LectureStore:
         bound_docs = data.get("bound_docs") or []
         if not bound_docs and data.get("doc_id"):
             bound_docs = [{"doc_id": str(data["doc_id"]), "title": str(data.get("doc_title") or "")}]
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO lecture_courses (
@@ -832,7 +884,7 @@ class LectureStore:
         merged = {**existing, **updates}
         curriculum = list(merged.get("curriculum") or [])
         total_weeks = max(1, int(updates.get("total_weeks") or len(curriculum) or merged["total_weeks"]))
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 UPDATE lecture_courses SET
@@ -920,7 +972,7 @@ class LectureStore:
         return self.update_course(new_course["id"], {"curriculum": new_curr, "total_weeks": len(new_curr) or src["total_weeks"]})
 
     def delete_course(self, course_id: str) -> bool:
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute("DELETE FROM lecture_courses WHERE id = ?", (course_id,))
             conn.execute("UPDATE lecture_plans SET course_id = '' WHERE course_id = ?", (course_id,))
             return cur.rowcount > 0
@@ -981,6 +1033,8 @@ class LectureStore:
             "owner_label": row["owner_label"],
             "version": int(row["version"] or 1),
             "ai_engine": row["ai_engine"],
+            "drift_status": str(row["drift_status"] or "verified") if "drift_status" in keys else "verified",
+            "source_pub_id": str(row["source_pub_id"] or "") if "source_pub_id" in keys else "",
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -997,7 +1051,10 @@ class LectureStore:
         if not bound_docs and data.get("doc_id"):
             bound_docs = [{"doc_id": str(data["doc_id"]), "title": str(data.get("doc_title") or "")}]
         blocks = normalize_blocks(data.get("blocks") or [])
-        with self._lock, self.connect() as conn:
+        drift_val = str(data.get("drift_status") or "verified")
+        if drift_val not in ("verified", "shifted", "missing"):
+            drift_val = "verified"
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO lecture_plans (
@@ -1010,8 +1067,8 @@ class LectureStore:
                     schema_version, lecture_mode, density, bound_docs_json, blocks_json,
                     status, scheduled_date, forked_from_id, forked_from_author, last_opened_at,
                     group_id, is_shared, owner_id, owner_label, version, ai_engine,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    drift_status, source_pub_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pid,
@@ -1054,6 +1111,8 @@ class LectureStore:
                     str(data.get("owner_label") or "교역자"),
                     max(1, int(data.get("version") or 1)),
                     str(data.get("ai_engine") or "offline"),
+                    drift_val,
+                    str(data.get("source_pub_id") or ""),
                     now,
                     now,
                 ),
@@ -1119,21 +1178,34 @@ class LectureStore:
 
     def touch_plan_opened(self, plan_id: str) -> None:
         now = _now_iso()
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute("UPDATE lecture_plans SET last_opened_at = ? WHERE id = ?", (now, plan_id))
 
-    def update_plan(self, plan_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
-        existing = self.get_plan(plan_id)
-        if not existing:
-            return None
+    def update_plan(
+        self,
+        plan_id: str,
+        updates: dict[str, Any],
+        expected_version: int | None = None,
+    ) -> dict[str, Any] | None:
         now = _now_iso()
-        merged = {**existing, **updates}
-        next_version = int(existing.get("version") or 1) + (1 if updates.get("bump_version") else 0)
-        blocks = normalize_blocks(merged.get("blocks") if "blocks" in updates else existing.get("blocks") or [])
-        status_val = str(merged.get("status") or "draft")
-        if status_val not in PLAN_STATUSES:
-            status_val = "draft"
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
+            row = conn.execute("SELECT * FROM lecture_plans WHERE id = ?", (plan_id,)).fetchone()
+            if not row:
+                return None
+            existing = self._row_to_plan(row)
+            cur_ver = int(existing.get("version") or 1)
+            if expected_version is not None and cur_ver != int(expected_version):
+                raise PlanVersionConflictError(cur_ver, int(expected_version))
+            merged = {**existing, **updates}
+            should_bump = bool(updates.get("bump_version")) or (expected_version is not None)
+            next_version = cur_ver + (1 if should_bump else 0)
+            blocks = normalize_blocks(merged.get("blocks") if "blocks" in updates else existing.get("blocks") or [])
+            status_val = str(merged.get("status") or "draft")
+            if status_val not in PLAN_STATUSES:
+                status_val = "draft"
+            drift_val = str(merged.get("drift_status") or existing.get("drift_status") or "verified")
+            if drift_val not in ("verified", "shifted", "missing"):
+                drift_val = "verified"
             conn.execute(
                 """
                 UPDATE lecture_plans SET
@@ -1147,7 +1219,8 @@ class LectureStore:
                     schema_version = ?, lecture_mode = ?,
                     density = ?, bound_docs_json = ?, blocks_json = ?,
                     status = ?, scheduled_date = ?, last_opened_at = ?,
-                    group_id = ?, is_shared = ?, version = ?, updated_at = ?
+                    group_id = ?, is_shared = ?, version = ?,
+                    drift_status = ?, source_pub_id = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -1183,6 +1256,8 @@ class LectureStore:
                     str(merged["group_id"]),
                     1 if merged["is_shared"] else 0,
                     next_version,
+                    drift_val,
+                    str(merged.get("source_pub_id") or ""),
                     now,
                     plan_id,
                 ),
@@ -1220,10 +1295,78 @@ class LectureStore:
         return self.fork_plan(plan_id, owner_id=owner_id, owner_label=owner_label, group_id=group_id)
 
     def delete_plan(self, plan_id: str) -> bool:
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute("DELETE FROM lecture_snapshots WHERE plan_id = ?", (plan_id,))
+            conn.execute("DELETE FROM lecture_lectern_states WHERE plan_id = ?", (plan_id,))
             cur = conn.execute("DELETE FROM lecture_plans WHERE id = ?", (plan_id,))
             return cur.rowcount > 0
+
+    # ── Dual-Screen Lectern Broadcast State ──────────────────────────────────
+
+    def get_lectern_state(self, plan_id: str) -> dict[str, Any]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM lecture_lectern_states WHERE plan_id = ?", (plan_id,)).fetchone()
+        if not row:
+            return {
+                "plan_id": plan_id,
+                "active_block_idx": 0,
+                "black_screen": False,
+                "pushed_citation": None,
+                "updated_by": "",
+                "updated_at": "",
+            }
+        return {
+            "plan_id": row["plan_id"],
+            "active_block_idx": max(0, int(row["active_block_idx"] or 0)),
+            "black_screen": bool(row["black_screen"]),
+            "pushed_citation": _loads_safe(row["pushed_citation_json"], {}) if row["pushed_citation_json"] not in ("", "null", None) else None,
+            "updated_by": str(row["updated_by"] or ""),
+            "updated_at": str(row["updated_at"] or ""),
+        }
+
+    def set_lectern_state(
+        self,
+        plan_id: str,
+        *,
+        active_block_idx: int | None = None,
+        black_screen: bool | None = None,
+        pushed_citation: dict[str, Any] | None = None,
+        clear_citation: bool = False,
+        updated_by: str = "",
+    ) -> dict[str, Any]:
+        cur = self.get_lectern_state(plan_id)
+        next_idx = max(0, int(active_block_idx)) if active_block_idx is not None else cur["active_block_idx"]
+        next_black = bool(black_screen) if black_screen is not None else cur["black_screen"]
+        if clear_citation:
+            next_cite = None
+        elif pushed_citation is not None:
+            next_cite = pushed_citation
+        else:
+            next_cite = cur["pushed_citation"]
+        now = _now_iso()
+        with self.write_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO lecture_lectern_states (
+                    plan_id, active_block_idx, black_screen, pushed_citation_json, updated_by, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(plan_id) DO UPDATE SET
+                    active_block_idx = excluded.active_block_idx,
+                    black_screen = excluded.black_screen,
+                    pushed_citation_json = excluded.pushed_citation_json,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    plan_id,
+                    next_idx,
+                    1 if next_black else 0,
+                    json.dumps(next_cite, ensure_ascii=False) if next_cite is not None else "null",
+                    str(updated_by or ""),
+                    now,
+                ),
+            )
+        return self.get_lectern_state(plan_id)
 
     # ── Version Snapshots ────────────────────────────────────────────────────
 
@@ -1245,7 +1388,7 @@ class LectureStore:
         lbl = (label or "").strip() or (
             "자동 백업" if trigger_kind != "manual" else f"스냅샷 ({datetime.now().strftime('%m/%d %H:%M')})"
         )
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO lecture_snapshots (id, plan_id, label, trigger_kind, blocks_json, meta_json, created_at)
@@ -1350,7 +1493,7 @@ class LectureStore:
         themes = data.get("themes") or []
         if isinstance(themes, str):
             themes = [t.strip() for t in themes.replace(",", " ").split() if t.strip()]
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO custom_hymns (
@@ -1377,6 +1520,6 @@ class LectureStore:
         return self._row_to_hymn(row)
 
     def delete_custom_hymn(self, hymn_id: str) -> bool:
-        with self._lock, self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute("DELETE FROM custom_hymns WHERE id = ?", (hymn_id,))
             return cur.rowcount > 0

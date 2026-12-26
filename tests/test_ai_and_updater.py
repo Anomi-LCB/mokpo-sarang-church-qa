@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -14,7 +15,13 @@ from fastapi.testclient import TestClient
 from core.config import APP_VERSION
 from server.ai_secrets import decrypt_secret, encrypt_secret, mask_secret
 from server.main import create_app
-from server.updater import is_newer_version, parse_version, validate_and_extract_patch_zip
+from server.updater import (
+    ed25519_generate_keypair,
+    is_newer_version,
+    parse_version,
+    sign_manifest,
+    validate_and_extract_patch_zip,
+)
 
 
 def _start_mock_http_server(routes: dict[str, tuple[int, str, bytes]]):
@@ -183,11 +190,14 @@ def test_installer_seed_import_and_cli_api_streaming(tmp_path: Path):
         srv.shutdown()
 
 
-def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
+def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path, monkeypatch):
     assert parse_version("v2.4.0") == (2, 4, 0)
     assert is_newer_version("9.9.9", "2.4.0") is True
     assert is_newer_version("2.4.0", "2.4.0") is False
     assert is_newer_version("2.3.9", "2.4.0") is False
+
+    sk, pk = ed25519_generate_keypair()
+    monkeypatch.setenv("LEXIA_UPDATE_PUBLIC_KEY", base64.b64encode(pk).decode("ascii"))
 
     next_ver = f"{int(APP_VERSION.split('.')[0]) + 1}.0.0"
     patch_zip_name = f"patch-v{next_ver}.zip"
@@ -210,35 +220,38 @@ def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
         }
     )
 
-    manifest_good = json.dumps(
-        {
-            "version": next_ver,
-            "published_at": "2026-11-26T13:00:00+09:00",
-            "title": f"목포사랑의교회 행정Q&A v{next_ver}",
-            "notes_md": "### 주요 업데이트\n- CLI/API 선택 지원\n- 안전 자동 업데이트",
-            "assets": {
-                "win_patch_zip": {
-                    "name": patch_zip_name,
-                    "url": "",  # filled once port is bound
-                    "sha256": good_sha,
-                    "size_bytes": len(valid_zip),
-                }
-            },
+    manifest_base = {
+        "version": next_ver,
+        "published_at": "2026-11-26T13:00:00+09:00",
+        "title": f"목포사랑의교회 행정Q&A v{next_ver}",
+        "notes_md": "### 주요 업데이트\n- CLI/API 선택 지원\n- 안전 자동 업데이트",
+        "assets": {
+            "win_patch_zip": {
+                "name": patch_zip_name,
+                "url": "",  # filled once port is bound
+                "sha256": good_sha,
+                "size_bytes": len(valid_zip),
+            }
         },
-        ensure_ascii=False,
-    )
+    }
 
     routes: dict[str, tuple[int, str, bytes]] = {
         f"/{patch_zip_name}": (200, "application/zip", valid_zip),
     }
     srv, base_url = _start_mock_http_server(routes)
-    manifest_obj = json.loads(manifest_good)
-    manifest_obj["assets"]["win_patch_zip"]["url"] = f"{base_url}/{patch_zip_name}"
-    routes["/manifest.json"] = (200, "application/json", json.dumps(manifest_obj, ensure_ascii=False).encode("utf-8"))
+    manifest_base["assets"]["win_patch_zip"]["url"] = f"{base_url}/{patch_zip_name}"
+    signed_manifest = sign_manifest(manifest_base, sk)
+    routes["/manifest.json"] = (200, "application/json", json.dumps(signed_manifest, ensure_ascii=False).encode("utf-8"))
 
-    bad_manifest = json.loads(json.dumps(manifest_obj))
+    # Unsigned manifest MUST be rejected fail-closed!
+    unsigned_manifest = json.loads(json.dumps(manifest_base))
+    routes["/unsigned-manifest.json"] = (200, "application/json", json.dumps(unsigned_manifest, ensure_ascii=False).encode("utf-8"))
+
+    # Signed bad-SHA manifest (signed with valid Ed25519 key but wrong sha256) tests SHA-256 rejection
+    bad_manifest = json.loads(json.dumps(manifest_base))
     bad_manifest["assets"]["win_patch_zip"]["sha256"] = "0" * 64
-    routes["/bad-manifest.json"] = (200, "application/json", json.dumps(bad_manifest, ensure_ascii=False).encode("utf-8"))
+    bad_manifest_signed = sign_manifest(bad_manifest, sk)
+    routes["/bad-manifest.json"] = (200, "application/json", json.dumps(bad_manifest_signed, ensure_ascii=False).encode("utf-8"))
 
     try:
         db_path = tmp_path / "church_search.db"
@@ -246,7 +259,20 @@ def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
         with TestClient(app) as client:
             assert client.post("/api/auth/login", json={"pin": "0000", "label": "관리자"}).status_code == 200
 
-            # 1. Point update feed to mock manifest
+            # 0. Unsigned manifest MUST fail closed during check and download
+            client.put(
+                "/api/updates/settings",
+                json={"channel": "custom", "custom_url": f"{base_url}/unsigned-manifest.json", "auto_check": True},
+            )
+            r_uns = client.get("/api/updates/check?force=1")
+            assert r_uns.status_code == 200
+            uns_data = r_uns.json()
+            assert uns_data["ok"] is False
+            assert uns_data["update_available"] is False
+            assert "서명" in uns_data["error"]
+            assert client.post("/api/updates/download").status_code == 400
+
+            # 1. Point update feed to Ed25519-signed mock manifest
             r_set = client.put(
                 "/api/updates/settings",
                 json={"channel": "custom", "custom_url": f"{base_url}/manifest.json", "auto_check": True},
@@ -290,7 +316,7 @@ def test_opt_in_updater_check_skip_sha256_zip_safety_and_apply(tmp_path: Path):
             assert st["status"] == "error"
             assert "SHA-256" in st["error"]
 
-            # 5. Valid SHA-256 download -> ready -> apply creates automatic pre_update backup
+            # 5. Valid Ed25519 + SHA-256 download -> ready -> apply creates automatic pre_update backup
             client.put("/api/updates/settings", json={"channel": "custom", "custom_url": f"{base_url}/manifest.json"})
             client.get("/api/updates/check?force=1")
             assert client.post("/api/updates/download").status_code == 200

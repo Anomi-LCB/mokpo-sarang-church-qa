@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
 
 from core.config import get_data_dir
+
+_MAX_VEC_CACHE_BYTES = 256 * 1024 * 1024  # 256 MB cap for float16 embedding cache
 
 # Verified HuggingFace ONNX quantized multilingual/Korean models (CPU-optimized, zero PyTorch!)
 EMBED_MODEL_ID = "Xenova/multilingual-e5-small"
@@ -73,8 +77,9 @@ class NeuralSearchEngine:
         self._embed_tok: Any = None
         self._rerank_sess: Any = None
         self._rerank_tok: Any = None
-        # In-memory vector cache: notebook_id -> (fingerprint, chunk_ids_list, normalized_fp32_matrix)
-        self._vec_cache: dict[str, tuple[str, list[int], np.ndarray]] = {}
+        # Bounded LRU vector cache: notebook_id -> (fingerprint, chunk_ids_i64, normalized_fp16_matrix, bytes_used)
+        self._vec_cache: OrderedDict[str, tuple[str, np.ndarray, np.ndarray, int]] = OrderedDict()
+        self._vec_cache_bytes: int = 0
         self.install_state: dict[str, Any] = {
             "status": "idle",  # idle | downloading | indexing | ready | error
             "progress": 0,
@@ -132,9 +137,12 @@ class NeuralSearchEngine:
     def invalidate_cache(self, notebook_id: str | None = None) -> None:
         with self._lock:
             if notebook_id:
-                self._vec_cache.pop(notebook_id, None)
+                old = self._vec_cache.pop(notebook_id, None)
+                if old is not None:
+                    self._vec_cache_bytes = max(0, self._vec_cache_bytes - old[3])
             else:
                 self._vec_cache.clear()
+                self._vec_cache_bytes = 0
 
     def _ensure_embed_loaded(self) -> bool:
         if not self.is_embed_installed():
@@ -253,7 +261,7 @@ class NeuralSearchEngine:
         allowed_doc_ids: list[str],
         top_n: int = 40,
     ) -> list[tuple[int, float]]:
-        """Ultra-fast (<3ms) vectorized cosine similarity search over local float16 chunk embeddings."""
+        """Ultra-fast (<3ms) vectorized cosine similarity search over bounded float16 chunk embeddings."""
         if not self.is_embed_installed() or not allowed_doc_ids:
             return []
         try:
@@ -263,36 +271,56 @@ class NeuralSearchEngine:
 
             with self._lock:
                 cached = self._vec_cache.get(notebook_id)
+                if cached and cached[0] == fp:
+                    self._vec_cache.move_to_end(notebook_id)
 
             if cached and cached[0] == fp:
-                all_cids, mat = cached[1], cached[2]
+                all_cids_arr, mat_fp16 = cached[1], cached[2]
             else:
                 rows = db.load_notebook_embeddings(notebook_id, EMBED_MODEL_ID)
                 if not rows:
                     return []
-                all_cids = [r[0] for r in rows]
-                vecs = [np.frombuffer(r[1], dtype=np.float16).astype(np.float32) for r in rows]
-                mat = np.vstack(vecs)
+                all_cids_arr = np.array([r[0] for r in rows], dtype=np.int64)
+                vecs_fp16 = [np.frombuffer(r[1], dtype=np.float16) for r in rows]
+                mat_fp16 = np.vstack(vecs_fp16)
+                entry_bytes = int(mat_fp16.nbytes + all_cids_arr.nbytes)
                 with self._lock:
-                    self._vec_cache[notebook_id] = (fp, all_cids, mat)
+                    old = self._vec_cache.pop(notebook_id, None)
+                    if old is not None:
+                        self._vec_cache_bytes = max(0, self._vec_cache_bytes - old[3])
+                    if entry_bytes <= _MAX_VEC_CACHE_BYTES:
+                        while self._vec_cache and (self._vec_cache_bytes + entry_bytes) > _MAX_VEC_CACHE_BYTES:
+                            _, evicted = self._vec_cache.popitem(last=False)
+                            self._vec_cache_bytes = max(0, self._vec_cache_bytes - evicted[3])
+                        self._vec_cache[notebook_id] = (fp, all_cids_arr, mat_fp16, entry_bytes)
+                        self._vec_cache_bytes += entry_bytes
 
             q_vec = self.encode_texts([query], is_query=True)
             if q_vec.shape[0] == 0:
                 return []
-            scores = mat @ q_vec[0]
 
-            # Filter to allowed_doc_ids via fast DB chunk_id lookup
             allowed_cids = db.get_chunk_ids_for_docs(notebook_id, allowed_doc_ids)
             if not allowed_cids:
                 return []
 
-            pairs = [
-                (all_cids[i], float(scores[i]))
-                for i in range(len(all_cids))
-                if all_cids[i] in allowed_cids
-            ]
-            pairs.sort(key=lambda x: x[1], reverse=True)
-            return pairs[:top_n]
+            allowed_arr = np.fromiter(allowed_cids, dtype=np.int64, count=len(allowed_cids))
+            mask = np.isin(all_cids_arr, allowed_arr)
+            if not np.any(mask):
+                return []
+
+            sub_cids = all_cids_arr[mask]
+            sub_mat = mat_fp16[mask].astype(np.float32)
+            scores = sub_mat @ q_vec[0]
+
+            k = min(int(top_n), int(scores.shape[0]))
+            if k <= 0:
+                return []
+            if scores.shape[0] > k:
+                idx = np.argpartition(scores, -k)[-k:]
+                idx = idx[np.argsort(-scores[idx])]
+            else:
+                idx = np.argsort(-scores)
+            return [(int(sub_cids[i]), float(scores[i])) for i in idx]
         except Exception:
             return []
 
@@ -423,6 +451,4 @@ class NeuralSearchEngine:
 
 
 # Module-level singleton shared across retriever & API routes
-import os  # noqa: E402
-
 neural_engine = NeuralSearchEngine()

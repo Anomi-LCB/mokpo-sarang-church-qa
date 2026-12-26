@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -149,8 +150,14 @@ def build_apk(profile: str = "standard") -> Path:
     aligned_apk = BUILD_DIR / "aligned.apk"
     run_cmd([str(zipalign), "-f", "-p", "4", str(unsigned_apk), str(aligned_apk)])
 
-    # 7. Generate reusable keystore if absent & sign with apksigner
-    keystore = ANDROID_DIR / "church_search.keystore"
+    # 7. Use release keystore with env passphrase or generate an ephemeral local debug keystore
+    ks_pass = (os.environ.get("LEXIA_ANDROID_KEYSTORE_PASS") or "").strip()
+    if ks_pass:
+        keystore = ANDROID_DIR / "church_search.keystore"
+    else:
+        keystore = BUILD_DIR / "debug_ephemeral.keystore"
+        ks_pass = secrets.token_urlsafe(24)
+
     if not keystore.exists():
         run_cmd(
             [
@@ -168,9 +175,9 @@ def build_apk(profile: str = "standard") -> Path:
                 "-validity",
                 "10000",
                 "-storepass",
-                "churchsearch2026",
+                ks_pass,
                 "-keypass",
-                "churchsearch2026",
+                ks_pass,
                 "-dname",
                 "CN=ChurchSearch, OU=Admin, O=MokpoSarang, L=Mokpo, C=KR",
             ]
@@ -190,9 +197,9 @@ def build_apk(profile: str = "standard") -> Path:
             "--ks-key-alias",
             "churchsearch",
             "--ks-pass",
-            "pass:churchsearch2026",
+            f"pass:{ks_pass}",
             "--key-pass",
-            "pass:churchsearch2026",
+            f"pass:{ks_pass}",
             "--out",
             str(signed_tmp),
             str(aligned_apk),

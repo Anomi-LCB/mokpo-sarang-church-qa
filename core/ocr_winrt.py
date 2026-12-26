@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import pymupdf
 
@@ -60,20 +60,119 @@ while ($true) {
         $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
         $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
         $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $imgW = [Math]::Max(1.0, [double]$bitmap.PixelWidth)
+        $imgH = [Math]::Max(1.0, [double]$bitmap.PixelHeight)
         $res = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
         $lines = @()
-        foreach ($l in $res.Lines) { $lines += $l.Text }
+        $lineObjs = @()
+        foreach ($l in $res.Lines) {
+            $lines += $l.Text
+            $minX = 1.0; $minY = 1.0; $maxX = 0.0; $maxY = 0.0
+            $hasBox = $false
+            foreach ($w in $l.Words) {
+                $r = $w.BoundingRect
+                $nx = [Math]::Max(0.0, [Math]::Min(1.0, $r.X / $imgW))
+                $ny = [Math]::Max(0.0, [Math]::Min(1.0, $r.Y / $imgH))
+                $nx2 = [Math]::Max(0.0, [Math]::Min(1.0, ($r.X + $r.Width) / $imgW))
+                $ny2 = [Math]::Max(0.0, [Math]::Min(1.0, ($r.Y + $r.Height) / $imgH))
+                if ($nx -lt $minX) { $minX = $nx }
+                if ($ny -lt $minY) { $minY = $ny }
+                if ($nx2 -gt $maxX) { $maxX = $nx2 }
+                if ($ny2 -gt $maxY) { $maxY = $ny2 }
+                $hasBox = $true
+            }
+            if ($hasBox) {
+                $lineObjs += @{
+                    text = $l.Text
+                    bbox = @(
+                        [Math]::Round($minX, 4),
+                        [Math]::Round($minY, 4),
+                        [Math]::Round([Math]::Max(0.0, $maxX - $minX), 4),
+                        [Math]::Round([Math]::Max(0.0, $maxY - $minY), 4)
+                    )
+                }
+            }
+        }
         $joined = ($lines -join "`n")
         $stream.Dispose()
-        $obj = @{ path = $path; text = $joined; ok = $true }
-        Write-Output ($obj | ConvertTo-Json -Compress)
+        $obj = @{ path = $path; text = $joined; bboxes = $lineObjs; ok = $true }
+        Write-Output ($obj | ConvertTo-Json -Compress -Depth 5)
     } catch {
-        $obj = @{ path = $path; text = ""; ok = $false; error = $_.Exception.Message }
+        $obj = @{ path = $path; text = ""; bboxes = @(); ok = $false; error = $_.Exception.Message }
         Write-Output ($obj | ConvertTo-Json -Compress)
     }
     [Console]::Out.Flush()
 }
 """
+
+
+def reconstruct_columns_from_lines(line_items: list[dict[str, Any]]) -> str:
+    """Reconstruct reading-order / multi-column table rows from Y/X normalized bounding boxes."""
+    valid: list[dict[str, Any]] = []
+    for item in line_items or []:
+        txt = str(item.get("text") or "").strip()
+        bbox = item.get("bbox")
+        if not txt or not isinstance(bbox, (list, tuple)) or len(bbox) < 4:
+            continue
+        x, y, w, h = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+        valid.append({"text": txt, "x": x, "y": y, "w": w, "h": max(0.005, h), "cy": y + h * 0.5})
+    if not valid:
+        return ""
+    avg_h = sum(v["h"] for v in valid) / len(valid)
+    y_tol = max(0.008, avg_h * 0.55)
+    valid.sort(key=lambda v: (v["cy"], v["x"]))
+
+    rows: list[list[dict[str, Any]]] = []
+    for v in valid:
+        if rows and abs(v["cy"] - rows[-1][0]["cy"]) <= y_tol:
+            rows[-1].append(v)
+        else:
+            rows.append([v])
+
+    out_lines: list[str] = []
+    for row in rows:
+        row.sort(key=lambda v: v["x"])
+        if len(row) == 1:
+            out_lines.append(row[0]["text"])
+            continue
+        parts: list[str] = [row[0]["text"]]
+        for prev, cur in zip(row, row[1:]):
+            gap = cur["x"] - (prev["x"] + prev["w"])
+            if gap >= 0.055:
+                parts.append(" | " + cur["text"])
+            else:
+                parts.append(" " + cur["text"])
+        out_lines.append("".join(parts))
+    return "\n".join(out_lines)
+
+
+def extract_native_pdf_bboxes(page: pymupdf.Page) -> list[dict[str, Any]]:
+    """Extract normalized [x, y, w, h] line-level bounding boxes from a native PyMuPDF page."""
+    rect = page.rect
+    pw = max(1.0, float(rect.width))
+    ph = max(1.0, float(rect.height))
+    out: list[dict[str, Any]] = []
+    try:
+        d = page.get_text("dict")
+        for blk in d.get("blocks", []):
+            if blk.get("type") != 0:
+                continue
+            for ln in blk.get("lines", []):
+                spans = ln.get("spans", [])
+                txt = "".join(str(sp.get("text") or "") for sp in spans).strip()
+                bbox = ln.get("bbox")
+                if not txt or not bbox or len(bbox) < 4:
+                    continue
+                x0, y0, x1, y1 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+                nx = round(max(0.0, min(1.0, x0 / pw)), 4)
+                ny = round(max(0.0, min(1.0, y0 / ph)), 4)
+                nw = round(max(0.0, min(1.0 - nx, (x1 - x0) / pw)), 4)
+                nh = round(max(0.0, min(1.0 - ny, (y1 - y0) / ph)), 4)
+                if nw > 0.0 and nh > 0.0:
+                    out.append({"text": txt, "bbox": [nx, ny, nw, nh]})
+    except Exception:
+        pass
+    return out
 
 
 def postprocess_ocr_text(text: str) -> str:
@@ -104,9 +203,9 @@ def _file_sha1(path: Path) -> str:
     return h.hexdigest()[:16]
 
 
-def _run_ps_ocr_batch(script_path: Path, image_paths: list[Path]) -> dict[str, str]:
-    """Spawn one persistent PowerShell WinRT worker and process a slice of PNGs."""
-    results: dict[str, str] = {}
+def _run_ps_ocr_batch_rich(script_path: Path, image_paths: list[Path]) -> dict[str, dict[str, object]]:
+    """Spawn one persistent PowerShell WinRT worker and return text + normalized line bboxes per image."""
+    results: dict[str, dict[str, object]] = {}
     if not image_paths:
         return results
 
@@ -146,9 +245,15 @@ def _run_ps_ocr_batch(script_path: Path, image_paths: list[Path]) -> dict[str, s
                 continue
             try:
                 data = json.loads(out_line)
-                results[str(img)] = postprocess_ocr_text(data.get("text", ""))
+                bboxes = data.get("bboxes") if isinstance(data.get("bboxes"), list) else []
+                col_text = reconstruct_columns_from_lines(bboxes) if bboxes else ""
+                raw_text = col_text or str(data.get("text") or "")
+                results[str(img)] = {
+                    "text": postprocess_ocr_text(raw_text),
+                    "bboxes": bboxes,
+                }
             except json.JSONDecodeError:
-                results[str(img)] = ""
+                results[str(img)] = {"text": "", "bboxes": []}
         proc.stdin.write("__EXIT__\n")
         proc.stdin.flush()
     finally:
@@ -160,32 +265,47 @@ def _run_ps_ocr_batch(script_path: Path, image_paths: list[Path]) -> dict[str, s
     return results
 
 
-def ocr_pdf_pages(
+def _run_ps_ocr_batch(script_path: Path, image_paths: list[Path]) -> dict[str, str]:
+    rich = _run_ps_ocr_batch_rich(script_path, image_paths)
+    return {k: str(v.get("text") or "") for k, v in rich.items()}
+
+
+def ocr_pdf_pages_with_bboxes(
     pdf_path: Path,
     page_numbers_1based: list[int],
     dpi: int = 260,
     workers: int = 6,
     progress_cb: Callable[[int, int, str], None] | None = None,
-) -> dict[int, str]:
-    """OCR specified 1-based pages of a PDF using persistent WinRT Korean OCR workers with disk cache."""
+) -> tuple[dict[int, str], dict[int, list[dict[str, object]]]]:
+    """OCR specified 1-based PDF pages using persistent WinRT Korean OCR workers, returning (texts, bboxes)."""
     if not page_numbers_1based:
-        return {}
+        return {}, {}
 
     cache_key = f"{_file_sha1(pdf_path)}_dpi{dpi}"
     cache_file = get_ocr_cache_dir() / f"{cache_key}.json"
+    bbox_cache_file = get_ocr_cache_dir() / f"{cache_key}_bboxes.json"
     cached: dict[str, str] = {}
+    cached_bboxes: dict[str, list[dict[str, object]]] = {}
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
         except Exception:
             cached = {}
+    if bbox_cache_file.exists():
+        try:
+            cached_bboxes = json.loads(bbox_cache_file.read_text(encoding="utf-8"))
+        except Exception:
+            cached_bboxes = {}
 
     results: dict[int, str] = {}
+    bbox_results: dict[int, list[dict[str, object]]] = {}
     missing: list[int] = []
     for pno in page_numbers_1based:
         k = str(pno)
         if k in cached and cached[k] is not None:
             results[pno] = cached[k]
+            if k in cached_bboxes and isinstance(cached_bboxes[k], list):
+                bbox_results[pno] = cached_bboxes[k]
         else:
             missing.append(pno)
 
@@ -195,14 +315,13 @@ def ocr_pdf_pages(
         progress_cb(done_count, total, f"OCR 캐시 {done_count}/{total}쪽 불러옴")
 
     if not missing:
-        return results
+        return results, bbox_results
 
     with tempfile.TemporaryDirectory(prefix="church_ocr_") as tmp:
         tmp_dir = Path(tmp)
         script_path = tmp_dir / "winrt_ocr_worker.ps1"
         script_path.write_text(_PS_OCR_WORKER_SCRIPT, encoding="utf-8-sig")
 
-        # Render missing pages in batches of 36 to keep disk usage modest
         batch_size = 36
         doc = pymupdf.open(str(pdf_path))
         try:
@@ -223,28 +342,50 @@ def ocr_pdf_pages(
                 slices = [s for s in slices if s]
 
                 with ThreadPoolExecutor(max_workers=len(slices)) as ex:
-                    futs = [ex.submit(_run_ps_ocr_batch, script_path, sl) for sl in slices]
+                    futs = [ex.submit(_run_ps_ocr_batch_rich, script_path, sl) for sl in slices]
                     for fut in as_completed(futs):
                         part = fut.result()
-                        for img_str, txt in part.items():
+                        for img_str, info in part.items():
                             pno = img_to_pno[img_str]
+                            txt = str(info.get("text") or "")
+                            bbs = info.get("bboxes") if isinstance(info.get("bboxes"), list) else []
                             results[pno] = txt
+                            bbox_results[pno] = bbs
                             cached[str(pno)] = txt
+                            cached_bboxes[str(pno)] = bbs
                             done_count += 1
                             if progress_cb:
                                 progress_cb(done_count, total, f"OCR 진행 중 ({done_count}/{total}쪽)")
 
-                # Clean up batch PNGs and persist cache checkpoint
                 for img_path in img_paths:
                     try:
                         img_path.unlink(missing_ok=True)
                     except OSError:
                         pass
                 cache_file.write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+                bbox_cache_file.write_text(json.dumps(cached_bboxes, ensure_ascii=False), encoding="utf-8")
         finally:
             doc.close()
 
-    return results
+    return results, bbox_results
+
+
+def ocr_pdf_pages(
+    pdf_path: Path,
+    page_numbers_1based: list[int],
+    dpi: int = 260,
+    workers: int = 6,
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> dict[int, str]:
+    """OCR specified 1-based pages of a PDF using persistent WinRT Korean OCR workers with disk cache."""
+    texts, _ = ocr_pdf_pages_with_bboxes(
+        pdf_path=pdf_path,
+        page_numbers_1based=page_numbers_1based,
+        dpi=dpi,
+        workers=workers,
+        progress_cb=progress_cb,
+    )
+    return texts
 
 
 def ocr_image_file(image_path: Path, max_dim: int = 2600) -> str:

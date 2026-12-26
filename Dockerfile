@@ -29,6 +29,12 @@ COPY server/ ./server/
 COPY scripts/ ./scripts/
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 
+RUN useradd --create-home --uid 10001 --shell /bin/sh lexia \
+    && mkdir -p /app/data \
+    && chown -R lexia:lexia /app
+
+USER lexia
+
 VOLUME ["/app/data"]
 EXPOSE 17865
 

@@ -98,18 +98,18 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
         className="modal-enter w-full max-w-[480px] overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-black/[0.07] bg-[#fafaf9] px-5 py-3.5">
+        <div className="flex items-center justify-between gap-2 border-b border-black/[0.07] bg-lx-surface px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f4c81]/10 text-[#0f4c81]">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lx-accent-soft text-lx-accent">
               <Flag className="h-3.5 w-3.5" />
             </div>
-            <h3 className="text-sm font-semibold text-[#18181b]">버그 · 불편사항 · 개선 제보</h3>
+            <h3 className="text-sm font-semibold text-lx-ink">버그 · 불편사항 · 개선 제보</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1 text-[#71717a] hover:bg-black/[0.05] hover:text-[#18181b]"
+            className="rounded-lg p-1 text-lx-muted hover:bg-black/[0.05] hover:text-lx-ink"
           >
             <X className="h-4 w-4" />
           </button>
@@ -121,8 +121,8 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
               <CheckCircle2 className="h-6 w-6" />
             </div>
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-[#18181b]">제작자 비공개 제보함으로 접수되었습니다</p>
-              <p className="text-xs text-[#71717a]">
+              <p className="text-sm font-semibold text-lx-ink">제작자 비공개 제보함으로 접수되었습니다</p>
+              <p className="text-xs text-lx-muted">
                 접수 번호 #{submitted.id}
                 {submitted.relayed ? ' · 제작자 메인 서버로 즉시 전달됨' : ''}
               </p>
@@ -130,20 +130,20 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
             <button
               type="button"
               onClick={onClose}
-              className="chip-nowrap rounded-lg bg-[#18181b] px-5 py-2 text-xs font-semibold text-white hover:bg-[#27272a]"
+              className="chip-nowrap rounded-lg bg-lx-ink px-5 py-2 text-xs font-semibold text-lx-surface hover:opacity-90"
             >
               확인
             </button>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4 p-5">
-            <div className="flex items-start gap-2 rounded-lg border border-black/[0.06] bg-[#fafaf9] px-3 py-2 text-[11.5px] text-[#52525b]">
-              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0f4c81]" />
+            <div className="flex items-start gap-2 rounded-lg border border-black/[0.06] bg-lx-surface px-3 py-2 text-[11.5px] text-lx-ink-2">
+              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-lx-accent" />
               <span>보내주신 내용은 제작자 전용 암호로 보호되는 비공개 수신함에만 기록됩니다.</span>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[11.5px] font-medium text-[#52525b]">유형 선택</label>
+              <label className="mb-1.5 block text-[11.5px] font-medium text-lx-ink-2">유형 선택</label>
               <div className="grid grid-cols-2 gap-1.5">
                 {CATEGORIES.map((c) => (
                   <button
@@ -152,8 +152,8 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
                     onClick={() => setCategory(c.id)}
                     className={`chip-nowrap inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[11.5px] font-medium transition ${
                       category === c.id
-                        ? 'border-[#18181b] bg-[#18181b] text-white'
-                        : 'border-black/[0.08] bg-white text-[#52525b] hover:bg-[#f7f7f5]'
+                        ? 'border-lx-ink bg-lx-ink text-lx-surface'
+                        : 'border-black/[0.08] bg-white text-lx-ink-2 hover:bg-lx-hover'
                     }`}
                   >
                     {c.icon}
@@ -164,28 +164,28 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
             </div>
 
             <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[#52525b]">한 줄 요약</label>
+              <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">한 줄 요약</label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="예: 시행세칙 특정 조항 검색 시 결과 누락 / 모바일 버튼 개선 요청"
-                className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[16px] text-[#18181b] outline-none focus:border-[#18181b] lg:text-xs"
+                className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[16px] text-lx-ink lx-focus-ring focus:border-lx-ink lg:text-xs"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[#52525b]">자세한 내용</label>
+              <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">자세한 내용</label>
               <textarea
                 rows={4}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="어떤 상황에서 불편하거나 오류가 있었는지 편하게 적어 주세요."
-                className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[16px] leading-relaxed text-[#18181b] outline-none focus:border-[#18181b] lg:text-xs"
+                className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-[16px] leading-relaxed text-lx-ink lx-focus-ring focus:border-lx-ink lg:text-xs"
               />
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[#52525b]">
+            <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-lx-ink-2">
               <input
                 type="checkbox"
                 checked={includeDiag}
@@ -205,7 +205,7 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
                 onClick={handleExportJsonFile}
                 disabled={!title.trim() && !description.trim()}
                 title="오프라인 PC에서 제보 내용을 파일로 저장해 제작자에게 전달할 수 있습니다"
-                className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs font-medium text-[#52525b] hover:bg-[#f7f7f5] disabled:opacity-40"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs font-medium text-lx-ink-2 hover:bg-lx-hover disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>파일 저장</span>
@@ -215,14 +215,14 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
                 <button
                   type="button"
                   onClick={onClose}
-                  className="chip-nowrap rounded-lg px-3 py-2 text-xs font-medium text-[#71717a] hover:bg-black/[0.04]"
+                  className="chip-nowrap rounded-lg px-3 py-2 text-xs font-medium text-lx-muted hover:bg-black/[0.04]"
                 >
                   취소
                 </button>
                 <button
                   type="submit"
                   disabled={isOfflineMode || title.trim().length < 2 || description.trim().length < 4 || busy}
-                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#27272a] disabled:opacity-40"
+                  className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface transition hover:opacity-90 disabled:opacity-40"
                 >
                   {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
                   <span>{isOfflineMode ? '오프라인 (파일 저장 이용)' : '제작자에게 보내기'}</span>

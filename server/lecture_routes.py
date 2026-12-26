@@ -56,6 +56,8 @@ from core.lecture_store import (
     BLOCK_TYPES,
     BLOCK_TYPE_LABELS,
     LectureStore,
+    PlanVersionConflictError,
+    merge_preserving_private_blocks,
     sanitize_plan_for_viewer,
 )
 from core.lecture_studio import (
@@ -67,11 +69,15 @@ from core.lecture_studio import (
     build_kakao_notice_v2,
     cross_search_books,
     derive_aux_from_blocks,
+    detect_and_heal_plan_citations,
     generate_lecture_plan,
     generate_series_curriculum,
     refine_lecture_block,
     transform_plan_density,
 )
+from core.meeting_os import MeetingStore
+from core.policy_transpiler import build_tri_pillar_graph, transpile_policy_to_pulpit
+from core.std_store import StandardizationStore
 from server.auth import AuthUser, require_admin, require_user
 
 router = APIRouter(prefix="/api/lecture", tags=["lecture-studio"])
@@ -133,6 +139,7 @@ class LectureUpdateReq(BaseModel):
     group_id: str | None = None
     is_shared: bool | None = None
     bump_version: bool = False
+    expected_version: int | None = None
 
 
 class BlocksAutosaveReq(BaseModel):
@@ -142,6 +149,22 @@ class BlocksAutosaveReq(BaseModel):
     bound_docs: list[dict[str, Any]] | None = None
     duration_minutes: int | None = None
     status: str | None = None
+    expected_version: int | None = None
+
+
+class LecternStateReq(BaseModel):
+    active_block_idx: int | None = Field(default=None, ge=0, le=500)
+    black_screen: bool | None = None
+    pushed_citation: dict[str, Any] | None = None
+    clear_citation: bool = False
+
+
+class PolicyTranspileReq(BaseModel):
+    pub_id: str = Field(default="", max_length=60)
+    doc_id: str = Field(default="", max_length=60)
+    meeting_id: str = Field(default="", max_length=60)
+    target_audience: str = Field(default="officer_training", max_length=40)
+    duration_minutes: int = Field(default=40, ge=15, le=180)
 
 
 class BlockAiRefineReq(BaseModel):
@@ -690,10 +713,18 @@ async def update_plan_detail(
         raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
     if user.role != "admin" and existing["owner_id"] and existing["owner_id"] != user.owner_id:
         raise HTTPException(status_code=403, detail="본인이 작성한 강의안만 수정할 수 있습니다.")
-    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    updates = {k: v for k, v in req.model_dump().items() if v is not None and k != "expected_version"}
+    is_owner = (not existing.get("owner_id")) or (existing.get("owner_id") == user.owner_id)
     if "blocks" in updates:
+        if not is_owner:
+            # P0-04: Preserve owner's private_note blocks in their relative positions when non-owner/admin saves
+            updates["blocks"] = merge_preserving_private_blocks(existing.get("blocks") or [], updates["blocks"])
         updates.update(derive_aux_from_blocks({**existing, **updates}))
-    updated = store.update_plan(plan_id, updates)
+    updates["bump_version"] = True
+    try:
+        updated = store.update_plan(plan_id, updates, expected_version=req.expected_version)
+    except PlanVersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     _broadcast(request, "plan_updated", plan_id)
     return {"plan": _sanitize_write_response(updated, user)}
 
@@ -711,7 +742,13 @@ async def autosave_plan_blocks(
         raise HTTPException(status_code=404, detail="강의안을 찾을 수 없습니다.")
     if user.role != "admin" and existing["owner_id"] and existing["owner_id"] != user.owner_id:
         raise HTTPException(status_code=403, detail="본인이 작성한 강의안만 편집할 수 있습니다.")
-    updates: dict[str, Any] = {"blocks": req.blocks}
+    is_owner = (not existing.get("owner_id")) or (existing.get("owner_id") == user.owner_id)
+    blocks_to_save = (
+        req.blocks
+        if is_owner
+        else merge_preserving_private_blocks(existing.get("blocks") or [], req.blocks)
+    )
+    updates: dict[str, Any] = {"blocks": blocks_to_save, "bump_version": True}
     if req.title is not None:
         updates["title"] = req.title
     if req.subtitle is not None:
@@ -723,7 +760,11 @@ async def autosave_plan_blocks(
     if req.status is not None:
         updates["status"] = req.status
     updates.update(derive_aux_from_blocks({**existing, **updates}))
-    updated = store.update_plan(plan_id, updates)
+    try:
+        updated = store.update_plan(plan_id, updates, expected_version=req.expected_version)
+    except PlanVersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    _broadcast(request, "plan_updated", plan_id)
     return {"plan": _sanitize_write_response(updated, user)}
 
 
@@ -1167,7 +1208,15 @@ async def get_handout_preview_html(
     return JSONResponse({"html": render_lecture_handout_html(safe, variant=variant, theme=theme)})
 
 
-def _run_export(plan: dict[str, Any], fmt: str, variant: str, theme: str, palette: str, template: str | None) -> FileResponse:
+def _run_export(
+    plan: dict[str, Any],
+    fmt: str,
+    variant: str,
+    theme: str,
+    palette: str,
+    template: str | None,
+    include_private_notes: bool = False,
+) -> FileResponse:
     f = fmt.lower().strip()
     if f == "docx":
         path = export_lecture_docx(plan, variant=variant, theme=theme or "academy_workbook")
@@ -1180,7 +1229,7 @@ def _run_export(plan: dict[str, Any], fmt: str, variant: str, theme: str, palett
         media = "application/hwp+zip"
     elif f == "pptx":
         pptx_theme = theme if theme in PPTX_THEMES else "sanctuary_dark"
-        path = export_lecture_pptx(plan, theme=pptx_theme)
+        path = export_lecture_pptx(plan, theme=pptx_theme, include_private_notes=include_private_notes)
         media = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     elif f == "png":
         safe = sanitize_plan_for_viewer(plan, force_strip_private=True)
@@ -1221,6 +1270,173 @@ def lookup_scripture_endpoint(
     return {"ok": True, **res}
 
 
+@router.get("/tri-pillar-graph")
+def get_tri_pillar_graph_endpoint(
+    request: Request,
+    ref: str = Query(default=""),
+    doc_id: str = Query(default=""),
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    meeting_store = getattr(request.app.state, "meeting_store", None) or MeetingStore(db_path=db.db_path)
+    graph = build_tri_pillar_graph(db, store, meeting_store, ref=ref, doc_id=doc_id)
+    return {"ok": True, **graph}
+
+
+@router.post("/transpile-from-policy")
+async def transpile_from_policy_endpoint(
+    req: PolicyTranspileReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    std_store = getattr(request.app.state, "std_store", None) or StandardizationStore(db_path=db.db_path)
+    meeting_store = getattr(request.app.state, "meeting_store", None) or MeetingStore(db_path=db.db_path)
+    try:
+        res = await asyncio.to_thread(
+            transpile_policy_to_pulpit,
+            db,
+            std_store,
+            store,
+            meeting_store,
+            pub_id=req.pub_id,
+            doc_id=req.doc_id,
+            meeting_id=req.meeting_id,
+            target_audience=req.target_audience,
+            duration_minutes=req.duration_minutes,
+            owner_id=user.owner_id,
+            owner_label=user.label or "교역자",
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _broadcast(request, "plan_created", res["plan"]["id"])
+    return {"ok": True, **res}
+
+
+def _sanitize_lectern_citation(plan: dict[str, Any] | None, pushed: Any) -> dict[str, Any] | None:
+    """Reject any pushed lectern citation that references a private_note block, private content, or [비공개] marker."""
+    if not isinstance(pushed, dict):
+        return None
+    if pushed.get("type") == "private_note" or bool(pushed.get("private")):
+        return None
+
+    def _iter_strings(obj: Any) -> list[str]:
+        out: list[str] = []
+        if isinstance(obj, str):
+            s = obj.strip()
+            if s:
+                out.append(s)
+        elif isinstance(obj, dict):
+            for v in obj.values():
+                out.extend(_iter_strings(v))
+        elif isinstance(obj, list):
+            for v in obj:
+                out.extend(_iter_strings(v))
+        return out
+
+    pushed_strings = _iter_strings(pushed)
+    for s in pushed_strings:
+        if "[비공개]" in s:
+            return None
+
+    if plan:
+        priv_blocks = [
+            b for b in (plan.get("blocks") or [])
+            if isinstance(b, dict) and (b.get("type") == "private_note" or bool(b.get("private")))
+        ]
+        priv_ids = {str(b.get("id") or "").strip() for b in priv_blocks if str(b.get("id") or "").strip()}
+        cand_bid = str(pushed.get("block_id") or pushed.get("id") or "").strip()
+        if cand_bid and cand_bid in priv_ids:
+            return None
+
+        priv_tokens: list[str] = []
+        for pb in priv_blocks:
+            for k in ("title", "body", "quote"):
+                raw = str(pb.get(k) or "").strip()
+                if len(raw) >= 4:
+                    priv_tokens.append(raw)
+                for ln in raw.splitlines():
+                    ln_s = ln.strip()
+                    if len(ln_s) >= 4 and ln_s not in priv_tokens:
+                        priv_tokens.append(ln_s)
+
+        for s in pushed_strings:
+            for tok in priv_tokens:
+                if tok in s:
+                    return None
+            if len(s) >= 12:
+                for pb in priv_blocks:
+                    for k in ("body", "quote"):
+                        full_val = str(pb.get(k) or "").strip()
+                        if full_val and s in full_val:
+                            return None
+
+    return pushed
+
+
+@router.get("/lectern/{plan_id}/state")
+def get_lectern_state_endpoint(
+    plan_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
+    state = dict(store.get_lectern_state(plan_id))
+    state["pushed_citation"] = _sanitize_lectern_citation(plan, state.get("pushed_citation"))
+    return {"ok": True, "state": state}
+
+
+@router.post("/lectern/{plan_id}/state")
+def set_lectern_state_endpoint(
+    plan_id: str,
+    req: LecternStateReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    plan = _require_plan_write(plan_id, store, user)
+    pushed = _sanitize_lectern_citation(plan, req.pushed_citation)
+    clear_cite = req.clear_citation or (req.pushed_citation is not None and pushed is None)
+    state = store.set_lectern_state(
+        plan_id,
+        active_block_idx=req.active_block_idx,
+        black_screen=req.black_screen,
+        pushed_citation=pushed,
+        clear_citation=clear_cite,
+        updated_by=user.owner_id or user.label or "교역자",
+    )
+    bus = getattr(request.app.state, "events", None)
+    if bus is not None:
+        bus.publish("lectern_state", plan_id=plan_id, state=state)
+    return {"ok": True, "state": state}
+
+
+@router.get("/plans/{plan_id}/drift")
+def check_plan_drift_endpoint(
+    plan_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    _require_plan_read(plan_id, db, store, user)
+    res = detect_and_heal_plan_citations(db, store, plan_id, auto_heal=False)
+    return {"ok": True, **{k: v for k, v in res.items() if k != "plan"}, "plan": _sanitize_write_response(res["plan"], user)}
+
+
+@router.post("/plans/{plan_id}/heal-drift")
+def heal_plan_drift_endpoint(
+    plan_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    _require_plan_write(plan_id, store, user)
+    res = detect_and_heal_plan_citations(db, store, plan_id, auto_heal=True)
+    _broadcast(request, "plan_updated", plan_id)
+    return {"ok": True, **{k: v for k, v in res.items() if k != "plan"}, "plan": _sanitize_write_response(res["plan"], user)}
+
+
 @router.get("/plans/{plan_id}/export")
 def export_lecture_file(
     plan_id: str,
@@ -1230,14 +1446,15 @@ def export_lecture_file(
     theme: str = Query(default=""),
     template: str | None = None,
     palette: str = "navy",
+    include_private_notes: bool = Query(default=False),
     user: AuthUser = Depends(require_user),
 ):
     db, store = _get_stores(request)
     plan = _require_plan_read(plan_id, db, store, user)
     is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
-    # Only owner's PPTX export may embed private_note inside speaker notes; all other formats strip automatically
-    export_plan = plan if (is_owner and format.lower() == "pptx") else sanitize_plan_for_viewer(plan, force_strip_private=True)
-    return _run_export(export_plan, format, variant, theme, palette, template)
+    allow_private = bool(include_private_notes) and is_owner and format.lower() == "pptx"
+    export_plan = plan if allow_private else sanitize_plan_for_viewer(plan, force_strip_private=True)
+    return _run_export(export_plan, format, variant, theme, palette, template, include_private_notes=allow_private)
 
 
 @router.get("/plans/{plan_id}/export/{fmt}")
@@ -1249,10 +1466,12 @@ def export_lecture_file_path(
     theme: str = Query(default=""),
     template: str | None = None,
     palette: str = "navy",
+    include_private_notes: bool = Query(default=False),
     user: AuthUser = Depends(require_user),
 ):
     db, store = _get_stores(request)
     plan = _require_plan_read(plan_id, db, store, user)
     is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
-    export_plan = plan if (is_owner and fmt.lower() == "pptx") else sanitize_plan_for_viewer(plan, force_strip_private=True)
-    return _run_export(export_plan, fmt, variant, theme, palette, template)
+    allow_private = bool(include_private_notes) and is_owner and fmt.lower() == "pptx"
+    export_plan = plan if allow_private else sanitize_plan_for_viewer(plan, force_strip_private=True)
+    return _run_export(export_plan, fmt, variant, theme, palette, template, include_private_notes=allow_private)

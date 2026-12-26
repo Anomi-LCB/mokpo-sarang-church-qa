@@ -20,6 +20,7 @@ import type {
   LectureVisualAsset,
 } from '../../types';
 import { ConfirmModal } from '../ConfirmModal';
+import { LxSkeleton } from '../ui/LxPrimitives';
 
 interface VisualStudioModalProps {
   open: boolean;
@@ -297,7 +298,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <label className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11px] font-medium text-lx-ink-2 sm:inline-flex">
+            <label className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 sm:inline-flex">
               <input
                 type="checkbox"
                 checked={useAi}
@@ -370,11 +371,11 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span className="text-[12px] font-semibold">{p.label}</span>
-                          <span className="rounded bg-lx-rail px-1.5 py-0.5 font-mono text-[10px] text-lx-muted">
+                          <span className="rounded bg-lx-rail px-1.5 py-0.5 font-mono text-[11.5px] text-lx-muted">
                             {p.ratio}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-[10.5px] leading-snug text-lx-muted">{p.desc}</div>
+                        <div className="mt-0.5 text-[11.5px] leading-snug text-lx-muted">{p.desc}</div>
                       </button>
                     ))}
                   </div>
@@ -388,7 +389,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                         key={s.id}
                         type="button"
                         onClick={() => setStyleId(s.id)}
-                        className={`flex items-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-medium transition ${
+                        className={`flex items-center gap-1.5 rounded-lg border px-2 py-2 text-[11.5px] font-medium transition ${
                           styleId === s.id
                             ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-ink'
                             : 'border-lx-border bg-lx-surface text-lx-ink-2 hover:bg-lx-hover'
@@ -411,28 +412,28 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                     value={customTitle}
                     onChange={(e) => setCustomTitle(e.target.value)}
                     placeholder={`제목 (기본: ${plan.title})`}
-                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] outline-none focus:border-[var(--lx-accent-border)]"
+                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] lx-focus-ring focus:border-[var(--lx-accent-border)]"
                   />
                   <input
                     type="text"
                     value={customSubtitle}
                     onChange={(e) => setCustomSubtitle(e.target.value)}
                     placeholder="부제 · 성경 장절 · 출처 (선택)"
-                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] outline-none focus:border-[var(--lx-accent-border)]"
+                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] lx-focus-ring focus:border-[var(--lx-accent-border)]"
                   />
                   <textarea
                     rows={2}
                     value={customBody}
                     onChange={(e) => setCustomBody(e.target.value)}
                     placeholder="본문 인용구 또는 실천 항목(줄바꿈 구분, 선택)"
-                    className="w-full resize-none rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] outline-none focus:border-[var(--lx-accent-border)]"
+                    className="w-full resize-none rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] lx-focus-ring focus:border-[var(--lx-accent-border)]"
                   />
                   <input
                     type="text"
                     value={customPrompt}
                     onChange={(e) => setCustomPrompt(e.target.value)}
                     placeholder="배경 그림 분위기/장면 묘사 (AI 키 연결 시 적용)"
-                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[11.5px] outline-none focus:border-[var(--lx-accent-border)]"
+                    className="w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[11.5px] lx-focus-ring focus:border-[var(--lx-accent-border)]"
                   />
                 </div>
 
@@ -507,11 +508,11 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                         <div className="p-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-[12px] font-semibold text-lx-ink">{ast.title}</span>
-                            <span className="shrink-0 rounded bg-lx-rail px-1.5 py-0.5 font-mono text-[10px] text-lx-muted">
+                            <span className="shrink-0 rounded bg-lx-rail px-1.5 py-0.5 font-mono text-[11.5px] text-lx-muted">
                               {ast.ratio}
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[10.5px] text-lx-muted">
+                          <div className="mt-0.5 text-[11.5px] text-lx-muted">
                             {ast.preset_label} · {ast.style_label}
                           </div>
                           <div className="mt-2 flex items-center gap-1.5">
@@ -519,7 +520,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onInsertAssetToBlock(ast, focusedBlockId)}
-                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-lx-accent-soft px-2 py-1 text-[11px] font-semibold text-lx-accent hover:opacity-85"
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-lx-accent-soft px-2 py-1 text-[11.5px] font-semibold text-lx-accent hover:opacity-85"
                               >
                                 <Plus className="h-3 w-3" /> 블록에 삽입
                               </button>
@@ -578,7 +579,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                       type="button"
                       onClick={() => setIgPalette(p.id)}
                       title={p.label}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium ${
                         igPalette === p.id
                           ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-ink'
                           : 'border-lx-border bg-lx-surface text-lx-ink-2'
@@ -647,8 +648,10 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
 
               <div className="relative h-[520px] w-full overflow-hidden rounded-xl border border-lx-border bg-white">
                 {igLoading && (
-                  <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/80">
-                    <Loader2 className="h-6 w-6 animate-spin text-lx-accent" />
+                  <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/90 p-8">
+                    <div className="w-64">
+                      <LxSkeleton lines={5} />
+                    </div>
                   </div>
                 )}
                 <iframe
@@ -683,7 +686,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                       className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-lx-ink px-3 py-2 text-[12px] font-semibold text-lx-elevated transition hover:opacity-90 disabled:opacity-50"
                     >
                       {addonBusy === ad.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span className="h-2 w-2 rounded-full bg-current opacity-75" />
                       ) : (
                         <Plus className="h-3.5 w-3.5" />
                       )}

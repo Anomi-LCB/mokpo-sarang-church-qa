@@ -6,6 +6,7 @@ import { STATUS_META } from './constants';
 interface SeriesCurriculumViewProps {
   course: LectureCourse;
   groups: CollabGroup[];
+  isReadOnly?: boolean;
   onUpdateCurriculum: (next: LectureCourseWeek[], extra?: Record<string, unknown>) => void;
   onOpenWeekPlan: (week: LectureCourseWeek) => void;
   onGenerateWeekPlan: (week: LectureCourseWeek) => void;
@@ -15,6 +16,7 @@ interface SeriesCurriculumViewProps {
 export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
   course,
   groups,
+  isReadOnly = false,
   onUpdateCurriculum,
   onOpenWeekPlan,
   onGenerateWeekPlan,
@@ -86,47 +88,55 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
   };
 
   return (
-    <div className="h-full flex-1 overflow-y-auto bg-white px-8 py-7 pb-24 dark:bg-[#161b23]">
+    <div className="h-full flex-1 overflow-y-auto bg-white px-8 py-7 pb-24 bg-lx-subtle">
       <div className="mx-auto max-w-[920px]">
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-[#dfe2dd] pb-5 dark:border-white/10">
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-lx-border pb-5 dark:border-white/10">
           <div>
-            <div className="mb-1 text-[11.5px] font-semibold text-[#787774]">
+            <div className="mb-1 text-[11.5px] font-semibold text-lx-muted">
               시리즈 과정 · 연결 교재 {(course.bound_docs || []).map((b) => b.title).join(', ') || course.doc_title}
             </div>
-            <h1 className="text-[24px] font-bold tracking-[-0.02em] text-[#191919] dark:text-[#ecebe6]">
+            <h1 className="text-[24px] font-bold tracking-[-0.02em] text-lx-ink">
               {course.title}
             </h1>
-            <p className="mt-1 text-[13px] text-[#6b6963] dark:text-[#a1a09a]">{course.description}</p>
+            <p className="mt-1 text-[13px] text-lx-muted">{course.description}</p>
             <div className="mt-3 flex flex-wrap items-center gap-3 text-[12px]">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-[#191919] dark:text-[#ecebe6]">
+                <span className="font-semibold text-lx-ink">
                   진도 {completedCount} / {weeks.length}주 ({pct}%)
                 </span>
-                <span className="inline-block h-1.5 w-28 overflow-hidden rounded-full bg-[#f2f3f0] dark:bg-[#2d2d29]">
-                  <span className="block h-full rounded-full bg-[#191919] dark:bg-[#ecebe6]" style={{ width: `${pct}%` }} />
+                <span className="inline-block h-1.5 w-28 overflow-hidden rounded-full bg-lx-subtle bg-lx-pill">
+                  <span className="block h-full rounded-full bg-lx-ink bg-lx-ink" style={{ width: `${pct}%` }} />
                 </span>
               </div>
-              <label className="flex items-center gap-1.5 text-[#6b6963]">
+              <label className="flex items-center gap-1.5 text-lx-muted">
                 개강일 (+7일 자동 배치):
                 <input
                   type="date"
+                  disabled={isReadOnly}
                   value={course.start_date || ''}
-                  onChange={(e) => applyStartDate(e.target.value)}
-                  className="rounded border border-[#dfe2dd] bg-[#f7f6f3] px-2 py-0.5 text-[12px] outline-none dark:border-white/12 dark:bg-[#1c232d]"
+                  onChange={(e) => { if (!isReadOnly) applyStartDate(e.target.value); }}
+                  className="rounded border border-lx-border bg-lx-rail px-2 py-0.5 text-[12px] lx-focus-ring disabled:opacity-50"
                 />
               </label>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {isReadOnly && (
+              <span className="rounded-md bg-lx-warn-bg px-2.5 py-1 text-[11.5px] font-semibold text-lx-warn-ink">
+                읽기 전용 (복제 후 편집)
+              </span>
+            )}
             <select
+              disabled={isReadOnly}
               value={course.group_id ? `group:${course.group_id}` : course.is_shared ? 'team' : 'private'}
               onChange={(e) => {
+                if (isReadOnly) return;
                 const v = e.target.value;
                 if (v === 'private') onUpdateCurriculum(weeks, { is_shared: false, group_id: '' });
                 else if (v === 'team') onUpdateCurriculum(weeks, { is_shared: true, group_id: '' });
                 else if (v.startsWith('group:')) onUpdateCurriculum(weeks, { is_shared: false, group_id: v.slice(6) });
               }}
-              className="rounded-[7px] border border-[#cfd4cc] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#191919] outline-none dark:border-[#3f3e39] dark:bg-[#1f2632] dark:text-[#ecebe6]"
+              className="rounded-[7px] border border-lx-border bg-lx-surface px-2.5 py-1.5 text-[12px] font-medium text-lx-ink lx-focus-ring disabled:opacity-50"
               title="시리즈 공유 범위"
             >
               <option value="private">비공개 (나만)</option>
@@ -140,7 +150,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
             <button
               type="button"
               onClick={onForkCourse}
-              className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#cfd4cc] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#191919] hover:bg-[#f7f6f3] dark:border-[#3f3e39] dark:bg-[#1f2632] dark:text-[#ecebe6]"
+              className="inline-flex items-center gap-1.5 rounded-[7px] border border-lx-border-strong bg-white px-3 py-1.5 text-[12px] font-semibold text-lx-ink hover:bg-lx-hover border-lx-border bg-lx-surface text-lx-ink"
             >
               <Copy className="h-3.5 w-3.5" /> 내 작업실로 복제
             </button>
@@ -153,75 +163,82 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
             return (
               <div
                 key={`${wk.week_no}-${idx}`}
-                className="group flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#dfe2dd] bg-[#faf9f6] px-4 py-3 transition hover:bg-white hover:shadow-sm dark:border-white/10 dark:bg-[#252522] dark:hover:bg-[#292925]"
+                className="group flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-lx-border bg-lx-surface px-4 py-3 transition hover:bg-white hover:shadow-sm dark:border-white/10 bg-lx-subtle hover:bg-lx-hover"
               >
                 <div className="min-w-[240px] flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="rounded bg-[#191919] px-1.5 py-0.5 text-[10.5px] font-bold text-white dark:bg-[#ecebe6] dark:text-[#191919]">
+                    <span className="rounded bg-lx-ink px-1.5 py-0.5 text-[11.5px] font-bold text-lx-surface bg-lx-ink ">
                       {wk.week_no}주차
                     </span>
                     <button
                       type="button"
-                      onClick={() => cycleStatus(idx)}
-                      className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${sm.cls}`}
+                      disabled={isReadOnly}
+                      onClick={() => { if (!isReadOnly) cycleStatus(idx); }}
+                      className={`rounded-full border px-2 py-0.5 text-[11.5px] font-semibold disabled:opacity-60 ${sm.cls}`}
                       title="클릭하여 상태 변경"
                     >
                       {sm.label}
                     </button>
                     <input
                       type="date"
+                      disabled={isReadOnly}
                       value={wk.scheduled_date || ''}
                       onChange={(e) => {
+                        if (isReadOnly) return;
                         const next = weeks.map((x, i) => (i === idx ? { ...x, scheduled_date: e.target.value } : x));
                         onUpdateCurriculum(next);
                       }}
-                      className="rounded border border-transparent bg-transparent px-1 py-0.5 text-[11px] text-[#787774] hover:border-[#dfe2dd] focus:border-[#cfd4cc]"
+                      className="rounded border border-transparent bg-transparent px-1 py-0.5 text-[11.5px] text-lx-muted hover:border-lx-border focus:border-lx-border-strong disabled:opacity-50"
                     />
                   </div>
-                  <div className="mt-1 text-[14px] font-bold text-[#191919] dark:text-[#ecebe6]">{wk.title}</div>
-                  <div className="mt-0.5 text-[11.5px] text-[#787774]">
+                  <div className="mt-1 text-[14px] font-bold text-lx-ink">{wk.title}</div>
+                  <div className="mt-0.5 text-[11.5px] text-lx-muted">
                     p.{wk.page_start}~{wk.page_end}
                     {wk.chapter_refs?.[0]?.book_title ? ` · ${wk.chapter_refs[0].book_title}` : ''}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <div className="mac-hover-reveal flex items-center gap-1">
-                    <button type="button" onClick={() => moveWeek(idx, -1)} className="rounded border border-[#dfe2dd] bg-white p-1 hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#161b23]" title="위로">
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button type="button" onClick={() => moveWeek(idx, 1)} className="rounded border border-[#dfe2dd] bg-white p-1 hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#161b23]" title="아래로">
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </button>
-                    <button type="button" onClick={() => mergeWithNext(idx)} disabled={idx >= weeks.length - 1} className="rounded border border-[#dfe2dd] bg-white p-1 hover:bg-[#f2f3f0] disabled:opacity-30 dark:border-white/12 dark:bg-[#161b23]" title="다음 주차와 병합">
-                      <Merge className="h-3.5 w-3.5" />
-                    </button>
-                    <button type="button" onClick={() => splitWeek(idx)} className="rounded border border-[#dfe2dd] bg-white p-1 hover:bg-[#f2f3f0] dark:border-white/12 dark:bg-[#161b23]" title="2주로 분할">
-                      <Split className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateCurriculum(renumber(weeks.filter((_, i) => i !== idx)))}
-                      className="rounded border border-[#dfe2dd] bg-white p-1 text-[#8c8982] hover:text-[#b42318] dark:border-white/12 dark:bg-[#161b23]"
-                      title="주차 삭제"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  {!isReadOnly && (
+                    <div className="mac-hover-reveal flex items-center gap-1">
+                      <button type="button" onClick={() => moveWeek(idx, -1)} className="rounded border border-lx-border bg-lx-surface p-1 hover:bg-lx-hover" title="위로" aria-label="주차 위로 이동">
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button type="button" onClick={() => moveWeek(idx, 1)} className="rounded border border-lx-border bg-lx-surface p-1 hover:bg-lx-hover" title="아래로" aria-label="주차 아래로 이동">
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button type="button" onClick={() => mergeWithNext(idx)} disabled={idx >= weeks.length - 1} className="rounded border border-lx-border bg-lx-surface p-1 hover:bg-lx-hover disabled:opacity-30" title="다음 주차와 병합" aria-label="다음 주차와 병합">
+                        <Merge className="h-3.5 w-3.5" />
+                      </button>
+                      <button type="button" onClick={() => splitWeek(idx)} className="rounded border border-lx-border bg-lx-surface p-1 hover:bg-lx-hover" title="2주로 분할" aria-label="2주로 분할">
+                        <Split className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCurriculum(renumber(weeks.filter((_, i) => i !== idx)))}
+                        className="rounded border border-lx-border bg-lx-surface p-1 text-lx-muted hover:text-lx-danger-ink"
+                        title="주차 삭제"
+                        aria-label="주차 삭제"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
 
                   {wk.plan_id ? (
                     <button
                       type="button"
                       onClick={() => onOpenWeekPlan(wk)}
-                      className="rounded-[6px] bg-[#191919] px-3 py-1.5 text-[12px] font-semibold text-white hover:opacity-90 dark:bg-[#ecebe6] dark:text-[#191919]"
+                      className="rounded-[6px] bg-lx-ink px-3 py-1.5 text-[12px] font-semibold text-lx-surface hover:opacity-90"
                     >
                       강의안 열기
                     </button>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onGenerateWeekPlan(wk)}
-                      className="rounded-[6px] border border-[#134b7a] bg-[#eaf1f6] px-3 py-1.5 text-[12px] font-semibold text-[#134b7a] hover:opacity-90 dark:border-[#66b2d8]/40 dark:bg-[#66b2d8]/15 dark:text-[#66b2d8]"
+                      disabled={isReadOnly}
+                      onClick={() => { if (!isReadOnly) onGenerateWeekPlan(wk); }}
+                      className="rounded-[6px] border border-lx-accent-border bg-lx-accent-soft px-3 py-1.5 text-[12px] font-semibold text-lx-accent hover:opacity-90 disabled:opacity-45"
                     >
                       초안 생성
                     </button>

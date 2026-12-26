@@ -341,18 +341,30 @@ def test_lecture_studio_v2_e2e_migration_privacy_and_exports(tmp_path: Path, mon
         pdf_doc.close()
         assert PRIVATE_MARKER not in pdf_text
 
-        # 5. PPTX: slide shapes NEVER contain private marker, speaker notes DO contain it (for owner!)
+        # 5. PPTX: default excludes private_note from both slide shapes & speaker notes (P0-04);
+        #    explicit opt-in (include_private_notes=True) puts it ONLY in speaker notes, never slide shapes.
         for theme in ("sanctuary_dark", "editorial_warm", "academy_grid"):
-            pptx_path = export_lecture_pptx(owner_plan, theme=theme)
-            prs = Presentation(str(pptx_path))
-            slide_shape_text = "\n".join(
-                sh.text for sl in prs.slides for sh in sl.shapes if sh.has_text_frame
+            pptx_default = export_lecture_pptx(owner_plan, theme=theme)
+            prs_default = Presentation(str(pptx_default))
+            default_shape_text = "\n".join(
+                sh.text for sl in prs_default.slides for sh in sl.shapes if sh.has_text_frame
             )
-            notes_text = "\n".join(
-                sl.notes_slide.notes_text_frame.text for sl in prs.slides if sl.has_notes_slide
+            default_notes_text = "\n".join(
+                sl.notes_slide.notes_text_frame.text for sl in prs_default.slides if sl.has_notes_slide
             )
-            assert PRIVATE_MARKER not in slide_shape_text, f"Leaked onto slide face in theme {theme}!"
-            assert PRIVATE_MARKER in notes_text, f"Missing from speaker notes in theme {theme}!"
+            assert PRIVATE_MARKER not in default_shape_text, f"Leaked onto slide face (default) in theme {theme}!"
+            assert PRIVATE_MARKER not in default_notes_text, f"Leaked into speaker notes (default) in theme {theme}!"
+
+            pptx_optin = export_lecture_pptx(owner_plan, theme=theme, include_private_notes=True)
+            prs_optin = Presentation(str(pptx_optin))
+            optin_shape_text = "\n".join(
+                sh.text for sl in prs_optin.slides for sh in sl.shapes if sh.has_text_frame
+            )
+            optin_notes_text = "\n".join(
+                sl.notes_slide.notes_text_frame.text for sl in prs_optin.slides if sl.has_notes_slide
+            )
+            assert PRIVATE_MARKER not in optin_shape_text, f"Leaked onto slide face (opt-in) in theme {theme}!"
+            assert PRIVATE_MARKER in optin_notes_text, f"Missing from speaker notes (opt-in) in theme {theme}!"
 
         # 6. Page content API works cleanly
         r_pg = client.get(f"/api/lecture/books/{doc1_id}/pages/1", headers=owner_headers)

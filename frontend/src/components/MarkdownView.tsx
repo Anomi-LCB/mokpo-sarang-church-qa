@@ -1,13 +1,15 @@
 import React, { memo, useMemo } from 'react';
+import { EpistemicBadge } from './ui/LxPrimitives';
 
 interface Props {
   content: string;
   size?: 'default' | 'compact';
+  onCitationClick?: (citeIndex: number) => void;
 }
 
-const INLINE_REGEX = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g;
+const INLINE_REGEX = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|\[\d{1,2}\])/g;
 
-function renderInline(text: string): React.ReactNode[] {
+function renderInline(text: string, onCitationClick?: (citeIndex: number) => void): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   INLINE_REGEX.lastIndex = 0;
   let last = 0;
@@ -39,6 +41,31 @@ function renderInline(text: string): React.ReactNode[] {
           {token.slice(1, -1)}
         </code>
       );
+    } else if (/^\[\d{1,2}\]$/.test(token)) {
+      const idxNum = parseInt(token.slice(1, -1), 10);
+      if (onCitationClick) {
+        parts.push(
+          <button
+            key={key++}
+            type="button"
+            onClick={() => onCitationClick(idxNum)}
+            aria-label={`근거 ${idxNum}번 원문 보기`}
+            title={`근거 ${idxNum}번 원문 페이지 열기`}
+            className="lx-focus-ring mx-0.5 inline-flex -translate-y-[1px] items-center justify-center rounded bg-lx-accent-soft px-1.5 py-[1px] font-mono text-[11.5px] font-bold text-lx-accent ring-1 ring-lx-accent-border transition hover:bg-lx-accent hover:text-lx-accent-ink"
+          >
+            {idxNum}
+          </button>
+        );
+      } else {
+        parts.push(
+          <sup
+            key={key++}
+            className="mx-0.5 rounded bg-lx-accent-soft px-1 py-[1px] font-mono text-[11.5px] font-semibold text-lx-accent"
+          >
+            {idxNum}
+          </sup>
+        );
+      }
     }
     last = m.index + token.length;
   }
@@ -48,7 +75,19 @@ function renderInline(text: string): React.ReactNode[] {
   return parts;
 }
 
-const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compact }) => {
+function detectEpistemicAxis(headingText: string): 'strict' | 'practical' | 'advisory' | null {
+  const t = headingText.trim();
+  if (/원문\s*엄격|원문\s*근거|성경\s*본문|헌법\s*원문|조문\s*원문/.test(t)) return 'strict';
+  if (/실무\s*정리|실무\s*적용|처리\s*절차|핵심\s*결론/.test(t)) return 'practical';
+  if (/적용[·・\s]*제안|참고\s*제언|보완\s*제안|개정\s*제안/.test(t)) return 'advisory';
+  return null;
+}
+
+const MarkdownBlock = memo<{
+  chunk: string;
+  compact: boolean;
+  onCitationClick?: (citeIndex: number) => void;
+}>(({ chunk, compact, onCitationClick }) => {
   const nodes = useMemo(() => {
     const lines = chunk.split('\n');
     const out: React.ReactNode[] = [];
@@ -107,7 +146,7 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
                 <tr>
                   {headerCells.map((h, idx) => (
                     <th key={idx} className="align-top border-b border-lx-border px-3.5 py-2.5 font-semibold leading-relaxed">
-                      {renderInline(h)}
+                      {renderInline(h, onCitationClick)}
                     </th>
                   ))}
                 </tr>
@@ -117,7 +156,7 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
                   <tr key={rIdx} className="transition hover:bg-lx-hover">
                     {row.map((cell, cIdx) => (
                       <td key={cIdx} className="align-top px-3.5 py-2.5 leading-relaxed text-lx-ink-2">
-                        {renderInline(cell)}
+                        {renderInline(cell, onCitationClick)}
                       </td>
                     ))}
                   </tr>
@@ -130,32 +169,38 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
       }
 
       if (line.startsWith('### ')) {
+        const text = line.slice(4);
+        const axis = detectEpistemicAxis(text);
         out.push(
           <h3
             key={k++}
-            className={
+            className={`flex flex-wrap items-center gap-2 ${
               compact
                 ? 'mt-3 mb-1 text-[13px] font-semibold tracking-[-0.015em] text-lx-ink'
                 : 'mt-5 mb-1.5 text-[15px] font-semibold tracking-[-0.015em] text-lx-ink'
-            }
+            }`}
           >
-            {renderInline(line.slice(4))}
+            {axis && <EpistemicBadge axis={axis} />}
+            <span>{renderInline(text, onCitationClick)}</span>
           </h3>
         );
         i++;
         continue;
       }
       if (line.startsWith('## ')) {
+        const text = line.slice(3);
+        const axis = detectEpistemicAxis(text);
         out.push(
           <h2
             key={k++}
-            className={
+            className={`flex flex-wrap items-center gap-2 ${
               compact
                 ? 'mt-4 mb-1.5 border-b border-lx-border pb-1 text-[14px] font-semibold tracking-[-0.02em] text-lx-ink'
                 : 'mt-6 mb-2.5 border-b border-lx-border pb-1.5 text-[16.5px] font-semibold tracking-[-0.02em] text-lx-ink'
-            }
+            }`}
           >
-            {renderInline(line.slice(3))}
+            {axis && <EpistemicBadge axis={axis} />}
+            <span>{renderInline(text, onCitationClick)}</span>
           </h2>
         );
         i++;
@@ -171,7 +216,7 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
                 : 'mt-5 mb-2.5 text-[20px] font-bold tracking-[-0.024em] text-lx-ink'
             }
           >
-            {renderInline(line.slice(2))}
+            {renderInline(line.slice(2), onCitationClick)}
           </h1>
         );
         i++;
@@ -190,14 +235,22 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
           qLines.push(lines[i].trim().slice(2));
           i++;
         }
+        const firstLine = qLines[0] || '';
+        const axis = detectEpistemicAxis(firstLine);
+        const rubricCls =
+          axis === 'strict'
+            ? 'lx-rubric-strict'
+            : axis === 'advisory'
+              ? 'lx-rubric-advisory'
+              : 'lx-rubric-practical';
         out.push(
           <blockquote
             key={k++}
-            className="lx-legal-callout my-3 px-4 py-2.5 text-[0.95em] text-lx-ink-2"
+            className={`${rubricCls} my-3 px-4 py-2.5 text-[0.95em] text-lx-ink-2`}
           >
             {qLines.map((ql, idx) => (
               <p key={idx} className="leading-[1.78]">
-                {renderInline(ql)}
+                {renderInline(ql, onCitationClick)}
               </p>
             ))}
           </blockquote>
@@ -214,7 +267,7 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
         out.push(
           <ul key={k++} className={ulCls}>
             {items.map((it, idx) => (
-              <li key={idx}>{renderInline(it)}</li>
+              <li key={idx}>{renderInline(it, onCitationClick)}</li>
             ))}
           </ul>
         );
@@ -234,8 +287,8 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
           <div key={k++} className={olCls}>
             {items.map((it, idx) => (
               <div key={idx} className="grid grid-cols-[auto_1fr] gap-x-1.5 pl-0.5">
-                <span className="tabular-nums-safe font-medium text-[#52525b]">{it.marker}</span>
-                <span>{renderInline(it.body)}</span>
+                <span className="tabular-nums-safe font-medium text-lx-muted">{it.marker}</span>
+                <span>{renderInline(it.body, onCitationClick)}</span>
               </div>
             ))}
           </div>
@@ -245,13 +298,13 @@ const MarkdownBlock = memo<{ chunk: string; compact: boolean }>(({ chunk, compac
 
       out.push(
         <p key={k++} className={pCls}>
-          {renderInline(line)}
+          {renderInline(line, onCitationClick)}
         </p>
       );
       i++;
     }
     return out;
-  }, [chunk, compact]);
+  }, [chunk, compact, onCitationClick]);
 
   return <>{nodes}</>;
 });
@@ -261,11 +314,10 @@ MarkdownBlock.displayName = 'MarkdownBlock';
  * Splits completed blocks separated by blank lines so streaming deltas only re-parse
  * the trailing in-progress block (O(1) per frame instead of O(N^2)).
  */
-export const MarkdownView: React.FC<Props> = memo(({ content, size = 'default' }) => {
+export const MarkdownView: React.FC<Props> = memo(({ content, size = 'default', onCitationClick }) => {
   const compact = size === 'compact';
   const chunks = useMemo(() => {
     const normalized = content.replace(/\r\n/g, '\n');
-    // Keep fenced code blocks intact when splitting on blank lines
     const result: string[] = [];
     const lines = normalized.split('\n');
     let buf: string[] = [];
@@ -290,7 +342,7 @@ export const MarkdownView: React.FC<Props> = memo(({ content, size = 'default' }
   return (
     <div className="min-w-0 space-y-0.5">
       {chunks.map((ch, idx) => (
-        <MarkdownBlock key={idx} chunk={ch} compact={compact} />
+        <MarkdownBlock key={idx} chunk={ch} compact={compact} onCitationClick={onCitationClick} />
       ))}
     </div>
   );

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import copy
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -16,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -33,6 +36,206 @@ from core.config import (
 from server.backup import create_backup
 
 APP_EXEC_FILENAME = "목포사랑의교회 행정Q&A.exe"
+
+# Pinned Ed25519 release-signing public key (override via LEXIA_UPDATE_PUBLIC_KEY env var for tests/CI)
+DEFAULT_UPDATE_PUBLIC_KEY = "rSEmqng4rFhYg6gBrrUxGBYkGvnxBcs91mtW2TVBf8w="
+MAX_ZIP_ENTRIES = 10_000
+MAX_ZIP_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024  # 1 GiB
+MAX_ZIP_SINGLE_FILE_BYTES = 256 * 1024 * 1024  # 256 MiB
+MAX_ZIP_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
+
+# ---- Pure-Python RFC 8032 Ed25519 (zero external package dependencies) ----
+_ED_Q = 2**255 - 19
+_ED_L = 2**252 + 27742317777372353535851937790883648493
+
+
+def _ed_inv(x: int) -> int:
+    return pow(x, _ED_Q - 2, _ED_Q)
+
+
+_ED_D = -121665 * _ed_inv(121666) % _ED_Q
+_ED_I = pow(2, (_ED_Q - 1) // 4, _ED_Q)
+
+
+def _ed_xrecover(y: int) -> int:
+    xx = (y * y - 1) * _ed_inv(_ED_D * y * y + 1)
+    x = pow(xx, (_ED_Q + 3) // 8, _ED_Q)
+    if (x * x - xx) % _ED_Q != 0:
+        x = (x * _ED_I) % _ED_Q
+    if x % 2 != 0:
+        x = _ED_Q - x
+    return x
+
+
+_ED_BY = 4 * _ed_inv(5) % _ED_Q
+_ED_B = [_ed_xrecover(_ED_BY) % _ED_Q, _ED_BY % _ED_Q]
+
+
+def _ed_edwards(P: list[int], Q: list[int]) -> list[int]:
+    x1, y1 = P
+    x2, y2 = Q
+    x3 = (x1 * y2 + x2 * y1) * _ed_inv(1 + _ED_D * x1 * x2 * y1 * y2) % _ED_Q
+    y3 = (y1 * y2 + x1 * x2) * _ed_inv(1 - _ED_D * x1 * x2 * y1 * y2) % _ED_Q
+    return [x3, y3]
+
+
+def _ed_scalarmult(P: list[int], e: int) -> list[int]:
+    if e == 0:
+        return [0, 1]
+    Q = _ed_scalarmult(P, e // 2)
+    Q = _ed_edwards(Q, Q)
+    if e & 1:
+        Q = _ed_edwards(Q, P)
+    return Q
+
+
+def _ed_encodepoint(P: list[int]) -> bytes:
+    x, y = P
+    bits = y | ((x & 1) << 255)
+    return bits.to_bytes(32, "little")
+
+
+def _ed_decodepoint(s: bytes) -> list[int]:
+    if len(s) != 32:
+        raise ValueError("Invalid Ed25519 point length")
+    y = int.from_bytes(s, "little") & ((1 << 255) - 1)
+    if y >= _ED_Q:
+        raise ValueError("Non-canonical Ed25519 point")
+    x = _ed_xrecover(y)
+    if x & 1 != (s[31] >> 7):
+        x = _ED_Q - x
+    P = [x, y]
+    if (-x * x + y * y - 1 - _ED_D * x * x * y * y) % _ED_Q != 0:
+        raise ValueError("Point not on Ed25519 curve")
+    return P
+
+
+def ed25519_generate_keypair() -> tuple[bytes, bytes]:
+    """Generate an ephemeral (secret_seed_32B, public_key_32B) Ed25519 keypair."""
+    sk = secrets.token_bytes(32)
+    return sk, ed25519_publickey(sk)
+
+
+def ed25519_publickey(sk: bytes) -> bytes:
+    if len(sk) != 32:
+        raise ValueError("Ed25519 secret seed must be 32 bytes")
+    h = hashlib.sha512(sk).digest()
+    a = (1 << 254) + sum((1 << i) for i in range(3, 254) if (h[i // 8] >> (i % 8)) & 1)
+    return _ed_encodepoint(_ed_scalarmult(_ED_B, a))
+
+
+def ed25519_sign(message: bytes, sk: bytes, pk: bytes | None = None) -> bytes:
+    if len(sk) != 32:
+        raise ValueError("Ed25519 secret seed must be 32 bytes")
+    pub = pk if pk is not None else ed25519_publickey(sk)
+    h = hashlib.sha512(sk).digest()
+    a = (1 << 254) + sum((1 << i) for i in range(3, 254) if (h[i // 8] >> (i % 8)) & 1)
+    r = int.from_bytes(hashlib.sha512(h[32:64] + message).digest(), "little")
+    R = _ed_encodepoint(_ed_scalarmult(_ED_B, r))
+    k = int.from_bytes(hashlib.sha512(R + pub + message).digest(), "little")
+    S = (r + k * a) % _ED_L
+    return R + S.to_bytes(32, "little")
+
+
+def ed25519_verify(signature: bytes, message: bytes, pk: bytes) -> bool:
+    if len(signature) != 64 or len(pk) != 32:
+        return False
+    try:
+        R = _ed_decodepoint(signature[:32])
+        A = _ed_decodepoint(pk)
+    except ValueError:
+        return False
+    S = int.from_bytes(signature[32:64], "little")
+    if S >= _ED_L:
+        return False
+    k = int.from_bytes(hashlib.sha512(signature[:32] + pk + message).digest(), "little")
+    return _ed_scalarmult(_ED_B, S) == _ed_edwards(R, _ed_scalarmult(A, k))
+
+
+def _decode_key_bytes(raw_key: str) -> bytes:
+    s = (raw_key or "").strip()
+    if not s:
+        return b""
+    if re.fullmatch(r"[0-9a-fA-F]{64}", s):
+        return bytes.fromhex(s)
+    try:
+        return base64.b64decode(s, validate=True)
+    except Exception:
+        try:
+            return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+        except Exception:
+            return b""
+
+
+def get_update_public_key_bytes() -> bytes:
+    raw = (os.environ.get("LEXIA_UPDATE_PUBLIC_KEY") or DEFAULT_UPDATE_PUBLIC_KEY).strip()
+    pk = _decode_key_bytes(raw)
+    if len(pk) != 32:
+        raise RuntimeError("업데이트 서명 검증용 Ed25519 공개키가 올바르지 않습니다.")
+    return pk
+
+
+def canonical_manifest_bytes(manifest: dict[str, Any]) -> bytes:
+    clean = copy.deepcopy(manifest)
+    clean.pop("signature", None)
+    clean.pop("_raw_signed", None)
+    assets = clean.get("assets")
+    if isinstance(assets, dict):
+        for a in assets.values():
+            if isinstance(a, dict):
+                a.pop("ed25519_sig", None)
+    return json.dumps(clean, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sign_manifest(manifest: dict[str, Any], secret_seed: bytes) -> dict[str, Any]:
+    """Attach canonical Ed25519 detached signatures to a release manifest and its patch asset."""
+    out = copy.deepcopy(manifest)
+    pk = ed25519_publickey(secret_seed)
+    assets = out.get("assets")
+    if isinstance(assets, dict):
+        patch = assets.get("win_patch_zip")
+        if isinstance(patch, dict) and patch.get("sha256"):
+            sha_msg = str(patch["sha256"]).strip().lower().encode("ascii")
+            patch["ed25519_sig"] = base64.b64encode(ed25519_sign(sha_msg, secret_seed, pk)).decode("ascii")
+    payload = canonical_manifest_bytes(out)
+    out["signature"] = base64.b64encode(ed25519_sign(payload, secret_seed, pk)).decode("ascii")
+    return out
+
+
+def verify_manifest_signature(manifest: dict[str, Any], public_key_b64: str | None = None) -> None:
+    """Fail-closed Ed25519 signature verification over manifest and/or win_patch_zip SHA-256."""
+    if not isinstance(manifest, dict):
+        raise RuntimeError("업데이트 매니페스트 형식이 올바르지 않습니다.")
+    pk = _decode_key_bytes(public_key_b64) if public_key_b64 else get_update_public_key_bytes()
+    if len(pk) != 32:
+        raise RuntimeError("Ed25519 공개키가 손상되었거나 설정되지 않았습니다.")
+
+    raw_signed = manifest.get("_raw_signed") if isinstance(manifest.get("_raw_signed"), dict) else manifest
+    sig_b64 = str(raw_signed.get("signature") or manifest.get("signature") or "").strip()
+    assets = raw_signed.get("assets") if isinstance(raw_signed.get("assets"), dict) else manifest.get("assets")
+    patch = assets.get("win_patch_zip") if isinstance(assets, dict) else None
+    asset_sig_b64 = str(patch.get("ed25519_sig") or "").strip() if isinstance(patch, dict) else ""
+
+    if not sig_b64:
+        raise RuntimeError("보안 서명 누락: 매니페스트 최상위 Ed25519 전자서명(signature)이 없는 업데이트는 차단됩니다.")
+
+    try:
+        sig_bytes = base64.b64decode(sig_b64, validate=True)
+    except Exception as exc:
+        raise RuntimeError("업데이트 매니페스트 서명 형식이 올바르지 않습니다.") from exc
+    if not ed25519_verify(sig_bytes, canonical_manifest_bytes(raw_signed), pk):
+        raise RuntimeError("보안 서명 검증 실패: 매니페스트 Ed25519 전자서명이 일치하지 않습니다.")
+
+    if asset_sig_b64:
+        sha_hex = str((patch or {}).get("sha256") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", sha_hex):
+            raise RuntimeError("업데이트 자산의 SHA-256 해시가 누락되어 서명을 검증할 수 없습니다.")
+        try:
+            asig_bytes = base64.b64decode(asset_sig_b64, validate=True)
+        except Exception as exc:
+            raise RuntimeError("업데이트 자산 Ed25519 서명 형식이 올바르지 않습니다.") from exc
+        if not ed25519_verify(asig_bytes, sha_hex.encode("ascii"), pk):
+            raise RuntimeError("보안 서명 검증 실패: 업데이트 패키지 Ed25519 전자서명이 일치하지 않습니다.")
 
 
 def parse_version(ver: str) -> tuple[int, ...]:
@@ -159,11 +362,13 @@ def _normalize_manifest(data: dict[str, Any], repo: str = DEFAULT_UPDATE_REPO) -
             data.get("release_url")
             or f"https://github.com/{repo}/releases/tag/v{version}"
         ),
+        "signature": str(data.get("signature") or "").strip(),
         "assets": {
             "win_patch_zip": assets.get("win_patch_zip"),
             "win_installer_exe": assets.get("win_installer_exe"),
             "android_apk": assets.get("android_apk"),
         },
+        "_raw_signed": copy.deepcopy(data),
     }
 
 
@@ -176,7 +381,7 @@ def compute_sha256(path: Path) -> str:
 
 
 def validate_and_extract_patch_zip(zip_path: Path, staging_dir: Path) -> dict[str, Any]:
-    """Validate patch ZIP against ZipSlip and user-data overwrites, then extract safely."""
+    """Validate patch ZIP against ZipSlip, ZIP bombs, and user-data overwrites, then extract safely."""
     if not zip_path.exists() or not zipfile.is_zipfile(zip_path):
         raise ValueError("유효한 업데이트 ZIP 파일이 아닙니다.")
 
@@ -187,11 +392,14 @@ def validate_and_extract_patch_zip(zip_path: Path, staging_dir: Path) -> dict[st
     has_app_payload = False
     extracted_files = 0
     detected_version = ""
+    total_uncompressed = 0
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         infos = zf.infolist()
         if not infos:
             raise ValueError("비어 있는 업데이트 패키지입니다.")
+        if len(infos) > MAX_ZIP_ENTRIES:
+            raise ValueError(f"ZIP 엔트리 수 제한({MAX_ZIP_ENTRIES}개)을 초과했습니다.")
 
         # Detect optional single top-level wrapper folder
         top_dirs = {
@@ -209,6 +417,8 @@ def validate_and_extract_patch_zip(zip_path: Path, staging_dir: Path) -> dict[st
                 strip_prefix = f"{only_top}/"
 
         for info in infos:
+            if info.file_size > MAX_ZIP_SINGLE_FILE_BYTES:
+                raise ValueError(f"단일 파일 크기 제한 초과: {info.filename}")
             norm = info.filename.replace("\\", "/")
             if strip_prefix and norm.startswith(strip_prefix):
                 norm = norm[len(strip_prefix) :]
@@ -232,8 +442,17 @@ def validate_and_extract_patch_zip(zip_path: Path, staging_dir: Path) -> dict[st
             if not target.is_relative_to(staging_dir.resolve()):
                 raise ValueError("경로 이탈이 감지되어 업데이트를 중단했습니다.")
             target.parent.mkdir(parents=True, exist_ok=True)
+            written_for_file = 0
             with zf.open(info, "r") as src, target.open("wb") as dst:
-                shutil.copyfileobj(src, dst)
+                while True:
+                    buf = src.read(262144)
+                    if not buf:
+                        break
+                    written_for_file += len(buf)
+                    total_uncompressed += len(buf)
+                    if written_for_file > MAX_ZIP_SINGLE_FILE_BYTES or total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+                        raise ValueError("업데이트 ZIP 압축 해제 용량 제한(ZIP 폭탄 방지)을 초과했습니다.")
+                    dst.write(buf)
             extracted_files += 1
 
             if low_first == "update-manifest.json":
@@ -262,10 +481,15 @@ def _build_windows_swap_script(
     log_file: Path,
     port: int,
     exe_name: str = APP_EXEC_FILENAME,
+    target_version: str = "",
+    journal_file: Path | None = None,
 ) -> str:
-    """Generate a UTF-8 BOM PowerShell script for atomic swap + health check + auto-rollback."""
+    """Generate a UTF-8 BOM PowerShell script for atomic swap + journal + health check + auto-rollback."""
     def _ps(p: Path) -> str:
         return str(p).replace("'", "''")
+
+    j_path = journal_file if journal_file is not None else (log_file.parent / "update_journal.json")
+    t_ver = (target_version or "").strip().lstrip("vV")
 
     return f"""$ErrorActionPreference = 'Stop'
 $TargetPid = {pid}
@@ -273,13 +497,30 @@ $AppDir = '{_ps(app_dir)}'
 $StageDir = '{_ps(staging_dir)}'
 $RollbackDir = '{_ps(rollback_dir)}'
 $LogFile = '{_ps(log_file)}'
+$JournalFile = '{_ps(j_path)}'
 $ExeName = '{exe_name.replace("'", "''")}'
+$ExpectedApp = '{APP_NAME.replace("'", "''")}'
+$TargetVersion = '{t_ver.replace("'", "''")}'
 $HealthUrl = 'http://127.0.0.1:{port}/api/health'
 
 function Write-Log([string]$Msg) {{
     try {{
         $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
         Add-Content -Path $LogFile -Value "[$ts] $Msg" -Encoding UTF8 -ErrorAction SilentlyContinue
+    }} catch {{}}
+}}
+
+function Set-JournalState([string]$State) {{
+    try {{
+        $obj = @{{
+            state = $State
+            target_version = $TargetVersion
+            app_dir = $AppDir
+            staging_dir = $StageDir
+            rollback_dir = $RollbackDir
+            updated_at = (Get-Date).ToString('o')
+        }}
+        $obj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $JournalFile -Encoding UTF8 -ErrorAction SilentlyContinue
     }} catch {{}}
 }}
 
@@ -299,6 +540,7 @@ function Move-WithRetry([string]$Src, [string]$Dst) {{
 }}
 
 Write-Log "Update script started (waiting for PID $TargetPid to exit)..."
+Set-JournalState 'swapping'
 
 # Wait up to 15s for current server process to terminate cleanly
 for ($i = 0; $i -lt 30; $i++) {{
@@ -336,6 +578,7 @@ if ($NeedAdmin) {{
             exit 0
         }} catch {{
             Write-Log "UAC elevation cancelled or failed: $($_.Exception.Message). Restarting existing app..."
+            Set-JournalState 'cancelled'
             $oldExe = Join-Path $AppDir $ExeName
             if (Test-Path -LiteralPath $oldExe) {{ Start-Process -FilePath $oldExe -WorkingDirectory $AppDir }}
             exit 3
@@ -362,6 +605,7 @@ try {{
         Move-WithRetry $_.FullName $dest
     }}
     Write-Log "New binaries moved into $AppDir successfully."
+    Set-JournalState 'verifying_health'
 }} catch {{
     Write-Log "Swap failed: $($_.Exception.Message). Rolling back immediately..."
     foreach ($item in $SwapItems) {{
@@ -371,6 +615,7 @@ try {{
             try {{ Move-WithRetry $rb $dest }} catch {{}}
         }}
     }}
+    Set-JournalState 'rolled_back'
     $oldExe = Join-Path $AppDir $ExeName
     if (Test-Path -LiteralPath $oldExe) {{ Start-Process -FilePath $oldExe -WorkingDirectory $AppDir }}
     exit 1
@@ -389,14 +634,18 @@ for ($j = 0; $j -lt 25; $j++) {{
     try {{
         $res = Invoke-WebRequest -Uri $HealthUrl -TimeoutSec 2 -UseBasicParsing
         if ($res.StatusCode -eq 200) {{
-            $healthy = $true
-            break
+            $hJson = $res.Content | ConvertFrom-Json
+            if ($hJson.app -eq $ExpectedApp -and ([string]::IsNullOrWhiteSpace($TargetVersion) -or $TargetVersion -eq 'local-patch' -or $hJson.version -eq $TargetVersion)) {{
+                $healthy = $true
+                break
+            }}
         }}
     }} catch {{}}
 }}
 
 if ($healthy) {{
     Write-Log "Health check PASSED! Cleaning up staging directory."
+    Set-JournalState 'committed'
     Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction SilentlyContinue
     exit 0
 }} else {{
@@ -410,6 +659,7 @@ if ($healthy) {{
             try {{ Move-WithRetry $rb $dest }} catch {{}}
         }}
     }}
+    Set-JournalState 'rolled_back'
     if (Test-Path -LiteralPath $newExe) {{ Start-Process -FilePath $newExe -WorkingDirectory $AppDir }}
     exit 2
 }}
@@ -493,27 +743,50 @@ class UpdateManager:
         timeout = httpx.Timeout(connect=6.0, read=12.0, write=6.0, pool=6.0)
         headers = {"User-Agent": f"MokpoSarangChurchQA/{APP_VERSION}", "Accept": "application/json"}
 
+        async def _safe_get(client: httpx.AsyncClient, initial_url: str, *, max_hops: int = 5) -> httpx.Response:
+            cur_url = initial_url
+            for _ in range(max_hops + 1):
+                if not _is_safe_download_url(cur_url):
+                    raise RuntimeError("안전하지 않은 리다이렉트 업데이트 주소가 차단되었습니다.")
+                resp = await client.get(cur_url)
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    loc = (resp.headers.get("location") or "").strip()
+                    if not loc:
+                        return resp
+                    cur_url = urljoin(str(resp.url or cur_url), loc)
+                    continue
+                if not _is_safe_download_url(str(resp.url or cur_url)):
+                    raise RuntimeError("안전하지 않은 리다이렉트 업데이트 주소가 차단되었습니다.")
+                return resp
+            raise RuntimeError("업데이트 서버 리다이렉트 횟수가 허용 한도(5회)를 초과했습니다.")
+
         try:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=headers) as client:
                 if cfg["channel"] == "custom" and cfg["custom_url"]:
                     url = cfg["custom_url"]
                     if not _is_safe_download_url(url):
                         raise RuntimeError("안전한 HTTPS 또는 로컬/Tailscale 업데이트 주소만 허용됩니다.")
-                    resp = await client.get(url)
+                    resp = await _safe_get(client, url)
                     if resp.status_code >= 400:
                         raise RuntimeError(f"업데이트 서버 응답 오류 (HTTP {resp.status_code})")
-                    manifest = _normalize_manifest(resp.json(), repo=cfg["github_repo"])
+                    raw_json = resp.json()
+                    verify_manifest_signature(raw_json)
+                    manifest = _normalize_manifest(raw_json, repo=cfg["github_repo"])
                 else:
                     repo = cfg["github_repo"] or DEFAULT_UPDATE_REPO
                     manifest_url = f"https://github.com/{repo}/releases/latest/download/update-manifest.json"
-                    resp = await client.get(manifest_url)
+                    resp = await _safe_get(client, manifest_url)
                     if resp.status_code == 200:
-                        manifest = _normalize_manifest(resp.json(), repo=repo)
+                        raw_json = resp.json()
+                        verify_manifest_signature(raw_json)
+                        manifest = _normalize_manifest(raw_json, repo=repo)
                     else:
                         api_url = f"https://api.github.com/repos/{repo}/releases/latest"
-                        resp2 = await client.get(api_url)
+                        resp2 = await _safe_get(client, api_url)
                         if resp2.status_code == 200:
-                            manifest = _normalize_github_release(resp2.json())
+                            cand = _normalize_github_release(resp2.json())
+                            verify_manifest_signature(cand)
+                            manifest = cand
                         elif resp2.status_code == 404:
                             err_msg = "아직 등록된 공식 릴리즈가 없습니다."
                         else:
@@ -523,13 +796,15 @@ class UpdateManager:
             err_msg = "현재 오프라인 상태이거나 업데이트 서버에 연결할 수 없습니다."
         except Exception as exc:
             err_msg = str(exc)
+            self.state.latest_manifest = None
+            self.state._last_check_ts = 0.0
 
         self.state.last_checked_at = datetime.now(timezone.utc).isoformat()
         if manifest:
             self.state.latest_manifest = manifest
             self.state._last_check_ts = now
 
-        return self._build_check_response(cfg, manifest or self.state.latest_manifest, ok=bool(manifest), offline=offline, err=err_msg)
+        return self._build_check_response(cfg, manifest, ok=bool(manifest), offline=offline, err=err_msg)
 
     def _build_check_response(
         self,
@@ -542,6 +817,11 @@ class UpdateManager:
         latest_ver = str((manifest or {}).get("version") or "")
         avail = bool(latest_ver and is_newer_version(latest_ver, APP_VERSION))
         skipped = bool(avail and cfg["skipped_version"] and parse_version(cfg["skipped_version"]) >= parse_version(latest_ver))
+        safe_manifest = (
+            {k: v for k, v in manifest.items() if k != "_raw_signed"}
+            if isinstance(manifest, dict)
+            else None
+        )
         return {
             "ok": ok,
             "offline": offline,
@@ -553,7 +833,7 @@ class UpdateManager:
             "is_skipped": skipped,
             "last_checked_at": self.state.last_checked_at,
             "settings": cfg,
-            "latest": manifest,
+            "latest": safe_manifest,
             "progress": self.get_progress_dict(),
         }
 
@@ -578,8 +858,11 @@ class UpdateManager:
         if not manifest:
             res = await self.check_for_updates(db, force=True)
             manifest = res.get("latest")
-        if not manifest:
-            raise RuntimeError("최신 업데이트 정보를 먼저 확인하지 못했습니다.")
+            if not manifest:
+                raise RuntimeError(res.get("error") or "최신 업데이트 정보를 먼저 확인하지 못했습니다.")
+
+        # Fail closed on missing/invalid Ed25519 signature
+        verify_manifest_signature(manifest)
 
         assets = manifest.get("assets") or {}
         patch = assets.get("win_patch_zip")
@@ -596,6 +879,8 @@ class UpdateManager:
                 f"다운그레이드 업데이트(v{target_ver} < 현재 v{APP_VERSION})는 보안상 허용되지 않습니다."
             )
         expected_sha = str(patch.get("sha256") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+            raise RuntimeError("보안 검증 실패: SHA-256 해시가 누락된 업데이트 패키지는 차단됩니다.")
         expected_size = int(patch.get("size_bytes") or 0)
 
         self.state.status = "downloading"
@@ -615,30 +900,55 @@ class UpdateManager:
                 timeout = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
                 headers = {"User-Agent": f"MokpoSarangChurchQA/{APP_VERSION}"}
                 h = hashlib.sha256()
-                async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
-                    async with client.stream("GET", url) as resp:
-                        if resp.status_code >= 400:
-                            raise RuntimeError(f"업데이트 파일 다운로드 실패 (HTTP {resp.status_code})")
-                        total = int(resp.headers.get("content-length") or expected_size or 0)
-                        self.state.total_bytes = total
-                        done = 0
-                        with zip_path.open("wb") as out_f:
-                            async for chunk in resp.aiter_bytes(chunk_size=131072):
-                                out_f.write(chunk)
-                                h.update(chunk)
-                                done += len(chunk)
-                                self.state.downloaded_bytes = done
-                                if total > 0:
-                                    self.state.progress_pct = min(99, int(done * 100 / total))
+                async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=headers) as client:
+                    cur_url = url
+                    downloaded = False
+                    for _ in range(6):
+                        if not _is_safe_download_url(cur_url):
+                            raise RuntimeError("안전하지 않은 리다이렉트 다운로드 주소가 차단되었습니다.")
+                        redirect_next: str | None = None
+                        async with client.stream("GET", cur_url) as resp:
+                            if resp.status_code in (301, 302, 303, 307, 308):
+                                loc = (resp.headers.get("location") or "").strip()
+                                if not loc:
+                                    raise RuntimeError("업데이트 서버 리다이렉트 경로가 비어 있습니다.")
+                                redirect_next = urljoin(str(resp.url or cur_url), loc)
+                            else:
+                                if not _is_safe_download_url(str(resp.url or cur_url)):
+                                    raise RuntimeError("안전하지 않은 리다이렉트 다운로드 주소가 차단되었습니다.")
+                                if resp.status_code >= 400:
+                                    raise RuntimeError(f"업데이트 파일 다운로드 실패 (HTTP {resp.status_code})")
+                                total = int(resp.headers.get("content-length") or expected_size or 0)
+                                if total > MAX_ZIP_DOWNLOAD_BYTES:
+                                    raise RuntimeError("업데이트 패키지 용량이 최대 허용 한도(512MB)를 초과했습니다.")
+                                self.state.total_bytes = total
+                                done = 0
+                                with zip_path.open("wb") as out_f:
+                                    async for chunk in resp.aiter_bytes(chunk_size=131072):
+                                        done += len(chunk)
+                                        if done > MAX_ZIP_DOWNLOAD_BYTES:
+                                            raise RuntimeError("업데이트 패키지 다운로드 크기가 최대 허용 한도를 초과했습니다.")
+                                        out_f.write(chunk)
+                                        h.update(chunk)
+                                        self.state.downloaded_bytes = done
+                                        if total > 0:
+                                            self.state.progress_pct = min(99, int(done * 100 / total))
+                                downloaded = True
+                        if redirect_next is not None:
+                            cur_url = redirect_next
+                            continue
+                        break
+                    if not downloaded:
+                        raise RuntimeError("업데이트 다운로드 리다이렉트 횟수가 허용 한도(5회)를 초과했습니다.")
 
                 self.state.status = "verifying"
                 self.state.progress_pct = 99
-                self.state.message = "SHA-256 무결성 검증 및 안전 압축 해제 중..."
+                self.state.message = "Ed25519 서명 · SHA-256 무결성 검증 및 안전 압축 해제 중..."
                 actual_sha = h.hexdigest().lower()
-                if expected_sha and actual_sha != expected_sha:
+                if actual_sha != expected_sha:
                     zip_path.unlink(missing_ok=True)
                     raise RuntimeError(
-                        f"보안 무결성 검증 실패(SHA-256 불일치): 파일이 손상되었을 수 있어 적용을 중단했습니다."
+                        "보안 무결성 검증 실패(SHA-256 불일치): 파일이 손상되었을 수 있어 적용을 중단했습니다."
                     )
 
                 info = await asyncio.to_thread(validate_and_extract_patch_zip, zip_path, staging_dir)
@@ -648,6 +958,7 @@ class UpdateManager:
                 self.state.progress_pct = 100
                 self.state.message = f"v{target_ver} 검증 완료 ({info['file_count']}개 파일 준비됨 — 기존 DB·문서 100% 유지)"
             except Exception as exc:
+                zip_path.unlink(missing_ok=True)
                 self.state.status = "error"
                 self.state.error = str(exc)
                 self.state.message = f"업데이트 준비 실패: {exc}"
@@ -689,11 +1000,28 @@ class UpdateManager:
                 "message": self.state.message,
             }
 
-        # 2. Frozen Windows EXE atomic swap with automatic health-check rollback
+        # 2. Frozen Windows EXE atomic swap with journal + automatic health-check rollback
         app_dir = get_base_dir()
         updates_dir = get_updates_dir()
         rollback_dir = updates_dir / "rollback_prev"
         log_file = updates_dir / "update_apply.log"
+        journal_file = updates_dir / "update_journal.json"
+        journal_file.write_text(
+            json.dumps(
+                {
+                    "state": "pending_swap",
+                    "from_version": APP_VERSION,
+                    "target_version": self.state.target_version,
+                    "app_dir": str(app_dir),
+                    "staging_dir": str(self.state.staged_dir),
+                    "rollback_dir": str(rollback_dir),
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
         # Place swap script in pure-ASCII %TEMP% path (zero spaces / '&' / directory handle lock on AppDir!)
         temp_dir = Path(tempfile.gettempdir())
         ps_script = temp_dir / f"church_qa_apply_update_{os.getpid()}.ps1"
@@ -705,6 +1033,8 @@ class UpdateManager:
             rollback_dir=rollback_dir,
             log_file=log_file,
             port=self.port,
+            target_version=self.state.target_version,
+            journal_file=journal_file,
         )
         # UTF-8 with BOM ensures Windows PowerShell 5.1 reads Korean filenames cleanly!
         ps_script.write_text(script_body, encoding="utf-8-sig")

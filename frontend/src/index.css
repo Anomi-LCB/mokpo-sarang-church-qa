@@ -2,58 +2,62 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ==========================================================================
-   LEXIA v9.0 Design System — Modern Academic Monograph (Single Source of Truth)
+   LEXIA v12.0 Design System — Modern Academic Monograph (OKLCH 4-Theme Engine)
    4-Layer Monotonic Elevation: L0 (Canvas) < L1 (Rail) < L2 (Paper) < L3 (Popover)
+   Themes: ivory (default) | midnight | parchment | high-contrast
    ========================================================================== */
-:root {
+:root,
+[data-theme="ivory"] {
   /* Fonts (Pretendard Variable + Gowun Batang + IBM Plex Mono) */
   --lx-font-sans: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
   --lx-font-serif: "Gowun Batang", "Noto Serif KR", "KoPubWorldBatang", "AppleMyungjo", Georgia, serif;
   --lx-font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* 4-Layer Surfaces (Light: Archival Ivory & Linen) */
-  --lx-canvas: #eceeeb;
-  --lx-rail: #f2f3f0;
-  --lx-surface: #fbfbf9;
-  --lx-surface-subtle: #f2f3f0;
-  --lx-surface-elevated: #ffffff;
+  /* 4-Layer Surfaces (Theme 1: Archival Ivory — OKLCH calibrated) */
+  --lx-canvas: oklch(0.945 0.006 110);
+  --lx-rail: oklch(0.960 0.005 110);
+  --lx-surface: oklch(0.985 0.004 95);
+  --lx-surface-subtle: oklch(0.960 0.005 110);
+  --lx-surface-muted: oklch(0.960 0.005 110);
+  --lx-surface-elevated: oklch(1 0 0);
   --lx-surface-hover: rgba(17, 24, 39, 0.045);
-  --lx-surface-pill: #eaece8;
+  --lx-surface-pill: oklch(0.935 0.007 110);
 
   /* Ink Hierarchy */
-  --lx-ink-primary: #111827;
-  --lx-ink-secondary: #374151;
-  --lx-ink-muted: #616873;
-  --lx-ink-faint: #949ba6;
+  --lx-ink-primary: oklch(0.205 0.018 258);
+  --lx-ink-secondary: oklch(0.355 0.016 258);
+  --lx-ink-muted: oklch(0.445 0.015 258);
+  --lx-ink-faint: oklch(0.495 0.015 258);
+  --lx-brass: oklch(0.555 0.095 76);
 
   /* Hairline Alpha Borders */
-  --lx-border: rgba(17, 24, 39, 0.085);
-  --lx-border-strong: rgba(17, 24, 39, 0.16);
+  --lx-border: rgba(17, 24, 39, 0.09);
+  --lx-border-strong: rgba(17, 24, 39, 0.17);
 
   /* Oxford Prussian Blue Accent */
-  --lx-accent: #134b7a;
-  --lx-accent-hover: #0e3a60;
+  --lx-accent: oklch(0.405 0.095 245);
+  --lx-accent-hover: oklch(0.335 0.095 245);
   --lx-accent-ink: #ffffff;
-  --lx-accent-soft: rgba(19, 75, 122, 0.08);
-  --lx-accent-border: rgba(19, 75, 122, 0.30);
-  --lx-accent-ring: rgba(19, 75, 122, 0.16);
+  --lx-accent-soft: rgba(19, 75, 122, 0.085);
+  --lx-accent-border: rgba(19, 75, 122, 0.32);
+  --lx-accent-ring: rgba(19, 75, 122, 0.18);
   --lx-focus-ring: #134b7a;
 
   /* Archival Brass (Scripture & Classical Texts) */
-  --lx-scripture-bg: #faf7ef;
-  --lx-scripture-rule: #8c6823;
-  --lx-scripture-ink: #6c4f18;
+  --lx-scripture-bg: oklch(0.975 0.016 88);
+  --lx-scripture-rule: oklch(0.555 0.095 76);
+  --lx-scripture-ink: oklch(0.445 0.088 76);
 
   /* Scrollbars */
-  --lx-scroll-thumb: rgba(17, 24, 39, 0.16);
-  --lx-scroll-thumb-hover: rgba(17, 24, 39, 0.30);
+  --lx-scroll-thumb: rgba(17, 24, 39, 0.18);
+  --lx-scroll-thumb-hover: rgba(17, 24, 39, 0.32);
 
   /* Semantic Status */
-  --lx-positive-bg: rgba(15, 107, 75, 0.09);
+  --lx-positive-bg: rgba(15, 107, 75, 0.10);
   --lx-positive-ink: #0f6b4b;
-  --lx-warn-bg: rgba(186, 117, 16, 0.10);
+  --lx-warn-bg: rgba(186, 117, 16, 0.11);
   --lx-warn-ink: #8a5209;
-  --lx-danger-bg: rgba(198, 40, 40, 0.09);
+  --lx-danger-bg: rgba(198, 40, 40, 0.10);
   --lx-danger-ink: #a82020;
 
   /* Elevation & Motion */
@@ -64,6 +68,86 @@
   --lx-dur-fast: 120ms;
   --lx-dur-base: 160ms;
   --lx-dur-enter: 180ms;
+}
+
+/* Theme 3: Warm Parchment (Low-Blue-Light Sepia Reading Paper) */
+[data-theme="parchment"] {
+  --lx-canvas: oklch(0.922 0.022 84);
+  --lx-rail: oklch(0.942 0.020 84);
+  --lx-surface: oklch(0.968 0.017 85);
+  --lx-surface-subtle: oklch(0.940 0.020 84);
+  --lx-surface-muted: oklch(0.940 0.020 84);
+  --lx-surface-elevated: oklch(0.985 0.012 85);
+  --lx-surface-hover: rgba(62, 45, 22, 0.055);
+  --lx-surface-pill: oklch(0.910 0.022 83);
+
+  --lx-ink-primary: oklch(0.235 0.026 64);
+  --lx-ink-secondary: oklch(0.375 0.024 64);
+  --lx-ink-muted: oklch(0.445 0.022 65);
+  --lx-ink-faint: oklch(0.495 0.018 66);
+  --lx-brass: oklch(0.525 0.098 72);
+
+  --lx-border: rgba(62, 45, 22, 0.11);
+  --lx-border-strong: rgba(62, 45, 22, 0.21);
+
+  --lx-accent: oklch(0.415 0.095 242);
+  --lx-accent-hover: oklch(0.345 0.095 242);
+  --lx-accent-ink: #fdfbf6;
+  --lx-accent-soft: rgba(19, 75, 122, 0.09);
+  --lx-accent-border: rgba(19, 75, 122, 0.34);
+  --lx-accent-ring: rgba(19, 75, 122, 0.18);
+  --lx-focus-ring: #134b7a;
+
+  --lx-scripture-bg: oklch(0.948 0.028 84);
+  --lx-scripture-rule: oklch(0.525 0.098 72);
+  --lx-scripture-ink: oklch(0.415 0.088 72);
+
+  --lx-positive-bg: rgba(15, 107, 75, 0.11);
+  --lx-positive-ink: #0d5c40;
+  --lx-warn-bg: rgba(176, 106, 12, 0.13);
+  --lx-warn-ink: #7a4706;
+  --lx-danger-bg: rgba(188, 38, 38, 0.11);
+  --lx-danger-ink: #991b1b;
+}
+
+/* Theme 4: Lectern High-Contrast (>= 7:1 Pulpit / Low-Vision Accessibility) */
+[data-theme="high-contrast"] {
+  --lx-canvas: oklch(0.985 0 0);
+  --lx-rail: oklch(0.965 0 0);
+  --lx-surface: oklch(1 0 0);
+  --lx-surface-subtle: oklch(0.960 0 0);
+  --lx-surface-muted: oklch(0.950 0 0);
+  --lx-surface-elevated: oklch(1 0 0);
+  --lx-surface-hover: rgba(0, 0, 0, 0.075);
+  --lx-surface-pill: oklch(0.930 0 0);
+
+  --lx-ink-primary: oklch(0.11 0 0);
+  --lx-ink-secondary: oklch(0.20 0 0);
+  --lx-ink-muted: oklch(0.32 0 0);
+  --lx-ink-faint: oklch(0.39 0 0);
+  --lx-brass: #6b4c0e;
+
+  --lx-border: rgba(0, 0, 0, 0.28);
+  --lx-border-strong: rgba(0, 0, 0, 0.56);
+
+  --lx-accent: oklch(0.32 0.115 248);
+  --lx-accent-hover: oklch(0.24 0.115 248);
+  --lx-accent-ink: #ffffff;
+  --lx-accent-soft: rgba(10, 56, 102, 0.12);
+  --lx-accent-border: rgba(10, 56, 102, 0.65);
+  --lx-accent-ring: rgba(10, 56, 102, 0.35);
+  --lx-focus-ring: #0a3866;
+
+  --lx-scripture-bg: #fff8e1;
+  --lx-scripture-rule: #6b4c0e;
+  --lx-scripture-ink: #4a3304;
+
+  --lx-positive-bg: #e6f6ef;
+  --lx-positive-ink: #07472f;
+  --lx-warn-bg: #fff3d6;
+  --lx-warn-ink: #663c00;
+  --lx-danger-bg: #fde8e8;
+  --lx-danger-ink: #820f0f;
 }
 
 @theme inline {
@@ -89,6 +173,8 @@
   --color-lx-accent-ink: var(--lx-accent-ink);
   --color-lx-accent-soft: var(--lx-accent-soft);
   --color-lx-accent-border: var(--lx-accent-border);
+  --color-lx-accent-ring: var(--lx-accent-ring);
+  --color-lx-brass: var(--lx-brass);
   --color-lx-scripture-bg: var(--lx-scripture-bg);
   --color-lx-scripture-rule: var(--lx-scripture-rule);
   --color-lx-scripture-ink: var(--lx-scripture-ink);
@@ -100,51 +186,52 @@
   --color-lx-danger-ink: var(--lx-danger-ink);
 }
 
-html.dark {
-  /* 4-Layer Surfaces (Dark: Midnight Folio — strictly ascending L0 < L1 < L2 < L3) */
-  --lx-canvas: #0a0d11;
-  --lx-rail: #10141a;
-  --lx-surface: #161b23;
-  --lx-surface-subtle: #10141a;
-  --lx-surface-elevated: #1f2632;
-  --lx-surface-hover: rgba(235, 245, 255, 0.055);
-  --lx-surface-pill: #202733;
+/* Theme 2: Midnight Folio (OKLCH Dark with >= 4.5:1 faint ink & #82c2e3 hover) */
+html.dark,
+[data-theme="midnight"] {
+  --lx-canvas: oklch(0.155 0.012 252);
+  --lx-rail: oklch(0.185 0.013 252);
+  --lx-surface: oklch(0.220 0.015 252);
+  --lx-surface-subtle: oklch(0.185 0.013 252);
+  --lx-surface-muted: oklch(0.195 0.014 252);
+  --lx-surface-elevated: oklch(0.265 0.018 252);
+  --lx-surface-hover: rgba(235, 245, 255, 0.06);
+  --lx-surface-pill: oklch(0.275 0.018 252);
 
-  /* Warm-Neutral Ivory Ink (Zero harsh pure-white glare) */
-  --lx-ink-primary: #eff2f6;
-  --lx-ink-secondary: #c2cad6;
-  --lx-ink-muted: #8b95a5;
-  --lx-ink-faint: #616b7a;
+  /* Warm-Neutral Ivory Ink (>= 4.5:1 across all hierarchy levels) */
+  --lx-ink-primary: oklch(0.955 0.008 245);
+  --lx-ink-secondary: oklch(0.835 0.014 245);
+  --lx-ink-muted: oklch(0.735 0.016 245);
+  --lx-ink-faint: oklch(0.675 0.016 245);
+  --lx-brass: #d6af5c;
 
-  /* Hairline Alpha Borders */
-  --lx-border: rgba(235, 245, 255, 0.09);
-  --lx-border-strong: rgba(235, 245, 255, 0.17);
+  --lx-border: rgba(235, 245, 255, 0.10);
+  --lx-border-strong: rgba(235, 245, 255, 0.19);
 
   /* Luminous Oxford Sky Accent */
   --lx-accent: #66b2d8;
-  --lx-accent-hover: #24639c;
+  --lx-accent-hover: #82c2e3;
   --lx-accent-ink: #091520;
-  --lx-accent-soft: rgba(102, 178, 216, 0.14);
-  --lx-accent-border: rgba(102, 178, 216, 0.38);
-  --lx-accent-ring: rgba(102, 178, 216, 0.22);
-  --lx-focus-ring: #66b2d8;
+  --lx-accent-soft: rgba(102, 178, 216, 0.15);
+  --lx-accent-border: rgba(102, 178, 216, 0.40);
+  --lx-accent-ring: rgba(102, 178, 216, 0.24);
+  --lx-focus-ring: #82c2e3;
 
   /* Archival Brass (Dark) */
-  --lx-scripture-bg: rgba(214, 175, 92, 0.09);
+  --lx-scripture-bg: rgba(214, 175, 92, 0.10);
   --lx-scripture-rule: #d6af5c;
-  --lx-scripture-ink: #e5c67e;
+  --lx-scripture-ink: #ebd08f;
 
-  --lx-scroll-thumb: rgba(235, 245, 255, 0.16);
-  --lx-scroll-thumb-hover: rgba(235, 245, 255, 0.30);
+  --lx-scroll-thumb: rgba(235, 245, 255, 0.18);
+  --lx-scroll-thumb-hover: rgba(235, 245, 255, 0.32);
 
-  --lx-positive-bg: rgba(52, 211, 153, 0.13);
+  --lx-positive-bg: rgba(52, 211, 153, 0.14);
   --lx-positive-ink: #6ee7b7;
-  --lx-warn-bg: rgba(245, 178, 56, 0.14);
+  --lx-warn-bg: rgba(245, 178, 56, 0.15);
   --lx-warn-ink: #f8cf76;
-  --lx-danger-bg: rgba(248, 113, 113, 0.14);
+  --lx-danger-bg: rgba(248, 113, 113, 0.15);
   --lx-danger-ink: #fca5a5;
 
-  /* Specular Top-Edge Highlights + Deep Grounding Shadows */
   --lx-shadow-xs: inset 0 1px 0 rgba(235, 245, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.40);
   --lx-shadow-composer: inset 0 1px 0 rgba(235, 245, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.48);
   --lx-shadow-popover: inset 0 1px 0 rgba(235, 245, 255, 0.09), 0 22px 52px rgba(0, 0, 0, 0.68);
@@ -177,12 +264,26 @@ html.dark {
   }
 }
 
+/* Unified Focus Ring Utility (replaces bare outline-none) */
+.lx-focus-ring:focus {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+.lx-focus-ring:focus-visible {
+  outline: 2px solid var(--lx-focus-ring);
+  outline-offset: 2px;
+}
+
 /* Utilities */
 .safe-top {
   padding-top: env(safe-area-inset-top, 0px);
 }
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.safe-x {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 .chip-nowrap {
   white-space: nowrap;
@@ -206,6 +307,23 @@ html.dark {
 .lx-scripture-callout {
   background-color: var(--lx-scripture-bg);
   border-left: 2.5px solid var(--lx-scripture-rule);
+  border-radius: 0 10px 10px 0;
+}
+
+/* Epistemic 3-Axis Rubrication */
+.lx-rubric-strict {
+  background-color: var(--lx-scripture-bg);
+  border-left: 3px solid var(--lx-scripture-rule);
+  border-radius: 0 10px 10px 0;
+}
+.lx-rubric-practical {
+  background-color: var(--lx-rail);
+  border-left: 2.5px solid var(--lx-accent);
+  border-radius: 0 10px 10px 0;
+}
+.lx-rubric-advisory {
+  background-color: var(--lx-surface-subtle);
+  border-left: 2.5px dashed var(--lx-ink-muted);
   border-radius: 0 10px 10px 0;
 }
 
@@ -266,7 +384,9 @@ html.dark {
   .lx-popover-enter,
   .lx-tray-enter,
   .lx-citation-pulse,
-  .lx-skeleton {
+  .lx-skeleton,
+  .animate-spin,
+  .animate-pulse {
     animation: none;
   }
   *, *::before, *::after {
@@ -275,7 +395,7 @@ html.dark {
   }
 }
 
-/* Shimmer skeleton placeholder (replaces jarring blank/spinner flashes) */
+/* Shimmer skeleton placeholder */
 @keyframes lxShimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
@@ -301,7 +421,7 @@ html.dark .lx-paper-grain {
   background-image: radial-gradient(rgba(235, 245, 255, 0.022) 0.75px, transparent 0.75px);
 }
 
-/* Smooth composer top fade so scrolled prose never slices abruptly */
+/* Smooth composer top fade */
 .lx-bottom-fade {
   background: linear-gradient(
     to top,
@@ -318,7 +438,7 @@ html.dark .lx-paper-grain {
   contain-intrinsic-size: auto 92px;
 }
 
-/* Editorial hover-reveal discipline: always visible on touch, fade-in on desktop hover/focus */
+/* Editorial hover-reveal discipline */
 .mac-hover-reveal {
   opacity: 1;
   transition: opacity 140ms var(--lx-ease-out);
@@ -384,7 +504,7 @@ html.dark .settings-scroll::-webkit-scrollbar-track {
   background: var(--lx-scroll-thumb-hover);
 }
 
-/* Frosted translucent action overlay (legacy helper) */
+/* Frosted translucent action overlay */
 .form-glass-overlay {
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(12px);
@@ -397,7 +517,19 @@ html.dark .form-glass-overlay {
 }
 
 /* ==========================================================================
-   Legacy Dark Mode Compatibility Bridge (preserves printable [data-paper="a4"])
+   Printable A4 Paper Isolation (strictly immune to dark/parchment/HC overrides)
+   ========================================================================== */
+[data-paper="a4"] {
+  background-color: #ffffff;
+  color: #111827;
+  color-scheme: light;
+}
+[data-paper="a4"] * {
+  color-scheme: light;
+}
+
+/* ==========================================================================
+   Legacy Dark Mode Compatibility Bridge (100% guarded against [data-paper="a4"])
    ========================================================================== */
 html.dark :is(.bg-white, .bg-white\/95, .bg-white\/98, .bg-white\/90, .bg-white\/80, .bg-white\/60):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-surface);
@@ -434,42 +566,42 @@ html.dark :is(
 html.dark :is(
   .bg-\[\#fffdf5\], .bg-amber-50, .bg-amber-50\/70, .bg-amber-50\/80, .bg-amber-50\/85, .bg-amber-100,
   .bg-\[\#fef3c7\]
-) {
+):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-warn-bg);
 }
-html.dark :is(.bg-emerald-50, .bg-emerald-50\/90, .bg-emerald-100) {
+html.dark :is(.bg-emerald-50, .bg-emerald-50\/90, .bg-emerald-100):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-positive-bg);
 }
-html.dark :is(.bg-red-50, .bg-\[\#fff1f2\]) {
+html.dark :is(.bg-red-50, .bg-\[\#fff1f2\]):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-danger-bg);
 }
-html.dark :is(.bg-\[\#ecece9\], .bg-\[\#efeee9\]\/80, .bg-\[\#dcdad3\]) {
+html.dark :is(.bg-\[\#ecece9\], .bg-\[\#efeee9\]\/80, .bg-\[\#dcdad3\]):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-surface-pill);
 }
-html.dark .bg-\[\#f7f6f3\]\/70 {
+html.dark .bg-\[\#f7f6f3\]\/70:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-rail);
 }
-html.dark .bg-\[\#18181b\]\/90 {
+html.dark .bg-\[\#18181b\]\/90:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: rgba(16, 20, 26, 0.92);
 }
 
 /* Elevated modal cards & tooltips */
 html.dark .fixed .bg-white:not([data-paper="a4"], [data-paper="a4"] *),
-html.dark [role="tooltip"].bg-white {
+html.dark [role="tooltip"].bg-white:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-surface-elevated);
 }
-html.dark .fixed :is(.bg-\[\#fafaf9\], .bg-\[\#f7f7f5\], .bg-\[\#fbfbfd\], .bg-\[\#fbfbf9\]) {
+html.dark .fixed :is(.bg-\[\#fafaf9\], .bg-\[\#f7f7f5\], .bg-\[\#fbfbfd\], .bg-\[\#fbfbf9\]):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: #131820;
 }
 
 /* Seamless composer gradient fade */
-html.dark .from-white {
+html.dark .from-white:not([data-paper="a4"], [data-paper="a4"] *) {
   --tw-gradient-from: var(--lx-surface);
   --tw-gradient-via: var(--lx-surface);
   --tw-gradient-to: transparent;
 }
 
-/* Primary dark buttons invert cleanly (excludes user bubbles, tooltips & disabled controls) */
+/* Primary dark buttons invert cleanly (excludes A4 papers, user bubbles, tooltips & disabled controls) */
 html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\], .bg-\[\#2f3437\]):not([data-paper="a4"], [data-paper="a4"] *, [data-bubble="user"], [role="tooltip"], :disabled) {
   background-color: #eff2f6;
   color: #0f141a;
@@ -477,15 +609,15 @@ html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\], .bg-\[\#2f3437\]):not([data-pa
 html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\], .bg-\[\#2f3437\]):hover:not([data-paper="a4"], [data-paper="a4"] *, [data-bubble="user"], [role="tooltip"], :disabled) {
   background-color: #ffffff;
 }
-html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\], .bg-\[\#2f3437\]).text-white:not([data-bubble="user"], [role="tooltip"], :disabled) {
+html.dark :is(.bg-\[\#18181b\], .bg-\[\#191919\], .bg-\[\#2f3437\]).text-white:not([data-paper="a4"], [data-paper="a4"] *, [data-bubble="user"], [role="tooltip"], :disabled) {
   color: #0f141a;
 }
-html.dark :is(.bg-\[\#0f4c81\], .bg-\[\#2b5b84\], .bg-\[\#134b7a\]) {
+html.dark :is(.bg-\[\#0f4c81\], .bg-\[\#2b5b84\], .bg-\[\#134b7a\]):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-accent);
   color: var(--lx-accent-ink);
 }
-html.dark :is(.bg-\[\#0f4c81\], .bg-\[\#2b5b84\], .bg-\[\#134b7a\]):hover:not(:disabled) {
-  background-color: #82c2e3;
+html.dark :is(.bg-\[\#0f4c81\], .bg-\[\#2b5b84\], .bg-\[\#134b7a\]):hover:not([data-paper="a4"], [data-paper="a4"] *, :disabled) {
+  background-color: var(--lx-accent-hover);
 }
 html.dark [data-bubble="user"] {
   background-color: var(--lx-rail);
@@ -535,34 +667,34 @@ html.dark :is(.hover\:text-\[\#0f4c81\], .hover\:text-\[\#2b5b84\]):hover,
 html.dark .group:hover :is(.group-hover\:text-\[\#0f4c81\], .group-hover\:text-\[\#2b5b84\]) {
   color: var(--lx-accent);
 }
-html.dark :is(.text-emerald-800, .text-emerald-900, .text-emerald-700) {
+html.dark :is(.text-emerald-800, .text-emerald-900, .text-emerald-700):not([data-paper="a4"], [data-paper="a4"] *) {
   color: var(--lx-positive-ink);
 }
-html.dark :is(.text-amber-800, .text-amber-900, .text-amber-950, .text-amber-950\/80, .text-amber-950\/90, .text-amber-700, .text-\[\#92400e\]) {
+html.dark :is(.text-amber-800, .text-amber-900, .text-amber-950, .text-amber-950\/80, .text-amber-950\/90, .text-amber-700, .text-\[\#92400e\]):not([data-paper="a4"], [data-paper="a4"] *) {
   color: var(--lx-warn-ink);
 }
-html.dark :is(.text-blue-800, .text-blue-900, .text-blue-900\/75, .text-sky-900) {
+html.dark :is(.text-blue-800, .text-blue-900, .text-blue-900\/75, .text-sky-900):not([data-paper="a4"], [data-paper="a4"] *) {
   color: #93c5fd;
 }
-html.dark :is(.text-red-800, .text-red-700, .text-red-600, .text-\[\#b42318\], .text-\[\#b91c1c\]) {
+html.dark :is(.text-red-800, .text-red-700, .text-red-600, .text-\[\#b42318\], .text-\[\#b91c1c\]):not([data-paper="a4"], [data-paper="a4"] *) {
   color: var(--lx-danger-ink);
 }
-html.dark :is(.bg-emerald-50\/40, .bg-emerald-50\/50) {
+html.dark :is(.bg-emerald-50\/40, .bg-emerald-50\/50):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-positive-bg);
 }
-html.dark .bg-red-50\/70 {
+html.dark .bg-red-50\/70:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-danger-bg);
 }
 html.dark :is(
   .bg-\[\#0f4c81\]\/\[0\.02\], .bg-\[\#0f4c81\]\/\[0\.03\],
   .bg-\[\#0f4c81\]\/\[0\.04\], .bg-\[\#0f4c81\]\/\[0\.05\]
-) {
+):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-accent-soft);
 }
 html.dark :is(
   .border-\[\#0f4c81\]\/15, .border-\[\#0f4c81\]\/20, .border-\[\#0f4c81\]\/25,
   .border-\[\#0f4c81\]\/30, .border-\[\#0f4c81\]\/45
-) {
+):not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: var(--lx-accent-border);
 }
 
@@ -577,24 +709,24 @@ html.dark :is(
 ):not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: var(--lx-border);
 }
-html.dark .border-\[\#fecdd3\] {
+html.dark .border-\[\#fecdd3\]:not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: rgba(248, 113, 113, 0.35);
 }
-html.dark .border-\[\#f59e0b\] {
+html.dark .border-\[\#f59e0b\]:not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: rgba(245, 178, 56, 0.45);
 }
-html.dark :is(.border-\[\#0f4c81\], .border-\[\#0f4c81\]\/35, .border-\[\#0f4c81\]\/40, .border-\[\#2b5b84\]),
-html.dark .focus\:border-\[\#0f4c81\]:focus {
+html.dark :is(.border-\[\#0f4c81\], .border-\[\#0f4c81\]\/35, .border-\[\#0f4c81\]\/40, .border-\[\#2b5b84\]):not([data-paper="a4"], [data-paper="a4"] *),
+html.dark .focus\:border-\[\#0f4c81\]:focus:not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: var(--lx-accent-border);
 }
 html.dark :is(.border-\[\#18181b\], .border-\[\#191919\], .border-\[\#2f3437\]):not([data-paper="a4"], [data-paper="a4"] *),
-html.dark .focus\:border-\[\#18181b\]:focus {
+html.dark .focus\:border-\[\#18181b\]:focus:not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: #c2cad6;
 }
-html.dark :is(.border-blue-200, .border-blue-200\/80, .border-sky-200, .border-amber-200, .border-amber-200\/80, .border-amber-300, .border-amber-300\/60, .border-red-200) {
+html.dark :is(.border-blue-200, .border-blue-200\/80, .border-sky-200, .border-amber-200, .border-amber-200\/80, .border-amber-300, .border-amber-300\/60, .border-red-200):not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: var(--lx-border-strong);
 }
-html.dark :is(.border-emerald-200, .border-emerald-300, .ring-emerald-200, .ring-emerald-200\/70, .ring-emerald-300\/80) {
+html.dark :is(.border-emerald-200, .border-emerald-300, .ring-emerald-200, .ring-emerald-200\/70, .ring-emerald-300\/80):not([data-paper="a4"], [data-paper="a4"] *) {
   border-color: rgba(52, 211, 153, 0.35);
   --tw-ring-color: rgba(52, 211, 153, 0.35);
 }
@@ -613,25 +745,25 @@ html.dark :is(
   .hover\:bg-\[\#f1efea\], .hover\:bg-\[\#f4f4f5\], .hover\:bg-white,
   .hover\:bg-\[\#efeee9\], .hover\:bg-\[\#f2f3f0\], .hover\:bg-\[\#e6e4de\], .hover\:bg-\[\#faf9f6\],
   .hover\:bg-\[\#fbfbf9\]
-):hover {
+):hover:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-surface-hover);
 }
-html.dark .hover\:bg-\[\#27272a\]:hover {
+html.dark .hover\:bg-\[\#27272a\]:hover:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-surface-elevated);
 }
-html.dark .hover\:bg-\[\#0c3d68\]:hover {
-  background-color: #82c2e3;
+html.dark .hover\:bg-\[\#0c3d68\]:hover:not([data-paper="a4"], [data-paper="a4"] *) {
+  background-color: var(--lx-accent-hover);
 }
-html.dark :is(.hover\:bg-red-50, .hover\:bg-\[\#fee4e2\]):hover {
+html.dark :is(.hover\:bg-red-50, .hover\:bg-\[\#fee4e2\]):hover:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-danger-bg);
 }
-html.dark .hover\:bg-amber-50:hover {
+html.dark .hover\:bg-amber-50:hover:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-warn-bg);
 }
-html.dark .hover\:bg-amber-200:hover {
+html.dark .hover\:bg-amber-200:hover:not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: rgba(245, 178, 56, 0.24);
 }
-html.dark :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):not([data-paper="a4"] *, .bg-transparent) {
+html.dark :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):not([data-paper="a4"], [data-paper="a4"] *, .bg-transparent) {
   background-color: #131820;
   color: var(--lx-ink-primary);
 }
@@ -642,4 +774,79 @@ html.dark select option {
 html.dark input::placeholder,
 html.dark textarea::placeholder {
   color: var(--lx-ink-faint);
+}
+
+/* Force A4 editorial paper surface & ink tokens to remain light archival paper regardless of global theme */
+[data-paper="a4"] {
+  --lx-canvas: #f5f5f4;
+  --lx-surface: #ffffff;
+  --lx-surface-subtle: #fafaf9;
+  --lx-surface-muted: #fafaf9;
+  --lx-surface-elevated: #ffffff;
+  --lx-ink-primary: #18181b;
+  --lx-ink-secondary: #3f3f46;
+  --lx-ink-muted: #52525b;
+  --lx-ink-faint: #71717a;
+  --lx-border: rgba(17, 24, 39, 0.14);
+  --lx-border-strong: rgba(17, 24, 39, 0.25);
+  --lx-accent: #0f4c81;
+  --lx-accent-hover: #0c3d68;
+  --lx-accent-ink: #ffffff;
+  color: #18181b;
+  color-scheme: light;
+}
+
+/* ==========================================================================
+   @media print — Forced Light Paper A4 & Editorial Clean Output (Zero overrides)
+   ========================================================================== */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 15mm;
+  }
+
+  html,
+  body,
+  html.dark,
+  [data-theme] {
+    background: #ffffff;
+    background-color: #ffffff;
+    color: #111827;
+    color-scheme: light;
+    overflow: visible;
+    height: auto;
+  }
+
+  header,
+  nav,
+  aside[data-panel],
+  [data-no-print="true"],
+  .lx-bottom-fade {
+    display: none;
+  }
+
+  [data-paper="a4"] {
+    background: #ffffff;
+    color: #111827;
+    border-color: #d1d5db;
+    box-shadow: none;
+    max-width: none;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  table,
+  tr,
+  blockquote,
+  pre {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  th,
+  td {
+    border-color: #9ca3af;
+    color: #111827;
+  }
 }

@@ -42,13 +42,13 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       ? 'bg-red-50 text-red-600'
       : tone === 'warning'
         ? 'bg-amber-50 text-amber-700'
-        : 'bg-[#0f4c81]/10 text-[#0f4c81]';
+        : 'bg-lx-accent-soft text-lx-accent';
   const confirmCls =
     tone === 'danger'
       ? 'bg-red-600 text-white hover:bg-red-700'
       : tone === 'warning'
-        ? 'bg-[#18181b] text-white hover:bg-black'
-        : 'bg-[#0f4c81] text-white hover:bg-[#0c3d68]';
+        ? 'bg-lx-ink text-lx-surface hover:bg-black'
+        : 'bg-lx-accent text-lx-accent-ink hover:bg-lx-accent-hover';
 
   return (
     <div
@@ -61,10 +61,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="modal-enter w-full max-w-md overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
+        className="modal-enter w-full max-w-md overflow-hidden rounded-xl border border-lx-border bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start gap-3 border-b border-[#eceae4] bg-[#fafaf9] px-5 py-4">
+        <div className="flex items-start gap-3 border-b border-lx-border bg-lx-surface px-5 py-4">
           <div className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${iconCls}`}>
             {tone === 'danger' ? (
               <Trash2 className="h-4 w-4" />
@@ -75,8 +75,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="text-[14px] font-bold text-[#18181b]">{title}</h3>
-            <p className="mt-1 whitespace-pre-line text-[12.5px] leading-relaxed text-[#52525b]">
+            <h3 className="text-[14px] font-bold text-lx-ink">{title}</h3>
+            <p className="mt-1 whitespace-pre-line text-[12.5px] leading-relaxed text-lx-ink-2">
               {description}
             </p>
           </div>
@@ -85,18 +85,18 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             disabled={busy}
             onClick={onCancel}
             aria-label="닫기"
-            className="rounded-md p-1 text-[#71717a] hover:bg-black/[0.06] disabled:opacity-40"
+            className="rounded-md p-1 text-lx-muted hover:bg-black/[0.06] disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {impactNotes && impactNotes.length > 0 && (
-          <div className="border-b border-[#eceae4] px-5 py-3">
-            <ul className="space-y-1 text-[12px] text-[#52525b]">
+          <div className="border-b border-lx-border px-5 py-3">
+            <ul className="space-y-1 text-[12px] text-lx-ink-2">
               {impactNotes.map((note, idx) => (
                 <li key={idx} className="flex items-start gap-1.5">
-                  <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-[#9b9a97]" />
+                  <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-lx-faint" />
                   <span>{note}</span>
                 </li>
               ))}
@@ -104,12 +104,12 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 bg-[#fafaf9] px-5 py-3">
+        <div className="flex items-center justify-end gap-2 bg-lx-surface px-5 py-3">
           <button
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="rounded-lg border border-black/[0.1] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#3f3f46] transition hover:bg-[#f7f7f5] disabled:opacity-40"
+            className="rounded-lg border border-black/[0.1] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-lx-ink-2 transition hover:bg-lx-hover disabled:opacity-40"
           >
             {cancelLabel}
           </button>

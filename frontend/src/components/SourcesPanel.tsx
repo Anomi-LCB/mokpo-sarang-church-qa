@@ -258,10 +258,10 @@ export const SourcesPanel: React.FC<Props> = memo(({
             onToggleDoc(doc.id);
           }
         }}
-        className={`group relative flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1.5 transition outline-none focus-visible:ring-1 focus-visible:ring-lx-accent ${
+        className={`group relative flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1.5 transition lx-focus-ring focus-visible:ring-1 focus-visible:ring-lx-accent ${
           selected
-            ? 'text-[#191919] hover:bg-black/[0.045]'
-            : 'text-[#787774] opacity-65 hover:bg-black/[0.04] hover:opacity-100'
+            ? 'text-lx-ink hover:bg-black/[0.045]'
+            : 'text-lx-muted opacity-65 hover:bg-black/[0.04] hover:opacity-100'
         }`}
       >
         {/* Minimal Monograph checkbox */}
@@ -278,23 +278,23 @@ export const SourcesPanel: React.FC<Props> = memo(({
 
         {doc.file_type === 'xlsx' ? (
           <FileSpreadsheet
-            className={`h-3.5 w-3.5 shrink-0 ${selected ? 'text-[#2f3437]' : 'text-[#9b9a97]'}`}
+            className={`h-3.5 w-3.5 shrink-0 ${selected ? 'text-lx-ink' : 'text-lx-faint'}`}
             strokeWidth={1.6}
           />
         ) : (
           <FileText
-            className={`h-3.5 w-3.5 shrink-0 ${selected ? 'text-[#2f3437]' : 'text-[#9b9a97]'}`}
+            className={`h-3.5 w-3.5 shrink-0 ${selected ? 'text-lx-ink' : 'text-lx-faint'}`}
             strokeWidth={1.6}
           />
         )}
 
         {/* Single-line clean title (zero box, zero bleed) */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <p className={`truncate text-[12.5px] leading-snug ${selected ? 'font-semibold text-[#191919]' : 'font-normal'}`}>
+          <p className={`truncate text-[12.5px] leading-snug ${selected ? 'font-semibold text-lx-ink' : 'font-normal'}`}>
             {doc.title}
           </p>
           {isPinnedSection && isAdminPin && (
-            <span className="shrink-0 text-[9.5px] font-semibold text-[#9b9a97]" title="관리자 필수 고정">
+            <span className="shrink-0 text-[11.5px] font-semibold text-lx-faint" title="관리자 필수 고정">
               필수
             </span>
           )}
@@ -302,7 +302,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
 
         {/* Muted page count shown at rest on desktop, hides cleanly on hover */}
         <span
-          className={`shrink-0 text-[10.5px] tabular-nums text-[#9b9a97] ${
+          className={`shrink-0 text-[11.5px] tabular-nums text-lx-faint ${
             menuOpen ? 'hidden' : 'hidden lg:inline lg:group-hover:hidden'
           }`}
         >
@@ -322,7 +322,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
             }}
             title="원본 문서 보기"
             aria-label={`${doc.title} 원본 보기`}
-            className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[#787774] transition hover:bg-black/[0.07] hover:text-[#191919] lg:h-6 lg:w-6"
+            className="flex h-8 w-8 items-center justify-center rounded-[5px] text-lx-muted transition hover:bg-black/[0.07] hover:text-lx-ink lg:h-6 lg:w-6"
           >
             <Eye className="h-3.5 w-3.5" />
           </button>
@@ -331,8 +331,8 @@ export const SourcesPanel: React.FC<Props> = memo(({
             onClick={() => setDocMenuId(menuOpen ? null : doc.id)}
             title="더보기"
             aria-label={`${doc.title} 더보기 메뉴`}
-            className={`flex h-8 w-8 items-center justify-center rounded-[5px] transition hover:bg-black/[0.07] hover:text-[#191919] lg:h-6 lg:w-6 ${
-              menuOpen ? 'bg-black/[0.07] text-[#191919]' : 'text-[#787774]'
+            className={`flex h-8 w-8 items-center justify-center rounded-[5px] transition hover:bg-black/[0.07] hover:text-lx-ink lg:h-6 lg:w-6 ${
+              menuOpen ? 'bg-black/[0.07] text-lx-ink' : 'text-lx-muted'
             }`}
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
@@ -342,7 +342,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
         {menuOpen && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute right-1 top-[calc(100%+2px)] z-30 w-36 rounded-[8px] border border-[#e6e3dc] bg-white p-1 shadow-[0_8px_20px_rgba(0,0,0,0.12)]"
+            className="absolute right-1 top-[calc(100%+2px)] z-30 w-36 rounded-[8px] border border-lx-border bg-white p-1 shadow-[0_8px_20px_rgba(0,0,0,0.12)]"
           >
             <button
               type="button"
@@ -350,9 +350,9 @@ export const SourcesPanel: React.FC<Props> = memo(({
                 setDocMenuId(null);
                 onToggleUserPin(doc.id);
               }}
-              className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[#191919] hover:bg-[#f1efea]"
+              className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-lx-ink hover:bg-lx-hover"
             >
-              {isUserPin ? <PinOff className="h-3.5 w-3.5 text-[#787774]" /> : <Pin className="h-3.5 w-3.5 text-[#787774]" />}
+              {isUserPin ? <PinOff className="h-3.5 w-3.5 text-lx-muted" /> : <Pin className="h-3.5 w-3.5 text-lx-muted" />}
               {isUserPin ? '상단 고정 해제' : '상단 고정'}
             </button>
 
@@ -363,25 +363,25 @@ export const SourcesPanel: React.FC<Props> = memo(({
                   setDocMenuId(null);
                   onUnloadFromShelf(doc.id);
                 }}
-                className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[#191919] hover:bg-[#f1efea]"
+                className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-lx-ink hover:bg-lx-hover"
               >
-                <X className="h-3.5 w-3.5 text-[#787774]" />
+                <X className="h-3.5 w-3.5 text-lx-muted" />
                 작업대에서 내리기
               </button>
             )}
 
             {isAdmin && (
               <>
-                <div className="my-1 h-px bg-[#eceae4]" />
+                <div className="my-1 h-px bg-lx-pill" />
                 <button
                   type="button"
                   onClick={() => {
                     setDocMenuId(null);
                     setUpdateTarget(doc);
                   }}
-                  className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[#191919] hover:bg-[#f1efea]"
+                  className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-lx-ink hover:bg-lx-hover"
                 >
-                  <RefreshCw className="h-3.5 w-3.5 text-[#787774]" />
+                  <RefreshCw className="h-3.5 w-3.5 text-lx-muted" />
                   파일 교체
                 </button>
                 <button
@@ -390,7 +390,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                     setDocMenuId(null);
                     setDeleteTarget(doc);
                   }}
-                  className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[#b42318] hover:bg-[#fee4e2]"
+                  className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-lx-danger-ink hover:bg-lx-danger-bg"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   영구 삭제
@@ -442,11 +442,11 @@ export const SourcesPanel: React.FC<Props> = memo(({
             />
           )}
           {gid ? (
-            <Users className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-[#0f4c81]' : 'text-[#0f4c81]/70'}`} strokeWidth={1.9} />
+            <Users className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-lx-accent' : 'text-lx-accent/70'}`} strokeWidth={1.9} />
           ) : isShared ? (
-            <Globe className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-[#0f4c81]' : 'text-[#a1a1aa]'}`} strokeWidth={1.8} />
+            <Globe className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-lx-accent' : 'text-lx-faint'}`} strokeWidth={1.8} />
           ) : (
-            <MessageSquare className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-[#0f4c81]' : 'text-[#a1a1aa]'}`} strokeWidth={1.8} />
+            <MessageSquare className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-lx-accent' : 'text-lx-faint'}`} strokeWidth={1.8} />
           )}
 
           {isEditing ? (
@@ -463,20 +463,20 @@ export const SourcesPanel: React.FC<Props> = memo(({
                   if (e.key === 'Escape') setEditingSessionId(null);
                 }}
                 autoFocus
-                className="min-w-0 flex-1 rounded border border-[#18181b] bg-white px-1.5 py-0.5 text-xs text-[#18181b] outline-none"
+                className="min-w-0 flex-1 rounded border border-lx-ink bg-white px-1.5 py-0.5 text-xs text-lx-ink lx-focus-ring"
               />
-              <button type="button" onClick={() => void commitEditSession(s.id)} aria-label="저장" className="rounded p-1 text-[#0f4c81] hover:bg-black/[0.05]">
+              <button type="button" onClick={() => void commitEditSession(s.id)} aria-label="저장" className="rounded p-1 text-lx-accent hover:bg-black/[0.05]">
                 <Check className="h-3 w-3" />
               </button>
-              <button type="button" onClick={() => setEditingSessionId(null)} aria-label="취소" className="rounded p-1 text-[#71717a] hover:bg-black/[0.05]">
+              <button type="button" onClick={() => setEditingSessionId(null)} aria-label="취소" className="rounded p-1 text-lx-muted hover:bg-black/[0.05]">
                 <X className="h-3 w-3" />
               </button>
             </div>
           ) : (
             <>
               <div className="min-w-0 flex-1">
-                <p className={`truncate text-[12.5px] ${isActive ? 'font-semibold text-[#18181b]' : 'font-normal'}`}>{s.title}</p>
-                <p className="truncate text-[10.5px] text-[#8a8a8e]">
+                <p className={`truncate text-[12.5px] ${isActive ? 'font-semibold text-lx-ink' : 'font-normal'}`}>{s.title}</p>
+                <p className="truncate text-[11.5px] text-lx-faint">
                   {formatShortTime(s.updated_at)}
                   {gid ? ` · ${gName || '그룹'}` : isShared ? ' · 전체 공유' : ''}
                 </p>
@@ -493,7 +493,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                     title="공유 범위 변경 (비공개 / 그룹 공동 / 전체)"
                     aria-label="대화 공유 범위 설정"
                     className={`rounded p-1 transition hover:bg-black/[0.07] ${
-                      gid || isShared ? 'text-[#0f4c81]' : 'text-[#71717a] hover:text-[#18181b]'
+                      gid || isShared ? 'text-lx-accent' : 'text-lx-muted hover:text-lx-ink'
                     }`}
                   >
                     <Share2 className="h-3 w-3" />
@@ -503,7 +503,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                     onClick={(e) => startEditSession(e, s)}
                     title="대화 이름 변경"
                     aria-label="대화 이름 변경"
-                    className="rounded p-1 text-[#71717a] transition hover:bg-black/[0.07] hover:text-[#18181b]"
+                    className="rounded p-1 text-lx-muted transition hover:bg-black/[0.07] hover:text-lx-ink"
                   >
                     <Pencil className="h-3 w-3" />
                   </button>
@@ -515,7 +515,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                     }}
                     title="대화 삭제"
                     aria-label="대화 삭제"
-                    className="rounded p-1 text-[#8a8a8e] transition hover:bg-red-50 hover:text-red-600"
+                    className="rounded p-1 text-lx-faint transition hover:bg-red-50 hover:text-red-600"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -531,7 +531,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
             onClick={(e) => e.stopPropagation()}
             className="mt-1 space-y-0.5 rounded-xl border border-black/[0.1] bg-white p-1.5 shadow-lg"
           >
-            <p className="px-2 py-0.5 text-[10px] font-semibold text-[#8a8a8e]">공유 범위 선택</p>
+            <p className="px-2 py-0.5 text-[11.5px] font-semibold text-lx-faint">공유 범위 선택</p>
             <button
               type="button"
               onClick={() => {
@@ -539,7 +539,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                 void onSetSessionScope(s.id, { is_shared: false, group_id: '' });
               }}
               className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition ${
-                !gid && !isShared ? 'bg-[#0f4c81]/10 font-semibold text-[#0f4c81]' : 'text-[#3f3f46] hover:bg-[#f7f7f5]'
+                !gid && !isShared ? 'bg-lx-accent-soft font-semibold text-lx-accent' : 'text-lx-ink-2 hover:bg-lx-hover'
               }`}
             >
               <Lock className="h-3 w-3 shrink-0" />
@@ -555,7 +555,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                   void onSetSessionScope(s.id, { is_shared: false, group_id: g.id });
                 }}
                 className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition ${
-                  gid === g.id ? 'bg-[#0f4c81]/10 font-semibold text-[#0f4c81]' : 'text-[#3f3f46] hover:bg-[#f7f7f5]'
+                  gid === g.id ? 'bg-lx-accent-soft font-semibold text-lx-accent' : 'text-lx-ink-2 hover:bg-lx-hover'
                 }`}
               >
                 <Users className="h-3 w-3 shrink-0" />
@@ -570,7 +570,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                 void onSetSessionScope(s.id, { is_shared: true, group_id: '' });
               }}
               className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition ${
-                !gid && isShared ? 'bg-[#0f4c81]/10 font-semibold text-[#0f4c81]' : 'text-[#3f3f46] hover:bg-[#f7f7f5]'
+                !gid && isShared ? 'bg-lx-accent-soft font-semibold text-lx-accent' : 'text-lx-ink-2 hover:bg-lx-hover'
               }`}
             >
               <Globe className="h-3 w-3 shrink-0" />
@@ -584,7 +584,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                 setShareMenuSessionId(null);
                 onOpenGroups();
               }}
-              className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-[11px] font-medium text-[#0f4c81] hover:bg-[#0f4c81]/5"
+              className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-[11.5px] font-medium text-lx-accent hover:bg-lx-accent-soft"
             >
               <span>그룹 관리 · 초대 참여</span>
               <ChevronRight className="h-3 w-3" />
@@ -628,10 +628,10 @@ export const SourcesPanel: React.FC<Props> = memo(({
       )}
 
       {dragging && isAdmin && (
-        <div className="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center rounded-xl border border-dashed border-[#18181b] bg-white/95 p-5 text-center backdrop-blur-md">
-          <Upload className="mb-2 h-5 w-5 text-[#18181b]" />
-          <p className="text-xs font-semibold text-[#18181b]">여기에 파일을 놓아 추가</p>
-          <p className="mt-1 text-[11px] text-[#71717a]">PDF · ZIP · DOCX · HWPX · TXT · XLSX</p>
+        <div className="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center rounded-xl border border-dashed border-lx-ink bg-white/95 p-5 text-center backdrop-blur-md">
+          <Upload className="mb-2 h-5 w-5 text-lx-ink" />
+          <p className="text-xs font-semibold text-lx-ink">여기에 파일을 놓아 추가</p>
+          <p className="mt-1 text-[11.5px] text-lx-muted">PDF · ZIP · DOCX · HWPX · TXT · XLSX</p>
         </div>
       )}
 
@@ -639,17 +639,17 @@ export const SourcesPanel: React.FC<Props> = memo(({
         <div className="px-3 pt-3">
           {uploadState.message && (
             <div className="rounded-lg border border-black/[0.08] bg-white px-3 py-2">
-              <div className="flex items-center gap-2 text-[11px] font-medium text-[#18181b]">
-                {uploadState.running && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0f4c81]" />}
+              <div className="flex items-center gap-2 text-[11.5px] font-medium text-lx-ink">
+                {uploadState.running && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-lx-accent" />}
                 <span className="min-w-0 truncate">{uploadState.message}</span>
               </div>
               <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-black/[0.06]">
-                <div className="h-full rounded-full bg-[#18181b] transition-all" style={{ width: `${uploadState.progress}%` }} />
+                <div className="h-full rounded-full bg-lx-ink transition-all" style={{ width: `${uploadState.progress}%` }} />
               </div>
             </div>
           )}
           {error && (
-            <div className="mt-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-700">
+            <div className="mt-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11.5px] text-red-700">
               {error}
             </div>
           )}
@@ -667,7 +667,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                 title={sourcesCollapsed ? '자료 공간 펼치기' : '자료 공간 한 줄로 줄이기'}
                 aria-label={sourcesCollapsed ? '자료 공간 펼치기' : '자료 공간 한 줄로 줄이기'}
                 aria-expanded={!sourcesCollapsed}
-                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[#52525b] transition hover:bg-black/[0.06] hover:text-[#18181b]"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-lx-ink-2 transition hover:bg-black/[0.06] hover:text-lx-ink"
               >
                 {sourcesCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
               </button>
@@ -675,11 +675,11 @@ export const SourcesPanel: React.FC<Props> = memo(({
                 type="button"
                 onClick={toggleSourcesCollapsed}
                 title={sourcesCollapsed ? '자료 공간 펼치기' : '자료 공간 한 줄로 줄이기'}
-                className="chip-nowrap text-[11px] font-semibold tracking-tight text-[#52525b] hover:text-[#18181b]"
+                className="chip-nowrap text-[11.5px] font-semibold tracking-tight text-lx-ink-2 hover:text-lx-ink"
               >
                 검색 자료
               </button>
-              <span className="chip-nowrap rounded bg-[#0f4c81]/10 px-1.5 py-0.5 tabular-nums-safe text-[10.5px] font-semibold text-[#0f4c81]">
+              <span className="chip-nowrap rounded bg-lx-accent-soft px-1.5 py-0.5 tabular-nums-safe text-[11.5px] font-semibold text-lx-accent">
                 {selectedOnShelfCount}/{shelfDocs.length}
               </span>
             </div>
@@ -691,7 +691,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                   onClick={() => onOpenLibrary('library')}
                   title={`자료 라이브러리 열기 (전체 ${allDocumentCount}권)`}
                   aria-label="자료 라이브러리 열기"
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#0f4c81] transition hover:bg-[#0f4c81]/10"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-lx-accent transition hover:bg-lx-accent-soft"
                 >
                   <Library className="h-3 w-3" />
                   <span>서고 {allDocumentCount}</span>
@@ -702,7 +702,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                     type="button"
                     onClick={() => onSelectAll(!allSelected)}
                     title={allSelected ? '선택한 자료 모두 해제' : '작업대 자료 모두 선택'}
-                    className="chip-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#71717a] transition hover:bg-black/[0.05] hover:text-[#18181b]"
+                    className="chip-nowrap rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-lx-muted transition hover:bg-black/[0.05] hover:text-lx-ink"
                   >
                     {allSelected ? '해제' : '전체'}
                   </button>
@@ -714,7 +714,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                   onClick={() => fileInputRef.current?.click()}
                   title="문서 자료 추가 (드래그&드롭 가능)"
                   aria-label="문서 자료 추가"
-                  className="chip-nowrap inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#18181b] transition hover:bg-black/[0.06]"
+                  className="chip-nowrap inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-lx-ink transition hover:bg-black/[0.06]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>추가</span>
@@ -736,7 +736,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                   <Library className="h-3.5 w-3.5 shrink-0 text-lx-accent" />
                   <span className="truncate text-[12px] font-semibold text-lx-ink">자료 라이브러리</span>
                 </div>
-                <div className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] font-medium text-lx-muted tabular-nums-safe">
+                <div className="flex shrink-0 items-center gap-1 font-mono text-[11.5px] font-medium text-lx-muted tabular-nums-safe">
                   <span className="chip-nowrap">{allDocumentCount}권</span>
                   <ChevronRight className="h-3.5 w-3.5" />
                 </div>
@@ -744,14 +744,14 @@ export const SourcesPanel: React.FC<Props> = memo(({
 
               {shelfDocs.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-black/[0.12] bg-white/60 p-4 text-center">
-                  <p className="text-xs font-medium text-[#71717a]">
+                  <p className="text-xs font-medium text-lx-muted">
                     {allDocumentCount > 0 ? '작업대에 불러온 자료가 없습니다' : '설치된 PDF 자료가 없습니다'}
                   </p>
                   {allDocumentCount > 0 ? (
                     <button
                       type="button"
                       onClick={() => onOpenLibrary('library')}
-                      className="chip-nowrap mt-2 inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#27272a]"
+                      className="chip-nowrap mt-2 inline-flex items-center gap-1 rounded-lg bg-lx-ink px-2.5 py-1 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
                     >
                       <Library className="h-3 w-3" />
                       <span>라이브러리에서 불러오기</span>
@@ -761,7 +761,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                       <button
                         type="button"
                         onClick={() => onOpenLibrary('download')}
-                        className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#0f4c81] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0c3d68]"
+                        className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-2.5 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink hover:bg-lx-accent-hover"
                       >
                         <CloudDownload className="h-3 w-3" />
                         <span>서버에서 PDF 코드로 받기</span>
@@ -770,7 +770,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] hover:bg-[#f7f7f5]"
+                          className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
                         >
                           <Upload className="h-3 w-3" />
                           <span>내 PC 파일 직접 올리기</span>
@@ -783,8 +783,8 @@ export const SourcesPanel: React.FC<Props> = memo(({
                 <div className="space-y-2.5">
                   {pinnedDocs.length > 0 && (
                     <div className="space-y-1">
-                      <p className="flex items-center gap-1 px-1.5 text-[10px] font-semibold text-[#8a8a8e]">
-                        <Pin className="h-2.5 w-2.5 text-[#0f4c81]" />
+                      <p className="flex items-center gap-1 px-1.5 text-[11.5px] font-semibold text-lx-faint">
+                        <Pin className="h-2.5 w-2.5 text-lx-accent" />
                         <span>고정됨</span>
                       </p>
                       {pinnedDocs.map((doc) => renderDocRow(doc, true))}
@@ -794,7 +794,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                   {loadedDocs.length > 0 && (
                     <div className="space-y-1">
                       {pinnedDocs.length > 0 && (
-                        <p className="px-1.5 text-[10px] font-semibold text-[#8a8a8e]">작업대 자료</p>
+                        <p className="px-1.5 text-[11.5px] font-semibold text-lx-faint">작업대 자료</p>
                       )}
                       {loadedDocs.map((doc) => renderDocRow(doc, false))}
                     </div>
@@ -810,13 +810,13 @@ export const SourcesPanel: React.FC<Props> = memo(({
         {/* Section 2: Saved Chat Pages (Private / Group Collaborative / Team) */}
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="mb-1.5 flex items-center justify-between gap-1.5 px-1.5">
-            <span className="text-[11px] font-semibold tracking-tight text-[#52525b]">대화</span>
+            <span className="text-[11.5px] font-semibold tracking-tight text-lx-ink-2">대화</span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={onOpenGroups}
                 title="그룹 초대 · 참여 관리"
-                className="chip-nowrap inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#0f4c81] transition hover:bg-[#0f4c81]/10"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-lx-accent transition hover:bg-lx-accent-soft"
               >
                 <Users className="h-3 w-3" />
                 <span>그룹{groups.length > 0 ? ` ${groups.length}` : ''}</span>
@@ -824,7 +824,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               <button
                 type="button"
                 onClick={onNewChat}
-                className="chip-nowrap inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#52525b] transition hover:bg-black/[0.05] hover:text-[#18181b]"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-black/[0.05] hover:text-lx-ink"
               >
                 <SquarePen className="h-3 w-3" />
                 <span>새 대화</span>
@@ -833,26 +833,26 @@ export const SourcesPanel: React.FC<Props> = memo(({
           </div>
 
           {sessions.length === 0 ? (
-            <p className="px-2 py-2 text-[11px] leading-relaxed text-[#8a8a8e]">
+            <p className="px-2 py-2 text-[11.5px] leading-relaxed text-lx-faint">
               저장된 대화가 없습니다. 질문을 시작하거나 그룹 초대를 받으면 여기에 표시됩니다.
             </p>
           ) : (
             <div className="space-y-3">
               {groupSessions.length > 0 && (
                 <div className="space-y-0.5">
-                  <p className="px-2 text-[10px] font-semibold text-[#0f4c81]">그룹 공동 대화</p>
+                  <p className="px-2 text-[11.5px] font-semibold text-lx-accent">그룹 공동 대화</p>
                   {groupSessions.map(renderSessionRow)}
                 </div>
               )}
               {privateSessions.length > 0 && (
                 <div className="space-y-0.5">
-                  <p className="px-2 text-[10.5px] font-semibold text-[#6b6a66]">내 비공개 대화</p>
+                  <p className="px-2 text-[11.5px] font-semibold text-lx-muted">내 비공개 대화</p>
                   {privateSessions.map(renderSessionRow)}
                 </div>
               )}
               {teamSessions.length > 0 && (
                 <div className="space-y-0.5">
-                  <p className="px-2 text-[10.5px] font-semibold text-[#6b6a66]">전체 팀 공유</p>
+                  <p className="px-2 text-[11.5px] font-semibold text-lx-muted">전체 팀 공유</p>
                   {teamSessions.map(renderSessionRow)}
                 </div>
               )}

@@ -444,8 +444,8 @@ def optimize_storage(
         if md_dir.exists():
             for mf in list(md_dir.iterdir()):
                 if mf.is_file() and (mf.name.endswith(".md") or mf.name.endswith(".md.gz")):
-                    prefix = mf.name.split("_", 1)[0] + "_" + (mf.name.split("_", 2)[1] if len(mf.name.split("_", 2)) > 1 else "")
-                    if mf.name.startswith("doc_") and prefix not in live_doc_ids:
+                    is_live = any(mf.name.startswith(f"{did}_") for did in live_doc_ids)
+                    if mf.name.startswith("doc_") and not is_live:
                         try:
                             mf.unlink(missing_ok=True)
                         except OSError:
@@ -501,7 +501,7 @@ def optimize_storage(
     # 7. Deduplicate redundant SQLite columns (keeps chunks_fts 100% intact) & VACUUM
     if compact_db:
         try:
-            with db.connect() as conn:
+            with db.write_tx() as conn:
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS chunk_parents (
@@ -524,11 +524,18 @@ def optimize_storage(
                     """
                     INSERT OR REPLACE INTO chunk_parents(doc_id, parent_key, content)
                     SELECT doc_id, parent_key, parent_content
-                    FROM chunks
-                    WHERE parent_content != '' AND parent_key != ''
-                      AND LENGTH(parent_content) > LENGTH(content) + 60
-                      AND LENGTH(parent_content) <= 4000
-                    GROUP BY doc_id, parent_key
+                    FROM (
+                        SELECT doc_id, parent_key, parent_content,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY doc_id, parent_key
+                                   ORDER BY LENGTH(parent_content) DESC, id ASC
+                               ) AS rn
+                        FROM chunks
+                        WHERE parent_content != '' AND parent_key != ''
+                          AND LENGTH(parent_content) > LENGTH(content) + 60
+                          AND LENGTH(parent_content) <= 4000
+                    )
+                    WHERE rn = 1
                     """
                 )
                 c3 = conn.execute(

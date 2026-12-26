@@ -58,22 +58,22 @@ export const STATUS_META: Record<
   unwritten: {
     label: '미작성',
     next: 'draft',
-    cls: 'bg-[#f2f3f0] text-[#787774] border-[#dfe2dd]',
+    cls: 'bg-lx-subtle text-lx-muted border-lx-border',
   },
   draft: {
     label: '초안',
     next: 'confirmed',
-    cls: 'bg-[#eaf1f6] text-[#134b7a] border-[#c5d8ea]',
+    cls: 'bg-lx-accent-soft text-lx-accent border-lx-accent-border',
   },
   confirmed: {
     label: '확정',
     next: 'completed',
-    cls: 'bg-[#eef4ee] text-[#2f6638] border-[#cde0cf]',
+    cls: 'bg-lx-positive-bg text-lx-positive-ink border-lx-positive-ink/25',
   },
   completed: {
     label: '강의완료',
     next: 'unwritten',
-    cls: 'bg-[#191919] text-white border-[#191919]',
+    cls: 'bg-lx-ink text-lx-surface border-lx-ink',
   },
 };
 

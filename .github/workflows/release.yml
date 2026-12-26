@@ -71,18 +71,37 @@ jobs:
           npm ci
           Pop-Location
 
-      - name: Sync version & run safety tests
+      - name: Run full test suite, static guards & frontend build
         shell: pwsh
         run: |
-          python -X utf8 -c "from scripts.publish_release import sync_version_files; sync_version_files('${{ steps.meta.outputs.version }}')"
-          python -X utf8 -m pytest -q tests/test_standardization_workspace.py tests/test_ai_and_updater.py
-
-      - name: Build Frontend & Windows EXE Patch Package
-        shell: pwsh
-        run: |
+          python -X utf8 -m pytest -q tests/test_v110_perf_and_quality.py
+          python -X utf8 -m pytest -q
+          python -X utf8 -c "
+          import pathlib, re
+          fe = pathlib.Path('frontend/src')
+          for p in fe.rglob('*'):
+              if p.is_file() and p.suffix in {'.ts', '.tsx', '.css'}:
+                  txt = p.read_text(encoding='utf-8')
+                  assert '!important' not in txt, f'!important found in {p}'
+                  assert 'window.confirm(' not in txt, f'window.confirm found in {p}'
+                  assert 'window.alert(' not in txt, f'window.alert found in {p}'
+          for p in pathlib.Path('core').rglob('*.py'):
+              txt = p.read_text(encoding='utf-8')
+              for m in re.finditer(r'find_tables\(([^)]*)\)', txt):
+                  assert 'use_layout=False' in m.group(1), f'find_tables without use_layout=False in {p}'
+          print('Static guards PASSED')
+          "
           Push-Location frontend
+          npx tsc --noEmit
           npm run build
           Pop-Location
+
+      - name: Sync version & build Windows EXE Patch Package
+        shell: pwsh
+        env:
+          LEXIA_UPDATE_PRIVATE_KEY: ${{ secrets.LEXIA_UPDATE_PRIVATE_KEY }}
+        run: |
+          python -X utf8 -c "from scripts.publish_release import sync_version_files; sync_version_files('${{ steps.meta.outputs.version }}')"
           python -X utf8 packaging/windows/build_exe.py
           python -X utf8 scripts/publish_release.py --version "${{ steps.meta.outputs.version }}" --repo "${{ github.repository }}" --notes-file "build_release_notes.md" --skip-build --local-only
 

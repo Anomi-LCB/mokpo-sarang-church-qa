@@ -158,12 +158,12 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-[#fafaf9] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.08] bg-lx-surface px-5 py-3.5">
           <div>
-            <h3 className="text-sm font-semibold text-[#18181b]">
+            <h3 className="text-sm font-semibold text-lx-ink">
               {tpl.church_name || '교회'} 표준화실 규격 · 결재선 · PDF 표지 맞춤 설정
             </h3>
-            <p className="text-[11px] text-[#71717a]">
+            <p className="text-[11.5px] text-lx-muted">
               2025년 사랑의교회 시행세칙(제53조 10개 부서 · 제11장 위임전결규정)을 기본값으로 하며, 교회 실정에 맞게 자유롭게 편집할 수 있습니다.
             </p>
           </div>
@@ -171,19 +171,19 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1.5 text-[#71717a] hover:bg-black/[0.06]"
+            className="rounded-lg p-1.5 text-lx-muted hover:bg-black/[0.06]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Sub-Tabs */}
-        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-black/[0.07] bg-[#f7f7f5] px-4 pt-2">
+        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-black/[0.07] bg-lx-subtle px-4 pt-2">
           <button
             type="button"
             onClick={() => setTab('categories')}
             className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold ${
-              tab === 'categories' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a]'
+              tab === 'categories' ? 'border-lx-ink text-lx-ink' : 'border-transparent text-lx-muted'
             }`}
           >
             <FolderKanban className="h-3.5 w-3.5" />
@@ -193,7 +193,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
             type="button"
             onClick={() => setTab('approvals')}
             className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold ${
-              tab === 'approvals' ? 'border-[#0f4c81] text-[#0f4c81]' : 'border-transparent text-[#71717a]'
+              tab === 'approvals' ? 'border-lx-accent text-lx-accent' : 'border-transparent text-lx-muted'
             }`}
           >
             <Stamp className="h-3.5 w-3.5" />
@@ -203,7 +203,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
             type="button"
             onClick={() => setTab('cover')}
             className={`chip-nowrap inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold ${
-              tab === 'cover' ? 'border-[#18181b] text-[#18181b]' : 'border-transparent text-[#71717a]'
+              tab === 'cover' ? 'border-lx-ink text-lx-ink' : 'border-transparent text-lx-muted'
             }`}
           >
             <FileText className="h-3.5 w-3.5" />
@@ -224,8 +224,8 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <h4 className="text-xs font-semibold text-[#18181b]">교회 부서 · 행정 분류 목록</h4>
-                    <p className="text-[11px] text-[#71717a]">
+                    <h4 className="text-xs font-semibold text-lx-ink">교회 부서 · 행정 분류 목록</h4>
+                    <p className="text-[11.5px] text-lx-muted">
                       게시글 개설 선택지, AI 교차 분류 자동 감지 키워드, PDF 편찬 시 기본 결재선에 즉시 반영됩니다.
                     </p>
                   </div>
@@ -241,7 +241,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                         },
                       ])
                     }
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#27272a]"
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-ink px-3 py-1.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>분류 추가</span>
@@ -252,10 +252,10 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   {categories.map((cat, idx) => (
                     <div
                       key={idx}
-                      className="grid grid-cols-1 gap-2 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-3 sm:grid-cols-12 sm:items-center"
+                      className="grid grid-cols-1 gap-2 rounded-xl border border-black/[0.08] bg-lx-surface p-3 sm:grid-cols-12 sm:items-center"
                     >
                       <div className="sm:col-span-3">
-                        <label className="mb-0.5 block text-[10px] font-medium text-[#71717a]">분류 · 부서명</label>
+                        <label className="mb-0.5 block text-[11.5px] font-medium text-lx-muted">분류 · 부서명</label>
                         <input
                           type="text"
                           value={cat.name}
@@ -265,11 +265,11 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                             )
                           }
                           placeholder="예: 예배선교부"
-                          className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#18181b]"
+                          className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-semibold text-lx-ink"
                         />
                       </div>
                       <div className="sm:col-span-3">
-                        <label className="mb-0.5 block text-[10px] font-medium text-[#71717a]">자동 적용 결재선</label>
+                        <label className="mb-0.5 block text-[11.5px] font-medium text-lx-muted">자동 적용 결재선</label>
                         <select
                           value={cat.approval_preset_id}
                           onChange={(e) =>
@@ -289,7 +289,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                         </select>
                       </div>
                       <div className="sm:col-span-5">
-                        <label className="mb-0.5 block text-[10px] font-medium text-[#71717a]">
+                        <label className="mb-0.5 block text-[11.5px] font-medium text-lx-muted">
                           AI 교차 분류 감지 키워드 (쉼표 구분)
                         </label>
                         <CommaKeywordInput
@@ -300,7 +300,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                             )
                           }
                           placeholder="예배, 성찬, 찬양, 주보..."
-                          className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-[#3f3f46]"
+                          className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-lx-ink-2"
                         />
                       </div>
                       <div className="flex justify-end sm:col-span-1">
@@ -309,7 +309,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                           disabled={categories.length <= 1}
                           onClick={() => setCategories(categories.filter((_, i) => i !== idx))}
                           title="분류 삭제"
-                          className="rounded-lg p-1.5 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                          className="rounded-lg p-1.5 text-lx-faint hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -321,19 +321,19 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
 
               {/* Work Type Presets */}
               <div className="space-y-2 rounded-xl border border-black/[0.08] p-4">
-                <h4 className="text-xs font-semibold text-[#18181b]">표준화 작업 형태 목록</h4>
+                <h4 className="text-xs font-semibold text-lx-ink">표준화 작업 형태 목록</h4>
                 <div className="flex flex-wrap gap-1.5">
                   {workTypes.map((wt, i) => (
                     <span
                       key={i}
-                      className="chip-nowrap inline-flex items-center gap-1 rounded-full border border-black/[0.1] bg-[#f7f7f5] px-2.5 py-1 text-[11px] font-medium text-[#18181b]"
+                      className="chip-nowrap inline-flex items-center gap-1 rounded-full border border-black/[0.1] bg-lx-subtle px-2.5 py-1 text-[11.5px] font-medium text-lx-ink"
                     >
                       <span>{wt}</span>
                       {workTypes.length > 1 && (
                         <button
                           type="button"
                           onClick={() => setWorkTypes(workTypes.filter((_, idx) => idx !== i))}
-                          className="text-[#8a8a8e] hover:text-red-600"
+                          className="text-lx-faint hover:text-red-600"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -358,7 +358,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                         setNewWorkType('');
                       }
                     }}
-                    className="chip-nowrap rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+                    className="chip-nowrap rounded-lg bg-lx-ink px-3 py-1.5 text-xs font-semibold text-lx-surface disabled:opacity-40"
                   >
                     추가
                   </button>
@@ -369,8 +369,8 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h4 className="text-xs font-semibold text-[#18181b]">교회 실제 결재선 프리셋</h4>
-                  <p className="text-[11px] text-[#71717a]">
+                  <h4 className="text-xs font-semibold text-lx-ink">교회 실제 결재선 프리셋</h4>
+                  <p className="text-[11.5px] text-lx-muted">
                     결재 칸은 쉼표(,)로 구분해 최대 7단계까지 자유롭게 구성할 수 있습니다. (예: 총무, 부장, 지도교역자, 당회장)
                   </p>
                 </div>
@@ -387,7 +387,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                       },
                     ])
                   }
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-[#0f4c81] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0c3d68]"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-[11.5px] font-semibold text-lx-accent-ink hover:bg-lx-accent-hover"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>결재선 추가</span>
@@ -405,9 +405,9 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                           onChange={(e) =>
                             setPresets(presets.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
                           }
-                          className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-2.5 py-1.5 text-xs font-semibold text-[#18181b]"
+                          className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-2.5 py-1.5 text-xs font-semibold text-lx-ink"
                         />
-                        <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[#52525b]">
+                        <label className="chip-nowrap inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-lx-ink-2">
                           <input
                             type="radio"
                             name="default_ap_preset"
@@ -422,7 +422,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                         <button
                           type="button"
                           onClick={() => setPresets(presets.filter((_, i) => i !== idx))}
-                          className="rounded-lg p-1.5 text-[#a1a1aa] hover:bg-red-50 hover:text-red-600"
+                          className="rounded-lg p-1.5 text-lx-faint hover:bg-red-50 hover:text-red-600"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -431,7 +431,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
 
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-[#52525b]">
+                        <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">
                           결재 단계 (쉼표로 구분 · 왼쪽→오른쪽 순서)
                         </label>
                         <CommaKeywordInput
@@ -443,11 +443,11 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                             )
                           }
                           placeholder="총무, 부장, 지도교역자, 당회장"
-                          className="w-full rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1.5 text-xs"
+                          className="w-full rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1.5 text-xs"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-[#52525b]">근거 규정 표기</label>
+                        <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">근거 규정 표기</label>
                         <input
                           type="text"
                           value={p.basis}
@@ -455,27 +455,27 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                             setPresets(presets.map((x, i) => (i === idx ? { ...x, basis: e.target.value } : x)))
                           }
                           placeholder="예: 시행세칙 제11장 위임전결규정 제127조 [별표]"
-                          className="w-full rounded-lg border border-black/[0.1] bg-[#fafaf9] px-2.5 py-1.5 text-xs"
+                          className="w-full rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1.5 text-xs"
                         />
                       </div>
                     </div>
 
                     {/* Live Authentic Korean Approval Box Preview */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#fafaf9] px-3 py-2">
-                      <span className="text-[11px] text-[#71717a]">PDF·Word 결재란 미리보기</span>
-                      <table className="border-collapse bg-white text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-lx-surface px-3 py-2">
+                      <span className="text-[11.5px] text-lx-muted">PDF·Word 결재란 미리보기</span>
+                      <table className="border-collapse bg-white text-[11.5px]">
                         <tbody>
                           <tr>
                             <th
                               rowSpan={2}
-                              className="border border-zinc-500 bg-[#ecece9] px-1.5 py-1 text-center font-bold leading-tight text-[#18181b]"
+                              className="border border-zinc-500 bg-lx-pill px-1.5 py-1 text-center font-bold leading-tight text-lx-ink"
                             >
                               결<br />재
                             </th>
                             {(p.slots.length ? p.slots : ['담당']).map((s, si) => (
                               <th
                                 key={si}
-                                className="min-w-[52px] border border-zinc-500 bg-[#f4f4f2] px-2 py-1 text-center font-semibold text-[#18181b]"
+                                className="min-w-[52px] border border-zinc-500 bg-lx-subtle px-2 py-1 text-center font-semibold text-lx-ink"
                               >
                                 {s}
                               </th>
@@ -501,31 +501,31 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                 className="rounded-xl border border-black/[0.1] bg-white p-4 shadow-xs"
                 style={{ borderLeft: `8px solid ${tpl.accent_color}` }}
               >
-                <div className="flex items-center justify-between border-b border-black/[0.08] pb-2 text-[11px] text-[#52525b]">
+                <div className="flex items-center justify-between border-b border-black/[0.08] pb-2 text-[11.5px] text-lx-ink-2">
                   <span>{tpl.denomination_header}</span>
-                  <span className="rounded bg-[#18181b] px-2 py-0.5 text-[10px] font-bold text-white">v1.0</span>
+                  <span className="rounded bg-lx-ink px-2 py-0.5 text-[11.5px] font-bold text-lx-surface">v1.0</span>
                 </div>
                 <div className="flex flex-wrap items-end justify-between gap-3 py-4">
                   <div>
-                    <p className="text-[10.5px] font-bold" style={{ color: tpl.accent_color }}>
+                    <p className="text-[11.5px] font-bold" style={{ color: tpl.accent_color }}>
                       예배선교부 · 규정·서식 표준화
                     </p>
-                    <h4 className="mt-0.5 text-lg font-extrabold text-[#18181b]">
+                    <h4 className="mt-0.5 text-lg font-extrabold text-lx-ink">
                       {tpl.church_name} 공식 행정 표준 규정집 (표지 미리보기)
                     </h4>
                   </div>
                   {tpl.show_cover_approval_box && (
-                    <table className="border-collapse bg-white text-[10.5px]">
+                    <table className="border-collapse bg-white text-[11.5px]">
                       <tbody>
                         <tr>
                           <th
                             rowSpan={2}
-                            className="border border-zinc-500 bg-[#ecece9] px-1.5 py-0.5 text-center font-bold leading-tight"
+                            className="border border-zinc-500 bg-lx-pill px-1.5 py-0.5 text-center font-bold leading-tight"
                           >
                             결<br />재
                           </th>
                           {previewPreset.slots.map((s, si) => (
-                            <th key={si} className="min-w-[46px] border border-zinc-500 bg-[#f4f4f2] px-2 py-0.5 text-center font-semibold">
+                            <th key={si} className="min-w-[46px] border border-zinc-500 bg-lx-subtle px-2 py-0.5 text-center font-semibold">
                               {s}
                             </th>
                           ))}
@@ -540,18 +540,18 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   )}
                 </div>
                 {tpl.show_delegation_footnote && (
-                  <p className="mb-2 text-[10.5px] text-[#71717a]">{tpl.delegation_footnote}</p>
+                  <p className="mb-2 text-[11.5px] text-lx-muted">{tpl.delegation_footnote}</p>
                 )}
-                <div className="flex items-center justify-between border-t-2 border-[#18181b] pt-2 text-[11px] font-semibold text-[#27272a]">
+                <div className="flex items-center justify-between border-t-2 border-lx-ink pt-2 text-[11.5px] font-semibold text-lx-ink">
                   <span>{tpl.footer_left}</span>
                   <span>{tpl.footer_right}</span>
                 </div>
               </div>
 
               {/* Cover & Form Fields Editor */}
-              <div className="grid grid-cols-1 gap-3 rounded-xl border border-black/[0.08] bg-[#fafaf9] p-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-black/[0.08] bg-lx-surface p-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">표지 최상단 교단·문서 표기</label>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">표지 최상단 교단·문서 표기</label>
                   <input
                     type="text"
                     value={tpl.denomination_header}
@@ -560,7 +560,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">교회명</label>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">교회명</label>
                   <input
                     type="text"
                     value={tpl.church_name}
@@ -569,7 +569,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">편찬 위원회·주관 명칭</label>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">편찬 위원회·주관 명칭</label>
                   <input
                     type="text"
                     value={tpl.committee_label}
@@ -578,7 +578,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">표지 하단 좌측 문구</label>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">표지 하단 좌측 문구</label>
                   <input
                     type="text"
                     value={tpl.footer_left}
@@ -587,7 +587,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">표지 하단 우측 문구</label>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">표지 하단 우측 문구</label>
                   <input
                     type="text"
                     value={tpl.footer_right}
@@ -596,7 +596,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">표준 서식 기본 수신처</label>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">표준 서식 기본 수신처</label>
                   <input
                     type="text"
                     value={tpl.default_recipient}
@@ -605,7 +605,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#18181b]">표준 서식 제출 문구</label>
+                  <label className="mb-1 block text-[11.5px] font-semibold text-lx-ink">표준 서식 제출 문구</label>
                   <input
                     type="text"
                     value={tpl.default_submit_statement}
@@ -616,16 +616,16 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
 
                 {/* Accent Color Swatches */}
                 <div className="sm:col-span-2">
-                  <label className="mb-1.5 block text-[11px] font-semibold text-[#18181b]">표지 · 장 구분 강조 색상</label>
+                  <label className="mb-1.5 block text-[11.5px] font-semibold text-lx-ink">표지 · 장 구분 강조 색상</label>
                   <div className="flex flex-wrap items-center gap-2">
                     {ACCENT_SWATCHES.map((sw) => (
                       <button
                         key={sw.hex}
                         type="button"
                         onClick={() => setTpl({ ...tpl, accent_color: sw.hex })}
-                        className={`chip-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                        className={`chip-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-medium ${
                           tpl.accent_color === sw.hex
-                            ? 'border-[#18181b] bg-white ring-1 ring-[#18181b]'
+                            ? 'border-lx-ink bg-white ring-1 ring-lx-ink'
                             : 'border-black/[0.1] bg-white'
                         }`}
                       >
@@ -637,7 +637,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                 </div>
 
                 <div className="space-y-2 border-t border-black/[0.06] pt-3 sm:col-span-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#18181b]">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-lx-ink">
                     <input
                       type="checkbox"
                       checked={tpl.show_cover_approval_box}
@@ -646,7 +646,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                     />
                     <span>PDF 공식 표지에 교회 결재란(결재선 박스) 함께 표시</span>
                   </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#18181b]">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-lx-ink">
                     <input
                       type="checkbox"
                       checked={tpl.show_delegation_footnote}
@@ -670,12 +670,12 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] bg-[#fafaf9] px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] bg-lx-surface px-5 py-3">
           <button
             type="button"
             disabled={saving}
             onClick={() => void handleReset()}
-            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-medium text-[#52525b] hover:bg-[#f4f4f5]"
+            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-medium text-lx-ink-2 hover:bg-lx-hover"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>{tpl.church_name || '표준'} 기본값 복원</span>
@@ -685,7 +685,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
             <button
               type="button"
               onClick={onClose}
-              className="chip-nowrap rounded-lg px-3.5 py-2 text-xs font-medium text-[#71717a] hover:bg-black/[0.05]"
+              className="chip-nowrap rounded-lg px-3.5 py-2 text-xs font-medium text-lx-muted hover:bg-black/[0.05]"
             >
               취소
             </button>
@@ -693,7 +693,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
               type="button"
               disabled={saving}
               onClick={() => void handleSave()}
-              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a] disabled:opacity-50"
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-ink px-4 py-2 text-xs font-semibold text-lx-surface hover:opacity-90 disabled:opacity-50"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               <span>규격 · 결재선 저장</span>

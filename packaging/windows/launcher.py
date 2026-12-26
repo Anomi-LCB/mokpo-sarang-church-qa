@@ -18,7 +18,7 @@ if not getattr(sys, "frozen", False) and str(ROOT) not in sys.path:
 
 os.environ.setdefault("PYTHONUTF8", "1")
 
-from core.config import APP_NAME, DEFAULT_PORT, get_base_dir, get_data_dir, get_resource_dir
+from core.config import APP_NAME, APP_VERSION, DEFAULT_PORT, get_base_dir, get_data_dir, get_resource_dir
 
 APP_USER_MODEL_ID = "MokpoSarangChurch.AdminQA"
 
@@ -182,23 +182,111 @@ def _pick_port_or_existing(preferred_port: int, span: int = 25) -> tuple[int, bo
     raise RuntimeError(f"사용 가능한 포트를 찾을 수 없습니다 ({preferred_port}~{preferred_port + span - 1}).")
 
 
+def _compute_webview_build_marker() -> str:
+    import hashlib
+
+    idx = get_resource_dir() / "frontend" / "dist" / "index.html"
+    if not idx.exists():
+        idx = get_base_dir() / "frontend" / "dist" / "index.html"
+    bhash = "dev"
+    if idx.exists():
+        try:
+            bhash = hashlib.sha1(idx.read_bytes()).hexdigest()[:12]
+        except OSError:
+            pass
+    return f"{APP_VERSION}:{bhash}"
+
+
 def _clean_stale_webview_service_worker(profile_dir: Path) -> None:
     """
-    Remove ONLY Chromium's Service Worker cache from the desktop WebView2 profile before boot.
-    - Preserves 100% of Local Storage (내 기본 정보, 다크 모드, 토큰 절약 설정), IndexedDB, and Cookies.
-    - Permanently heals wedged/corrupted Service Worker registrations left by prior versions or WebView2 runtime upgrades
-      that otherwise hang `on_navigation_start` on a solid #121212 blank screen.
+    Preserve WebView2 `Code Cache`, `Cache`, `Local Storage`, `IndexedDB`, and `Cookies` across launches.
+    Only clear `Service Worker` when APP_VERSION / frontend build_hash marker changes.
     """
     import shutil
 
-    default_dir = profile_dir / "EBWebView" / "Default"
-    for target_name in ("Service Worker", "Code Cache", "Cache"):
-        target = default_dir / target_name
-        if target.exists():
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    marker_file = profile_dir / ".webview2_version_marker"
+    expected_marker = _compute_webview_build_marker()
+    current_marker = ""
+    if marker_file.exists():
+        try:
+            current_marker = marker_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            current_marker = ""
+
+    if current_marker != expected_marker:
+        sw_dir = profile_dir / "EBWebView" / "Default" / "Service Worker"
+        if sw_dir.exists():
             try:
-                shutil.rmtree(target, ignore_errors=True)
+                shutil.rmtree(sw_dir, ignore_errors=True)
             except Exception:
                 pass
+        try:
+            marker_file.write_text(expected_marker, encoding="utf-8")
+        except OSError:
+            pass
+
+
+def _recover_interrupted_update() -> None:
+    """Boot-time crash recovery if an interrupted A/B swap left update_journal.json incomplete."""
+    import shutil
+
+    journal_path = get_data_dir() / "updates" / "update_journal.json"
+    if not journal_path.exists():
+        return
+    try:
+        journal = json.loads(journal_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return
+    if not isinstance(journal, dict):
+        return
+    state = str(journal.get("state") or "")
+    if state not in ("swapping", "verifying_health"):
+        return
+    app_dir = Path(str(journal.get("app_dir") or get_base_dir()))
+    rb_dir = Path(str(journal.get("rollback_dir") or ""))
+    if not rb_dir.exists():
+        return
+    exe_missing = getattr(sys, "frozen", False) and not (app_dir / "목포사랑의교회 행정Q&A.exe").exists()
+    internal_missing = getattr(sys, "frozen", False) and not (app_dir / "_internal").exists()
+    if exe_missing or internal_missing:
+        for item in ("목포사랑의교회 행정Q&A.exe", "_internal", "사용안내.txt"):
+            src = rb_dir / item
+            dst = app_dir / item
+            if src.exists():
+                try:
+                    if dst.exists():
+                        if dst.is_dir():
+                            shutil.rmtree(dst, ignore_errors=True)
+                        else:
+                            dst.unlink(missing_ok=True)
+                    shutil.move(str(src), str(dst))
+                except Exception:
+                    pass
+        journal["state"] = "recovered_on_boot"
+        try:
+            journal_path.write_text(json.dumps(journal, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+
+def _resolve_bind_host(db_path: Path | None = None) -> str:
+    """Bind 127.0.0.1 by default; allow 0.0.0.0 ONLY when LAN opt-in is enabled AND default PINs are changed."""
+    try:
+        from core.database import Database
+        from server.auth import PinAuthManager
+
+        db = Database(db_path=db_path)
+        try:
+            auth = PinAuthManager(db)
+            if auth.is_using_default_pins():
+                return "127.0.0.1"
+            lan_opt_in = (db.get_setting("lan_opt_in", "0") == "1") or (os.environ.get("LEXIA_LAN_MODE") == "1")
+            return "0.0.0.0" if lan_opt_in else "127.0.0.1"
+        finally:
+            db.close_pooled_connections()
+    except Exception:
+        return "127.0.0.1"
 
 
 def _get_webview_storage_dir() -> Path:
@@ -481,10 +569,12 @@ def _run_server_worker(port: int, parent_pid: int) -> None:
     Runs in its OWN OS process & Python GIL so the native desktop window NEVER freezes!
     """
     _setup_noconsole_logging("server.log")
+    _recover_interrupted_update()
     import uvicorn
     from server.main import create_app
 
     os.environ["CHURCH_SEARCH_PORT"] = str(port)
+    bind_host = _resolve_bind_host()
     server_ref: dict[str, uvicorn.Server | None] = {"server": None}
 
     def _graceful_shutdown() -> None:
@@ -495,7 +585,7 @@ def _run_server_worker(port: int, parent_pid: int) -> None:
     app = create_app(port=port, on_shutdown=_graceful_shutdown)
     config = uvicorn.Config(
         app,
-        host="0.0.0.0",
+        host=bind_host,
         port=port,
         log_level="warning",
         log_config=None,
@@ -527,11 +617,13 @@ def _run_server_worker(port: int, parent_pid: int) -> None:
 def _run_headless_server(port: int) -> None:
     """Headless server + system tray mode (used by Windows Startup task and automated tests)."""
     _setup_noconsole_logging("server.log")
+    _recover_interrupted_update()
     import pystray
     import uvicorn
     from server.main import create_app
 
     os.environ["CHURCH_SEARCH_PORT"] = str(port)
+    bind_host = _resolve_bind_host()
     tray_ref: dict[str, Any] = {"icon": None}
     server_ref: dict[str, uvicorn.Server | None] = {"server": None}
 
@@ -549,7 +641,7 @@ def _run_headless_server(port: int) -> None:
     app = create_app(port=port, on_shutdown=_graceful_shutdown)
     config = uvicorn.Config(
         app,
-        host="0.0.0.0",
+        host=bind_host,
         port=port,
         log_level="warning",
         log_config=None,
@@ -653,6 +745,7 @@ def main() -> None:
         return
 
     _setup_noconsole_logging("ui.log")
+    _recover_interrupted_update()
     _set_windows_app_id()
     headless = "--headless" in sys.argv
     preferred_port = int(os.environ.get("CHURCH_SEARCH_PORT", str(DEFAULT_PORT)))

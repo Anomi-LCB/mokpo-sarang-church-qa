@@ -8,8 +8,10 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import urllib.request
 import uuid
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -38,7 +40,9 @@ from core.config import (
 from core.answer_cache import TwoLayerAnswerCache
 from core.church_profile import load_church_profile
 from core.database import Database
-from core.quality_rubric import evaluate_deliverable_quality, polish_korean_prose
+from core.db_pool import shared_pool
+from core.keycite import enrich_citations_with_keycite
+from core.quality_rubric import evaluate_deliverable_quality, polish_korean_prose, recursive_refine_text
 from core.forms import (
     export_editable_docx,
     export_editable_hwpx,
@@ -52,7 +56,16 @@ from core.neural_engine import neural_engine
 from core.report import export_qa_report_docx
 from core.retriever import format_instant_search_answer, retrieve
 from core.verifier import build_double_verify_prompt, verify_citations
-from server.auth import AuthUser, PinAuthManager, get_client_ip, require_admin, require_user
+from server.auth import (
+    COOKIE_NAME,
+    DEVICE_COOKIE_NAME,
+    AuthUser,
+    PinAuthManager,
+    get_client_ip,
+    is_real_non_loopback_lan,
+    require_admin,
+    require_user,
+)
 from server.backup import create_backup, ensure_daily_backup, get_backup_path, list_backups, restore_backup
 from server.cli_providers import (
     NO_EVIDENCE_MESSAGE,
@@ -69,6 +82,7 @@ from server.cli_providers import (
     test_ai_connection,
 )
 from server.discovery import DiscoveryResponder
+from server.emergency_kit import router as emergency_kit_router
 from server.event_bus import RealtimeEventBus
 from server.groups_routes import router as groups_router
 from server.lecture_routes import router as lecture_router
@@ -78,10 +92,13 @@ from server.packs_routes import router as packs_router
 from server.phase2_routes import router as phase2_router
 from server.queue_manager import QueryQueueManager
 from server.std_routes import router as std_router
+from server.studio_routes import router as studio_router
+from server.sync_routes import router as sync_router
 from server.tunnel import (
     NetworkTunnelManager,
     download_and_launch_tailscale_installer,
     get_windows_startup_status,
+    make_qr_data_uri,
     probe_url_health,
     set_windows_startup_enabled,
 )
@@ -94,6 +111,21 @@ from core.std_store import StandardizationStore
 class LoginReq(BaseModel):
     pin: str = Field(..., min_length=1, max_length=64)
     label: str = Field(default="", max_length=40)
+    client_id: str = Field(default="", max_length=48)
+    device_id: str = Field(default="", max_length=48)
+    device_name: str = Field(default="", max_length=60)
+
+
+class QrPairCreateReq(BaseModel):
+    role: str = Field(default="member", max_length=16)
+    label: str = Field(default="", max_length=40)
+    ttl_seconds: int = Field(default=300, ge=30, le=900)
+
+
+class QrPairRedeemReq(BaseModel):
+    code: str = Field(..., min_length=6, max_length=128)
+    device_name: str = Field(default="", max_length=60)
+    device_id: str = Field(default="", max_length=48)
     client_id: str = Field(default="", max_length=48)
 
 
@@ -339,10 +371,11 @@ def create_app(
         app.state.events = RealtimeEventBus()
         app.state.discovery = discovery
         app.state.ollama = OllamaManager()
-        from collections import OrderedDict
         app.state.jobs = OrderedDict()
         app.state.offline_bundle_cache = OrderedDict()
         app.state.answer_cache = TwoLayerAnswerCache()
+        app.state.perf_latencies = deque(maxlen=500)
+        app.state.perf_req_count = 0
         # Pre-warm Kiwi Korean tokenizer in background so first instant search skips ~1.4s cold start
         import threading
         from core.korean_nlp import get_kiwi
@@ -375,6 +408,9 @@ def create_app(
     app.include_router(lecture_router)
     app.include_router(library_folder_router)
     app.include_router(phase2_router)
+    app.include_router(sync_router)
+    app.include_router(emergency_kit_router)
+    app.include_router(studio_router)
 
     # Hardened CORS: reflect only local/LAN/Tailscale-IP origins (never wildcard *.trycloudflare.com / *.ts.net)
     app.add_middleware(
@@ -382,7 +418,14 @@ def create_app(
         allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|100\.\d+\.\d+\.\d+)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Admin-Pin", "X-Creator-Pin", "X-Creator-Token"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Admin-Pin",
+            "X-Creator-Pin",
+            "X-Creator-Token",
+            "X-Device-Id",
+        ],
     )
 
     class _SafeGZipMiddleware:
@@ -406,19 +449,75 @@ def create_app(
 
     app.add_middleware(_SafeGZipMiddleware, minimum_size=1536)
 
+    def _is_same_origin_url(source_url: str, request: Request) -> bool:
+        try:
+            parsed = urlparse(source_url)
+        except Exception:
+            return False
+        src_host = (parsed.hostname or "").lower()
+        if not src_host:
+            return False
+        req_host_hdr = (request.headers.get("host") or request.url.netloc or "").strip().lower()
+        req_parsed = urlparse(f"http://{req_host_hdr}") if req_host_hdr else None
+        exp_host = (req_parsed.hostname or "").lower() if req_parsed else ""
+        exp_port = req_parsed.port if req_parsed else None
+        src_port = parsed.port
+        if src_host in ("127.0.0.1", "localhost", "::1") and exp_host in ("127.0.0.1", "localhost", "::1"):
+            return src_port is None or exp_port is None or src_port == exp_port
+        return src_host == exp_host and (src_port == exp_port or (src_port is None and exp_port in (80, 443, None)))
+
     @app.middleware("http")
     async def security_and_perf_middleware(request: Request, call_next):
+        t0 = time.perf_counter()
+
+        # Origin / Referer CSRF protection on cookie-authenticated mutations
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            has_cookie = bool(request.cookies.get(COOKIE_NAME))
+            has_bearer = (request.headers.get("authorization") or "").lower().startswith("bearer ")
+            if has_cookie and not has_bearer:
+                origin = (request.headers.get("origin") or "").strip()
+                referer = (request.headers.get("referer") or "").strip()
+                sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
+                if not origin and not referer:
+                    if sec_fetch == "cross-site":
+                        return JSONResponse(
+                            status_code=403,
+                            content={"detail": "교차 출처(Cross-Site) 요청이 보안 정책에 의해 차단되었습니다."},
+                        )
+                else:
+                    src = origin or referer
+                    if not _is_same_origin_url(src, request):
+                        return JSONResponse(
+                            status_code=403,
+                            content={"detail": "요청 Origin/Referer 불일치로 보안 정책에 의해 차단되었습니다."},
+                        )
+
         response = await call_next(request)
+        dur_ms = (time.perf_counter() - t0) * 1000.0
+        lat_q = getattr(request.app.state, "perf_latencies", None)
+        if lat_q is not None:
+            lat_q.append(dur_ms)
+            request.app.state.perf_req_count = int(getattr(request.app.state, "perf_req_count", 0)) + 1
+
+        response.headers["Server-Timing"] = f"app;dur={dur_ms:.1f}"
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:; "
+            "frame-ancestors 'self'",
+        )
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        if getattr(request.state, "wipe_offline", False):
+            response.headers["X-Lexia-Wipe-Offline"] = "1"
         path = request.url.path
         if path.startswith("/assets/"):
             response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
         return response
 
-    # ---- Health ----
+    # ---- Health & Internal Perf Stats ----
     @app.get("/api/health")
     def health(request: Request) -> dict[str, Any]:
         db: Database = request.app.state.db
@@ -427,8 +526,39 @@ def create_app(
             "status": "ok",
             "app": APP_NAME,
             "version": APP_VERSION,
+            "engine_tier": "v12.0",
             "notebooks": len(db.list_notebooks()),
             "queue": q.status(),
+        }
+
+    @app.get("/api/internal/perf-stats")
+    def internal_perf_stats(request: Request) -> dict[str, Any]:
+        auth: PinAuthManager = request.app.state.auth
+        user = auth.get_user_from_request(request)
+        if not _is_direct_loopback(request) and not (user and user.role == "admin"):
+            raise HTTPException(status_code=403, detail="로컬 장치 또는 관리자만 성능 통계를 조회할 수 있습니다.")
+        db: Database = request.app.state.db
+        q: QueryQueueManager = request.app.state.queue
+        cache: TwoLayerAnswerCache = request.app.state.answer_cache
+        lats = sorted(getattr(request.app.state, "perf_latencies", []) or [])
+        n = len(lats)
+        p50 = round(lats[int(n * 0.50)], 2) if n else 0.0
+        p95 = round(lats[min(n - 1, int(n * 0.95))], 2) if n else 0.0
+        c_stats = cache.stats()
+        total_c = c_stats["hits"] + c_stats["misses"]
+        return {
+            "ok": True,
+            "request_count": int(getattr(request.app.state, "perf_req_count", 0)),
+            "sample_size": n,
+            "p50_ms": p50,
+            "p95_ms": p95,
+            "cache": {
+                **c_stats,
+                "hit_rate": round(c_stats["hits"] / total_c, 3) if total_c > 0 else 0.0,
+            },
+            "active_db_conns": shared_pool.active_connection_count(db.db_path),
+            "queue": q.status(),
+            "corpus_seq": db.get_corpus_seq(DEFAULT_NOTEBOOK_ID),
         }
 
     # ---- Native Desktop Window Activation & Worker Lifecycle (loopback only) ----
@@ -495,23 +625,42 @@ def create_app(
                 return False
         return True
 
-    # ---- Auth & Short-lived File Tickets ----
+    # ---- Auth, QR 1-Time Pairing, Device Sessions & Short-lived File Tickets ----
     @app.post("/api/auth/login")
     def login(body: LoginReq, request: Request, response: Response) -> dict[str, Any]:
         auth: PinAuthManager = request.app.state.auth
         db: Database = request.app.state.db
+        if is_real_non_loopback_lan(request) and auth.is_using_default_pins():
+            raise HTTPException(
+                status_code=403,
+                detail="외부 LAN 접속 전에 기본 PIN(1234/0000)을 반드시 변경해야 합니다.",
+            )
         ip = get_client_ip(request)
         user = auth.authenticate_pin(body.pin, client_ip=ip, label=body.label, client_id=body.client_id)
         db.upsert_member(user.owner_id, user.label, user.role)
+        req_dev_id = (
+            body.device_id
+            or request.headers.get("X-Device-Id")
+            or request.cookies.get(DEVICE_COOKIE_NAME)
+            or ""
+        )
+        sid, dev_id = auth.register_device_session(
+            user,
+            device_id=req_dev_id,
+            device_name=body.device_name or user.label,
+        )
         token = auth.issue_token(user)
         is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
         auth.set_cookie(response, token, is_https=is_https)
+        auth.set_device_cookie(response, dev_id, is_https=is_https)
         response.delete_cookie("church_local_locked", path="/")
         return {
             "ok": True,
             "role": user.role,
             "label": user.label,
             "owner_id": user.owner_id,
+            "device_id": dev_id,
+            "session_id": sid,
             "can_create_group": db.can_user_create_group(user.owner_id, user.role),
             "is_default_pin": auth.is_using_default_pins() if user.role == "admin" else False,
             "token": token,
@@ -520,7 +669,11 @@ def create_app(
     @app.post("/api/auth/logout")
     def logout(request: Request, response: Response) -> dict[str, bool]:
         auth: PinAuthManager = request.app.state.auth
+        cur_user = auth.get_user_from_request(request)
+        if cur_user and cur_user.session_id:
+            auth.logout_session(cur_user.session_id)
         auth.clear_cookie(response)
+        response.headers["X-Lexia-Wipe-Offline"] = "1"
         if _is_direct_loopback(request):
             response.set_cookie(
                 key="church_local_locked",
@@ -541,40 +694,148 @@ def create_app(
 
         if not user:
             if is_loopback and local_auto and request.cookies.get("church_local_locked") != "1":
+                dev_id = request.cookies.get(DEVICE_COOKIE_NAME) or "dev_local_pc"
                 user = AuthUser(
                     role="admin",
                     label="내 PC",
                     owner_id="local_pc_owner",
+                    device_id=dev_id,
                 )
                 db.upsert_member(user.owner_id, user.label, user.role)
                 token = auth.issue_token(user)
                 is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
                 auth.set_cookie(response, token, is_https=is_https)
+                auth.set_device_cookie(response, dev_id, is_https=is_https)
                 return {
                     "authenticated": True,
                     "role": user.role,
                     "label": user.label,
                     "owner_id": user.owner_id,
+                    "device_id": dev_id,
                     "can_create_group": True,
                     "is_default_pin": False,
                     "local_auto_login": True,
                     "default_double_verify": db.get_setting("default_double_verify", "0") == "1",
                     "token": token,
                 }
+            if getattr(request.state, "wipe_offline", False):
+                response.headers["X-Lexia-Wipe-Offline"] = "1"
             return {"authenticated": False}
 
         db.upsert_member(user.owner_id, user.label, user.role)
         suppress_default_pin_nag = is_loopback and local_auto
+        auth_hdr = request.headers.get("Authorization", "")
+        active_tok = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else auth.issue_token(user)
         return {
             "authenticated": True,
             "role": user.role,
             "label": user.label,
             "owner_id": user.owner_id,
+            "device_id": user.device_id,
             "can_create_group": db.can_user_create_group(user.owner_id, user.role),
             "is_default_pin": False if suppress_default_pin_nag else (auth.is_using_default_pins() if user.role == "admin" else False),
             "local_auto_login": is_loopback and local_auto,
             "default_double_verify": db.get_setting("default_double_verify", "0") == "1",
+            "token": active_tok,
         }
+
+    @app.post("/api/auth/qr-pair/create")
+    def qr_pair_create(
+        request: Request,
+        body: QrPairCreateReq | None = None,
+    ) -> dict[str, Any]:
+        auth: PinAuthManager = request.app.state.auth
+        db: Database = request.app.state.db
+        user = auth.get_user_from_request(request)
+        if not _is_direct_loopback(request):
+            if not user:
+                raise HTTPException(status_code=401, detail="PIN/비밀번호 로그인이 필요합니다.")
+            if user.role != "admin":
+                raise HTTPException(status_code=403, detail="관리자만 1회용 QR 페어링 코드를 발급할 수 있습니다.")
+        req_body = body or QrPairCreateReq()
+        tok = auth.create_qr_pairing_token(
+            role=req_body.role,
+            label=req_body.label,
+            created_by=user.label if user else "내 PC",
+            ttl_seconds=req_body.ttl_seconds,
+        )
+        tunnel: NetworkTunnelManager = request.app.state.tunnel
+        custom_url = db.get_setting("custom_public_url", "") or ""
+        saved_lan = db.get_setting("preferred_lan_ip", "") or ""
+        summary = tunnel.get_network_summary(
+            custom_public_url=custom_url,
+            apk_available=False,
+            preferred_lan_ip=saved_lan,
+            include_qr=False,
+        )
+        base_url = str(summary.get("primary_external_url") or summary.get("lan_url") or request.base_url).rstrip("/")
+        pair_url = f"{base_url}/connect?pair={quote(tok['code'], safe='')}"
+        db.log_audit(
+            "qr_pair_created",
+            user.role if user else "admin",
+            user.label if user else "내 PC",
+            get_client_ip(request),
+            f"1회용 QR 페어링 코드 발급 ({tok['role']})",
+        )
+        qr_uri = make_qr_data_uri(pair_url)
+        return {
+            "ok": True,
+            **tok,
+            "pair_url": pair_url,
+            "qr_url": pair_url,
+            "qr_data_url": qr_uri,
+            "qr_data_uri": qr_uri,
+        }
+
+    @app.post("/api/auth/qr-pair/redeem")
+    def qr_pair_redeem(
+        body: QrPairRedeemReq,
+        request: Request,
+        response: Response,
+    ) -> dict[str, Any]:
+        auth: PinAuthManager = request.app.state.auth
+        db: Database = request.app.state.db
+        ip = get_client_ip(request)
+        req_dev_id = body.device_id or body.client_id or request.headers.get("X-Device-Id") or ""
+        user, sid, dev_id = auth.redeem_qr_pairing_token(
+            body.code,
+            client_ip=ip,
+            device_name=body.device_name,
+            device_id=req_dev_id,
+        )
+        token = auth.issue_token(user)
+        is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        auth.set_cookie(response, token, is_https=is_https)
+        auth.set_device_cookie(response, dev_id, is_https=is_https)
+        return {
+            "ok": True,
+            "role": user.role,
+            "label": user.label,
+            "owner_id": user.owner_id,
+            "device_id": dev_id,
+            "session_id": sid,
+            "can_create_group": db.can_user_create_group(user.owner_id, user.role),
+            "token": token,
+        }
+
+    @app.get("/api/auth/devices")
+    def list_auth_devices(request: Request, _: AuthUser = Depends(require_admin)) -> dict[str, Any]:
+        auth: PinAuthManager = request.app.state.auth
+        return {"devices": auth.list_devices()}
+
+    @app.delete("/api/auth/devices/{device_id}")
+    def revoke_auth_device(
+        device_id: str,
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        auth: PinAuthManager = request.app.state.auth
+        db: Database = request.app.state.db
+        cnt = auth.revoke_device(device_id)
+        if cnt == 0:
+            raise HTTPException(status_code=404, detail="해당 기기 세션을 찾을 수 없거나 이미 해지되었습니다.")
+        db.log_audit("device_revoked", user.role, user.label, get_client_ip(request), f"기기 접근 해지: {device_id}")
+        return {"ok": True, "device_id": device_id, "revoked": True, "revoked_count": cnt}
 
     @app.post("/api/auth/ticket")
     def issue_ticket(request: Request, user: AuthUser = Depends(require_user)) -> dict[str, Any]:
@@ -864,6 +1125,7 @@ def create_app(
                 job_state["error"] = str(exc)
                 job_state["message"] = f"오류 발생: {exc}"
             finally:
+                shared_pool.release_thread_conn()
                 shutil.rmtree(tmp_dir, ignore_errors=True)
 
         asyncio.get_running_loop().run_in_executor(None, _worker)
@@ -1010,6 +1272,7 @@ def create_app(
                 job_state["error"] = str(exc)
                 job_state["message"] = f"업데이트 오류: {exc}"
             finally:
+                shared_pool.release_thread_conn()
                 shutil.rmtree(tmp_dir, ignore_errors=True)
 
         asyncio.get_running_loop().run_in_executor(None, _worker)
@@ -1076,6 +1339,60 @@ def create_app(
             headers={"ETag": etag, "Cache-Control": "private, max-age=3600"},
         )
 
+    def _build_page_payload(db: Database, doc_id: str, page_no: int) -> dict[str, Any]:
+        page = db.get_page_text(doc_id, page_no)
+        doc = db.get_document(doc_id)
+        if not page or not doc:
+            raise HTTPException(status_code=404, detail="페이지를 찾을 수 없습니다.")
+        raw_sp = str(doc.get("stored_path") or "").strip()
+        has_original = bool(raw_sp and Path(resolve_stored_path(raw_sp, doc.get("notebook_id"))).exists())
+        try:
+            bboxes = json.loads(page.get("ocr_bboxes_json") or "[]")
+            if not isinstance(bboxes, list):
+                bboxes = []
+        except Exception:
+            bboxes = []
+        page_offset = int(doc.get("page_offset") or 0)
+        kc_map = enrich_citations_with_keycite(
+            db,
+            str(doc.get("notebook_id") or ""),
+            [
+                {
+                    "id": 0,
+                    "doc_id": doc_id,
+                    "doc_title": doc["title"],
+                    "doc_category": doc.get("category") or "",
+                    "doc_priority": int(doc.get("priority") or 50),
+                    "content": page.get("text") or "",
+                    "parent_key": "",
+                    "chunk_type": "clause",
+                }
+            ],
+        )
+        return {
+            "doc_id": doc_id,
+            "doc_title": doc["title"],
+            "file_type": doc["file_type"],
+            "page_count": doc["page_count"],
+            "page_no": page_no,
+            "printed_page": str(max(1, page_no - page_offset)) if page_offset else str(page_no),
+            "page_offset": page_offset,
+            "is_ocr": bool(page["is_ocr"]),
+            "has_original": has_original,
+            "text": page["text"],
+            "bboxes": bboxes,
+            "keycite": kc_map.get(0, {}),
+        }
+
+    @app.get("/api/documents/{doc_id}/page/{page_no}")
+    def get_document_page_detail(
+        doc_id: str,
+        page_no: int,
+        request: Request,
+        _: AuthUser = Depends(require_user),
+    ) -> dict[str, Any]:
+        return _build_page_payload(request.app.state.db, doc_id, page_no)
+
     @app.get("/api/documents/{doc_id}/page/{page_no}/text")
     def get_document_page_text(
         doc_id: str,
@@ -1083,23 +1400,7 @@ def create_app(
         request: Request,
         _: AuthUser = Depends(require_user),
     ) -> dict[str, Any]:
-        db: Database = request.app.state.db
-        page = db.get_page_text(doc_id, page_no)
-        doc = db.get_document(doc_id)
-        if not page or not doc:
-            raise HTTPException(status_code=404, detail="페이지를 찾을 수 없습니다.")
-        raw_sp = str(doc.get("stored_path") or "").strip()
-        has_original = bool(raw_sp and Path(resolve_stored_path(raw_sp, doc.get("notebook_id"))).exists())
-        return {
-            "doc_id": doc_id,
-            "doc_title": doc["title"],
-            "file_type": doc["file_type"],
-            "page_count": doc["page_count"],
-            "page_no": page_no,
-            "is_ocr": bool(page["is_ocr"]),
-            "has_original": has_original,
-            "text": page["text"],
-        }
+        return _build_page_payload(request.app.state.db, doc_id, page_no)
 
     # ---- Native PDF -> Markdown (.md) Persistent Archive & Converter ----
     @app.get("/api/documents/{doc_id}/markdown")
@@ -1674,45 +1975,73 @@ def create_app(
         db: Database = request.app.state.db
         q_mgr: QueryQueueManager = request.app.state.queue
         events: RealtimeEventBus = request.app.state.events
-        nb = db.get_notebook(body.notebook_id)
-        if not nb:
+
+        async def _db_run(fn: Any, *args: Any, **kwargs: Any) -> Any:
+            def _wrapped() -> Any:
+                try:
+                    return fn(*args, **kwargs)
+                finally:
+                    shared_pool.release_thread_conn()
+
+            return await asyncio.to_thread(_wrapped)
+
+        def _prepare_chat_turn() -> dict[str, Any]:
+            nb_row = db.get_notebook(body.notebook_id)
+            if not nb_row:
+                return {"not_found": True}
+            default_shared = db.get_setting("default_chat_shared", "0") == "1"
+            sid = body.session_id or ("sess_" + uuid.uuid4().hex[:10])
+            existing_sess = db.get_session(sid)
+            if existing_sess and not _can_access_session(db, existing_sess, user):
+                sid = "sess_" + uuid.uuid4().hex[:10]
+                existing_sess = None
+            req_group = (body.group_id or "").strip()
+            if req_group and user.role != "admin" and not db.is_group_member(req_group, user.owner_id):
+                req_group = ""
+            active_gid = (existing_sess.get("group_id", "") if existing_sess else req_group) or ""
+            db.create_session(
+                sid,
+                body.notebook_id,
+                user_label=user.label,
+                title=body.query[:36],
+                owner_id=user.owner_id,
+                is_shared=(False if active_gid else default_shared),
+                group_id=active_gid,
+            )
+            hist = db.get_session_messages(sid)
+            eff_mode = "instant" if body.instant else body.mode
+            if not body.skip_user_message:
+                db.add_message(
+                    sid,
+                    "user",
+                    body.query,
+                    mode=eff_mode,
+                    author_label=user.label,
+                    author_owner_id=user.owner_id,
+                )
+            cfg = load_ai_config(db)
+            return {
+                "not_found": False,
+                "nb": nb_row,
+                "session_id": sid,
+                "active_group_id": active_gid,
+                "history": hist,
+                "effective_mode": eff_mode,
+                "ai_cfg": cfg,
+            }
+
+        prep = await _db_run(_prepare_chat_turn)
+        if prep.get("not_found"):
             raise HTTPException(status_code=404, detail="노트북을 찾을 수 없습니다.")
 
-        default_shared = db.get_setting("default_chat_shared", "0") == "1"
-        session_id = body.session_id or ("sess_" + uuid.uuid4().hex[:10])
-        existing_sess = db.get_session(session_id)
-        if existing_sess and not _can_access_session(db, existing_sess, user):
-            session_id = "sess_" + uuid.uuid4().hex[:10]
-            existing_sess = None
-
-        req_group = (body.group_id or "").strip()
-        if req_group and user.role != "admin" and not db.is_group_member(req_group, user.owner_id):
-            req_group = ""
-        active_group_id = (existing_sess.get("group_id", "") if existing_sess else req_group) or ""
-
-        db.create_session(
-            session_id,
-            body.notebook_id,
-            user_label=user.label,
-            title=body.query[:36],
-            owner_id=user.owner_id,
-            is_shared=(False if active_group_id else default_shared),
-            group_id=active_group_id,
-        )
-        history = db.get_session_messages(session_id)
-        effective_mode = "instant" if body.instant else body.mode
-        if not body.skip_user_message:
-            db.add_message(
-                session_id,
-                "user",
-                body.query,
-                mode=effective_mode,
-                author_label=user.label,
-                author_owner_id=user.owner_id,
-            )
+        nb = prep["nb"]
+        session_id = prep["session_id"]
+        active_group_id = prep["active_group_id"]
+        history = prep["history"]
+        effective_mode = prep["effective_mode"]
+        ai_cfg = prep["ai_cfg"]
         events.publish("chat_updated", session_id=session_id, group_id=active_group_id, actor_label=user.label)
 
-        ai_cfg = load_ai_config(db)
         provider_id = body.provider or (
             f"api:{ai_cfg.api_provider}" if ai_cfg.connection_mode == "api" else ai_cfg.cli_provider
         )
@@ -1723,6 +2052,36 @@ def create_app(
         def _sse(event: str, payload: dict[str, Any]) -> str:
             return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
+        def _run_retrieval_and_context() -> tuple[Any, dict[tuple[str, int], list[dict[str, Any]]], dict[str, int], dict[int, dict[str, Any]], str]:
+            ret = retrieve(db, body.notebook_id, body.query, body.doc_ids, 8, history)
+            page_bboxes: dict[tuple[str, int], list[dict[str, Any]]] = {}
+            page_offsets: dict[str, int] = {}
+            kc_map: dict[int, dict[str, Any]] = {}
+            if ret.has_evidence and ret.chunks:
+                doc_ids_set = {str(c.get("doc_id") or "") for c in ret.chunks if c.get("doc_id")}
+                for did in doc_ids_set:
+                    d_meta = db.get_document(did)
+                    if d_meta:
+                        page_offsets[did] = int(d_meta.get("page_offset") or 0)
+                for ch in ret.chunks:
+                    did = str(ch.get("doc_id") or "")
+                    p_s = int(ch.get("page_start") or 1)
+                    p_e = int(ch.get("page_end") or p_s)
+                    if did and not any((did, p) in page_bboxes for p in range(p_s, p_e + 1)):
+                        for pr in db.get_page_range(did, p_s, p_e):
+                            try:
+                                bb = json.loads(pr.get("ocr_bboxes_json") or "[]")
+                                if isinstance(bb, list):
+                                    page_bboxes[(did, int(pr["page_no"]))] = bb
+                            except Exception:
+                                page_bboxes[(did, int(pr["page_no"]))] = []
+                    if isinstance(ch.get("keycite"), dict):
+                        kc_map[int(ch["id"])] = ch["keycite"]
+                if len(kc_map) < len(ret.chunks):
+                    kc_map.update(enrich_citations_with_keycite(db, body.notebook_id, ret.chunks))
+            cfp = db.get_corpus_fingerprint(body.notebook_id)
+            return ret, page_bboxes, page_offsets, kc_map, cfp
+
         async def event_gen():
             ticket = "q_" + uuid.uuid4().hex[:8]
             acquired = False
@@ -1730,32 +2089,34 @@ def create_app(
                 yield _sse("meta", {"session_id": session_id, "provider": "local-instant" if body.instant else provider_id})
                 yield _sse("status", {"stage": "searching", "message": "선택된 문서에서 근거 조항과 서식을 검색 중..."})
 
-                retrieval = await asyncio.to_thread(
-                    retrieve,
-                    db,
-                    body.notebook_id,
-                    body.query,
-                    body.doc_ids,
-                    8,
-                    history,
-                )
+                retrieval, page_bboxes, page_offsets, kc_map, corpus_fp = await _db_run(_run_retrieval_and_context)
 
-                citations = [
-                    {
-                        "chunk_id": c["id"],
-                        "doc_id": c["doc_id"],
-                        "doc_title": c["doc_title"],
-                        "doc_category": c["doc_category"],
-                        "heading": c["heading"],
-                        "section_path": c["section_path"],
-                        "page_start": c["page_start"],
-                        "page_end": c["page_end"],
-                        "excerpt": c["content"][:550],
-                        "score": c["score"],
-                        "via_xref": c.get("via_xref", ""),
-                    }
-                    for c in retrieval.chunks
-                ]
+                citations = []
+                for c in retrieval.chunks:
+                    did = str(c["doc_id"])
+                    p_s = int(c["page_start"])
+                    p_off = int(page_offsets.get(did, 0) or 0)
+                    printed_pg = str(max(1, p_s - p_off)) if p_off else str(p_s)
+                    full_body = str(c.get("parent_content") or c.get("content") or "")
+                    citations.append(
+                        {
+                            "chunk_id": c["id"],
+                            "doc_id": did,
+                            "doc_title": c["doc_title"],
+                            "doc_category": c["doc_category"],
+                            "heading": c["heading"],
+                            "section_path": c["section_path"],
+                            "page_start": p_s,
+                            "page_end": c["page_end"],
+                            "printed_page": printed_pg,
+                            "excerpt": c["content"][:550],
+                            "full_excerpt_len": len(full_body),
+                            "score": c["score"],
+                            "via_xref": c.get("via_xref", ""),
+                            "keycite": kc_map.get(int(c["id"]), c.get("keycite") or {}),
+                            "bboxes": page_bboxes.get((did, p_s), [])[:24],
+                        }
+                    )
                 forms_payload = [
                     {
                         "id": f["id"],
@@ -1771,29 +2132,39 @@ def create_app(
                     for f in retrieval.forms
                 ]
 
-                yield _sse(
-                    "evidence",
-                    {
-                        "has_evidence": retrieval.has_evidence,
-                        "confidence": retrieval.confidence,
-                        "citations": citations,
-                        "forms": forms_payload,
-                        "searched_docs": retrieval.searched_doc_titles,
-                        "engine": {
-                            "elapsed_ms": retrieval.elapsed_ms,
-                            "used_neural_dense": retrieval.used_neural_dense,
-                            "used_reranker": retrieval.used_reranker,
-                            "xref_hops": retrieval.xref_hops,
-                            "followup_rewritten": retrieval.followup_rewritten,
-                            "effective_query": retrieval.effective_query,
+                def _emit_evidence(cites: list[dict[str, Any]], frms: list[dict[str, Any]]) -> str:
+                    return _sse(
+                        "evidence",
+                        {
+                            "has_evidence": retrieval.has_evidence,
+                            "confidence": retrieval.confidence,
+                            "citations": cites,
+                            "forms": frms,
+                            "searched_docs": retrieval.searched_doc_titles,
+                            "engine": {
+                                "elapsed_ms": retrieval.elapsed_ms,
+                                "used_neural_dense": retrieval.used_neural_dense,
+                                "used_reranker": retrieval.used_reranker,
+                                "xref_hops": retrieval.xref_hops,
+                                "followup_rewritten": retrieval.followup_rewritten,
+                                "effective_query": retrieval.effective_query,
+                            },
                         },
-                    },
-                )
+                    )
 
                 # Grounding Gate: block hallucination immediately if no supporting evidence exists
                 if not retrieval.has_evidence:
-                    v_empty = {"status": "no_evidence", "verified_count": 0, "unverified_refs": [], "summary": "근거 미발견 차단"}
-                    db.add_message(
+                    yield _emit_evidence(citations, forms_payload)
+                    v_empty = {
+                        "status": "no_evidence",
+                        "verified_count": 0,
+                        "unverified_refs": [],
+                        "unverified_numbers": [],
+                        "claim_ledger": [],
+                        "summary": "근거 미발견 차단",
+                    }
+                    await _db_run(
+                        db.add_message,
                         session_id,
                         "assistant",
                         NO_EVIDENCE_MESSAGE,
@@ -1803,7 +2174,7 @@ def create_app(
                         verification=v_empty,
                         provider="grounding-gate",
                     )
-                    db.log_audit("query_blocked", user.role, user.label, client_ip, f"근거 없음 차단 ({effective_mode})")
+                    await _db_run(db.log_audit, "query_blocked", user.role, user.label, client_ip, f"근거 없음 차단 ({effective_mode})")
                     yield _sse("delta", {"text": NO_EVIDENCE_MESSAGE})
                     yield _sse("verification", v_empty)
                     yield _sse("done", {"has_evidence": False, "provider": "grounding-gate", "verification": v_empty})
@@ -1811,14 +2182,18 @@ def create_app(
 
                 # Instant Local Search Mode (<50ms, 100% offline, zero LLM wait)
                 if body.instant:
+                    yield _emit_evidence(citations, forms_payload)
                     instant_md = format_instant_search_answer(body.query, retrieval)
                     v_inst = {
                         "status": "verified",
                         "verified_count": len(citations),
                         "unverified_refs": [],
+                        "unverified_numbers": [],
+                        "claim_ledger": [],
                         "summary": f"원문 직접 추출 {len(citations)}건 (오프라인 즉시 검색 · {retrieval.elapsed_ms:.0f}ms)",
                     }
-                    db.add_message(
+                    await _db_run(
+                        db.add_message,
                         session_id,
                         "assistant",
                         instant_md,
@@ -1829,7 +2204,7 @@ def create_app(
                         provider="local-instant",
                     )
                     events.publish("chat_updated", session_id=session_id, group_id=active_group_id, actor_label=user.label)
-                    db.log_audit("query_instant", user.role, user.label, client_ip, f"즉시 원문 검색 ({len(citations)}건)")
+                    await _db_run(db.log_audit, "query_instant", user.role, user.label, client_ip, f"즉시 원문 검색 ({len(citations)}건)")
                     yield _sse("delta", {"text": instant_md})
                     yield _sse("verification", v_inst)
                     yield _sse("done", {"has_evidence": True, "provider": "local-instant", "verification": v_inst})
@@ -1837,7 +2212,6 @@ def create_app(
 
                 # Two-Layer Verified Answer Cache (<15ms exact or semantic hit, zero LLM wait!)
                 answer_cache: TwoLayerAnswerCache = request.app.state.answer_cache
-                corpus_fp = db.get_corpus_fingerprint(body.notebook_id)
                 rules_hash = hashlib.sha1((nb.get("system_rules") or "").encode("utf-8")).hexdigest()[:12]
                 query_vec = None
                 if not retrieval.followup_rewritten:
@@ -1863,6 +2237,8 @@ def create_app(
                     if cached_ans:
                         c_text = str(cached_ans["text"])
                         c_ver = dict(cached_ans.get("verification") or {})
+                        c_cites = cached_ans.get("citations") if isinstance(cached_ans.get("citations"), list) else citations
+                        c_forms = cached_ans.get("forms") if isinstance(cached_ans.get("forms"), list) else forms_payload
                         sem_tag = (
                             f"유사 질문 캐시({cached_ans['semantic_hit']:.2f})"
                             if cached_ans.get("semantic_hit")
@@ -1871,23 +2247,27 @@ def create_app(
                         c_ver["summary"] = f"{sem_tag} · {c_ver.get('summary', '근거 검증됨')}"
                         c_ver["cache_hit"] = True
                         c_prov = f"{cached_ans.get('provider', provider_id)} (cache)"
-                        db.add_message(
+                        await _db_run(
+                            db.add_message,
                             session_id,
                             "assistant",
                             c_text,
                             mode=body.mode,
-                            citations=citations,
-                            forms=forms_payload,
+                            citations=c_cites,
+                            forms=c_forms,
                             verification=c_ver,
                             provider=c_prov,
                         )
                         events.publish("chat_updated", session_id=session_id, group_id=active_group_id, actor_label=user.label)
-                        db.log_audit("query_cache_hit", user.role, user.label, client_ip, f"모드={body.mode} {sem_tag}")
+                        await _db_run(db.log_audit, "query_cache_hit", user.role, user.label, client_ip, f"모드={body.mode} {sem_tag}")
+                        yield _emit_evidence(c_cites, c_forms)
                         yield _sse("status", {"stage": "cache_hit", "message": f"{sem_tag} 적중 — 0.01초 즉시 응답"})
                         yield _sse("delta", {"text": c_text})
                         yield _sse("verification", c_ver)
                         yield _sse("done", {"has_evidence": True, "provider": c_prov, "verification": c_ver})
                         return
+
+                yield _emit_evidence(citations, forms_payload)
 
                 # Enter multi-user CLI worker queue
                 async for q_state in q_mgr.wait_turn(ticket):
@@ -1999,7 +2379,9 @@ def create_app(
                     and not await request.is_disconnected()
                 ):
                     yield _sse("status", {"stage": "verifying", "message": "이중 원문 재대조 수행 중 (조항·숫자·쪽수 검수)..."})
-                    pass1_ver = verify_citations(full_text, retrieval)
+                    pass1_ver = await asyncio.to_thread(
+                        verify_citations, full_text, retrieval, page_bboxes=page_bboxes, page_offsets=page_offsets
+                    )
                     pass1_unv = len(pass1_ver.get("unverified_refs") or [])
                     v_prompt = build_double_verify_prompt(body.query, full_text, retrieval)
                     v_parts: list[str] = []
@@ -2021,7 +2403,9 @@ def create_app(
                             return
                         refined = "".join(v_parts).strip()
                         if len(refined) > 30:
-                            pass2_ver = verify_citations(refined, retrieval)
+                            pass2_ver = await asyncio.to_thread(
+                                verify_citations, refined, retrieval, page_bboxes=page_bboxes, page_offsets=page_offsets
+                            )
                             pass2_unv = len(pass2_ver.get("unverified_refs") or [])
                             if pass2_unv <= pass1_unv:
                                 full_text = refined
@@ -2036,12 +2420,14 @@ def create_app(
                     except Exception as exc:
                         logger.warning("Double verification pass failed; keeping initial answer: %s", exc)
 
-                # Deterministic Post-Generation Citation Verifier
+                # Deterministic Post-Generation Citation Verifier (with Claim-to-Span Ledger & Bbox)
                 if local_pc_engine_used:
                     verification = {
                         "status": "verified",
                         "verified_count": len(citations),
                         "unverified_refs": [],
+                        "unverified_numbers": [],
+                        "claim_ledger": [],
                         "summary": f"PC 로컬 엔진 원문 추출 {len(citations)}건 (토큰 0원 · {retrieval.elapsed_ms:.0f}ms)",
                     }
                 elif offline_fallback_used:
@@ -2049,15 +2435,25 @@ def create_app(
                         "status": "verified",
                         "verified_count": len(citations),
                         "unverified_refs": [],
+                        "unverified_numbers": [],
+                        "claim_ledger": [],
                         "summary": f"오프라인 자동 전환 · 원문 직접 추출 {len(citations)}건",
                     }
                 elif not is_negative:
-                    verification = verify_citations(full_text, retrieval)
+                    verification = await asyncio.to_thread(
+                        verify_citations,
+                        full_text,
+                        retrieval,
+                        page_bboxes=page_bboxes,
+                        page_offsets=page_offsets,
+                    )
                 else:
                     verification = {
                         "status": "no_evidence",
                         "verified_count": 0,
                         "unverified_refs": [],
+                        "unverified_numbers": [],
+                        "claim_ledger": [],
                         "summary": "근거 미발견 안내",
                     }
                 if double_verified and verification.get("status") == "verified":
@@ -2065,18 +2461,67 @@ def create_app(
                 verification["double_verified"] = double_verified
 
                 if not is_negative and full_text.strip():
-                    polished = polish_korean_prose(full_text, kind="qa")
+                    polished = await asyncio.to_thread(polish_korean_prose, full_text, kind="qa")
                     if polished != full_text:
                         full_text = polished
                         yield _sse("replace", {"text": full_text})
-                    verification["quality_score"] = evaluate_deliverable_quality("qa", {"text": full_text})["overall_score"]
+                    q_report = await asyncio.to_thread(
+                        evaluate_deliverable_quality,
+                        "qa",
+                        {
+                            "text": full_text,
+                            "citations": citations,
+                            "verification": verification,
+                        },
+                    )
+                    if (
+                        not offline_fallback_used
+                        and not local_pc_engine_used
+                        and q_report["overall_score"] < 85.0
+                        and not await request.is_disconnected()
+                    ):
+                        try:
+                            ref_text, ref_report = await recursive_refine_text(
+                                db,
+                                full_text,
+                                deliverable_type="qa",
+                                context={"citations": citations, "verification": verification},
+                                target_score=90.0,
+                                max_rounds=1,
+                                use_ai=True,
+                            )
+                            if ref_text != full_text and ref_report["overall_score"] > q_report["overall_score"]:
+                                ref_ver = await asyncio.to_thread(
+                                    verify_citations,
+                                    ref_text,
+                                    retrieval,
+                                    page_bboxes=page_bboxes,
+                                    page_offsets=page_offsets,
+                                )
+                                if len(ref_ver.get("unverified_refs") or []) <= len(verification.get("unverified_refs") or []):
+                                    full_text = ref_text
+                                    verification = {
+                                        **ref_ver,
+                                        "double_verified": double_verified,
+                                        **(
+                                            {"summary": f"이중 원문 대조 완료 · {ref_ver['summary']}"}
+                                            if (double_verified and ref_ver.get("status") == "verified")
+                                            else {}
+                                        ),
+                                    }
+                                    q_report = ref_report
+                                    yield _sse("replace", {"text": full_text})
+                        except Exception as exc:
+                            logger.debug("QA recursive_refine_text skipped: %s", exc)
+                    verification["quality_score"] = q_report["overall_score"]
 
+                # P0-11: ONLY cache status == "verified" (never cache partial as verified!)
                 if (
                     not is_negative
                     and not offline_fallback_used
                     and not local_pc_engine_used
                     and not retrieval.followup_rewritten
-                    and verification.get("status") in ("verified", "partial")
+                    and verification.get("status") == "verified"
                     and len(full_text) >= 40
                 ):
                     answer_cache.put(
@@ -2089,6 +2534,8 @@ def create_app(
                         payload={
                             "text": full_text,
                             "verification": verification,
+                            "citations": citations,
+                            "forms": forms_payload,
                             "provider": active_provider,
                         },
                         query_vec=query_vec,
@@ -2097,7 +2544,8 @@ def create_app(
                         rules_hash=rules_hash,
                     )
 
-                db.add_message(
+                await _db_run(
+                    db.add_message,
                     session_id,
                     "assistant",
                     full_text,
@@ -2108,7 +2556,8 @@ def create_app(
                     provider=active_provider,
                 )
                 events.publish("chat_updated", session_id=session_id, group_id=active_group_id, actor_label=user.label)
-                db.log_audit(
+                await _db_run(
+                    db.log_audit,
                     "query_ai",
                     user.role,
                     user.label,
@@ -2620,6 +3069,8 @@ def create_app(
                 job_state["status"] = "error"
                 job_state["error"] = str(exc)
                 job_state["message"] = f"재색인 오류: {exc}"
+            finally:
+                shared_pool.release_thread_conn()
 
         db.log_audit("engine_reindex_v4", user.role, user.label, get_client_ip(request), f"노트북={notebook_id}")
         asyncio.get_running_loop().run_in_executor(None, _worker)
@@ -2642,6 +3093,8 @@ def create_app(
                 request.app.state.answer_cache.clear()
             except Exception as exc:
                 logger.warning("Neural pack install worker failed: %s", exc)
+            finally:
+                shared_pool.release_thread_conn()
 
         db.log_audit(
             "neural_pack_install",
@@ -2688,6 +3141,7 @@ def create_app(
             preferred_lan_ip=lan_ip.strip() or saved_lan,
         )
         summary["keep_tray_on_close"] = db.get_setting("keep_tray_on_close", "0") == "1"
+        summary["lan_opt_in"] = db.get_setting("lan_opt_in", "0") == "1"
         return summary
 
     @app.put("/api/admin/network/lan-ip")
@@ -2704,6 +3158,7 @@ def create_app(
             preferred_lan_ip=chosen,
         )
         summary["keep_tray_on_close"] = db.get_setting("keep_tray_on_close", "0") == "1"
+        summary["lan_opt_in"] = db.get_setting("lan_opt_in", "0") == "1"
         return summary
 
     @app.put("/api/admin/network/mobile-host")
@@ -2712,10 +3167,31 @@ def create_app(
         request: Request,
         user: AuthUser = Depends(require_admin),
     ) -> dict[str, Any]:
-        """Toggle Windows auto-startup and/or tray keep-alive right inside the app (no reinstall needed)."""
+        """Toggle Windows auto-startup, tray keep-alive, and explicit LAN binding opt-in."""
         db: Database = request.app.state.db
+        auth: PinAuthManager = request.app.state.auth
         messages: list[str] = []
         startup_res = get_windows_startup_status()
+        if "lan_opt_in" in body and body["lan_opt_in"] is not None:
+            want_lan = bool(body["lan_opt_in"])
+            if want_lan and auth.is_using_default_pins():
+                raise HTTPException(
+                    status_code=403,
+                    detail="기본 PIN(1234/0000)을 변경해야 외부 LAN 바인딩을 활성화할 수 있습니다.",
+                )
+            db.set_setting("lan_opt_in", "1" if want_lan else "0")
+            messages.append(
+                "외부 LAN 접속 허용이 켜졌습니다 (다음 서버 시작 시 적용)."
+                if want_lan
+                else "로컬 전용(127.0.0.1) 바인딩으로 잠갔습니다."
+            )
+            db.log_audit(
+                "settings_updated",
+                user.role,
+                user.label,
+                get_client_ip(request),
+                f"LAN 바인딩 허용 변경: {'켜짐' if want_lan else '꺼짐'}",
+            )
         if "windows_startup" in body and body["windows_startup"] is not None:
             want_startup = bool(body["windows_startup"])
             startup_res = set_windows_startup_enabled(want_startup)
@@ -2750,6 +3226,7 @@ def create_app(
                 "enabled": bool(startup_res.get("enabled", False)),
             },
             "keep_tray_on_close": db.get_setting("keep_tray_on_close", "0") == "1",
+            "lan_opt_in": db.get_setting("lan_opt_in", "0") == "1",
             "message": " ".join(messages) or "모바일 연결 설정이 저장되었습니다.",
         }
 
@@ -2973,7 +3450,7 @@ def create_app(
 
     # ---- Camera-Universal Smart Connect Landing Page (/connect) ----
     @app.get("/connect", response_class=HTMLResponse)
-    def smart_connect_page(request: Request, url: str = "", lan: str = "") -> HTMLResponse:
+    def smart_connect_page(request: Request, url: str = "", lan: str = "", pair: str = "") -> HTMLResponse:
         """
         Universal mobile landing page scanned by ANY iPhone or Android default camera.
         Eliminates unsupported custom-scheme camera errors and guides Android/iOS cleanly in 1 tap.
@@ -2987,6 +3464,16 @@ def create_app(
         is_https = base.lower().startswith("https://")
         safe_base = _html.escape(base, quote=True)
         safe_deep = _html.escape(deep_link, quote=True)
+        pair_clean = pair.strip()
+        pair_js = json.dumps(pair_clean)
+        pair_banner = (
+            '<div id="pairBox" class="tip" style="border-color:#0f4c81;background:#eef5fb;color:#0f3a61;margin-bottom:12px;">'
+            '1회용 기기 페어링 코드가 확인되었습니다. 연결을 완료하려면 아래 버튼을 누르세요.'
+            '<button id="pairBtn" class="btn btn-app" style="margin-top:10px;margin-bottom:0;border:none;cursor:pointer;">'
+            '1회용 QR 페어링으로 자동 로그인</button></div>'
+            if pair_clean
+            else ""
+        )
         apk_btn = (
             '<a class="btn btn-sec" href="/downloads/mokpo-sarang-qa.apk">안드로이드 앱(.apk) 다운로드 · 설치</a>'
             if apk_exists
@@ -3025,6 +3512,7 @@ def create_app(
     <h1>{_html.escape(APP_NAME)}</h1>
     <p class="sub">서버 연결이 확인되었습니다. 사용 중인 기기에 맞는 버튼을 한 번만 눌러 바로 시작하세요.</p>
     <div class="url">{safe_base}</div>
+    {pair_banner}
     <a class="btn btn-pri" href="/">웹으로 바로 시작하기 (아이폰 · 안드로이드)</a>
     <div id="androidBox" class="android-only">
       <a class="btn btn-app" href="{safe_deep}">설치된 안드로이드 앱 자동 연결</a>
@@ -3036,6 +3524,27 @@ def create_app(
     if (/Android/i.test(navigator.userAgent || "")) {{
       var box = document.getElementById("androidBox");
       if (box) box.style.display = "block";
+    }}
+    var pairCode = {pair_js};
+    var pairBtn = document.getElementById("pairBtn");
+    if (pairCode && pairBtn) {{
+      pairBtn.addEventListener("click", function() {{
+        pairBtn.disabled = true;
+        pairBtn.textContent = "페어링 처리 중...";
+        fetch("/api/auth/qr-pair/redeem", {{
+          method: "POST",
+          headers: {{ "Content-Type": "application/json" }},
+          body: JSON.stringify({{ code: pairCode, device_name: navigator.platform || "모바일 기기" }})
+        }}).then(function(r) {{
+          if (!r.ok) throw new Error("코드 만료 또는 이미 사용됨");
+          return r.json();
+        }}).then(function() {{
+          window.location.href = "/";
+        }}).catch(function(e) {{
+          pairBtn.disabled = false;
+          pairBtn.textContent = "페어링 실패: " + e.message;
+        }});
+      }});
     }}
   </script>
 </body>

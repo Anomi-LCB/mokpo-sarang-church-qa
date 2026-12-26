@@ -98,7 +98,7 @@ SYNONYM_GROUPS: list[set[str]] = [
     {"세례", "학습", "입교", "유아세례", "성례"},
     {"공동의회", "제직회", "당회", "노회"},
     {"유급직원", "부교역자", "취업규칙", "복무", "휴가", "연차"},
-    {"재정", "회계", "원회계", "재정부", "지출", "지출결의", "지출결의서", "예산", "결산"},
+    {"재정", "회계", "원회계", "재정부", "지출", "지출결의", "지출결의서", "예산", "결산", "자금", "돈"},
     {"재산", "부동산", "처분", "매각", "취득", "차입", "담보", "팔다"},
     {"차량", "버스", "승합차", "배차", "운행", "차량관리부"},
     {"교사", "주일학교", "교사훈련", "교사지원서", "교육선교부"},
@@ -109,7 +109,7 @@ SYNONYM_GROUPS: list[set[str]] = [
 # Phrase-level colloquial intent bridges (only trigger on explicit Korean church-admin phrasing)
 _COLLOQUIAL_INTENT_RULES: list[tuple[re.Pattern[str], list[str]]] = [
     (re.compile(r"(잠깐\s*쉬|쉬었다|쉬고|휴식).{0,16}(복귀|돌아오|다시|복직)"), ["휴직", "복직", "청원서", "안식년"]),
-    (re.compile(r"(돈|자금|비용|지출).{0,16}(결재|승인|전결|지급|쓰)"), ["위임전결", "전결권자", "재정부", "지출결의", "회계"]),
+    (re.compile(r"(돈|자금|비용|지출).{0,16}(결재|승인|전결|지급|쓰)"), ["전결", "위임전결", "전결권자", "재정부", "지출결의", "회계"]),
     (re.compile(r"(자리|부재|출장|유고|비웠|없을).{0,16}(대신|결재|대리|대결)"), ["대결", "위임전결", "전결권자", "유고"]),
     (re.compile(r"(다른\s*교회|타\s*교회|옮겨|옮기|이사).{0,16}(증명서|서류|절차|등록|방법)"), ["이명", "이명증서", "이래"]),
     (re.compile(r"(재산|부동산|건물|토지).{0,16}(팔|매각|처분|매매|사|취득)"), ["재산", "처분", "공동의회", "정관", "당회"]),
@@ -135,7 +135,19 @@ STOPWORDS: set[str] = {
 
 _FOLLOWUP_TRIGGER_RE = re.compile(
     r"^(그럼|그러면|그렇다면|그건|그것|그\s*경우|그\s*사람|그\s*서식|그\s*양식|그\s*조항|그거|"
-    r"위에서|방금|앞에서|이어서|추가로|혹시\s*그럼|임기는|나이는|자격은|절차는|서식은|양식은|예외는|기한은|정족수는)"
+    r"위에서|방금|앞에서|이어서|추가로|혹시\s*그럼|"
+    r"관련\s*(?:예외|단서|상위\s*규정|서식|양식|조항|절차)|"
+    r"예외\s*사항|단서\s*조항|제한\s*조건|절차와\s*필요\s*서식|상위\s*규정|"
+    r"임기는|나이는|자격은|절차는|서식은|양식은|예외는|기한은|정족수는)"
+)
+
+_FOLLOWUP_COMPARATIVE_CUE_RE = re.compile(
+    r"(관련\s*예외|제한\s*조건|단서\s*조항|필요\s*서식|제출\s*기한|상위\s*규정|"
+    r"표로\s*정리|비교해\s*줘|비교해\s*주세요|더\s*자세히|추가\s*설명)"
+)
+
+_STANDALONE_SUBJECT_RE = re.compile(
+    r"(장로|집사|권사|목사|전도사|권찰|셀지기|유급직원|공동의회|제직회|당회|노회|이명|세례|학습|휴직|복직|위임전결|취업규칙|차량|재산)"
 )
 
 
@@ -217,10 +229,14 @@ def tokenize_korean_morphemes(text: str) -> list[str]:
             pass
 
     # 3. Regex stem + compound split (avoid stripping protected domain nouns & redundant duplicates)
+    kiwi_extracted = set(tokens)
     for raw in _WORD_RE.findall(text):
         w = raw.lower()
         has_kor = any("\uac00" <= ch <= "\ud7a3" for ch in w)
         is_protected = has_kor and w.endswith(_PROTECTED_DOMAIN_SUFFIXES)
+        if w in ("돈을", "돈이", "돈은", "돈에"):
+            _add("돈")
+            continue
         stem = _KOR_PARTICLES.sub("", w) if (len(w) >= 3 and has_kor and not is_protected) else w
         if stem and len(stem) >= 2 and stem != w:
             _add(stem)
@@ -229,8 +245,11 @@ def tokenize_korean_morphemes(text: str) -> list[str]:
                     _add(sub)
         else:
             # Skip verbose conjugated verb/adjective surface forms if Kiwi already extracted their root
-            if kiwi is not None and has_kor and len(w) >= 4 and re.search(r"(인가요|입니까|하나요|되나요|있나요|없나요|주세요|해줘|하세요|합니다|습니다)$", w):
-                continue
+            if kiwi is not None and has_kor and len(w) >= 3:
+                if re.search(r"(인가요|입니까|하나요|되나요|있나요|없나요|주세요|해줘|하세요|합니다|습니다)$", w):
+                    continue
+                if re.search(r"(할|하는|되는|한|된)$", w) and any(k in kiwi_extracted for k in (w[:-1], w[:-2]) if len(k) >= 2):
+                    continue
             _add(w)
             if w in _COMPOUND_SPLITS:
                 for sub in _COMPOUND_SPLITS[w]:
@@ -283,8 +302,10 @@ def expand_colloquial_and_synonyms(keywords: list[str], raw_query: str) -> tuple
 
 def resolve_followup_query(query: str, history: list[dict[str, Any]] | None) -> tuple[str, bool]:
     """
-    If `query` is a conversational follow-up (e.g., "그럼 임기는 몇 년이야?", "그 서식은 어디에 있어?"),
-    enrich it with the core domain entities from the previous user turn for accurate retrieval.
+    If `query` is a conversational follow-up (e.g., "그럼 임기는 몇 년이야?", "그 서식은 어디에 있어?",
+    or default UI follow-up chips like "관련 예외 사항이나 제한 조건도 정리해줘"),
+    enrich it with the core domain entities from previous user & assistant turns for accurate retrieval,
+    while guarding against explicit topic switches.
     Returns (effective_query, was_rewritten).
     """
     q = (query or "").strip()
@@ -294,19 +315,26 @@ def resolve_followup_query(query: str, history: list[dict[str, Any]] | None) -> 
     morphs = [t for t in tokenize_korean_morphemes(q) if t not in STOPWORDS and len(t) >= 2]
     is_short_ellipsis = len(q) <= 18 and len(morphs) <= 2
     is_explicit_followup = bool(_FOLLOWUP_TRIGGER_RE.search(q))
-    if not (is_explicit_followup or is_short_ellipsis):
+    has_standalone_subject = bool(_STANDALONE_SUBJECT_RE.search(q))
+    is_comparative_chip = bool(_FOLLOWUP_COMPARATIVE_CUE_RE.search(q)) and not has_standalone_subject
+    if not (is_explicit_followup or is_short_ellipsis or is_comparative_chip):
         return q, False
 
-    # Collect previous user messages (skip identical current query if already persisted)
+    # Collect previous user & assistant messages (skip identical current query if already persisted)
     prev_user_texts: list[str] = []
+    prev_asst_texts: list[str] = []
     for m in reversed(history):
-        if m.get("role") == "user":
-            txt = str(m.get("content") or "").strip()
-            if txt and txt != q:
-                prev_user_texts.append(txt)
-                if len(prev_user_texts) >= 2:
-                    break
-    if not prev_user_texts:
+        role = m.get("role")
+        txt = str(m.get("content") or "").strip()
+        if not txt or txt == q:
+            continue
+        if role == "user" and len(prev_user_texts) < 2:
+            prev_user_texts.append(txt)
+        elif role == "assistant" and len(prev_asst_texts) < 1:
+            prev_asst_texts.append(txt[:500])
+        if len(prev_user_texts) >= 2 and len(prev_asst_texts) >= 1:
+            break
+    if not prev_user_texts and not prev_asst_texts:
         return q, False
 
     anchor_terms: list[str] = []
@@ -316,6 +344,21 @@ def resolve_followup_query(query: str, history: list[dict[str, Any]] | None) -> 
                 anchor_terms.append(tok)
         if len(anchor_terms) >= 5:
             break
+
+    # Supplement from previous assistant turn (e.g. specific article/entity resolved in prior turn)
+    if len(anchor_terms) < 6 and prev_asst_texts:
+        for at in prev_asst_texts:
+            for tok in tokenize_korean_morphemes(at):
+                if (
+                    tok not in STOPWORDS
+                    and len(tok) >= 2
+                    and not tok.isdigit()
+                    and tok not in morphs
+                    and tok not in anchor_terms
+                ):
+                    anchor_terms.append(tok)
+                if len(anchor_terms) >= 6:
+                    break
 
     if not anchor_terms:
         return q, False

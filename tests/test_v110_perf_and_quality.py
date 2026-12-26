@@ -18,8 +18,9 @@ def _reset_data_dir(monkeypatch, data_dir: Path) -> None:
     cfg._CACHED_OVERRIDE = None
 
 
-def test_app_version_is_11_0_0() -> None:
-    assert APP_VERSION == "11.0.0"
+def test_app_version_is_at_least_11_0_0() -> None:
+    parts = tuple(int(x) for x in APP_VERSION.split(".")[:2])
+    assert parts >= (11, 0)
 
 
 def test_kiwi_prewarm_and_retrieval_lru_cache(tmp_path: Path, monkeypatch) -> None:
@@ -108,11 +109,12 @@ def test_kiwi_prewarm_and_retrieval_lru_cache(tmp_path: Path, monkeypatch) -> No
     assert r3.has_evidence and "만 63세" in r3.chunks[0]["content"]
 
 
-def test_health_reports_11_0_0(tmp_path: Path, monkeypatch) -> None:
+def test_health_reports_at_least_11_0_0(tmp_path: Path, monkeypatch) -> None:
     data_dir = tmp_path / "data"
     _reset_data_dir(monkeypatch, data_dir)
     app = create_app(db_path=data_dir / "church_search.db")
     with TestClient(app) as client:
         r = client.get("/api/health")
         assert r.status_code == 200
-        assert r.json()["version"] == "11.0.0"
+        parts = tuple(int(x) for x in r.json()["version"].split(".")[:2])
+        assert parts >= (11, 0)

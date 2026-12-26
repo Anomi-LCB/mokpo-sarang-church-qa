@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from core.church_profile import load_church_profile, reset_church_profile, save_church_profile
 from core.config import DEFAULT_NOTEBOOK_ID
-from core.database import Database
+from core.database import Database, append_sync_log
 from core.meeting_os import (
     MEETING_TYPES,
     MeetingStore,
@@ -19,7 +19,8 @@ from core.meeting_os import (
     publish_meeting_to_qa,
 )
 from core.ocr_cleaner import clean_document_ocr_in_db
-from server.auth import AuthUser, require_admin, require_user
+from core.retriever import clear_retrieval_cache
+from server.auth import AuthUser, get_client_ip, require_admin, require_user
 
 router = APIRouter(tags=["phase2-admin-os"])
 
@@ -51,6 +52,9 @@ class MeetingCreateReq(BaseModel):
     resolution_kind: str = Field(default="general")  # general | officer_election | bylaw_amendment
     agenda: list[dict[str, Any]] = Field(default_factory=list)
     notes: str = Field(default="", max_length=8000)
+    notice_date: str = Field(default="", max_length=40)
+    resolution_visibility: str = Field(default="public")  # public | admin_only
+    linked_pub_id: str = Field(default="", max_length=80)
 
 
 class MeetingUpdateReq(BaseModel):
@@ -66,6 +70,9 @@ class MeetingUpdateReq(BaseModel):
     resolution_kind: str | None = None
     agenda: list[dict[str, Any]] | None = None
     notes: str | None = None
+    notice_date: str | None = None
+    resolution_visibility: str | None = None
+    linked_pub_id: str | None = None
 
 
 class QuorumAuditReq(BaseModel):
@@ -75,6 +82,13 @@ class QuorumAuditReq(BaseModel):
     proxy_members: int = Field(default=0, ge=0)
     resolution_kind: str = Field(default="general")
     notebook_id: str = DEFAULT_NOTEBOOK_ID
+    non_quorum_roll: bool = False
+
+
+class SupersedeResolutionReq(BaseModel):
+    superseded_by_id: str = Field(default="", max_length=80)
+    supersedes_id: str = Field(default="", max_length=80)
+    reason: str = Field(default="", max_length=400)
 
 
 # ── 1. Church Profile (Whitelabel / Multi-Church Distribution) ───────────────
@@ -163,7 +177,14 @@ def run_ocr_clean_all(
 @router.get("/api/admin-os/meetings")
 def list_meetings(request: Request, user: AuthUser = Depends(require_user)):
     store: MeetingStore = request.app.state.meeting_store
-    return {"meeting_types": MEETING_TYPES, "meetings": store.list_meetings()}
+    items = store.list_meetings()
+    if user.role != "admin":
+        items = [
+            m
+            for m in items
+            if m.get("resolution_visibility", "public") != "admin_only" or m.get("owner_id") == user.owner_id
+        ]
+    return {"meeting_types": MEETING_TYPES, "meetings": items}
 
 
 @router.post("/api/admin-os/quorum-audit")
@@ -178,6 +199,7 @@ def audit_quorum(req: QuorumAuditReq, request: Request, user: AuthUser = Depends
             req.proxy_members,
             req.resolution_kind,
             req.notebook_id,
+            non_quorum_roll=req.non_quorum_roll,
         )
     }
 
@@ -190,6 +212,7 @@ def create_meeting(req: MeetingCreateReq, request: Request, user: AuthUser = Dep
         db,
         {**req.model_dump(), "owner_id": user.owner_id, "owner_label": user.label or "행정실"},
     )
+    db.log_audit("meeting_created", user.role, user.label, get_client_ip(request), f"회의록 생성: {m['title']} ({m['id']})")
     return {"meeting": m}
 
 
@@ -211,11 +234,13 @@ def update_meeting(
     updated = store.update_meeting(db, meeting_id, updates)
     if not updated:
         raise HTTPException(status_code=404, detail="회의록을 찾을 수 없습니다.")
+    db.log_audit("meeting_updated", user.role, user.label, get_client_ip(request), f"회의록 수정: {updated['title']} ({meeting_id})")
     return {"meeting": updated}
 
 
 @router.delete("/api/admin-os/meetings/{meeting_id}")
 def delete_meeting(meeting_id: str, request: Request, user: AuthUser = Depends(require_user)):
+    db: Database = request.app.state.db
     store: MeetingStore = request.app.state.meeting_store
     existing = store.get_meeting(meeting_id)
     if not existing:
@@ -223,6 +248,7 @@ def delete_meeting(meeting_id: str, request: Request, user: AuthUser = Depends(r
     if user.role != "admin" and existing.get("owner_id") and existing.get("owner_id") != user.owner_id:
         raise HTTPException(status_code=403, detail="본인이 작성한 회의록 또는 관리자만 삭제할 수 있습니다.")
     store.delete_meeting(meeting_id)
+    db.log_audit("meeting_deleted", user.role, user.label, get_client_ip(request), f"회의록 삭제: {existing['title']} ({meeting_id})")
     return {"ok": True}
 
 
@@ -233,6 +259,8 @@ def export_meeting_word(meeting_id: str, request: Request, user: AuthUser = Depe
     m = store.get_meeting(meeting_id)
     if not m:
         raise HTTPException(status_code=404, detail="회의록을 찾을 수 없습니다.")
+    if user.role != "admin" and m.get("resolution_visibility") == "admin_only" and m.get("owner_id") != user.owner_id:
+        raise HTTPException(status_code=403, detail="관리자 전용 결의록입니다.")
     path = export_meeting_docx(db, m)
     encoded = quote(path.name)
     return FileResponse(
@@ -247,17 +275,91 @@ def publish_meeting_resolutions(
     meeting_id: str,
     request: Request,
     notebook_id: str = Query(default=DEFAULT_NOTEBOOK_ID),
+    sunset_date: str = Query(default=""),
+    effective_from: str = Query(default=""),
     admin: AuthUser = Depends(require_admin),
 ):
     db: Database = request.app.state.db
     store: MeetingStore = request.app.state.meeting_store
     try:
-        res = publish_meeting_to_qa(db, store, meeting_id, notebook_id=notebook_id)
+        res = publish_meeting_to_qa(
+            db,
+            store,
+            meeting_id,
+            notebook_id=notebook_id,
+            sunset_date=sunset_date,
+            effective_from=effective_from,
+        )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     request.app.state.answer_cache.clear()
     if hasattr(request.app.state, "offline_bundle_cache"):
         request.app.state.offline_bundle_cache.pop(notebook_id, None)
+    db.log_audit(
+        "meeting_published_qa",
+        admin.role,
+        admin.label,
+        get_client_ip(request),
+        f"결의록 원장/Q&A 반영: meeting={meeting_id}, visibility={res.get('visibility')}, doc_id={res.get('doc_id') or '-'}",
+    )
+    return {"ok": True, **res}
+
+
+@router.get("/api/admin-os/resolutions/ledger")
+def get_resolution_ledger(
+    request: Request,
+    status: str = Query(default=""),
+    q: str = Query(default=""),
+    user: AuthUser = Depends(require_user),
+):
+    """Flagship #2: Living Resolution Ledger (strictly hides admin_only from non-admins)."""
+    store: MeetingStore = request.app.state.meeting_store
+    items = store.list_resolution_ledger(
+        include_admin_only=(user.role == "admin"),
+        status=status.strip(),
+        query=q.strip(),
+    )
+    return {"resolutions": items, "count": len(items)}
+
+
+@router.post("/api/admin-os/resolutions/{res_id}/supersede")
+def supersede_resolution_route(
+    res_id: str,
+    body: SupersedeResolutionReq,
+    request: Request,
+    admin: AuthUser = Depends(require_admin),
+):
+    """Flagship #2: Link prior resolution -> superseding resolution cleanly."""
+    db: Database = request.app.state.db
+    store: MeetingStore = request.app.state.meeting_store
+    if body.superseded_by_id.strip():
+        old_id, new_id = res_id, body.superseded_by_id.strip()
+    elif body.supersedes_id.strip():
+        old_id, new_id = body.supersedes_id.strip(), res_id
+    else:
+        raise HTTPException(status_code=400, detail="superseded_by_id 또는 supersedes_id를 지정해야 합니다.")
+    try:
+        res = store.supersede_resolution(old_id, new_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    with db.write_tx() as conn:
+        append_sync_log(
+            conn,
+            "global",
+            "resolution_ledger",
+            old_id,
+            "supersede",
+            {"superseded_by_id": new_id, "reason": body.reason},
+        )
+    request.app.state.answer_cache.clear()
+    clear_retrieval_cache()
+    db.log_audit(
+        "resolution_superseded",
+        admin.role,
+        admin.label,
+        get_client_ip(request),
+        f"결의 대체 연결: {old_id} -> {new_id} ({body.reason or '-'})",
+    )
     return {"ok": True, **res}
 
 

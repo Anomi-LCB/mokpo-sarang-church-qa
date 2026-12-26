@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import fnmatch
 import uuid
 from collections import defaultdict, deque
 from typing import Any
 
-from core.database import Database, fts_delete_by_doc, now_iso
+from core.database import Database, append_sync_log, bump_corpus_seq, fts_delete_by_doc, now_iso
 
 
 def _norm_str(val: str | None) -> str:
@@ -50,8 +51,17 @@ def should_exclude_relpath(
     if patterns:
         lower_dirs = [s.lower() for s in dir_segments]
         lower_file = filename.lower()
+        lower_rel = "/".join(s.lower() for s in segments)
         for pat in patterns:
-            if any(pat in d for d in lower_dirs) or pat in lower_file:
+            has_glob = any(ch in pat for ch in ("*", "?", "["))
+            if has_glob:
+                if (
+                    fnmatch.fnmatchcase(lower_file, pat)
+                    or fnmatch.fnmatchcase(lower_rel, pat)
+                    or any(fnmatch.fnmatchcase(d, pat) for d in lower_dirs)
+                ):
+                    return True, f"제외 패턴({pat}) 일치"
+            elif any(pat in d for d in lower_dirs) or pat in lower_file:
                 return True, f"제외 패턴({pat}) 일치"
 
     return False, ""
@@ -251,6 +261,15 @@ def _resolve_effective_rules(db: Database, folder_id: str) -> dict[str, Any]:
     return eff
 
 
+def _clear_retrieval_cache_safe() -> None:
+    try:
+        from core.retriever import clear_retrieval_cache
+
+        clear_retrieval_cache()
+    except Exception:
+        pass
+
+
 def create_folder(
     db: Database,
     notebook_id: str,
@@ -277,7 +296,7 @@ def create_folder(
     fid = "fld_" + uuid.uuid4().hex[:10]
     ts = now_iso()
 
-    with db.connect() as conn:
+    with db.write_tx() as conn:
         mx = conn.execute(
             "SELECT COALESCE(MAX(sort_order), 0) AS mx FROM library_folders WHERE notebook_id = ? AND parent_id = ?",
             (notebook_id, clean_parent),
@@ -309,6 +328,7 @@ def create_folder(
                 ts,
             ),
         )
+        append_sync_log(conn, notebook_id, "folder", fid, "create", {"name": clean_name[:80]})
     return get_folder(db, fid)  # type: ignore[return-value]
 
 
@@ -370,7 +390,7 @@ def update_folder(
     new_excl = _norm_str(exclude_patterns)[:240] if exclude_patterns is not None else existing["exclude_patterns"]
     new_depth = max(0, min(20, int(max_depth))) if max_depth is not None else int(existing["max_depth"])
 
-    with db.connect() as conn:
+    with db.write_tx() as conn:
         conn.execute(
             """
             UPDATE library_folders
@@ -393,6 +413,7 @@ def update_folder(
                 folder_id,
             ),
         )
+        append_sync_log(conn, existing["notebook_id"], "folder", folder_id, "update", {"name": new_name[:80]})
     return get_folder(db, folder_id)  # type: ignore[return-value]
 
 
@@ -413,7 +434,7 @@ def delete_folder(
         deleted_docs = 0
         deleted_paths: list[str] = []
         deleted_doc_ids: list[str] = []
-        with db.connect() as conn:
+        with db.write_tx() as conn:
             placeholders = ",".join("?" for _ in desc_ids)
             doc_rows = conn.execute(
                 f"SELECT id, stored_path FROM documents WHERE notebook_id = ? AND folder_id IN ({placeholders})",
@@ -432,6 +453,18 @@ def delete_folder(
                 f"DELETE FROM library_folders WHERE notebook_id = ? AND id IN ({placeholders})",
                 [nb_id, *desc_ids],
             )
+            if deleted_docs > 0:
+                bump_corpus_seq(conn, nb_id)
+                append_sync_log(
+                    conn,
+                    nb_id,
+                    "folder",
+                    folder_id,
+                    "delete_recursive",
+                    {"deleted_docs": deleted_docs, "doc_ids": deleted_doc_ids},
+                )
+        if deleted_docs > 0:
+            _clear_retrieval_cache_safe()
         return {
             "ok": True,
             "mode": mode,
@@ -442,7 +475,7 @@ def delete_folder(
         }
 
     # Default safe mode: move child folders & docs to parent_id
-    with db.connect() as conn:
+    with db.write_tx() as conn:
         conn.execute(
             "UPDATE library_folders SET parent_id = ?, updated_at = ? WHERE notebook_id = ? AND parent_id = ?",
             (parent_id, now_iso(), nb_id, folder_id),
@@ -452,11 +485,17 @@ def delete_folder(
             (parent_id, nb_id, folder_id),
         )
         conn.execute("DELETE FROM library_folders WHERE id = ?", (folder_id,))
+        moved_cnt = int(cur_docs.rowcount or 0)
+        if moved_cnt > 0:
+            bump_corpus_seq(conn, nb_id)
+        append_sync_log(conn, nb_id, "folder", folder_id, "delete_move_to_parent", {"moved_docs": moved_cnt})
+    if moved_cnt > 0:
+        _clear_retrieval_cache_safe()
     return {
         "ok": True,
         "mode": "move_to_parent",
         "deleted_folders": 1,
-        "moved_docs": cur_docs.rowcount,
+        "moved_docs": moved_cnt,
     }
 
 
@@ -467,12 +506,13 @@ def reorder_folders(
     ordered_folder_ids: list[str],
 ) -> list[dict[str, Any]]:
     clean_parent = _norm_str(parent_id)
-    with db.connect() as conn:
+    with db.write_tx() as conn:
         for idx, fid in enumerate(ordered_folder_ids):
             conn.execute(
                 "UPDATE library_folders SET sort_order = ?, updated_at = ? WHERE id = ? AND notebook_id = ? AND parent_id = ?",
                 ((idx + 1) * 10, now_iso(), fid, notebook_id, clean_parent),
             )
+        append_sync_log(conn, notebook_id, "folder", clean_parent or "root", "reorder", {"count": len(ordered_folder_ids)})
     return list_folders(db, notebook_id)
 
 
@@ -499,12 +539,13 @@ def reorder_documents(
     # Preserve remaining docs cleanly
     full_order = dedup_ordered + [did for did in existing_ids if did not in seen]
 
-    with db.connect() as conn:
+    with db.write_tx() as conn:
         for idx, did in enumerate(full_order):
             conn.execute(
                 "UPDATE documents SET sort_order = ? WHERE id = ? AND notebook_id = ?",
                 ((idx + 1) * 10, did, notebook_id),
             )
+        append_sync_log(conn, notebook_id, "document", notebook_id, "reorder", {"count": len(full_order)})
     return db.list_documents(notebook_id)
 
 
@@ -525,7 +566,8 @@ def move_documents_to_folder(
             eff_rules = _resolve_effective_rules(db, clean_folder)
 
     moved = 0
-    with db.connect() as conn:
+    moved_ids: list[str] = []
+    with db.write_tx() as conn:
         for did in doc_ids:
             row = conn.execute(
                 "SELECT id, category, priority, is_pinned_default FROM documents WHERE id = ? AND notebook_id = ?",
@@ -541,6 +583,19 @@ def move_documents_to_folder(
                 (clean_folder, new_cat, new_prio, new_pin, did),
             )
             moved += 1
+            moved_ids.append(str(did))
+        if moved > 0:
+            bump_corpus_seq(conn, notebook_id)
+            append_sync_log(
+                conn,
+                notebook_id,
+                "document",
+                clean_folder or "unfiled",
+                "move_folder",
+                {"moved": moved, "doc_ids": moved_ids, "folder_id": clean_folder},
+            )
+    if moved > 0:
+        _clear_retrieval_cache_safe()
     return {"ok": True, "moved": moved, "folder_id": clean_folder, "applied_rules": eff_rules}
 
 
@@ -590,7 +645,7 @@ def apply_folder_rules_recursively(
     docs_updated = 0
     ts = now_iso()
 
-    with db.connect() as conn:
+    with db.write_tx() as conn:
         # Update child folder inheritance flags & rules when include_subfolders=True
         for fid in target_folder_ids:
             if fid != folder_id:
@@ -632,7 +687,22 @@ def apply_folder_rules_recursively(
                     f"UPDATE documents SET {', '.join(doc_sets)} WHERE notebook_id = ? AND folder_id IN ({placeholders})",
                     [*doc_params, nb_id, *target_folder_ids],
                 )
-                docs_updated = cur.rowcount
+                docs_updated = int(cur.rowcount or 0)
+
+        if docs_updated > 0:
+            bump_corpus_seq(conn, nb_id)
+        if docs_updated > 0 or folders_updated > 0:
+            append_sync_log(
+                conn,
+                nb_id,
+                "folder",
+                folder_id,
+                "apply_rules",
+                {"folders_updated": folders_updated, "docs_updated": docs_updated},
+            )
+
+    if docs_updated > 0:
+        _clear_retrieval_cache_safe()
 
     return {
         "ok": True,
@@ -685,3 +755,71 @@ def ensure_folder_path(
             )
             cur_parent = created["id"]
     return cur_parent
+
+
+def filter_documents_smart(
+    db: Database,
+    notebook_id: str,
+    query_expr: str = "",
+) -> list[dict[str, Any]]:
+    """
+    Filter documents using Smart View tokens:
+    `tag:<tag>`, `folder:<name_or_id>`, `ocr:true|false`, `has:forms`, `review:overdue`,
+    plus free-text substring matching on title/category/tags.
+    """
+    from datetime import date
+
+    docs = db.list_documents(notebook_id)
+    expr = (query_expr or "").strip()
+    if not expr:
+        return docs
+
+    folders = list_folders(db, notebook_id)
+    folder_name_map = {str(f["id"]): f"{f['name']} {f.get('path', '')}".lower() for f in folders}
+    today_iso = date.today().isoformat()
+
+    tokens = [t for t in expr.split() if t]
+    out: list[dict[str, Any]] = []
+    for d in docs:
+        ok = True
+        tags = [str(t).lower() for t in (d.get("tags") or [])]
+        title_l = str(d.get("title") or "").lower()
+        cat_l = str(d.get("category") or "").lower()
+        fid = str(d.get("folder_id") or "")
+        for tok in tokens:
+            tl = tok.lower()
+            if tl.startswith("tag:"):
+                val = tl[4:]
+                if not any(val in t for t in tags):
+                    ok = False
+                    break
+            elif tl.startswith("folder:"):
+                val = tl[7:]
+                fname = folder_name_map.get(fid, "")
+                if val != fid.lower() and val not in fname:
+                    ok = False
+                    break
+            elif tl == "ocr:true":
+                if int(d.get("ocr_pages") or 0) <= 0:
+                    ok = False
+                    break
+            elif tl == "ocr:false":
+                if int(d.get("ocr_pages") or 0) > 0:
+                    ok = False
+                    break
+            elif tl == "has:forms":
+                if int(d.get("form_count") or 0) <= 0:
+                    ok = False
+                    break
+            elif tl == "review:overdue":
+                nr = str(d.get("next_review_at") or "").strip()
+                if not nr or nr >= today_iso:
+                    ok = False
+                    break
+            else:
+                if tl not in title_l and tl not in cat_l and not any(tl in t for t in tags):
+                    ok = False
+                    break
+        if ok:
+            out.append(d)
+    return out

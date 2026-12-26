@@ -3,16 +3,20 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  Link2,
   Loader2,
   Plus,
   RotateCcw,
   Save,
+  ScrollText,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { diffTokensLcs } from '../utils/lcsDiff';
 import { ConfirmModal } from './ConfirmModal';
+import { LxEmptyState, LxSkeleton } from './ui/LxPrimitives';
 import type {
   ChurchProfile,
   DocumentItem,
@@ -21,6 +25,7 @@ import type {
   MeetingRecord,
   OcrCleanReport,
   RegulationDiffResponse,
+  ResolutionLedgerItem,
 } from '../types';
 
 interface AdminOsModalProps {
@@ -33,7 +38,7 @@ interface AdminOsModalProps {
   onClose: () => void;
 }
 
-type OsTab = 'meetings' | 'diff' | 'profile';
+type OsTab = 'meetings' | 'resolutions' | 'diff' | 'profile';
 
 export const AdminOsModal: React.FC<AdminOsModalProps> = ({
   notebookId,
@@ -72,6 +77,11 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
   const [newDocId, setNewDocId] = useState(documents[1]?.id || documents[0]?.id || '');
   const [diffRes, setDiffRes] = useState<RegulationDiffResponse | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
+
+  // Flagship #2: Living Resolution Ledger
+  const [resolutions, setResolutions] = useState<ResolutionLedgerItem[]>([]);
+  const [resLoading, setResLoading] = useState(false);
+  const [supersedeMap, setSupersedeMap] = useState<Record<string, string>>({});
 
   const [prof, setProf] = useState<ChurchProfile>(
     churchProfile || {
@@ -112,6 +122,24 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
   useEffect(() => {
     void loadMeetings();
   }, [loadMeetings]);
+
+  const loadResolutions = useCallback(async () => {
+    setResLoading(true);
+    try {
+      const res = await api.listResolutionLedger();
+      setResolutions(res.resolutions || []);
+    } catch {
+      setResolutions([]);
+    } finally {
+      setResLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'resolutions') {
+      void loadResolutions();
+    }
+  }, [tab, loadResolutions]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -281,21 +309,22 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
         aria-modal="true"
         aria-label="행정 실무 OS"
         onClick={(e) => e.stopPropagation()}
-        className="modal-enter flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#eceae4] bg-white shadow-2xl"
+        className="modal-enter flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-lx-border bg-white shadow-2xl"
       >
         {/* Notion / Craft Modal Header */}
-        <div className="flex items-start justify-between border-b border-[#eceae4] bg-[#fbfbf9] px-6 pt-5 pb-0">
+        <div className="flex items-start justify-between border-b border-lx-border bg-lx-surface px-6 pt-5 pb-0">
           <div>
-            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-[#191919]">
+            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-lx-ink">
               행정 실무 OS · 교회 프로필 · OCR 정제
             </h2>
-            <p className="mt-1 text-[13px] text-[#787774]">
+            <p className="mt-1 text-[13px] text-lx-muted">
               회의 정족수 감사 · 규정 신구조문 비교 · 타 교회 보급형 프로필 설정
             </p>
             <div className="mt-4 flex gap-6">
               {(
                 [
                   { id: 'meetings', label: '회의록 · 정족수 감사' },
+                  { id: 'resolutions', label: '살아있는 결의록 원장' },
                   { id: 'diff', label: '규정 신·구조문 비교' },
                   { id: 'profile', label: '교회 프로필 · OCR 정제' },
                 ] as const
@@ -306,8 +335,8 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                   onClick={() => setTab(t.id)}
                   className={`border-b-2 pb-2.5 text-[13.5px] font-semibold transition ${
                     tab === t.id
-                      ? 'border-[#191919] text-[#191919]'
-                      : 'border-transparent text-[#787774] hover:text-[#191919]'
+                      ? 'border-lx-ink text-lx-ink'
+                      : 'border-transparent text-lx-muted hover:text-lx-ink'
                   }`}
                 >
                   {t.label}
@@ -319,16 +348,16 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-md p-1.5 text-[#787774] hover:bg-[#efeee9] hover:text-[#191919]"
+            className="rounded-md p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {(notice || err) && (
-          <div className="border-b border-[#eceae4] bg-[#f7f6f3] px-6 py-2.5 text-[13px]">
-            {notice && <div className="font-medium text-[#2f3437]">{notice}</div>}
-            {err && <div className="font-medium text-[#b91c1c]">{err}</div>}
+          <div className="border-b border-lx-border bg-lx-subtle px-6 py-2.5 text-[13px]">
+            {notice && <div className="font-medium text-lx-ink">{notice}</div>}
+            {err && <div className="font-medium text-lx-danger-ink">{err}</div>}
           </div>
         )}
 
@@ -338,11 +367,11 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
             <div className="space-y-8">
               <section className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-[15px] font-bold text-[#18181b]">새 회의 준비 · 정족수 감사</h3>
+                  <h3 className="text-[15px] font-bold text-lx-ink">새 회의 준비 · 정족수 감사</h3>
                   <button
                     type="button"
                     onClick={() => void handleRunQuorumAudit()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.15] bg-white px-3 py-1.5 text-[13px] font-semibold text-[#18181b] hover:bg-[#f7f7f5]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.15] bg-white px-3 py-1.5 text-[13px] font-semibold text-lx-ink hover:bg-lx-hover"
                   >
                     <CheckCircle2 className="h-4 w-4" />
                     <span>정족수 규정 점검</span>
@@ -397,7 +426,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-4">
-                  <label className="text-[12.5px] font-semibold text-[#52525b]">
+                  <label className="text-[12.5px] font-semibold text-lx-ink-2">
                     재적 인원
                     <input
                       type="number"
@@ -407,7 +436,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] bg-white px-3 py-1.5 text-[13.5px]"
                     />
                   </label>
-                  <label className="text-[12.5px] font-semibold text-[#52525b]">
+                  <label className="text-[12.5px] font-semibold text-lx-ink-2">
                     출석 인원
                     <input
                       type="number"
@@ -417,7 +446,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] bg-white px-3 py-1.5 text-[13.5px]"
                     />
                   </label>
-                  <label className="text-[12.5px] font-semibold text-[#52525b]">
+                  <label className="text-[12.5px] font-semibold text-lx-ink-2">
                     서면 위임
                     <input
                       type="number"
@@ -427,7 +456,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] bg-white px-3 py-1.5 text-[13.5px]"
                     />
                   </label>
-                  <label className="text-[12.5px] font-semibold text-[#52525b]">
+                  <label className="text-[12.5px] font-semibold text-lx-ink-2">
                     결의 성격
                     <select
                       value={mResKind}
@@ -442,9 +471,9 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                 </div>
 
                 {liveAudit && (
-                  <div className="rounded-lg border border-[#eceae4] bg-[#f7f6f3] px-4 py-3.5 text-[13.5px]">
-                    <div className="font-bold text-[#191919]">정족수 감사 결과: {liveAudit.status}</div>
-                    <ul className="mt-2 space-y-1 text-[#37352f]">
+                  <div className="rounded-lg border border-lx-border bg-lx-subtle px-4 py-3.5 text-[13.5px]">
+                    <div className="font-bold text-lx-ink">정족수 감사 결과: {liveAudit.status}</div>
+                    <ul className="mt-2 space-y-1 text-lx-ink-2">
                       {liveAudit.checks.map((c, i) => (
                         <li key={i}>
                           [{c.status}] {c.item} — {c.detail}
@@ -452,7 +481,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       ))}
                     </ul>
                     {liveAudit.citations?.length > 0 && (
-                      <div className="mt-2 text-[12.5px] text-[#787774]">
+                      <div className="mt-2 text-[12.5px] text-lx-muted">
                         참조 근거: {liveAudit.citations.map((ci) => `${ci.doc_title} p.${ci.page}`).join(' · ')}
                       </div>
                     )}
@@ -461,17 +490,17 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
 
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-bold text-[#18181b]">안건 및 결의 주문</span>
+                    <span className="text-[13px] font-bold text-lx-ink">안건 및 결의 주문</span>
                     <button
                       type="button"
                       onClick={() => setMAgenda((prev) => [...prev, { title: '', result: '가결', summary: '', resolution: '' }])}
-                      className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[#52525b] hover:text-[#18181b]"
+                      className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-lx-ink-2 hover:text-lx-ink"
                     >
                       <Plus className="h-3.5 w-3.5" /> 안건 추가
                     </button>
                   </div>
                   {mAgenda.map((ag, idx) => (
-                    <div key={idx} className="grid gap-2 rounded-lg border border-[#eceae4] bg-[#f7f6f3] p-3 sm:grid-cols-4">
+                    <div key={idx} className="grid gap-2 rounded-lg border border-lx-border bg-lx-subtle p-3 sm:grid-cols-4">
                       <input
                         type="text"
                         placeholder={`안건 ${idx + 1} 제목`}
@@ -515,7 +544,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[12.5px] font-semibold text-[#52525b]">회의 비고 · 후속 조치 메모</label>
+                  <label className="mb-1 block text-[12.5px] font-semibold text-lx-ink-2">회의 비고 · 후속 조치 메모</label>
                   <textarea
                     rows={2}
                     value={mNotes}
@@ -530,7 +559,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                     type="button"
                     disabled={savingMeeting}
                     onClick={() => void handleSaveMeeting()}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-[#191919] disabled:opacity-45"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-lx-ink px-4 py-2 text-[13.5px] font-semibold text-lx-surface hover:bg-lx-ink disabled:opacity-45"
                   >
                     {savingMeeting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                     <span>{editingMeetingId ? '회의록 수정 저장' : '회의록 · 결의록 저장'}</span>
@@ -539,7 +568,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                     <button
                       type="button"
                       onClick={resetMeetingForm}
-                      className="rounded-md border border-black/[0.14] bg-white px-3.5 py-2 text-[13px] font-medium text-[#52525b]"
+                      className="rounded-md border border-black/[0.14] bg-white px-3.5 py-2 text-[13px] font-medium text-lx-ink-2"
                     >
                       편집 취소
                     </button>
@@ -548,21 +577,21 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
               </section>
 
               <section className="border-t border-black/[0.08] pt-6">
-                <h3 className="text-[15px] font-bold text-[#18181b]">누적 회의록 · 결의록 ({meetings.length})</h3>
+                <h3 className="text-[15px] font-bold text-lx-ink">누적 회의록 · 결의록 ({meetings.length})</h3>
                 {meetings.length === 0 ? (
-                  <p className="mt-2 text-[13.5px] text-[#71717a]">저장된 회의록이 아직 없습니다.</p>
+                  <p className="mt-2 text-[13.5px] text-lx-muted">저장된 회의록이 아직 없습니다.</p>
                 ) : (
                   <div className="mt-3 divide-y divide-black/[0.07] border-t border-b border-black/[0.07]">
                     {meetings.map((m) => (
                       <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
                         <div>
-                          <div className="text-[14.5px] font-bold text-[#18181b]">
+                          <div className="text-[14.5px] font-bold text-lx-ink">
                             [{m.meeting_type}] {m.title}
                             {m.published_doc_id && (
-                              <span className="ml-2 text-[12px] font-medium text-[#0f4c81]">Q&amp;A 등재됨</span>
+                              <span className="ml-2 text-[12px] font-medium text-lx-accent">Q&amp;A 등재됨</span>
                             )}
                           </div>
-                          <div className="mt-1 text-[13px] text-[#71717a]">
+                          <div className="mt-1 text-[13px] text-lx-muted">
                             {m.meeting_date} · 의장 {m.chairperson} · 출석 {m.present_members}/{m.total_members} ({m.quorum_audit?.status})
                           </div>
                         </div>
@@ -571,14 +600,14 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                             type="button"
                             onClick={() => startEditMeeting(m)}
                             title="회의록 수정"
-                            className="inline-flex items-center gap-1 rounded-md border border-black/[0.14] bg-white px-2.5 py-1.5 text-[12.5px] font-semibold text-[#18181b]"
+                            className="inline-flex items-center gap-1 rounded-md border border-black/[0.14] bg-white px-2.5 py-1.5 text-[12.5px] font-semibold text-lx-ink"
                           >
                             <Edit3 className="h-3.5 w-3.5" /> 수정
                           </button>
                           <button
                             type="button"
                             onClick={() => void api.downloadMeetingDocx(m.id, m.title)}
-                            className="inline-flex items-center gap-1 rounded-md border border-black/[0.14] bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#18181b]"
+                            className="inline-flex items-center gap-1 rounded-md border border-black/[0.14] bg-white px-3 py-1.5 text-[12.5px] font-semibold text-lx-ink"
                           >
                             <Download className="h-3.5 w-3.5" /> Word
                           </button>
@@ -587,7 +616,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                             disabled={!isAdmin}
                             title={isAdmin ? '행정 Q&A 자료실에 등재' : '관리자만 등재할 수 있습니다'}
                             onClick={() => void handlePublishMeeting(m.id)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#2f3437] px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#191919] disabled:opacity-40"
+                            className="inline-flex items-center gap-1 rounded-md bg-lx-ink px-3 py-1.5 text-[12.5px] font-semibold text-lx-surface hover:bg-lx-ink disabled:opacity-40"
                           >
                             <Upload className="h-3.5 w-3.5" /> Q&amp;A 등재
                           </button>
@@ -595,7 +624,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                             type="button"
                             onClick={() => setDeleteTarget(m)}
                             aria-label="회의록 삭제"
-                            className="rounded-md p-1.5 text-[#71717a] hover:bg-black/[0.06] hover:text-[#18181b]"
+                            className="rounded-md p-1.5 text-lx-muted hover:bg-black/[0.06] hover:text-lx-ink"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -605,6 +634,118 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                   </div>
                 )}
               </section>
+            </div>
+          )}
+
+          {tab === 'resolutions' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-1.5 text-[15px] font-bold text-lx-ink">
+                    <ScrollText className="h-4 w-4 text-lx-accent" />
+                    <span>살아있는 결의록 원장 (Living Resolution Ledger)</span>
+                  </h3>
+                  <p className="mt-0.5 text-xs text-lx-muted">
+                    당회·제직회·공동의회 결의의 발효일·일몰일·대체 관계를 추적합니다. (비공개 인사·징계 결의는 Q&amp;A 검색에서 자동 격리)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadResolutions()}
+                  className="chip-nowrap rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs font-semibold text-lx-ink hover:bg-lx-hover"
+                >
+                  새로고침
+                </button>
+              </div>
+
+              {resLoading ? (
+                <div className="space-y-2.5 py-4" aria-label="결의록 원장 불러오는 중">
+                  <LxSkeleton className="h-16 w-full rounded-xl" />
+                  <LxSkeleton className="h-16 w-full rounded-xl" />
+                </div>
+              ) : resolutions.length === 0 ? (
+                <LxEmptyState
+                  icon={ScrollText}
+                  title="등재된 결의록 원장 항목이 없습니다"
+                  hint="회의록 저장 후 [Q&A 등재]를 실행하면 자동 색인됩니다."
+                />
+              ) : (
+                <div className="space-y-2.5">
+                  {resolutions.map((r) => (
+                    <div key={r.id} className="rounded-xl border border-lx-border bg-lx-surface p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`chip-nowrap rounded px-2 py-0.5 text-[11.5px] font-semibold ${
+                                r.status === 'active'
+                                  ? 'bg-lx-positive-bg text-lx-positive-ink'
+                                  : r.status === 'superseded'
+                                    ? 'bg-lx-danger-bg text-lx-danger-ink'
+                                    : 'bg-lx-warn-bg text-lx-warn-ink'
+                              }`}
+                            >
+                              {r.status === 'active' ? '현행 유효' : r.status === 'superseded' ? '후속 결의로 대체됨' : '기한 만료'}
+                            </span>
+                            <span
+                              className={`chip-nowrap rounded px-2 py-0.5 text-[11.5px] font-medium ${
+                                r.visibility === 'admin_only'
+                                  ? 'bg-lx-warn-bg text-lx-warn-ink'
+                                  : 'bg-lx-accent-soft text-lx-accent'
+                              }`}
+                            >
+                              {r.visibility === 'admin_only' ? '관리자 전용(Q&A 비공개)' : '전체 공개'}
+                            </span>
+                            <span className="font-mono text-[11.5px] text-lx-muted">{r.meeting_date}</span>
+                          </div>
+                          <h4 className="mt-1 text-sm font-bold text-lx-ink">{r.title}</h4>
+                          {r.summary && <p className="mt-1 text-xs leading-relaxed text-lx-ink-2">{r.summary}</p>}
+                          {(r.effective_from || r.sunset_date) && (
+                            <p className="mt-1 font-mono text-[11.5px] text-lx-muted">
+                              {r.effective_from ? `발효 ${r.effective_from}` : ''}
+                              {r.sunset_date ? ` · 일몰 ${r.sunset_date}` : ''}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      {isAdmin && r.status === 'active' && resolutions.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-lx-border pt-2">
+                          <select
+                            aria-label="대체할 후속 결의 선택"
+                            value={supersedeMap[r.id] || ''}
+                            onChange={(e) => setSupersedeMap((prev) => ({ ...prev, [r.id]: e.target.value }))}
+                            className="min-w-0 flex-1 rounded-md border border-lx-border bg-lx-rail px-2.5 py-1 text-xs text-lx-ink"
+                          >
+                            <option value="">후속 결의로 대체 연결...</option>
+                            {resolutions
+                              .filter((other) => other.id !== r.id)
+                              .map((other) => (
+                                <option key={other.id} value={other.id}>
+                                  [{other.meeting_date}] {other.title}
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!supersedeMap[r.id]}
+                            onClick={async () => {
+                              const target = supersedeMap[r.id];
+                              if (!target) return;
+                              await api.supersedeResolution(r.id, target);
+                              flash('선행 결의를 후속 결의로 대체 연결했습니다.');
+                              await loadResolutions();
+                            }}
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-xs font-semibold text-lx-accent-ink disabled:opacity-45"
+                          >
+                            <Link2 className="h-3 w-3" />
+                            <span>대체 연결</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -637,41 +778,64 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                   type="button"
                   disabled={diffLoading || !oldDocId || !newDocId}
                   onClick={() => void handleRunDiff()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#2f3437] px-3 py-2 text-[13px] font-semibold text-white hover:bg-[#191919] disabled:opacity-45"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md bg-lx-ink px-3 py-2 text-[13px] font-semibold text-lx-surface hover:bg-lx-ink disabled:opacity-45"
                 >
-                  {diffLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {diffLoading && <span className="h-2 w-2 rounded-full bg-current opacity-75" />}
                   <span>신·구조문 비교</span>
                 </button>
               </div>
 
               {diffRes && (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap gap-4 border-b border-black/[0.08] pb-3 text-[13.5px] font-semibold text-[#27272a]">
+                  <div className="flex flex-wrap gap-4 border-b border-black/[0.08] pb-3 text-[13.5px] font-semibold text-lx-ink">
                     <span>신설 {diffRes.summary.added}건</span>
                     <span>개정 {diffRes.summary.modified}건</span>
                     <span>삭제 {diffRes.summary.removed}건</span>
-                    <span className="text-[#71717a]">유지 {diffRes.summary.unchanged}건</span>
+                    <span className="text-lx-muted">유지 {diffRes.summary.unchanged}건</span>
                   </div>
-                  <div className="overflow-x-auto rounded-lg border border-[#eceae4]">
+                  <div className="overflow-x-auto rounded-lg border border-lx-border">
                     <table className="w-full border-collapse text-[13.5px]">
                       <thead>
-                        <tr className="border-b border-[#eceae4] bg-[#f7f6f3] text-left">
+                        <tr className="border-b border-lx-border bg-lx-subtle text-left">
                           <th className="p-3 font-bold">조항 · 구분</th>
                           <th className="p-3 font-bold">현행 ({diffRes.old_doc.title})</th>
                           <th className="p-3 font-bold">개정 ({diffRes.new_doc.title})</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-black/[0.07]">
-                        {diffRes.rows.slice(0, 60).map((r, i) => (
-                          <tr key={i} className="align-top">
-                            <td className="w-44 p-3 font-semibold text-[#18181b]">
-                              <div className="text-[12px] text-[#71717a]">{r.status}</div>
-                              <div className="mt-0.5">{r.article}</div>
-                            </td>
-                            <td className="p-3 leading-[1.7] text-[#6e6e73]">{r.before}</td>
-                            <td className="p-3 leading-[1.7] text-[#18181b]">{r.after}</td>
-                          </tr>
-                        ))}
+                        {diffRes.rows.map((r, i) => {
+                          const { beforeTokens, afterTokens } = diffTokensLcs(r.before || '', r.after || '');
+                          return (
+                            <tr key={i} className="align-top">
+                              <td className="w-44 p-3 font-semibold text-lx-ink">
+                                <div className="text-[12px] text-lx-muted">{r.status}</div>
+                                <div className="mt-0.5">{r.article}</div>
+                              </td>
+                              <td className="p-3 leading-[1.7] text-lx-muted whitespace-pre-wrap">
+                                {beforeTokens.map((tok, ti) =>
+                                  tok.kind === 'delete' ? (
+                                    <del key={ti} className="rounded bg-lx-danger-bg px-0.5 text-lx-danger-ink line-through">
+                                      {tok.text}
+                                    </del>
+                                  ) : (
+                                    <React.Fragment key={ti}>{tok.text}</React.Fragment>
+                                  )
+                                )}
+                              </td>
+                              <td className="p-3 leading-[1.7] text-lx-ink whitespace-pre-wrap">
+                                {afterTokens.map((tok, ti) =>
+                                  tok.kind === 'insert' ? (
+                                    <ins key={ti} className="rounded bg-lx-positive-bg px-0.5 font-medium text-lx-positive-ink no-underline">
+                                      {tok.text}
+                                    </ins>
+                                  ) : (
+                                    <React.Fragment key={ti}>{tok.text}</React.Fragment>
+                                  )
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -685,8 +849,8 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
               {/* OCR Auto-Cleaner */}
               <section className="flex flex-wrap items-center justify-between gap-4 border-b border-black/[0.08] pb-6">
                 <div className="max-w-xl">
-                  <h3 className="text-[15.5px] font-bold text-[#18181b]">스캔 PDF OCR 오타 일괄 정제</h3>
-                  <p className="mt-1 text-[13.5px] leading-[1.7] text-[#52525b]">
+                  <h3 className="text-[15.5px] font-bold text-lx-ink">스캔 PDF OCR 오타 일괄 정제</h3>
+                  <p className="mt-1 text-[13.5px] leading-[1.7] text-lx-ink-2">
                     옛 스캔본의 깨진 조항 번호와 한자·자모 오타를 일괄 교정하고 검색 색인을 자동으로 갱신합니다.
                   </p>
                 </div>
@@ -694,17 +858,17 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                   type="button"
                   disabled={!isAdmin || ocrLoading}
                   onClick={() => void handleRunOcrCleanAll()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.15] bg-white px-4 py-2 text-[13px] font-semibold text-[#18181b] hover:bg-[#f7f7f5] disabled:opacity-45"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.15] bg-white px-4 py-2 text-[13px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-45"
                 >
-                  {ocrLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {ocrLoading && <span className="h-2 w-2 rounded-full bg-current opacity-75" />}
                   <span>전체 문서 OCR 정제 실행</span>
                 </button>
                 {ocrReports.length > 0 && (
-                  <div className="w-full divide-y divide-black/[0.06] rounded-lg border border-black/[0.08] bg-[#fafaf9] px-4 py-2 text-[13px]">
+                  <div className="w-full divide-y divide-black/[0.06] rounded-lg border border-black/[0.08] bg-lx-surface px-4 py-2 text-[13px]">
                     {ocrReports.map((rep) => (
                       <div key={rep.doc_id} className="flex justify-between py-1.5">
-                        <span className="font-semibold text-[#18181b]">{rep.doc_title}</span>
-                        <span className="text-[#52525b]">
+                        <span className="font-semibold text-lx-ink">{rep.doc_title}</span>
+                        <span className="text-lx-ink-2">
                           {rep.total_fixes}건 교정 (페이지 {rep.pages_fixed} / 청크 {rep.chunks_fixed})
                         </span>
                       </div>
@@ -717,8 +881,8 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
               <section className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-[15.5px] font-bold text-[#18181b]">교회 프로필 설정 (타 교회 보급용)</h3>
-                    <p className="mt-0.5 text-[13px] text-[#71717a]">
+                    <h3 className="text-[15.5px] font-bold text-lx-ink">교회 프로필 설정 (타 교회 보급용)</h3>
+                    <p className="mt-0.5 text-[13px] text-lx-muted">
                       교회명·교단·부서·결재선·양육 과정을 코드 수정 없이 변경하고 JSON으로 내보낼 수 있습니다.
                     </p>
                   </div>
@@ -730,7 +894,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                         onProfileUpdated(res.profile);
                         flash('기본 교회 프로필로 복원했습니다.');
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-black/[0.14] px-3 py-1.5 text-[12.5px] font-medium text-[#52525b]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-black/[0.14] px-3 py-1.5 text-[12.5px] font-medium text-lx-ink-2"
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> 기본값 복원
                     </button>
@@ -738,7 +902,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="text-[13px] font-semibold text-[#3f3f46]">
+                  <label className="text-[13px] font-semibold text-lx-ink-2">
                     교회명
                     <input
                       type="text"
@@ -748,7 +912,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] px-3 py-2 text-[14px]"
                     />
                   </label>
-                  <label className="text-[13px] font-semibold text-[#3f3f46]">
+                  <label className="text-[13px] font-semibold text-lx-ink-2">
                     프로그램 상단 제목
                     <input
                       type="text"
@@ -758,7 +922,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] px-3 py-2 text-[14px]"
                     />
                   </label>
-                  <label className="text-[13px] font-semibold text-[#3f3f46] sm:col-span-2">
+                  <label className="text-[13px] font-semibold text-lx-ink-2 sm:col-span-2">
                     프로그램 소개 · 설명
                     <input
                       type="text"
@@ -769,7 +933,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] px-3 py-2 text-[14px]"
                     />
                   </label>
-                  <label className="text-[13px] font-semibold text-[#3f3f46]">
+                  <label className="text-[13px] font-semibold text-lx-ink-2">
                     소속 교단
                     <input
                       type="text"
@@ -779,7 +943,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] px-3 py-2 text-[14px]"
                     />
                   </label>
-                  <label className="text-[13px] font-semibold text-[#3f3f46]">
+                  <label className="text-[13px] font-semibold text-lx-ink-2">
                     대표 결재선 (쉼표 구분)
                     <input
                       type="text"
@@ -789,7 +953,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] px-3 py-2 text-[14px]"
                     />
                   </label>
-                  <label className="text-[13px] font-semibold text-[#3f3f46] sm:col-span-2">
+                  <label className="text-[13px] font-semibold text-lx-ink-2 sm:col-span-2">
                     교회 부서 목록 (쉼표 구분)
                     <input
                       type="text"
@@ -799,7 +963,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       className="mt-1 w-full rounded-lg border border-black/[0.14] px-3 py-2 text-[14px]"
                     />
                   </label>
-                  <label className="text-[13px] font-semibold text-[#3f3f46] sm:col-span-2">
+                  <label className="text-[13px] font-semibold text-lx-ink-2 sm:col-span-2">
                     대표 양육 · 제자훈련 과정 (쉼표 구분)
                     <input
                       type="text"
@@ -817,14 +981,14 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                       type="button"
                       disabled={savingProf}
                       onClick={() => void handleSaveProfile()}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#2f3437] px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-[#191919] disabled:opacity-45"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-lx-ink px-4 py-2 text-[13.5px] font-semibold text-lx-surface hover:bg-lx-ink disabled:opacity-45"
                     >
                       {savingProf ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                       <span>프로필 저장</span>
                     </button>
                     <a
                       href="/api/profile/export"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.15] px-4 py-2 text-[13px] font-semibold text-[#27272a] hover:bg-[#f7f7f5]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.15] px-4 py-2 text-[13px] font-semibold text-lx-ink hover:bg-lx-hover"
                     >
                       <Download className="h-3.5 w-3.5" /> 보급용 JSON 내보내기
                     </a>

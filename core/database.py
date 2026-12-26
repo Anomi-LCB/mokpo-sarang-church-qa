@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import gzip
 import json
 import logging
+import os
 import re
+import shutil
 import sqlite3
-import threading
+import tempfile
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,11 +25,50 @@ from core.config import (
     get_db_path,
     resolve_stored_path,
 )
+from core.db_pool import shared_pool
 from core.korean_nlp import build_search_tokens_v4, extract_legal_references
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def bump_corpus_seq(conn: sqlite3.Connection, notebook_id: str) -> int:
+    """Atomically increment notebooks.corpus_seq inside caller's write_tx and return the new sequence."""
+    if not notebook_id:
+        return 0
+    conn.execute(
+        "UPDATE notebooks SET corpus_seq = COALESCE(corpus_seq, 0) + 1, updated_at = ? WHERE id = ?",
+        (now_iso(), notebook_id),
+    )
+    row = conn.execute("SELECT corpus_seq FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
+    return int(row[0]) if row else 0
+
+
+def append_sync_log(
+    conn: sqlite3.Connection,
+    scope: str,
+    entity: str,
+    entity_id: str,
+    op: str,
+    payload: dict[str, Any] | None = None,
+) -> int:
+    """Append a structured delta event into sync_log inside caller's transaction and return seq."""
+    cur = conn.execute(
+        """
+        INSERT INTO sync_log(scope, entity, entity_id, op, payload_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            scope or "global",
+            entity,
+            entity_id,
+            op,
+            json.dumps(payload or {}, ensure_ascii=False),
+            now_iso(),
+        ),
+    )
+    return int(cur.lastrowid or 0)
 
 
 _KOR_PARTICLES = re.compile(
@@ -191,6 +234,7 @@ CREATE TABLE IF NOT EXISTS notebooks (
     description TEXT NOT NULL DEFAULT '',
     system_rules TEXT NOT NULL DEFAULT '',
     hierarchy_json TEXT NOT NULL DEFAULT '[]',
+    corpus_seq INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -232,6 +276,12 @@ CREATE TABLE IF NOT EXISTS documents (
     total_chars INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'ready',
     error_msg TEXT NOT NULL DEFAULT '',
+    content_hash TEXT NOT NULL DEFAULT '',
+    effective_from TEXT NOT NULL DEFAULT '',
+    effective_to TEXT NOT NULL DEFAULT '',
+    superseded_by TEXT NOT NULL DEFAULT '',
+    next_review_at TEXT NOT NULL DEFAULT '',
+    page_offset INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (notebook_id) REFERENCES notebooks(id) ON DELETE CASCADE
 );
@@ -245,6 +295,7 @@ CREATE TABLE IF NOT EXISTS pages (
     is_ocr INTEGER NOT NULL DEFAULT 0,
     has_table INTEGER NOT NULL DEFAULT 0,
     has_form INTEGER NOT NULL DEFAULT 0,
+    ocr_bboxes_json TEXT NOT NULL DEFAULT '[]',
     UNIQUE (doc_id, page_no),
     FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
 );
@@ -283,6 +334,7 @@ CREATE TABLE IF NOT EXISTS chunk_refs (
     ref_type TEXT NOT NULL DEFAULT 'article',
     ref_target TEXT NOT NULL,
     target_doc_hint TEXT NOT NULL DEFAULT '',
+    is_proviso INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (source_chunk_id) REFERENCES chunks(id) ON DELETE CASCADE,
     FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
 );
@@ -420,16 +472,79 @@ CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback_reports(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_group_members_owner ON collab_group_members(owner_id);
+
+CREATE TABLE IF NOT EXISTS sync_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope TEXT NOT NULL DEFAULT 'global',
+    entity TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    op TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sync_log_scope_seq ON sync_log(scope, seq);
+
+CREATE TABLE IF NOT EXISTS document_versions (
+    id TEXT PRIMARY KEY,
+    doc_id TEXT NOT NULL,
+    version_no INTEGER NOT NULL DEFAULT 1,
+    content_hash TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    diff_summary TEXT NOT NULL DEFAULT '',
+    snapshot_md_gz_path TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_doc_versions_doc ON document_versions(doc_id, version_no DESC);
+
+CREATE TABLE IF NOT EXISTS annotations (
+    id TEXT PRIMARY KEY,
+    doc_id TEXT NOT NULL,
+    notebook_id TEXT NOT NULL,
+    page_no INTEGER NOT NULL DEFAULT 1,
+    parent_key TEXT NOT NULL DEFAULT '',
+    quote_selector TEXT NOT NULL DEFAULT '',
+    bbox_json TEXT NOT NULL DEFAULT '[]',
+    color TEXT NOT NULL DEFAULT 'brass',
+    note TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_annotations_doc_page ON annotations(doc_id, page_no);
+
+CREATE TABLE IF NOT EXISTS device_sessions (
+    session_id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    device_name TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
+    approved INTEGER NOT NULL DEFAULT 1,
+    revoked_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_sessions_dev ON device_sessions(device_id);
+
+CREATE TABLE IF NOT EXISTS qr_pairing_tokens (
+    token_hash TEXT PRIMARY KEY,
+    role TEXT NOT NULL DEFAULT 'member',
+    label TEXT NOT NULL DEFAULT '',
+    expires_at REAL NOT NULL,
+    used_at TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT ''
+);
 """
+
+
+_MAX_BACKUP_GZ_BYTES = 512 * 1024 * 1024  # 512 MB gzip bomb cap
 
 
 class Database:
     def __init__(self, db_path: Path | None = None):
         self.db_path = Path(db_path) if db_path else get_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._local = threading.local()
-        self._pool_lock = threading.Lock()
-        self._all_conns: set[sqlite3.Connection] = set()
         self._ensure_healthy_db_file()
         self._init_schema()
 
@@ -438,6 +553,13 @@ class Database:
         """Verify SQLite health while distinguishing transient lock/busy states ('locked') from corruption ('corrupt')."""
         if not path.exists() or path.stat().st_size == 0:
             return "ok"
+        try:
+            with path.open("rb") as f:
+                hdr = f.read(16)
+            if hdr != b"SQLite format 3\x00":
+                return "corrupt"
+        except OSError:
+            return "corrupt"
         conn: sqlite3.Connection | None = None
         try:
             conn = sqlite3.connect(str(path), timeout=5.0)
@@ -464,15 +586,65 @@ class Database:
         """Verify that a SQLite file opens cleanly and passes PRAGMA quick_check."""
         return cls._check_sqlite_health(path) == "ok"
 
+    @classmethod
+    def _restore_from_backups_dir(cls, backups_dir: Path, target_db: Path) -> Path | None:
+        """Scan backups_dir for *.db and *.db.gz sorted newest-first, verify, and atomically restore."""
+        if not backups_dir.exists() or not backups_dir.is_dir():
+            return None
+        candidates = sorted(
+            (
+                p
+                for p in backups_dir.iterdir()
+                if p.is_file() and p.stat().st_size > 0 and (p.name.endswith(".db") or p.name.endswith(".db.gz"))
+            ),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for cand in candidates:
+            fd, tmp_name = tempfile.mkstemp(prefix=".restore_", suffix=".db", dir=str(target_db.parent))
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            try:
+                if cand.name.endswith(".db.gz"):
+                    total = 0
+                    with gzip.open(cand, "rb") as gz_in, tmp_path.open("wb") as out_f:
+                        while True:
+                            chunk = gz_in.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            total += len(chunk)
+                            if total > _MAX_BACKUP_GZ_BYTES:
+                                raise ValueError(f"Backup {cand.name} exceeds max decompressed cap")
+                            out_f.write(chunk)
+                else:
+                    shutil.copy2(cand, tmp_path)
+
+                if tmp_path.stat().st_size > 0 and cls._is_sqlite_file_healthy(tmp_path):
+                    os.replace(str(tmp_path), str(target_db))
+                    return cand
+                tmp_path.unlink(missing_ok=True)
+            except Exception as exc:
+                logger.warning("Skipping invalid backup %s: %s", cand.name, exc)
+                tmp_path.unlink(missing_ok=True)
+        return None
+
     def _ensure_healthy_db_file(self) -> None:
-        """Auto-heal corrupted SQLite files or stale WAL/SHM sidecars without ever clobbering a transiently locked DB."""
+        """Auto-heal missing/corrupted SQLite files or stale WAL/SHM sidecars without clobbering locked DBs."""
+        backups_dir = self.db_path.parent / "backups"
         if not self.db_path.exists() or self.db_path.stat().st_size == 0:
+            if backups_dir.exists():
+                restored = self._restore_from_backups_dir(backups_dir, self.db_path)
+                if restored is not None:
+                    print(
+                        f"[AUTO-HEAL] Missing/empty DB {self.db_path.name}; "
+                        f"automatically restored healthy backup {restored.name}.",
+                        flush=True,
+                    )
             return
+
         state = self._check_sqlite_health(self.db_path)
         if state in ("ok", "locked"):
             return
-
-        import shutil
 
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         wal_path = Path(str(self.db_path) + "-wal")
@@ -500,83 +672,34 @@ class Database:
         for sidecar in (wal_path, shm_path):
             sidecar.unlink(missing_ok=True)
 
-        # Step 3: Automatically restore the newest verified healthy backup from data/backups/*.db
-        backups_dir = self.db_path.parent / "backups"
-        if backups_dir.exists():
-            candidates = sorted(
-                (p for p in backups_dir.glob("*.db") if p.is_file() and p.stat().st_size > 0),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
+        # Step 3: Automatically restore the newest verified healthy backup (*.db or *.db.gz)
+        restored = self._restore_from_backups_dir(backups_dir, self.db_path)
+        if restored is not None:
+            print(
+                f"[AUTO-HEAL] Corrupted DB quarantined to {corrupt_bak.name}; "
+                f"automatically restored healthy backup {restored.name}.",
+                flush=True,
             )
-            for cand in candidates:
-                if self._is_sqlite_file_healthy(cand):
-                    shutil.copy2(cand, self.db_path)
-                    print(
-                        f"[AUTO-HEAL] Corrupted DB quarantined to {corrupt_bak.name}; "
-                        f"automatically restored healthy backup {cand.name}.",
-                        flush=True,
-                    )
-                    return
+            return
 
         print(
             f"[AUTO-HEAL] Corrupted DB quarantined to {corrupt_bak.name}; initializing fresh database.",
             flush=True,
         )
 
-    def _open_conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA temp_store = MEMORY;")
-        conn.execute("PRAGMA cache_size = -32000;")
-        conn.execute("PRAGMA mmap_size = 134217728;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
-        return conn
-
     def close_pooled_connections(self) -> None:
         """Checkpoint WAL and close all thread-local pooled SQLite handles cleanly on shutdown/restore."""
-        with self._pool_lock:
-            conns = list(self._all_conns)
-            self._all_conns.clear()
-        checkpointed = False
-        for c in conns:
-            if not checkpointed:
-                try:
-                    c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                    checkpointed = True
-                except Exception as exc:
-                    logger.debug("WAL checkpoint failed during pool close: %s", exc)
-            try:
-                c.close()
-            except Exception as exc:
-                logger.debug("Failed to close pooled SQLite connection: %s", exc)
-        if hasattr(self._local, "conn"):
-            self._local.conn = None
+        shared_pool.close_all(self.db_path)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = self._open_conn()
-            self._local.conn = conn
-            with self._pool_lock:
-                self._all_conns.add(conn)
-        try:
+        with shared_pool.connect(self.db_path) as conn:
             yield conn
-            if conn.in_transaction:
-                conn.commit()
-        except sqlite3.ProgrammingError:
-            self._local.conn = None
-            raise
-        except Exception:
-            try:
-                if conn.in_transaction:
-                    conn.rollback()
-            except Exception as rb_exc:
-                logger.debug("SQLite rollback failed: %s", rb_exc)
-            raise
+
+    @contextmanager
+    def write_tx(self) -> Iterator[sqlite3.Connection]:
+        with shared_pool.write_tx(self.db_path) as conn:
+            yield conn
 
     @staticmethod
     def _ensure_chunks_fts(conn: sqlite3.Connection) -> None:
@@ -614,10 +737,14 @@ class Database:
             )
 
     def _init_schema(self) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.executescript(SCHEMA_SQL)
             self._ensure_chunks_fts(conn)
             # Safe idempotent column migrations for pre-existing DBs
+            nb_cols = {r["name"] for r in conn.execute("PRAGMA table_info(notebooks)").fetchall()}
+            if "corpus_seq" not in nb_cols:
+                conn.execute("ALTER TABLE notebooks ADD COLUMN corpus_seq INTEGER NOT NULL DEFAULT 0")
+
             doc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
             if "is_pinned_default" not in doc_cols:
                 conn.execute("ALTER TABLE documents ADD COLUMN is_pinned_default INTEGER NOT NULL DEFAULT 0")
@@ -641,6 +768,26 @@ class Database:
                             "UPDATE documents SET sort_order = ? WHERE id = ?",
                             ((idx + 1) * 10, dr["id"]),
                         )
+            for col_name, col_ddl in (
+                ("content_hash", "TEXT NOT NULL DEFAULT ''"),
+                ("effective_from", "TEXT NOT NULL DEFAULT ''"),
+                ("effective_to", "TEXT NOT NULL DEFAULT ''"),
+                ("superseded_by", "TEXT NOT NULL DEFAULT ''"),
+                ("next_review_at", "TEXT NOT NULL DEFAULT ''"),
+                ("page_offset", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col_name not in doc_cols:
+                    conn.execute(f"ALTER TABLE documents ADD COLUMN {col_name} {col_ddl}")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_docs_content_hash ON documents(notebook_id, content_hash)")
+
+            page_cols = {r["name"] for r in conn.execute("PRAGMA table_info(pages)").fetchall()}
+            if "ocr_bboxes_json" not in page_cols:
+                conn.execute("ALTER TABLE pages ADD COLUMN ocr_bboxes_json TEXT NOT NULL DEFAULT '[]'")
+
+            ref_cols = {r["name"] for r in conn.execute("PRAGMA table_info(chunk_refs)").fetchall()}
+            if "is_proviso" not in ref_cols:
+                conn.execute("ALTER TABLE chunk_refs ADD COLUMN is_proviso INTEGER NOT NULL DEFAULT 0")
+
             sess_cols = {r["name"] for r in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
             if "owner_id" not in sess_cols:
                 conn.execute("ALTER TABLE chat_sessions ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
@@ -695,7 +842,7 @@ class Database:
             return row["value"] if row else default
 
     def set_setting(self, key: str, value: str) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 "INSERT INTO app_settings(key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -744,14 +891,15 @@ class Database:
             "자료에 없는 내용은 지어내지 말고 '제공된 자료에서 해당 정보를 찾을 수 없습니다.'라고 명확히 답하세요. "
             "근거가 있다면 실무적으로 이해하기 쉽게 정리하고 정확한 출처(문서명, 페이지/항목)를 밝히세요."
         )
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
-                INSERT INTO notebooks(id, name, description, system_rules, hierarchy_json, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO notebooks(id, name, description, system_rules, hierarchy_json, corpus_seq, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
                 """,
                 (notebook_id, name, description, rules, json.dumps(hierarchy or [], ensure_ascii=False), ts, ts),
             )
+            append_sync_log(conn, notebook_id, "notebook", notebook_id, "create", {"name": name})
         return self.get_notebook(notebook_id)  # type: ignore[return-value]
 
     def update_notebook(
@@ -765,7 +913,7 @@ class Database:
         existing = self.get_notebook(notebook_id)
         if not existing:
             return None
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 UPDATE notebooks
@@ -781,12 +929,16 @@ class Database:
                     notebook_id,
                 ),
             )
+            bump_corpus_seq(conn, notebook_id)
+            append_sync_log(conn, notebook_id, "notebook", notebook_id, "update", {})
         return self.get_notebook(notebook_id)
 
     def delete_notebook(self, notebook_id: str) -> bool:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             fts_delete_by_notebook(conn, notebook_id)
             cur = conn.execute("DELETE FROM notebooks WHERE id = ?", (notebook_id,))
+            if cur.rowcount > 0:
+                append_sync_log(conn, "global", "notebook", notebook_id, "delete", {})
             return cur.rowcount > 0
 
     def _row_to_notebook(self, row: sqlite3.Row) -> dict[str, Any]:
@@ -796,9 +948,10 @@ class Database:
 
     # ---- Documents ----
     def upsert_document(self, doc: dict[str, Any]) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             existing = conn.execute(
-                "SELECT folder_id, sort_order FROM documents WHERE id = ?",
+                "SELECT folder_id, sort_order, content_hash, effective_from, effective_to, "
+                "superseded_by, next_review_at, page_offset FROM documents WHERE id = ?",
                 (doc["id"],),
             ).fetchone()
             folder_id = (
@@ -817,13 +970,45 @@ class Database:
                 ).fetchone()
                 sort_order = int(mx["mx"] or 0) + 10
 
+            content_hash = (
+                str(doc["content_hash"])
+                if "content_hash" in doc and doc["content_hash"] is not None
+                else (str(existing["content_hash"]) if existing else "")
+            )
+            effective_from = (
+                str(doc["effective_from"])
+                if "effective_from" in doc and doc["effective_from"] is not None
+                else (str(existing["effective_from"]) if existing else "")
+            )
+            effective_to = (
+                str(doc["effective_to"])
+                if "effective_to" in doc and doc["effective_to"] is not None
+                else (str(existing["effective_to"]) if existing else "")
+            )
+            superseded_by = (
+                str(doc["superseded_by"])
+                if "superseded_by" in doc and doc["superseded_by"] is not None
+                else (str(existing["superseded_by"]) if existing else "")
+            )
+            next_review_at = (
+                str(doc["next_review_at"])
+                if "next_review_at" in doc and doc["next_review_at"] is not None
+                else (str(existing["next_review_at"]) if existing else "")
+            )
+            page_offset = (
+                int(doc["page_offset"])
+                if "page_offset" in doc and doc["page_offset"] is not None
+                else (int(existing["page_offset"] or 0) if existing else 0)
+            )
+
             conn.execute(
                 """
                 INSERT INTO documents(
                     id, notebook_id, title, original_filename, stored_path, file_type,
                     category, priority, folder_id, sort_order, page_count, ocr_pages,
-                    total_chars, status, error_msg, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    total_chars, status, error_msg, content_hash, effective_from, effective_to,
+                    superseded_by, next_review_at, page_offset, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title=excluded.title,
                     original_filename=excluded.original_filename,
@@ -837,7 +1022,13 @@ class Database:
                     ocr_pages=excluded.ocr_pages,
                     total_chars=excluded.total_chars,
                     status=excluded.status,
-                    error_msg=excluded.error_msg
+                    error_msg=excluded.error_msg,
+                    content_hash=excluded.content_hash,
+                    effective_from=excluded.effective_from,
+                    effective_to=excluded.effective_to,
+                    superseded_by=excluded.superseded_by,
+                    next_review_at=excluded.next_review_at,
+                    page_offset=excluded.page_offset
                 """,
                 (
                     doc["id"],
@@ -855,9 +1046,18 @@ class Database:
                     doc.get("total_chars", 0),
                     doc.get("status", "ready"),
                     doc.get("error_msg", ""),
+                    content_hash,
+                    effective_from,
+                    effective_to,
+                    superseded_by,
+                    next_review_at,
+                    page_offset,
                     doc.get("created_at") or now_iso(),
                 ),
             )
+            if doc.get("status", "ready") == "ready":
+                bump_corpus_seq(conn, doc["notebook_id"])
+                append_sync_log(conn, doc["notebook_id"], "document", doc["id"], "upsert", {"title": doc["title"]})
 
     def list_documents(self, notebook_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -907,17 +1107,23 @@ class Database:
             return None
         new_pin = int(bool(is_pinned_default)) if is_pinned_default is not None else int(existing.get("is_pinned_default", 0))
         new_tags = [str(t).strip()[:24] for t in tags if str(t).strip()][:12] if tags is not None else existing.get("tags", [])
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 "UPDATE documents SET is_pinned_default = ?, tags_json = ? WHERE id = ?",
                 (new_pin, json.dumps(new_tags, ensure_ascii=False), doc_id),
             )
+            append_sync_log(conn, existing["notebook_id"], "document", doc_id, "meta", {"tags": new_tags})
         return self.get_document(doc_id)
 
     def delete_document(self, doc_id: str) -> bool:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
+            row = conn.execute("SELECT notebook_id FROM documents WHERE id = ?", (doc_id,)).fetchone()
+            nb_id = str(row["notebook_id"]) if row else ""
             fts_delete_by_doc(conn, doc_id)
             cur = conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+            if cur.rowcount > 0 and nb_id:
+                bump_corpus_seq(conn, nb_id)
+                append_sync_log(conn, nb_id, "document", doc_id, "delete", {})
             return cur.rowcount > 0
 
     def replace_document_content(
@@ -927,7 +1133,7 @@ class Database:
         pages: list[dict[str, Any]],
         chunks: list[dict[str, Any]],
     ) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             fts_delete_by_doc(conn, doc_id)
             conn.execute("DELETE FROM pages WHERE doc_id = ?", (doc_id,))
             conn.execute("DELETE FROM chunk_refs WHERE doc_id = ?", (doc_id,))
@@ -936,8 +1142,8 @@ class Database:
 
             conn.executemany(
                 """
-                INSERT INTO pages(doc_id, notebook_id, page_no, text, is_ocr, has_table, has_form)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO pages(doc_id, notebook_id, page_no, text, is_ocr, has_table, has_form, ocr_bboxes_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -948,6 +1154,9 @@ class Database:
                         int(bool(p.get("is_ocr"))),
                         int(bool(p.get("has_table"))),
                         int(bool(p.get("has_form"))),
+                        p.get("ocr_bboxes_json")
+                        if isinstance(p.get("ocr_bboxes_json"), str)
+                        else json.dumps(p.get("ocr_bboxes") or [], ensure_ascii=False),
                     )
                     for p in pages
                 ],
@@ -1019,11 +1228,19 @@ class Database:
                 if refs:
                     conn.executemany(
                         """
-                        INSERT INTO chunk_refs(source_chunk_id, doc_id, notebook_id, ref_type, ref_target, target_doc_hint)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT INTO chunk_refs(source_chunk_id, doc_id, notebook_id, ref_type, ref_target, target_doc_hint, is_proviso)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
                         [
-                            (chunk_id, doc_id, notebook_id, r["ref_type"], r["ref_target"], r["target_doc_hint"])
+                            (
+                                chunk_id,
+                                doc_id,
+                                notebook_id,
+                                r["ref_type"],
+                                r["ref_target"],
+                                r["target_doc_hint"],
+                                1 if (chunk_type == "proviso" or "다만" in content or "단," in content) else 0,
+                            )
                             for r in refs
                         ],
                     )
@@ -1032,20 +1249,28 @@ class Database:
                     "INSERT OR REPLACE INTO chunk_parents(doc_id, parent_key, content) VALUES (?, ?, ?)",
                     [(doc_id, pk, ptxt) for pk, ptxt in parent_map.items()],
                 )
+            bump_corpus_seq(conn, notebook_id)
+            append_sync_log(conn, notebook_id, "document", doc_id, "content_replaced", {"chunks": len(chunks), "pages": len(pages)})
 
-    # ---- v4.0 Corpus Fingerprint, Legal Cross-References & Local Neural Embeddings ----
+    # ---- v4.0 / v12.0 Corpus Sequence, Fingerprint, Legal Cross-References & Embeddings ----
+    def get_corpus_seq(self, notebook_id: str) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT corpus_seq FROM notebooks WHERE id = ?",
+                (notebook_id,),
+            ).fetchone()
+            return int(row[0]) if row and row[0] is not None else 0
+
     def get_corpus_fingerprint(self, notebook_id: str) -> str:
         with self.connect() as conn:
+            seq_row = conn.execute("SELECT corpus_seq FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
+            seq = int(seq_row[0]) if seq_row and seq_row[0] is not None else 0
             d = conn.execute(
                 "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_chars), 0) AS chars, COALESCE(MAX(created_at), '') AS mx "
                 "FROM documents WHERE notebook_id = ? AND status = 'ready'",
                 (notebook_id,),
             ).fetchone()
-            c = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM chunks WHERE notebook_id = ?",
-                (notebook_id,),
-            ).fetchone()
-            return f"{d['cnt']}:{d['chars']}:{c['cnt']}:{d['mx']}"
+            return f"{seq}:{d['cnt']}:{d['chars']}:{d['mx']}"
 
     def get_chunk_refs_for_sources(self, chunk_ids: list[int]) -> list[dict[str, Any]]:
         if not chunk_ids:
@@ -1053,7 +1278,7 @@ class Database:
         ph = ",".join("?" for _ in chunk_ids)
         with self.connect() as conn:
             rows = conn.execute(
-                f"SELECT source_chunk_id, doc_id, ref_type, ref_target, target_doc_hint "
+                f"SELECT source_chunk_id, doc_id, ref_type, ref_target, target_doc_hint, is_proviso "
                 f"FROM chunk_refs WHERE source_chunk_id IN ({ph})",
                 chunk_ids,
             ).fetchall()
@@ -1146,7 +1371,7 @@ class Database:
     def upsert_chunk_embeddings(self, rows: list[tuple[int, str, int, bytes]]) -> None:
         if not rows:
             return
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.executemany(
                 """
                 INSERT INTO chunk_embeddings(chunk_id, model_id, dim, vec)
@@ -1160,7 +1385,7 @@ class Database:
             )
 
     def clear_embeddings(self) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute("DELETE FROM chunk_embeddings")
 
     def get_engine_stats(self, notebook_id: str) -> dict[str, int]:
@@ -1220,7 +1445,7 @@ class Database:
 
     # ---- Forms Catalog ----
     def replace_document_forms(self, doc_id: str, notebook_id: str, forms: list[dict[str, Any]]) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute("DELETE FROM forms_catalog WHERE doc_id = ?", (doc_id,))
             ts = now_iso()
             conn.executemany(
@@ -1248,11 +1473,13 @@ class Database:
                     for f in forms
                 ],
             )
+            bump_corpus_seq(conn, notebook_id)
+            append_sync_log(conn, notebook_id, "forms", doc_id, "replace", {"count": len(forms)})
 
     def upsert_document_forms(self, doc_id: str, notebook_id: str, forms: list[dict[str, Any]]) -> int:
         if not forms:
             return 0
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             ts = now_iso()
             conn.executemany(
                 """
@@ -1290,6 +1517,7 @@ class Database:
                     for f in forms
                 ],
             )
+            bump_corpus_seq(conn, notebook_id)
             return len(forms)
 
     def list_forms(
@@ -1356,7 +1584,7 @@ class Database:
         group_id: str = "",
     ) -> dict[str, Any]:
         ts = now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT OR IGNORE INTO chat_sessions(id, notebook_id, user_label, owner_id, is_shared, group_id, title, created_at, updated_at)
@@ -1454,7 +1682,7 @@ class Database:
             new_shared = 0
         else:
             new_shared = int(bool(is_shared)) if is_shared is not None else int(existing.get("is_shared", 0))
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 "UPDATE chat_sessions SET title = ?, is_shared = ?, group_id = ?, updated_at = ? WHERE id = ?",
                 (new_title, new_shared, new_group, now_iso(), session_id),
@@ -1465,7 +1693,7 @@ class Database:
         return self.update_session(session_id, title=title)
 
     def delete_session(self, session_id: str) -> bool:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
             return cur.rowcount > 0
 
@@ -1483,7 +1711,7 @@ class Database:
         author_owner_id: str = "",
     ) -> int:
         ts = now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO chat_messages(
@@ -1536,7 +1764,7 @@ class Database:
     ) -> None:
         if self.get_setting("audit_log_enabled", "1") != "1":
             return
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO audit_logs(event_type, actor_role, actor_label, client_ip, detail, created_at)
@@ -1561,7 +1789,7 @@ class Database:
             return [dict(r) for r in rows]
 
     def clear_audit_logs(self) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute("DELETE FROM audit_logs")
 
     # ---- Creator-Only Feedback / Bug / Improvement Reports ----
@@ -1580,7 +1808,7 @@ class Database:
     ) -> dict[str, Any]:
         ts = now_iso()
         cat = category if category in ("bug", "ux", "feature", "doc") else "bug"
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO feedback_reports(
@@ -1628,7 +1856,7 @@ class Database:
         creator_note: str | None = None,
         relayed_remote: bool | None = None,
     ) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             row = conn.execute("SELECT * FROM feedback_reports WHERE id = ?", (feedback_id,)).fetchone()
             if not row:
                 return None
@@ -1644,7 +1872,7 @@ class Database:
             return dict(out) if out else None
 
     def delete_feedback(self, feedback_id: int) -> bool:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute("DELETE FROM feedback_reports WHERE id = ?", (feedback_id,))
             return cur.rowcount > 0
 
@@ -1661,7 +1889,7 @@ class Database:
         ts = now_iso()
         clean_label = (label or "교역자").strip()[:40]
         clean_role = "admin" if role == "admin" else "member"
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO member_directory(owner_id, label, role, can_create_group, last_seen_at)
@@ -1705,7 +1933,7 @@ class Database:
             return [dict(r) for r in rows]
 
     def set_member_group_permission(self, owner_id: str, can_create_group: bool) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute(
                 "UPDATE member_directory SET can_create_group = ? WHERE owner_id = ?",
                 (int(bool(can_create_group)), owner_id),
@@ -1725,7 +1953,7 @@ class Database:
         return bool(m and int(m.get("can_create_group", 0)) == 1)
 
     def set_member_recovery_hash(self, owner_id: str, code_hash: str) -> None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 "UPDATE member_directory SET recovery_code_hash = ? WHERE owner_id = ?",
                 (code_hash, owner_id),
@@ -1758,7 +1986,7 @@ class Database:
         import uuid as _uuid
         gid = "grp_" + _uuid.uuid4().hex[:10]
         ts = now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             code = self._gen_invite_code()
             for _ in range(10):
                 exists = conn.execute("SELECT 1 FROM collab_groups WHERE invite_code = ?", (code,)).fetchone()
@@ -1842,7 +2070,8 @@ class Database:
             rows = conn.execute(
                 """
                 SELECT id, notebook_id, title, original_filename, stored_path, file_type,
-                       category, priority, page_count, status, is_pinned_default, tags_json, folder_id
+                       category, priority, page_count, status, is_pinned_default, tags_json, folder_id,
+                       content_hash, effective_from, effective_to, superseded_by, next_review_at, page_offset
                 FROM documents
                 WHERE notebook_id = ? AND status = 'ready'
                 ORDER BY priority DESC, created_at ASC
@@ -1855,7 +2084,7 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT doc_id, page_no, text, is_ocr, has_table, has_form
+                SELECT doc_id, page_no, text, is_ocr, has_table, has_form, ocr_bboxes_json
                 FROM pages
                 WHERE doc_id = ? AND page_no >= ? AND page_no <= ?
                 ORDER BY page_no ASC
@@ -1910,7 +2139,7 @@ class Database:
         role: str = "member",
     ) -> dict[str, Any] | None:
         ts = now_iso()
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO collab_group_members(group_id, owner_id, member_label, role, joined_at)
@@ -1924,7 +2153,7 @@ class Database:
         return self.get_group(group_id)
 
     def remove_group_member(self, group_id: str, owner_id: str) -> bool:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             cur = conn.execute(
                 "DELETE FROM collab_group_members WHERE group_id = ? AND owner_id = ?",
                 (group_id, owner_id),
@@ -1933,7 +2162,7 @@ class Database:
             return cur.rowcount > 0
 
     def regenerate_group_invite_code(self, group_id: str) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             code = self._gen_invite_code()
             for _ in range(10):
                 if not conn.execute("SELECT 1 FROM collab_groups WHERE invite_code = ?", (code,)).fetchone():
@@ -1948,7 +2177,7 @@ class Database:
         return self.get_group(group_id)
 
     def delete_group(self, group_id: str) -> bool:
-        with self.connect() as conn:
+        with self.write_tx() as conn:
             # Unlink sessions, standardization boards, and lecture courses/plans when a group is deleted
             conn.execute("UPDATE chat_sessions SET group_id = '' WHERE group_id = ?", (group_id,))
             for tbl in ("std_boards", "lecture_courses", "lecture_plans"):
@@ -1958,6 +2187,172 @@ class Database:
                     pass
             cur = conn.execute("DELETE FROM collab_groups WHERE id = ?", (group_id,))
             return cur.rowcount > 0
+
+    # ---- v12.0 Deduplication, Validity, Versions, Annotations & Delta Sync ----
+    def find_duplicate_documents(self, notebook_id: str, content_hash: str) -> list[dict[str, Any]]:
+        if not content_hash:
+            return []
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, notebook_id, title, original_filename, content_hash, status, created_at "
+                "FROM documents WHERE notebook_id = ? AND content_hash = ? ORDER BY created_at ASC",
+                (notebook_id, content_hash),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_document_validity(
+        self,
+        doc_id: str,
+        *,
+        effective_from: str | None = None,
+        effective_to: str | None = None,
+        superseded_by: str | None = None,
+        next_review_at: str | None = None,
+        page_offset: int | None = None,
+    ) -> dict[str, Any] | None:
+        existing = self.get_document(doc_id)
+        if not existing:
+            return None
+        ef = effective_from if effective_from is not None else str(existing.get("effective_from") or "")
+        et = effective_to if effective_to is not None else str(existing.get("effective_to") or "")
+        sb = superseded_by if superseded_by is not None else str(existing.get("superseded_by") or "")
+        nr = next_review_at if next_review_at is not None else str(existing.get("next_review_at") or "")
+        po = int(page_offset) if page_offset is not None else int(existing.get("page_offset") or 0)
+        with self.write_tx() as conn:
+            conn.execute(
+                """
+                UPDATE documents
+                SET effective_from = ?, effective_to = ?, superseded_by = ?, next_review_at = ?, page_offset = ?
+                WHERE id = ?
+                """,
+                (ef, et, sb, nr, po, doc_id),
+            )
+            bump_corpus_seq(conn, existing["notebook_id"])
+            append_sync_log(conn, existing["notebook_id"], "document", doc_id, "validity_updated", {"superseded_by": sb})
+        return self.get_document(doc_id)
+
+    def record_document_version(
+        self,
+        doc_id: str,
+        content_hash: str = "",
+        note: str = "",
+        diff_summary: str = "",
+        snapshot_md_gz_path: str = "",
+    ) -> dict[str, Any]:
+        vid = "ver_" + uuid.uuid4().hex[:12]
+        ts = now_iso()
+        with self.write_tx() as conn:
+            mx = conn.execute(
+                "SELECT COALESCE(MAX(version_no), 0) FROM document_versions WHERE doc_id = ?",
+                (doc_id,),
+            ).fetchone()
+            vno = int(mx[0] or 0) + 1
+            conn.execute(
+                """
+                INSERT INTO document_versions(id, doc_id, version_no, content_hash, note, diff_summary, snapshot_md_gz_path, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (vid, doc_id, vno, content_hash, note[:240], diff_summary[:500], snapshot_md_gz_path, ts),
+            )
+            row = conn.execute("SELECT * FROM document_versions WHERE id = ?", (vid,)).fetchone()
+            return dict(row)
+
+    def list_document_versions(self, doc_id: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM document_versions WHERE doc_id = ? ORDER BY version_no DESC",
+                (doc_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_annotations(self, doc_id: str, page_no: int | None = None) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if page_no is not None:
+                rows = conn.execute(
+                    "SELECT * FROM annotations WHERE doc_id = ? AND page_no = ? ORDER BY created_at ASC",
+                    (doc_id, int(page_no)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM annotations WHERE doc_id = ? ORDER BY page_no ASC, created_at ASC",
+                    (doc_id,),
+                ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["bbox"] = json.loads(d.pop("bbox_json", "[]") or "[]")
+                out.append(d)
+            return out
+
+    def upsert_annotation(
+        self,
+        *,
+        doc_id: str,
+        notebook_id: str,
+        page_no: int = 1,
+        parent_key: str = "",
+        quote_selector: str = "",
+        bbox: list[float] | None = None,
+        color: str = "brass",
+        note: str = "",
+        owner_id: str = "",
+        annotation_id: str | None = None,
+    ) -> dict[str, Any]:
+        aid = (annotation_id or "").strip() or ("ann_" + uuid.uuid4().hex[:12])
+        ts = now_iso()
+        bbox_json = json.dumps(bbox or [], ensure_ascii=False)
+        with self.write_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO annotations(id, doc_id, notebook_id, page_no, parent_key, quote_selector, bbox_json, color, note, owner_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    page_no = excluded.page_no,
+                    parent_key = excluded.parent_key,
+                    quote_selector = excluded.quote_selector,
+                    bbox_json = excluded.bbox_json,
+                    color = excluded.color,
+                    note = excluded.note,
+                    updated_at = excluded.updated_at
+                """,
+                (aid, doc_id, notebook_id, int(page_no), parent_key, quote_selector[:500], bbox_json, color[:24], note[:2000], owner_id[:48], ts, ts),
+            )
+            append_sync_log(conn, notebook_id, "annotation", aid, "upsert", {"doc_id": doc_id, "page_no": int(page_no)})
+            row = conn.execute("SELECT * FROM annotations WHERE id = ?", (aid,)).fetchone()
+            d = dict(row)
+            d["bbox"] = json.loads(d.pop("bbox_json", "[]") or "[]")
+            return d
+
+    def delete_annotation(self, annotation_id: str, owner_id: str = "", is_admin: bool = False) -> bool:
+        with self.write_tx() as conn:
+            row = conn.execute("SELECT notebook_id, owner_id FROM annotations WHERE id = ?", (annotation_id,)).fetchone()
+            if not row:
+                return False
+            if not is_admin and owner_id and row["owner_id"] and row["owner_id"] != owner_id:
+                raise PermissionError("본인이 작성한 주석만 삭제할 수 있습니다.")
+            cur = conn.execute("DELETE FROM annotations WHERE id = ?", (annotation_id,))
+            if cur.rowcount > 0:
+                append_sync_log(conn, str(row["notebook_id"]), "annotation", annotation_id, "delete", {})
+            return cur.rowcount > 0
+
+    def list_sync_events(self, since_seq: int = 0, notebook_id: str = "", limit: int = 200) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if notebook_id:
+                rows = conn.execute(
+                    "SELECT * FROM sync_log WHERE seq > ? AND (scope = ? OR scope = 'global') ORDER BY seq ASC LIMIT ?",
+                    (int(since_seq), notebook_id, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM sync_log WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+                    (int(since_seq), int(limit)),
+                ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["payload"] = json.loads(d.pop("payload_json", "{}") or "{}")
+                out.append(d)
+            return out
 
     # ---- Compact Offline Bundle Export (for iOS PWA IndexedDB & Android APK) ----
     def export_offline_bundle(self, notebook_id: str) -> dict[str, Any] | None:

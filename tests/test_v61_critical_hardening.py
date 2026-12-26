@@ -479,22 +479,31 @@ def test_lecture_pptx_pagination_korean_labels_ea_font_and_adjacent_notes(tmp_pa
             {"id": "n2", "type": "private_note", "title": "2번 뒤 메모", "body": priv_2, "minutes": 0, "private": True},
         ],
     }
+    # Default PPTX export excludes private_note from BOTH slide shapes AND speaker notes (P0-04)
     pptx_path = export_lecture_pptx(plan, theme="sanctuary_dark")
     prs = Presentation(str(pptx_path))
     # Must paginate long block into >=2 continuation slides (+ cover + b2 >= 4 slides total)
     assert len(prs.slides) >= 4
     all_shape_text = "\n".join(sh.text for sl in prs.slides for sh in sl.shapes if sh.has_text_frame)
+    all_notes_text = "\n".join(sl.notes_slide.notes_text_frame.text for sl in prs.slides if sl.has_notes_slide)
     assert marker_tail in all_shape_text
     assert "THESIS" not in all_shape_text
     assert "핵심 명제" in all_shape_text
     assert priv_1 not in all_shape_text and priv_2 not in all_shape_text
+    assert priv_1 not in all_notes_text and priv_2 not in all_notes_text
     # Check East Asian font tag <a:ea> exists in slide XML
     slide_xml = prs.slides[1]._element.xml
     assert "a:ea" in slide_xml
+
+    # Explicit opt-in include_private_notes=True keeps priv_1/priv_2 off slide shapes & attaches to adjacent speaker notes
+    pptx_optin = export_lecture_pptx(plan, theme="sanctuary_dark", include_private_notes=True)
+    prs_optin = Presentation(str(pptx_optin))
+    optin_shape_text = "\n".join(sh.text for sl in prs_optin.slides for sh in sl.shapes if sh.has_text_frame)
+    assert priv_1 not in optin_shape_text and priv_2 not in optin_shape_text
     # Private note 1 attached to b1's first slide (index 1), private note 2 attached to b2's slide (last)
-    assert priv_1 in prs.slides[1].notes_slide.notes_text_frame.text
-    assert priv_2 in prs.slides[-1].notes_slide.notes_text_frame.text
-    assert priv_1 not in prs.slides[0].notes_slide.notes_text_frame.text
+    assert priv_1 in prs_optin.slides[1].notes_slide.notes_text_frame.text
+    assert priv_2 in prs_optin.slides[-1].notes_slide.notes_text_frame.text
+    assert priv_1 not in prs_optin.slides[0].notes_slide.notes_text_frame.text
 
 
 def test_infographic_renders_illustration_sanitizes_css_and_survives_derive():

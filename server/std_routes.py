@@ -14,15 +14,20 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from core.blast_radius import analyze_blast_radius
 from core.church_profile import load_church_profile
 from core.config import DEFAULT_NOTEBOOK_ID
-from core.database import Database
+from core.database import Database, append_sync_log, bump_corpus_seq
+from core.governance_seal import seal_publication, verify_publication_seal
 from core.ingest import ingest_file, replace_document_file
+from core.lecture_store import LectureStore
+from core.meeting_os import MeetingStore
 from core.quality_rubric import evaluate_deliverable_quality
+from core.retriever import clear_retrieval_cache
 from core.std_config import load_std_config, reset_std_config, save_std_config
 from core.std_engine import (
     IMAGE_EXTENSIONS,
@@ -42,12 +47,19 @@ from core.std_engine import (
 from core.std_publisher import (
     _build_offline_manuscript,
     _render_publication_html,
+    build_manuscript_diff_report,
     generate_committee_draft_stream,
     register_publication_forms_to_vault,
+    run_v4_law_conflict_audit,
     stream_committee_compile,
     typeset_manuscript_to_publication,
 )
-from core.std_store import StandardizationStore, get_std_uploads_dir
+from core.std_store import (
+    DuplicateDeviceVoteError,
+    StandardizationStore,
+    get_std_dir,
+    get_std_uploads_dir,
+)
 from server.auth import AuthUser, get_client_ip, require_admin, require_user
 from server.backup import create_backup
 
@@ -136,6 +148,7 @@ class ProposalOptionUpdateReq(BaseModel):
 
 
 class VoteCastReq(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     option_id: str = Field(..., min_length=1)
     comment: str = Field(default="", max_length=500)
 
@@ -158,6 +171,8 @@ class CompileReq(BaseModel):
     approval_preset_id: str = Field(default="", max_length=40)
     custom_approval_slots: list[str] | None = None
     include_images: bool = True
+    override_quorum: bool = False
+    override_reason: str = Field(default="", max_length=400)
 
 
 class FinalizeManuscriptReq(BaseModel):
@@ -169,6 +184,24 @@ class FinalizeManuscriptReq(BaseModel):
     custom_approval_slots: list[str] | None = None
     ai_engine: str = Field(default="edited-manuscript", max_length=60)
     include_images: bool = True
+    override_quorum: bool = False
+    override_reason: str = Field(default="", max_length=400)
+
+
+class BlastRadiusReq(BaseModel):
+    doc_id: str = Field(default="", max_length=80)
+    board_id: str = Field(default="", max_length=80)
+    edited_clauses: list[dict[str, Any]] | None = None
+    create_drift_flags: bool = False
+
+
+class SealPublicationReq(BaseModel):
+    meeting_id: str = Field(default="", max_length=80)
+
+
+class ForkPublicationReq(BaseModel):
+    target_board_id: str = Field(default="", max_length=80)
+    version_label: str = Field(default="", max_length=30)
 
 
 class StdConfigUpdateReq(BaseModel):
@@ -197,6 +230,72 @@ def _get_store(request: Request) -> StandardizationStore:
         store = StandardizationStore(db_path=db.db_path)
         request.app.state.std_store = store
     return store
+
+
+def _get_lecture_store(request: Request) -> LectureStore:
+    store: LectureStore | None = getattr(request.app.state, "lecture_store", None)
+    if store is None:
+        db: Database = request.app.state.db
+        store = LectureStore(db_path=db.db_path)
+        request.app.state.lecture_store = store
+    return store
+
+
+def _get_meeting_store(request: Request) -> MeetingStore:
+    store: MeetingStore | None = getattr(request.app.state, "meeting_store", None)
+    if store is None:
+        db: Database = request.app.state.db
+        store = MeetingStore(db_path=db.db_path)
+        request.app.state.meeting_store = store
+    return store
+
+
+def _enforce_compilation_quorum_and_tie_gate(
+    *,
+    store: StandardizationStore,
+    db: Database,
+    board: dict[str, Any],
+    user: AuthUser,
+    request: Request,
+    override_quorum: bool = False,
+    override_reason: str = "",
+) -> None:
+    """Hard-block compilation (409) on unmet quorum_target or tied proposal votes."""
+    quorum_target = int(board.get("quorum_target") or 0)
+    if quorum_target > 0:
+        unique_voters = store.count_unique_board_voters(board["id"])
+        if unique_voters < quorum_target:
+            if override_quorum:
+                if user.role != "admin":
+                    raise HTTPException(
+                        status_code=403,
+                        detail="정족수 미달 예외 편찬 승인은 관리자만 실행할 수 있습니다.",
+                    )
+                db.log_audit(
+                    "std_quorum_override",
+                    user.role,
+                    user.label,
+                    get_client_ip(request),
+                    f"정족수 예외 편찬: {board['title']} ({unique_voters}/{quorum_target}명) 사유={override_reason or '관리자 승인'}",
+                )
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"의결 정족수 미달로 편찬을 진행할 수 없습니다 (현재 고유 투표자 {unique_voters}명 / 필요 정족수 {quorum_target}명).",
+                )
+
+    proposals = store.list_proposals(board["id"])
+    for prop in proposals:
+        if prop.get("winning_option_id"):
+            continue
+        opts = prop.get("options") or []
+        counts = [int(o.get("vote_count") or 0) for o in opts]
+        max_v = max(counts, default=0)
+        if max_v > 0 and sum(1 for c in counts if c == max_v) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail=f"투표 동률 발생: 안건 '{prop['cluster_title']}'에서 복수 후보안이 {max_v}표로 동률입니다. 재투표하거나 채택안을 확정한 뒤 편찬하세요.",
+            )
 
 
 def _can_manage_board(board: dict[str, Any], db: Database, user: AuthUser) -> bool:
@@ -411,6 +510,7 @@ def update_board(
     if not updated:
         raise HTTPException(status_code=404, detail="모집 게시글을 찾을 수 없습니다.")
     updated["can_manage"] = _can_manage_board(updated, db, user)
+    db.log_audit("std_board_updated", user.role, user.label, get_client_ip(request), f"수정: {updated['title']} ({board_id})")
     _emit_std(request, board_id, group_id=updated.get("group_id", ""), actor_label=user.label)
     return updated
 
@@ -574,6 +674,7 @@ async def create_submission(
         use_ai=use_ai,
     )
     refreshed = store.get_submission(sub["id"]) or sub
+    db.log_audit("std_submission_created", user.role, user.label, get_client_ip(request), f"제출: {refreshed['title']} ({board_id})")
     _emit_std(request, board_id, group_id=board.get("group_id", ""), actor_label=user.label)
     return {
         "ok": True,
@@ -800,6 +901,21 @@ async def create_submissions_bulk(
         "error": "",
     }
     _put_app_job(request, job_id, job_state)
+    store.create_job(
+        job_id,
+        board_id,
+        kind="bulk_upload",
+        total_count=len(queued),
+        meta={"ai_mode": ai_mode, "skip_duplicates": skip_duplicates, "notes": notes.strip()},
+    )
+    job_item_ids = store.add_job_items(
+        job_id,
+        [
+            {"file_name": orig_name, "temp_path": str(src_path), "status": "pending"}
+            for src_path, orig_name, _rel in queued
+        ],
+    )
+    queued_with_ids = [(src_path, orig_name, rel_folder, item_id) for (src_path, orig_name, rel_folder), item_id in zip(queued, job_item_ids)]
 
     db.log_audit(
         "std_bulk_upload",
@@ -814,6 +930,7 @@ async def create_submissions_bulk(
     board_gid = board.get("group_id", "")
     is_anon = bool(board.get("submission_anonymous"))
     uploads_dir = get_std_uploads_dir(board_id)
+    staging_dir = get_std_dir() / "job_staging" / job_id
     shared_notes = notes.strip()
 
     async def _run_bulk_worker() -> None:
@@ -822,8 +939,8 @@ async def create_submissions_bulk(
             created_subs: list[dict[str, Any]] = []
             loop = asyncio.get_running_loop()
 
-            def _hash_and_extract(item: tuple[Path, str, str]) -> dict[str, Any]:
-                src_path, orig_name, rel_folder = item
+            def _hash_and_extract(item: tuple[Path, str, str, int]) -> dict[str, Any]:
+                src_path, orig_name, rel_folder, item_id = item
                 h = hashlib.sha256()
                 size = 0
                 with src_path.open("rb") as rf:
@@ -835,12 +952,16 @@ async def create_submissions_bulk(
                         size += len(buf)
                 fh = h.hexdigest()
                 if skip_duplicates and fh in existing_hashes:
-                    return {"duplicate": True, "orig_name": orig_name, "file_hash": fh}
-                text, meta = extract_submission_file(src_path)
+                    return {"duplicate": True, "orig_name": orig_name, "file_hash": fh, "item_id": item_id}
+                try:
+                    text, meta = extract_submission_file(src_path)
+                except Exception as exc:
+                    return {"failed": True, "error": str(exc), "src_path": src_path, "orig_name": orig_name, "item_id": item_id}
                 if rel_folder:
                     meta["rel_folder"] = rel_folder
                 return {
                     "duplicate": False,
+                    "failed": False,
                     "src_path": src_path,
                     "orig_name": orig_name,
                     "rel_folder": rel_folder,
@@ -848,11 +969,12 @@ async def create_submissions_bulk(
                     "file_size": size,
                     "text": text,
                     "meta": meta,
+                    "item_id": item_id,
                 }
 
             sem_ai = asyncio.Semaphore(3)
             with ThreadPoolExecutor(max_workers=3) as pool:
-                tasks = [loop.run_in_executor(pool, _hash_and_extract, it) for it in queued]
+                tasks = [loop.run_in_executor(pool, _hash_and_extract, it) for it in queued_with_ids]
                 for fut in asyncio.as_completed(tasks):
                     if job_state.get("cancel_requested"):
                         break
@@ -869,10 +991,34 @@ async def create_submissions_bulk(
                         break
 
                     orig_name = res["orig_name"]
+                    item_id = int(res.get("item_id") or 0)
                     job_state["current_file"] = orig_name
+
+                    if res.get("failed"):
+                        job_state["failed"] += 1
+                        err_msg = str(res.get("error") or "추출 실패")[:200]
+                        job_state["skipped_items"].append({"path": orig_name, "reason": err_msg})
+                        # Preserve failed file in persistent staging so retry-failed works after tmp_dir cleanup
+                        staged_path = ""
+                        try:
+                            src_fail: Path = res["src_path"]
+                            if src_fail.exists():
+                                staging_dir.mkdir(parents=True, exist_ok=True)
+                                dst_fail = staging_dir / f"{item_id}_{re.sub(r'[\\\\/:*?\"<>|]+', '_', orig_name)}"
+                                shutil.copy2(str(src_fail), str(dst_fail))
+                                staged_path = str(dst_fail)
+                        except Exception:
+                            pass
+                        if item_id:
+                            store.update_job_item(item_id, status="failed", error_msg=err_msg, temp_path=staged_path)
+                        job_state["processed"] += 1
+                        job_state["progress"] = int((job_state["processed"] / max(1, job_state["total"])) * 100)
+                        continue
 
                     if res["duplicate"]:
                         job_state["skipped_duplicates"] += 1
+                        if item_id:
+                            store.update_job_item(item_id, status="duplicate", temp_path="")
                         job_state["processed"] += 1
                         job_state["progress"] = int((job_state["processed"] / max(1, job_state["total"])) * 100)
                         job_state["message"] = f"[{job_state['processed']}/{job_state['total']}] 중복 건너뜀: {orig_name}"
@@ -881,6 +1027,8 @@ async def create_submissions_bulk(
                     fh = res["file_hash"]
                     if skip_duplicates and fh in existing_hashes:
                         job_state["skipped_duplicates"] += 1
+                        if item_id:
+                            store.update_job_item(item_id, status="duplicate", temp_path="")
                         job_state["processed"] += 1
                         job_state["progress"] = int((job_state["processed"] / max(1, job_state["total"])) * 100)
                         continue
@@ -934,6 +1082,8 @@ async def create_submissions_bulk(
                         file_size=final_size,
                         meta=res["meta"],
                     )
+                    if item_id:
+                        store.update_job_item(item_id, status="done", submission_id=sub["id"], temp_path="")
                     existing_hashes[fh] = {"id": sub["id"], "title": sub["title"], "file_name": orig_name}
                     created_subs.append(sub)
                     job_state["succeeded"] += 1
@@ -980,6 +1130,12 @@ async def create_submissions_bulk(
                 job_state["status"] = "cancelled"
                 job_state["current_file"] = ""
                 job_state["message"] = f"대량 업로드 취소됨 (이미 저장된 {job_state['succeeded']}건은 유지됨)"
+                store.update_job(
+                    job_id,
+                    status="cancelled",
+                    done_count=job_state["succeeded"],
+                    error_count=job_state["failed"],
+                )
                 _emit_std(request, board_id, group_id=board_gid, actor_label=author_label)
                 return
 
@@ -991,11 +1147,18 @@ async def create_submissions_bulk(
                 + (f", 중복 제외 {job_state['skipped_duplicates']}건" if job_state["skipped_duplicates"] else "")
                 + (f", 실패 {job_state['failed']}건" if job_state["failed"] else "")
             )
+            store.update_job(
+                job_id,
+                status="done",
+                done_count=job_state["succeeded"] + job_state["skipped_duplicates"],
+                error_count=job_state["failed"],
+            )
             _emit_std(request, board_id, group_id=board_gid, actor_label=author_label)
         except Exception as exc:
             job_state["status"] = "error"
             job_state["error"] = str(exc)
             job_state["message"] = f"대량 업로드 오류: {exc}"
+            store.update_job(job_id, status="error", error_count=job_state.get("failed", 0) + 1)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -1213,6 +1376,7 @@ async def update_submission(
         updated = store.get_submission(sub_id) or updated
 
     _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
+    db.log_audit("std_submission_updated", user.role, user.label, get_client_ip(request), f"자료 수정: {updated['title']} ({sub_id})")
     return {"ok": True, "submission": updated, "analysis": analysis}
 
 
@@ -1232,9 +1396,112 @@ def delete_submission(
     if not can_manage and sub["owner_id"] != user.owner_id:
         raise HTTPException(status_code=403, detail="본인 제출 자료, 그룹장 또는 관리자만 삭제할 수 있습니다.")
     store.delete_submission(sub_id)
+    db.log_audit("std_submission_deleted", user.role, user.label, get_client_ip(request), f"자료 삭제: {sub['title']} ({sub_id})")
     if board:
         _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
     return {"ok": True}
+
+
+@router.get("/jobs/{job_id}")
+def get_std_job_status(
+    job_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    job = store.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="표준화 작업 이력을 찾을 수 없습니다.")
+    board = store.get_board(job["board_id"])
+    if board:
+        _assert_board_access(board, request.app.state.db, user)
+    return job
+
+
+@router.post("/jobs/{job_id}/retry-failed")
+async def retry_failed_std_job(
+    job_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Retry failed items stored in SQLite std_job_items for a bulk standardization job."""
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    job = store.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="표준화 작업 이력을 찾을 수 없습니다.")
+    board = store.get_board(job["board_id"])
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    _assert_board_manage(board, db, user)
+
+    failed_items = store.list_failed_job_items(job_id)
+    if not failed_items:
+        return {"ok": True, "retried": 0, "succeeded": 0, "failed": 0, "job": job}
+
+    uploads_dir = get_std_uploads_dir(board["id"])
+    notes = str((job.get("meta") or {}).get("notes") or "")
+    succeeded = 0
+    still_failed = 0
+
+    for item in failed_items:
+        src = Path(str(item.get("temp_path") or ""))
+        if not src.exists():
+            still_failed += 1
+            store.update_job_item(int(item["id"]), status="failed", error_msg="재시도할 원본 임시 파일이 없습니다.")
+            continue
+        try:
+            text, meta = await asyncio.to_thread(extract_submission_file, src)
+            raw_bytes = src.read_bytes()
+            fh = hashlib.sha256(raw_bytes).hexdigest()
+            orig_name = str(item.get("file_name") or src.name)
+            safe_name = re.sub(r'[\\/:*?"<>|]+', "_", orig_name)
+            final_dest = uploads_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+            shutil.copy2(str(src), str(final_dest))
+            sub = store.create_submission(
+                board_id=board["id"],
+                title=Path(orig_name).stem[:120] or orig_name,
+                notes=notes,
+                author_label=user.label,
+                owner_id=user.owner_id,
+                is_anonymous=bool(board.get("submission_anonymous")),
+                file_name=orig_name,
+                file_type=final_dest.suffix.lstrip(".").lower(),
+                stored_path=str(final_dest),
+                extracted_text=text,
+                file_hash=fh,
+                file_size=len(raw_bytes),
+                meta=meta,
+            )
+            await analyze_submission_and_cross_routes(db=db, store=store, board=board, submission=sub, use_ai=False)
+            store.update_job_item(int(item["id"]), status="done", submission_id=sub["id"], temp_path="")
+            try:
+                src.unlink(missing_ok=True)
+            except OSError:
+                pass
+            succeeded += 1
+        except Exception as exc:
+            still_failed += 1
+            store.update_job_item(int(item["id"]), status="failed", error_msg=str(exc)[:200])
+
+    refreshed_job = store.get_job(job_id)
+    done_cnt = sum(1 for it in (refreshed_job or {}).get("items", []) if it["status"] in ("done", "duplicate"))
+    err_cnt = sum(1 for it in (refreshed_job or {}).get("items", []) if it["status"] == "failed")
+    updated_job = store.update_job(
+        job_id,
+        status="done" if err_cnt == 0 else "partial_error",
+        done_count=done_cnt,
+        error_count=err_cnt,
+    )
+    db.log_audit(
+        "std_job_retry_failed",
+        user.role,
+        user.label,
+        get_client_ip(request),
+        f"실패 항목 재시도 ({job_id}): 성공 {succeeded}건 / 실패 {still_failed}건",
+    )
+    _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
+    return {"ok": True, "retried": len(failed_items), "succeeded": succeeded, "failed": still_failed, "job": updated_job}
 
 
 # ---- Cross-Board AI Memory & Manual Move / Copy / Merge / Undo ----
@@ -1399,6 +1666,7 @@ def create_proposal_manual(
         summary=body.summary,
         options=body.options,
     )
+    db.log_audit("std_proposal_created", user.role, user.label, get_client_ip(request), f"투표 안건 생성: {body.cluster_title}")
     _emit_std(request, board_id, group_id=board.get("group_id", ""), actor_label=user.label)
     return created
 
@@ -1428,6 +1696,7 @@ def update_proposal_option_route(
         title=body.title,
         content_md=body.content_md,
     )
+    db.log_audit("std_option_updated", user.role, user.label, get_client_ip(request), f"후보안 수정: {option_id}")
     if board:
         _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
     return {"ok": True, "option": updated}
@@ -1441,6 +1710,7 @@ def cast_vote(
     user: AuthUser = Depends(require_user),
 ) -> dict[str, Any]:
     store = _get_store(request)
+    db: Database = request.app.state.db
     prop = store.get_proposal(proposal_id)
     if not prop:
         raise HTTPException(status_code=404, detail="투표 안건을 찾을 수 없습니다.")
@@ -1448,7 +1718,7 @@ def cast_vote(
         raise HTTPException(status_code=400, detail="이미 마감된 투표 안건입니다.")
     board = store.get_board(prop["board_id"])
     if board:
-        _assert_board_access(board, request.app.state.db, user)
+        _assert_board_access(board, db, user)
         if _is_deadline_expired(board.get("deadline", "")):
             raise HTTPException(
                 status_code=400,
@@ -1456,18 +1726,35 @@ def cast_vote(
             )
     allow_change = bool(board.get("allow_vote_change", 1)) if board else True
     anon_votes = (board.get("vote_visibility") == "anonymous") if board else False
+    # P0-13: strictly derive voter identity from authenticated user + device binding (ignore any body voter_id/client_id)
+    voter_id = user.owner_id or user.label
+    device_id = (
+        getattr(user, "device_id", "")
+        or request.cookies.get("lexia_device_id", "")
+        or request.headers.get("X-Device-Id", "")
+    ).strip()
     try:
         updated = store.cast_vote(
             proposal_id=proposal_id,
             option_id=body.option_id,
-            voter_id=user.owner_id or user.label,
+            voter_id=voter_id,
             voter_label=user.label,
             comment=body.comment,
             allow_change=allow_change,
             anonymous_votes=anon_votes,
+            device_id=device_id,
+        )
+        db.log_audit(
+            "std_vote_cast",
+            user.role,
+            user.label,
+            get_client_ip(request),
+            f"투표 참여: proposal={proposal_id}, option={body.option_id}",
         )
         if board:
             _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
+    except DuplicateDeviceVoteError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, "proposal": updated}
@@ -1496,6 +1783,7 @@ def update_proposal(
         raise HTTPException(status_code=400, detail=str(exc))
     if not updated:
         raise HTTPException(status_code=404, detail="투표 안건을 찾을 수 없습니다.")
+    db.log_audit("std_proposal_updated", user.role, user.label, get_client_ip(request), f"안건 상태 변경: {proposal_id} -> {updated.get('status')}")
     if board:
         _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
     return updated
@@ -1518,6 +1806,7 @@ def delete_proposal(
     ok = store.delete_proposal(proposal_id)
     if not ok:
         raise HTTPException(status_code=404, detail="투표 안건을 찾을 수 없습니다.")
+    db.log_audit("std_proposal_deleted", user.role, user.label, get_client_ip(request), f"안건 삭제: {proposal_id}")
     if board:
         _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
     return {"ok": True}
@@ -1562,6 +1851,16 @@ async def compile_publication_stream(
     if not board:
         raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
     _assert_board_manage(board, db, user)
+    _enforce_compilation_quorum_and_tie_gate(
+        store=store,
+        db=db,
+        board=board,
+        user=user,
+        request=request,
+        override_quorum=body.override_quorum,
+        override_reason=body.override_reason,
+    )
+    db.log_audit("std_compile_stream", user.role, user.label, get_client_ip(request), f"1-클릭 편찬 시작: {board['title']}")
 
     def _sse(ev: str, payload: dict[str, Any]) -> str:
         return f"event: {ev}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -1607,6 +1906,15 @@ async def compile_draft_stream(
     if not board:
         raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
     _assert_board_manage(board, db, user)
+    _enforce_compilation_quorum_and_tie_gate(
+        store=store,
+        db=db,
+        board=board,
+        user=user,
+        request=request,
+        override_quorum=body.override_quorum,
+        override_reason=body.override_reason,
+    )
 
     def _sse(ev: str, payload: dict[str, Any]) -> str:
         return f"event: {ev}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -1641,13 +1949,22 @@ async def compile_finalize_manuscript(
     request: Request,
     user: AuthUser = Depends(require_user),
 ) -> dict[str, Any]:
-    """Stage 4: typeset user-reviewed/edited manuscript into A4 PDF + Word(.docx) + Hangul(.hwpx) + Diff Table."""
+    """Stage 4: typeset user-reviewed/edited manuscript into A4 PDF + Word(.docx) + Hangul(.hwpx) + Diff Table + SHA-256 Seal."""
     store = _get_store(request)
     db: Database = request.app.state.db
     board = store.get_board(board_id)
     if not board:
         raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
     _assert_board_manage(board, db, user)
+    _enforce_compilation_quorum_and_tie_gate(
+        store=store,
+        db=db,
+        board=board,
+        user=user,
+        request=request,
+        override_quorum=body.override_quorum,
+        override_reason=body.override_reason,
+    )
 
     pub = await typeset_manuscript_to_publication(
         db=db,
@@ -1662,6 +1979,13 @@ async def compile_finalize_manuscript(
         custom_approval_slots=body.custom_approval_slots,
         ai_engine=body.ai_engine,
         include_images=body.include_images,
+    )
+    db.log_audit(
+        "std_compile_finalized",
+        user.role,
+        user.label,
+        get_client_ip(request),
+        f"최종 조판·봉인 완료: {pub['title']} ({pub['version_label']}, seal={str(pub.get('seal_sha256') or '')[:12]})",
     )
     _emit_std(request, board_id, group_id=board.get("group_id", ""), actor_label=user.label)
     return {
@@ -1732,6 +2056,211 @@ def evaluate_board_quality(
     ctx = {"church_name": church_name} if church_name else {}
     report = evaluate_deliverable_quality("manual", payload, context=ctx)
     return {"ok": True, "source_kind": source_kind, "source_label": source_label, **report}
+
+
+@router.get("/publications/compare")
+def compare_publications_ab(
+    request: Request,
+    left_id: str = Query(..., min_length=1),
+    right_id: str = Query(..., min_length=1),
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Compare any two publications A <-> B using Myers/LCS diff without truncation (P0-12)."""
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    left = store.get_publication(left_id)
+    right = store.get_publication(right_id)
+    if not left or not right:
+        raise HTTPException(status_code=404, detail="비교할 편찬 문서를 모두 찾을 수 없습니다.")
+    for pub in (left, right):
+        b = store.get_board(pub["board_id"])
+        if b:
+            _assert_board_access(b, db, user)
+    diff_report = build_manuscript_diff_report(
+        left.get("manuscript") or {},
+        right.get("manuscript") or {},
+        prev_version=left.get("version_label", ""),
+        curr_version=right.get("version_label", ""),
+    )
+    return {
+        "left": {"id": left["id"], "title": left["title"], "version_label": left["version_label"]},
+        "right": {"id": right["id"], "title": right["title"], "version_label": right["version_label"]},
+        "diff_report": diff_report,
+    }
+
+
+@router.get("/publications/{pub_id}/seal")
+def get_publication_seal(
+    pub_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Retrieve SHA-256 governance seal manifest + offline QR stamp (auto-seals if legacy unsealed)."""
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    pub = store.get_publication(pub_id)
+    if not pub:
+        raise HTTPException(status_code=404, detail="편찬 문서를 찾을 수 없습니다.")
+    board = store.get_board(pub["board_id"])
+    if board:
+        _assert_board_access(board, db, user)
+    if not str(pub.get("seal_sha256") or "").strip():
+        return seal_publication(store, pub_id, db=db)
+    return verify_publication_seal(store, pub_id)
+
+
+@router.post("/publications/{pub_id}/seal")
+def seal_publication_route(
+    pub_id: str,
+    request: Request,
+    body: SealPublicationReq = Body(default_factory=SealPublicationReq),
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    pub = store.get_publication(pub_id)
+    if not pub:
+        raise HTTPException(status_code=404, detail="편찬 문서를 찾을 수 없습니다.")
+    board = store.get_board(pub["board_id"])
+    if board:
+        _assert_board_manage(board, db, user)
+    res = seal_publication(store, pub_id, meeting_id=body.meeting_id, db=db)
+    db.log_audit(
+        "std_pub_sealed",
+        user.role,
+        user.label,
+        get_client_ip(request),
+        f"봉인 생성: {pub['title']} (seal={res['seal_sha256'][:12]}, meeting={body.meeting_id or '-'})",
+    )
+    return res
+
+
+@router.post("/publications/{pub_id}/verify-seal")
+def verify_publication_seal_route(
+    pub_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    pub = store.get_publication(pub_id)
+    if not pub:
+        raise HTTPException(status_code=404, detail="편찬 문서를 찾을 수 없습니다.")
+    board = store.get_board(pub["board_id"])
+    if board:
+        _assert_board_access(board, db, user)
+    return verify_publication_seal(store, pub_id)
+
+
+@router.post("/publications/{pub_id}/fork")
+async def fork_publication_draft(
+    pub_id: str,
+    request: Request,
+    body: ForkPublicationReq = Body(default_factory=ForkPublicationReq),
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Fork a compiled publication (e.g. v1.0 -> v1.1) into an editable draft manuscript."""
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    pub = store.get_publication(pub_id)
+    if not pub:
+        raise HTTPException(status_code=404, detail="원본 편찬 문서를 찾을 수 없습니다.")
+    src_board = store.get_board(pub["board_id"])
+    if src_board:
+        _assert_board_access(src_board, db, user)
+
+    target_bid = body.target_board_id.strip() or pub["board_id"]
+    target_board = store.get_board(target_bid)
+    if not target_board:
+        raise HTTPException(status_code=404, detail="대상 표준화 게시글을 찾을 수 없습니다.")
+    _assert_board_manage(target_board, db, user)
+
+    next_ver = body.version_label.strip()
+    if not next_ver:
+        m_ver = re.match(r"^v?(\d+)\.(\d+)$", str(pub.get("version_label") or "v1.0").strip(), flags=re.I)
+        if m_ver:
+            next_ver = f"v{m_ver.group(1)}.{int(m_ver.group(2)) + 1}"
+        else:
+            next_ver = f"v1.{len(store.list_publications(target_bid))}"
+
+    forked_ms = json.loads(json.dumps(pub.get("manuscript") or {}, ensure_ascii=False))
+    if not forked_ms:
+        forked_ms = {"title": pub.get("title", target_board["title"]), "chapters": [], "standard_forms": [], "checklists": []}
+    subs = store.list_submissions(target_bid, include_archived=False)
+    fresh_audit = await asyncio.to_thread(run_v4_law_conflict_audit, db, target_board, subs, [], forked_ms)
+    db.log_audit(
+        "std_pub_forked",
+        user.role,
+        user.label,
+        get_client_ip(request),
+        f"개정 초안 포크: {pub['title']} ({pub['version_label']} -> {next_ver})",
+    )
+    return {
+        "ok": True,
+        "source_pub_id": pub_id,
+        "board_id": target_bid,
+        "version_label": next_ver,
+        "manuscript": forked_ms,
+        "law_audit": fresh_audit,
+        "vote_summary": [],
+    }
+
+
+@router.post("/blast-radius")
+def run_blast_radius_analysis(
+    body: BlastRadiusReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Flagship #1: Constitutional Blast-Radius Radar + 5-Tuple Deontic Linter."""
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    if body.board_id:
+        board = store.get_board(body.board_id)
+        if not board:
+            raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+        _assert_board_access(board, db, user)
+
+    viewer_groups = db.get_user_group_ids(user.owner_id)
+    lecture_store = _get_lecture_store(request)
+    meeting_store = _get_meeting_store(request)
+
+    report = analyze_blast_radius(
+        db,
+        store,
+        lecture_store,
+        meeting_store,
+        doc_id=body.doc_id.strip(),
+        board_id=body.board_id.strip(),
+        edited_clauses=body.edited_clauses,
+        viewer_owner_id=user.owner_id,
+        viewer_is_admin=(user.role == "admin"),
+        viewer_group_ids=viewer_groups,
+    )
+
+    flagged_lectures = 0
+    if body.create_drift_flags:
+        target_lids = [
+            str(lec.get("id") or "")
+            for lec in (report.get("impacted_lectures") or [])
+            if not lec.get("masked") and str(lec.get("id") or "")
+        ]
+        if target_lids:
+            with lecture_store.write_tx() as conn:
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(lecture_plans)").fetchall()}
+                if "drift_status" in cols:
+                    for lid in target_lids:
+                        cur = conn.execute("UPDATE lecture_plans SET drift_status = 'shifted' WHERE id = ?", (lid,))
+                        flagged_lectures += max(0, cur.rowcount)
+    report["flagged_lectures"] = flagged_lectures
+    db.log_audit(
+        "std_blast_radius",
+        user.role,
+        user.label,
+        get_client_ip(request),
+        f"파급도 레이더 실행: doc={body.doc_id or '-'}, board={body.board_id or '-'}, warnings={report['summary']['warning_count']}",
+    )
+    return {"ok": True, **report}
 
 
 @router.get("/publications/{pub_id}/preview")
@@ -1859,6 +2388,17 @@ async def publish_to_qa_notebook(
         doc_rec = ingested[0]
 
     store.mark_publication_linked_doc(pub_id, doc_rec["id"])
+    with db.write_tx() as conn:
+        bump_corpus_seq(conn, doc_rec["notebook_id"])
+        append_sync_log(
+            conn,
+            doc_rec["notebook_id"],
+            "document",
+            doc_rec["id"],
+            "std_published_to_qa",
+            {"pub_id": pub_id, "title": doc_rec["title"]},
+        )
+    clear_retrieval_cache()
     _invalidate_qa_cache_and_notify(request, doc_rec["notebook_id"], actor_label=user.label)
     if board:
         _emit_std(request, board["id"], group_id=board.get("group_id", ""), actor_label=user.label)
