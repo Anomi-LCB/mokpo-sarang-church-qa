@@ -193,23 +193,39 @@ STUDIO_CUSTOMIZE_PRESETS: dict[str, dict[str, Any]] = {
             {
                 "id": "keynote_ivory",
                 "label": "에디토리얼 아이보리",
-                "desc": "Apple Keynote·모노클 감성의 넉넉한 여백과 결론 중심 Action Title 슬라이드.",
-                "badge": "PPTX",
+                "desc": "Monocle · Apple 감성의 따뜻한 종이 여백과 정갈한 남색 포인트.",
+                "badge": "추천",
             },
             {
                 "id": "executive_navy",
                 "label": "컨설팅 네이비",
-                "desc": "Google·McKinsey 스타일의 명확한 그리드, KPI 빅넘버, 2~4단 카드 레이아웃.",
+                "desc": "McKinsey · Economist 스타일의 명쾌한 권위와 결재 보고 톤.",
+                "badge": "PPTX",
             },
             {
                 "id": "dark_keynote",
                 "label": "프리젠테이션 다크",
-                "desc": "삼성·대형 강단 발표에 어울리는 고대비 다크 배경과 포인트 강조 슬라이드.",
+                "desc": "Apple · Samsung 대형 강단용 옵시디언 고대비 발표 톤.",
+            },
+            {
+                "id": "kinfolk_sage",
+                "label": "킨포크 세이지",
+                "desc": "리넨 톤과 깊은 포레스트·테라코타의 고요한 매거진 절제미.",
+            },
+            {
+                "id": "swiss_vermilion",
+                "label": "스위스 모던",
+                "desc": "Pentagram · NYT 스타일의 갤러리 화이트와 버밀리온 포인트.",
+            },
+            {
+                "id": "sanctuary_parchment",
+                "label": "클래식 양피지",
+                "desc": "신학 모노그래프·강해 설교에 어울리는 버건디와 앤티크 골드.",
             },
         ],
-        "prompt_label": "발표 목적과 청중에 맞춰 강조할 메시지를 적어주세요.",
-        "prompt_placeholder": "예: 10분 임원 발표용으로 핵심 숫자·비교·실행 로드맵 중심으로 깔끔하게 구성해줘.",
-        "tones": ["간결한 핵심체", "정중한 공식체", "친근한 설명체"],
+        "prompt_label": "발표 목적과 청중에 맞춰 강조할 핵심 메시지를 적어주세요.",
+        "prompt_placeholder": "예: 10분 임원 발표용으로 결론형 제목과 근거 비중·비교표 중심으로 구성해줘.",
+        "tones": ["정중한 공식체", "간결한 핵심체", "친근한 설명체"],
         "lengths": ["간결", "기본값", "상세"],
     },
     "governance_brief": {
@@ -740,84 +756,9 @@ async def enhance_studio_artifact_with_ai(
                 return _persist_artifact_update(db, artifact, payload, md, f"ai:{eng}", ms)
 
     elif atype == "visual_deck":
-        from core.studio_generator import SLIDE_THEMES
+        from core.ppt_architect import enhance_flagship_deck_with_ai
 
-        theme_id = format_id if format_id in SLIDE_THEMES else str((artifact.get("payload") or {}).get("theme_id") or "keynote_ivory")
-        theme = SLIDE_THEMES[theme_id]
-        slide_target = 5 if length == "간결" else (11 if length == "상세" else 8)
-        prompt = f"""당신은 Apple·Google·McKinsey 수준의 프레젠테이션 아트 디렉터입니다.
-아래 검증된 원문 발췌([1]~[{len(citations[:12])}])만을 근거로 총 {slide_target}장의 **결론 중심 Action Title 슬라이드 덱**을 순수 JSON으로 작성하세요.
-- 테마: {theme['label']} ({theme_id}) / 어조: {tone} / 분량: {length}
-- 집중 주제: {focus_prompt or artifact.get('title', '')}
-- 규칙: 각 슬라이드 bullets는 3개 이내·각 70자 이내, 원문에 없는 숫자/사실 창작 금지, layouts는 cover/kpi_grid/two_column/content/action_roadmap를 다양하게 섞으세요.
-
-[검증 원문]
-{dossier}
-
-[출력 JSON 스키마]
-{{
-  "slides": [
-    {{"slide_no": 1, "layout": "cover", "kicker": "LEXIA DECK", "title": "핵심 제목", "subtitle": "부제", "bullets": ["핵심 범위"], "speaker_notes": "발표자 멘트"}},
-    {{"slide_no": 2, "layout": "kpi_grid", "kicker": "SNAPSHOT", "title": "핵심 기준 수치", "kpis": [{{"value": "3분의 2", "label": "의결 정족수"}}], "bullets": [], "takeaway": "한 줄 결론", "cite_index": 1, "speaker_notes": "발표자 멘트"}},
-    {{"slide_no": 3, "layout": "two_column", "kicker": "COMPARE", "title": "기준과 실무 적용", "left_title": "핵심 기준", "left_bullets": ["요점1", "요점2"], "right_title": "실무 점검", "right_bullets": ["점검1", "점검2"], "takeaway": "한 줄 결론", "cite_index": 2, "speaker_notes": "발표자 멘트"}},
-    {{"slide_no": 4, "layout": "content", "kicker": "KEY POINT", "title": "결론이 담긴 Action Title", "bullets": ["요점1", "요점2", "요점3"], "takeaway": "핵심 결론", "cite_index": 3, "speaker_notes": "발표자 멘트"}}
-  ]
-}}"""
-        obj, eng = await run_ai_json_task(db, prompt, timeout_sec=100)
-        raw_slides = obj.get("slides") if isinstance(obj, dict) else None
-        if isinstance(raw_slides, list) and len(raw_slides) >= 3:
-            cleaned_slides: list[dict[str, Any]] = []
-            for si, rs in enumerate(raw_slides[:14]):
-                if not isinstance(rs, dict):
-                    continue
-                layout = str(rs.get("layout") or ("cover" if si == 0 else "content"))
-                if layout not in ("cover", "kpi_grid", "two_column", "content", "action_roadmap"):
-                    layout = "content"
-                cite = _safe_cite(citations, rs.get("cite_index"), max(0, si - 1))
-                entry: dict[str, Any] = {
-                    "slide_no": si + 1,
-                    "layout": layout,
-                    "kicker": str(rs.get("kicker") or "LEXIA STUDIO")[:38],
-                    "title": str(rs.get("title") or artifact["title"])[:52],
-                    "subtitle": str(rs.get("subtitle") or (f"원문 p.{cite['page_start']}" if si > 0 else ""))[:80],
-                    "bullets": [str(b).strip()[:100] for b in (rs.get("bullets") or [])[:4] if str(b).strip()],
-                    "takeaway": str(rs.get("takeaway") or "").strip()[:110],
-                    "speaker_notes": str(rs.get("speaker_notes") or "").strip()[:300],
-                    "citation": "" if si == 0 else f"{cite['doc_title']} p.{cite['page_start']}",
-                    "doc_id": cite["doc_id"],
-                    "page_start": cite["page_start"],
-                    "cite_idx": cite["index"],
-                }
-                if layout == "kpi_grid" and isinstance(rs.get("kpis"), list):
-                    entry["kpis"] = [
-                        {"value": str(k.get("value") or "")[:16], "label": str(k.get("label") or "")[:24]}
-                        for k in rs["kpis"][:4]
-                        if isinstance(k, dict) and str(k.get("value") or "").strip()
-                    ]
-                if layout == "two_column":
-                    entry["left_title"] = str(rs.get("left_title") or "핵심 기준")[:24]
-                    entry["left_bullets"] = [str(b).strip()[:100] for b in (rs.get("left_bullets") or [])[:4] if str(b).strip()]
-                    entry["right_title"] = str(rs.get("right_title") or "실무 점검")[:24]
-                    entry["right_bullets"] = [str(b).strip()[:100] for b in (rs.get("right_bullets") or [])[:4] if str(b).strip()]
-                cleaned_slides.append(entry)
-            if cleaned_slides:
-                payload = dict(artifact.get("payload") or {})
-                payload["slides"] = cleaned_slides
-                payload["theme_id"] = theme_id
-                payload["theme_palette"] = theme
-                payload["selected_format"] = theme_id
-                payload["tone"] = tone
-                payload["length"] = length
-                md_lines = [f"# {artifact['title']}", f"> 테마: {theme['label']} · AI 심층 ({len(cleaned_slides)}장)", ""]
-                for sl in cleaned_slides:
-                    md_lines.append(f"## Slide {sl['slide_no']}. {sl['title']}")
-                    for b in sl.get("bullets") or sl.get("left_bullets") or []:
-                        md_lines.append(f"- {b}")
-                    if sl.get("citation"):
-                        md_lines.append(f"> 출처: {sl['citation']}")
-                    md_lines.append("")
-                ms = (time.perf_counter() - t0) * 1000
-                return _persist_artifact_update(db, artifact, payload, "\n".join(md_lines), f"ai:{eng}", ms)
+        return await enhance_flagship_deck_with_ai(db, artifact, {**opts, "format_id": format_id, "tone": tone, "length": length})
 
     return artifact
 

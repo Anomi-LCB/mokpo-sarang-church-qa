@@ -100,9 +100,9 @@ def test_visual_deck_three_distinct_themes_and_pptx_colors(seeded_db: Database) 
     # Length actually changes slide count
     assert len(ivory["payload"]["slides"]) < len(navy["payload"]["slides"]) < len(dark["payload"]["slides"])
 
-    # Layout variety exists (cover, kpi_grid, two_column, content, action_roadmap)
+    # Layout variety exists across our v14 anti-AI editorial layouts
     layouts = {s["layout"] for s in navy["payload"]["slides"]}
-    assert {"cover", "kpi_grid", "two_column", "action_roadmap"}.issubset(layouts)
+    assert {"cover", "hero_metric", "comparison_matrix", "closing_thesis"}.issubset(layouts)
 
     # PPTX renders distinct background colors per theme & includes speaker notes
     pptx_ivory = export_artifact_pptx(ivory)
@@ -129,12 +129,12 @@ def test_visual_deck_ai_enhancement_clamps_citations_and_preserves_theme(seeded_
     )
     mock_json = {
         "slides": [
-            {"slide_no": 1, "layout": "cover", "kicker": "STAGE", "title": "핵심 의결 기준", "subtitle": "요약", "bullets": ["세칙 요약"], "speaker_notes": "표지 멘트"},
-            {"slide_no": 2, "layout": "kpi_grid", "kicker": "KPI", "title": "수치 요약", "kpis": [{"value": "3분의 2", "label": "찬성 정족수"}], "takeaway": "정족수 준수", "cite_index": 999},
-            {"slide_no": 3, "layout": "two_column", "kicker": "COMPARE", "title": "기준과 점검", "left_title": "기준", "left_bullets": ["재적 과반수"], "right_title": "점검", "right_bullets": ["서면 결의 예외"], "cite_index": 2},
+            {"layout": "cover", "index_tag": "규정 요약", "title": "핵심 의결 기준", "subtitle": "요약", "bullets": ["세칙 요약"], "speaker_notes": "표지 멘트입니다. 핵심을 짧게 엽니다."},
+            {"layout": "hero_metric", "index_tag": "01 정족수", "metric_value": "3분의 2", "metric_label": "찬성 정족수", "title": "중요 안건은 3분의 2 이상이 필요합니다", "bullets": ["재적 과반수 출석"], "cite_index": 999, "speaker_notes": "정족수 기준을 명확히 안내합니다."},
+            {"layout": "contrast_duet", "index_tag": "02 비교", "title": "원칙과 예외를 나란히 봅니다", "left_title": "기준", "left_bullets": ["재적 과반수"], "right_title": "점검", "right_bullets": ["서면 결의 예외"], "cite_index": 2, "speaker_notes": "원칙과 예외를 대비해 설명합니다."},
         ]
     }
-    with patch("core.studio_ai.run_ai_json_task", new=AsyncMock(return_value=(mock_json, "claude"))):
+    with patch("core.ppt_architect.run_ai_json_task", new=AsyncMock(return_value=(mock_json, "claude"))):
         out = asyncio.run(
             enhance_studio_artifact_with_ai(
                 seeded_db,
@@ -146,7 +146,7 @@ def test_visual_deck_ai_enhancement_clamps_citations_and_preserves_theme(seeded_
     assert out["payload"]["theme_id"] == "dark_keynote"
     assert len(out["payload"]["slides"]) == 3
     assert out["payload"]["slides"][1]["doc_id"] == "doc_church_rules"
-    assert out["payload"]["slides"][2]["layout"] == "two_column"
+    assert out["payload"]["slides"][2]["layout"] == "contrast_duet"
 
 
 def test_briefing_styles_default_variant_and_length(seeded_db: Database) -> None:

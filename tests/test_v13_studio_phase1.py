@@ -79,7 +79,7 @@ def test_customize_meta_covers_all_9_studio_types(tmp_path: Path) -> None:
         aid = info["id"]
         assert aid in STUDIO_CUSTOMIZE_PRESETS
         meta = get_studio_customize_meta(db, DEFAULT_NOTEBOOK_ID, aid, ["doc_const"])
-        assert len(meta["formats"]) == 3
+        assert len(meta["formats"]) >= 3
         assert len(meta["tones"]) >= 2
         assert len(meta["lengths"]) == 3
         assert len(meta["suggested_topics"]) >= 3

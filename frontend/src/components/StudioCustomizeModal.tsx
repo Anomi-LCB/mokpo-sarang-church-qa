@@ -150,10 +150,15 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
             </div>
           ) : (
             <div className="space-y-5">
-              {/* 1. 3-Card Format Picker */}
+              {/* Format / Art-Direction Picker (3-card or 6-theme grid) */}
               <div>
-                <div className="mb-2.5 text-[12px] font-semibold text-lx-ink-2">형식</div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-[12px] font-semibold text-lx-ink-2">형식 · 아트 디렉션</span>
+                  {meta.formats.length > 3 && (
+                    <span className="font-mono text-[11.5px] text-lx-muted">{meta.formats.length}종</span>
+                  )}
+                </div>
+                <div className={`grid gap-2.5 ${meta.formats.length > 3 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-3'}`}>
                   {meta.formats.map((fmt) => {
                     const active = formatId === fmt.id;
                     return (
