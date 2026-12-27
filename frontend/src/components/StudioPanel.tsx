@@ -171,7 +171,7 @@ export const StudioPanel: React.FC<Props> = memo(({
       <div className="space-y-2.5 border-b border-lx-border px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <h2 className="text-[12px] font-semibold tracking-tight text-lx-ink">원클릭 스튜디오</h2>
+            <h2 className="text-[12px] font-semibold tracking-tight text-lx-ink">스튜디오</h2>
             <span className="chip-nowrap rounded-full bg-lx-accent-soft px-1.5 py-0.5 font-mono text-[11.5px] font-semibold text-lx-accent tabular-nums-safe">
               9종
             </span>

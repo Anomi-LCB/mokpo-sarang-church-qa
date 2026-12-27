@@ -361,7 +361,7 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
               {/* Format / Art-Direction Picker (3-card or 6-theme grid) */}
               <div>
                 <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-[12px] font-semibold text-lx-ink-2">형식 · 아트 디렉션</span>
+                  <span className="text-[12px] font-semibold text-lx-ink-2">스타일</span>
                   {meta.formats.length > 3 && (
                     <span className="font-mono text-[11.5px] text-lx-muted">{meta.formats.length}종</span>
                   )}

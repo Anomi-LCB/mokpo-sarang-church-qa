@@ -1168,7 +1168,7 @@ export const AdminModal: React.FC<Props> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="LEXIA 환경 설정"
+        aria-label="LEXIA 설정"
         data-modal="settings"
         className="modal-enter flex h-[min(86dvh,780px)] w-full max-w-[960px] flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated text-lx-ink shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -1179,7 +1179,7 @@ export const AdminModal: React.FC<Props> = ({
             <LexiaLogo variant="header" />
             <span className="h-3.5 w-px bg-lx-border-strong" aria-hidden="true" />
             <h3 className="truncate text-[14.5px] font-bold tracking-[-0.02em] text-lx-ink">
-              환경 설정
+              설정
             </h3>
             <span className="shrink-0 rounded bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
               v{updateInfo?.current_version || '12.1.0'}
@@ -1202,7 +1202,7 @@ export const AdminModal: React.FC<Props> = ({
             [
               { id: 'cli' as AdminTab, label: '화면 · AI', Icon: Terminal },
               { id: 'profile' as AdminTab, label: '내 정보', Icon: UserCheck },
-              { id: 'connect' as AdminTab, label: '연결 · QR', Icon: QrCode },
+              { id: 'connect' as AdminTab, label: '연결', Icon: QrCode },
               ...(isAdmin
                 ? [
                     { id: 'security' as AdminTab, label: '보안', Icon: Shield },
@@ -1210,7 +1210,7 @@ export const AdminModal: React.FC<Props> = ({
                     { id: 'feedback' as AdminTab, label: '제보함', Icon: Inbox },
                   ]
                 : []),
-              { id: 'updates' as AdminTab, label: '정보', Icon: ArrowUpCircle },
+              { id: 'updates' as AdminTab, label: '업데이트', Icon: ArrowUpCircle },
             ]
           ).map(({ id, label, Icon }) => (
             <button
@@ -1242,26 +1242,26 @@ export const AdminModal: React.FC<Props> = ({
             {(
               [
                 {
-                  group: '일반 · 화면',
+                  group: '일반',
                   items: [
-                    { id: 'cli' as AdminTab, label: '화면 · AI 엔진', Icon: Terminal },
-                    { id: 'profile' as AdminTab, label: '내 기본 정보', Icon: UserCheck },
+                    { id: 'cli' as AdminTab, label: '화면 · AI', Icon: Terminal },
+                    { id: 'profile' as AdminTab, label: '내 정보', Icon: UserCheck },
                   ],
                 },
                 {
-                  group: '연결 · 기기',
+                  group: '연결',
                   items: [
-                    { id: 'connect' as AdminTab, label: '연결 · QR · APK', Icon: QrCode },
+                    { id: 'connect' as AdminTab, label: '모바일 연결', Icon: QrCode },
                   ],
                 },
                 ...(isAdmin
                   ? [
                       {
-                        group: '관리 · 데이터',
+                        group: '관리',
                         items: [
-                          { id: 'security' as AdminTab, label: '보안 · PIN', Icon: Shield },
+                          { id: 'security' as AdminTab, label: '보안', Icon: Shield },
                           { id: 'notebooks' as AdminTab, label: '노트북 · 백업', Icon: Database },
-                          { id: 'feedback' as AdminTab, label: '제작자 제보함', Icon: Inbox },
+                          { id: 'feedback' as AdminTab, label: '제보함', Icon: Inbox },
                         ],
                       },
                     ]
@@ -1269,7 +1269,7 @@ export const AdminModal: React.FC<Props> = ({
                 {
                   group: '정보',
                   items: [
-                    { id: 'updates' as AdminTab, label: '정보 · 업데이트', Icon: ArrowUpCircle },
+                    { id: 'updates' as AdminTab, label: '업데이트', Icon: ArrowUpCircle },
                   ],
                 },
               ]
@@ -1863,9 +1863,9 @@ export const AdminModal: React.FC<Props> = ({
                 <div className="space-y-2.5 border-b border-black/[0.06] pb-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold text-lx-ink">화면 테마</p>
+                      <p className="text-xs font-semibold text-lx-ink">테마</p>
                       <p className="text-[11.5px] text-lx-muted">
-                        라이트·다크·양피지·고대비 4종 테마 및 시스템 연동
+                        라이트 · 다크 · 양피지 · 고대비
                       </p>
                     </div>
                     <div className="inline-flex rounded-lg bg-lx-subtle p-0.5">
@@ -1896,10 +1896,10 @@ export const AdminModal: React.FC<Props> = ({
                     <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                       {(
                         [
-                          { id: 'ivory', label: '상아색 주간' },
-                          { id: 'midnight', label: '심야 다크' },
-                          { id: 'parchment', label: '따뜻한 양피지' },
-                          { id: 'high-contrast', label: '고대비 강단' },
+                          { id: 'ivory', label: '라이트' },
+                          { id: 'midnight', label: '다크' },
+                          { id: 'parchment', label: '양피지' },
+                          { id: 'high-contrast', label: '고대비' },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -1922,16 +1922,16 @@ export const AdminModal: React.FC<Props> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-3">
                   <div>
-                    <p className="text-xs font-semibold text-lx-ink">근거 원문 표시 방식</p>
+                    <p className="text-xs font-semibold text-lx-ink">원문 보기</p>
                     <p className="text-[11.5px] text-lx-muted">
-                      답변의 근거 원문 버튼을 눌렀을 때 하단에서 열고 닫거나, 별도 팝업창으로 크게 볼 수 있습니다
+                      답변의 근거 원문을 여는 방식
                     </p>
                   </div>
                   <div className="inline-flex rounded-lg bg-lx-subtle p-0.5">
                     {(
                       [
-                        { id: 'inline', label: '하단 열기·닫기', Icon: ChevronDown },
-                        { id: 'popup', label: '팝업창으로 보기', Icon: ExternalLink },
+                        { id: 'inline', label: '하단 펼침', Icon: ChevronDown },
+                        { id: 'popup', label: '팝업', Icon: ExternalLink },
                       ] as const
                     ).map(({ id, label, Icon }) => (
                       <button
@@ -1954,13 +1954,13 @@ export const AdminModal: React.FC<Props> = ({
                 <label className="flex cursor-pointer items-center justify-between gap-3 border-b border-black/[0.06] pb-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="text-xs font-semibold text-lx-ink">토큰 절약 모드 (0원 원문 우선)</p>
+                      <p className="text-xs font-semibold text-lx-ink">토큰 절약</p>
                       <span className="chip-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-800">
-                        토큰 80~90% 절감
+                        80~90% 절감
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11.5px] text-lx-muted">
-                      질문하면 토큰 0원으로 원문 조항을 즉시 먼저 찾고, 필요할 때만 답변의 [AI로 깔끔하게 정리] 버튼을 눌러 AI를 호출합니다
+                      원문을 먼저 찾고 필요할 때만 AI 정리 호출
                     </p>
                   </div>
                   <input
@@ -1973,9 +1973,9 @@ export const AdminModal: React.FC<Props> = ({
 
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-semibold text-lx-ink">오른쪽 서식·표 창 완전히 끄기</p>
+                    <p className="text-xs font-semibold text-lx-ink">우측 패널 숨기기</p>
                     <p className="text-[11.5px] text-lx-muted">
-                      켜면 우측 서식 보관함과 관련 버튼이 화면에서 완전히 숨겨져 대화에만 집중할 수 있습니다
+                      우측 서식·스튜디오 패널을 숨깁니다
                     </p>
                   </div>
                   <input
@@ -1990,13 +1990,13 @@ export const AdminModal: React.FC<Props> = ({
                   <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-black/[0.06] pt-3">
                     <div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-xs font-semibold text-lx-ink">창을 닫아도 백그라운드 유지 (스마트폰 연결 시 켜기)</p>
+                        <p className="text-xs font-semibold text-lx-ink">백그라운드 유지</p>
                         <span className="chip-nowrap rounded-full bg-lx-subtle px-2 py-0.5 text-[11.5px] font-semibold text-lx-ink-2">
-                          {keepTrayOnClose ? '트레이 유지 중' : '개인 앱 종료 모드'}
+                          {keepTrayOnClose ? '켜짐' : '꺼짐'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11.5px] text-lx-muted">
-                        끄면(기본값) 창 닫기(×) 시 일반 Windows 프로그램처럼 완전히 종료됩니다. 외부 스마트폰에서 계속 접속하려면 켜세요.
+                        창을 닫아도 모바일 접속을 유지합니다
                       </p>
                     </div>
                     <input

@@ -1635,15 +1635,15 @@ export function App() {
 
           {/* Slot 2: Admin OS */}
           {!isOfflineMode && (
-            <ToolbarTip label="행정 OS · 회의록 · 규정 비교 · 교회 프로필 · OCR 정제" align="right">
+            <ToolbarTip label="행정 관리" align="right">
               <button
                 type="button"
                 onClick={() => setShowAdminOsModal(true)}
-                aria-label="행정 OS 회의록 및 교회 프로필"
+                aria-label="행정 관리"
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg p-1.5 text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink xl:px-2.5 xl:py-1"
               >
                 <Scale className="h-4 w-4 shrink-0" />
-                <span className="hidden xl:inline">행정 OS</span>
+                <span className="hidden xl:inline">행정 관리</span>
               </button>
             </ToolbarTip>
           )}
@@ -1655,7 +1655,7 @@ export function App() {
               onClick={() => setShowStudioMenu((v) => !v)}
               aria-expanded={showStudioMenu}
               aria-haspopup="menu"
-              aria-label="계정 · 테마 · QR · 환경 설정 메뉴"
+              aria-label="계정 및 설정 메뉴"
               className={`relative inline-flex items-center gap-1.5 rounded-full border py-0.5 pl-0.5 pr-2 text-[11.5px] font-medium shadow-[var(--lx-shadow-xs)] transition ${
                 showStudioMenu
                   ? 'border-lx-accent-border bg-lx-elevated text-lx-ink'
@@ -1683,16 +1683,16 @@ export function App() {
                 role="menu"
                 className="lx-popover-enter fixed right-3 top-[52px] z-[80] w-64 rounded-2xl border border-lx-border-strong bg-lx-elevated p-2 shadow-[var(--lx-shadow-popover)] sm:absolute sm:right-0 sm:top-[calc(100%+8px)]"
               >
-                {/* 4-Theme OKLCH Engine Selector */}
+                {/* 4-Theme Selector */}
                 <div className="mb-2 px-1.5 pt-1">
-                  <div className="mb-1.5 text-[11.5px] font-semibold text-lx-muted">화면 테마 (OKLCH)</div>
+                  <div className="mb-1.5 text-[11.5px] font-semibold text-lx-muted">테마</div>
                   <div className="grid grid-cols-2 gap-1 rounded-lg border border-lx-border bg-lx-rail p-1 text-[11.5px]">
                     {(
                       [
-                        { id: 'ivory', label: '상아색 주간', icon: <Sun className="h-3 w-3" /> },
-                        { id: 'midnight', label: '심야 다크', icon: <Moon className="h-3 w-3" /> },
-                        { id: 'parchment', label: '따뜻한 양피지', icon: null },
-                        { id: 'high-contrast', label: '고대비 강단', icon: null },
+                        { id: 'ivory', label: '라이트', icon: <Sun className="h-3 w-3" /> },
+                        { id: 'midnight', label: '다크', icon: <Moon className="h-3 w-3" /> },
+                        { id: 'parchment', label: '양피지', icon: null },
+                        { id: 'high-contrast', label: '고대비', icon: null },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1743,7 +1743,7 @@ export function App() {
                     >
                       <UserCheck className="h-4 w-4 shrink-0 text-lx-accent" />
                       <span className="truncate">
-                        {profileName ? `내 기본 정보 (${profileName})` : '내 기본 정보 · 자동 기입'}
+                        {profileName ? `내 정보 (${profileName})` : '내 정보'}
                       </span>
                     </button>
                     <button
@@ -1756,7 +1756,7 @@ export function App() {
                       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
                     >
                       <QrCode className="h-4 w-4 shrink-0 text-lx-muted" />
-                      <span>모바일 QR 연결 · 앱 설치</span>
+                      <span>모바일 연결</span>
                     </button>
                     <button
                       type="button"
@@ -1768,7 +1768,7 @@ export function App() {
                       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
                     >
                       <Flag className="h-4 w-4 shrink-0 text-lx-muted" />
-                      <span>오류 · 개선사항 제보</span>
+                      <span>의견 제보</span>
                     </button>
                     {androidBridge?.openServerSettings && (
                       <button
@@ -1795,7 +1795,7 @@ export function App() {
                     >
                       <span className="flex items-center gap-2.5">
                         <SlidersHorizontal className="h-4 w-4 shrink-0 text-lx-muted" />
-                        <span>환경 설정</span>
+                        <span>설정</span>
                       </span>
                       {isAdmin && auth.is_default_pin && (
                         <span className="rounded bg-lx-warn-bg px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-warn-ink">
@@ -1819,7 +1819,7 @@ export function App() {
                   className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-danger-ink transition hover:bg-lx-danger-bg"
                 >
                   <LogOut className="h-4 w-4 shrink-0" />
-                  <span>{auth.local_auto_login ? '화면 잠금 (PIN)' : '로그아웃'}</span>
+                  <span>{auth.local_auto_login ? '화면 잠금' : '로그아웃'}</span>
                 </button>
               </div>
             )}

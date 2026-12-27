@@ -7,26 +7,26 @@ const THEME_ID_KEY = 'church_search_theme_id';
 
 export const THEME_META: Record<ThemeId, { label: string; desc: string; isDark: boolean; metaColor: string }> = {
   ivory: {
-    label: 'Archival Ivory',
-    desc: '주간 기본 · 밝은 아카이브 상아색',
+    label: '라이트',
+    desc: '밝은 기본 테마',
     isDark: false,
     metaColor: '#eceeeb',
   },
   midnight: {
-    label: 'Midnight Folio',
-    desc: '야간 다크 · 저눈부심 심야 서재',
+    label: '다크',
+    desc: '어두운 야간 테마',
     isDark: true,
     metaColor: '#0a0d11',
   },
   parchment: {
-    label: 'Warm Parchment',
-    desc: '미색 양피지 · 저청색광 정독 모드',
+    label: '양피지',
+    desc: '따뜻한 종이 톤',
     isDark: false,
     metaColor: '#f3ede0',
   },
   'high-contrast': {
-    label: 'Lectern High-Contrast',
-    desc: '강단 고대비 · >= 7:1 가독성 강화',
+    label: '고대비',
+    desc: '선명한 고대비',
     isDark: false,
     metaColor: '#ffffff',
   },

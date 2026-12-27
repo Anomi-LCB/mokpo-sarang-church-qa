@@ -1359,7 +1359,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover"
           >
             <ArrowRightLeft className="h-3.5 w-3.5 text-lx-accent" />
-            <span>규정 → 강의 변환</span>
+            <span>규정 변환</span>
           </button>
           <button
             type="button"
@@ -1370,7 +1370,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover"
           >
             <Network className="h-3.5 w-3.5 text-lx-accent" />
-            <span>삼각 증거 그래프</span>
+            <span>증거 그래프</span>
           </button>
           <button
             type="button"
@@ -1382,7 +1382,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
           >
             <span className="inline-flex items-center gap-2">
               <PanelRight className="h-3.5 w-3.5 text-lx-muted" />
-              <span>교차검색 · AI 패널</span>
+              <span>교차검색 · AI</span>
             </span>
             {effectiveRightOpen && (
               <span className="rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-accent">
@@ -1431,7 +1431,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover"
           >
             <History className="h-3.5 w-3.5 text-lx-muted" />
-            <span>버전 스냅샷</span>
+            <span>버전 기록</span>
           </button>
         </div>
       )}

@@ -194,14 +194,14 @@ export const CommandPaletteModal: React.FC<Props> = ({
             [
               { id: 'new_chat', label: '새 대화', icon: SquarePen },
               { id: 'library', label: '전체 자료', icon: Library },
-              { id: 'groups', label: '그룹 · 초대', icon: Users },
+              { id: 'groups', label: '그룹', icon: Users },
               { id: 'std', label: '표준화실', icon: FolderKanban },
               { id: 'lecture', label: '강의 준비실', icon: GraduationCap },
-              {id: 'admin_os', label: '행정 OS', icon: Shield},
+              {id: 'admin_os', label: '행정 관리', icon: Shield},
               isDark
-                ? {id: 'toggle_dark', label: '라이트 모드', icon: Sun}
-                : {id: 'toggle_dark', label: '다크 모드', icon: Moon},
-              { id: 'settings', label: '환경 설정', icon: Settings },
+                ? {id: 'toggle_dark', label: '라이트', icon: Sun}
+                : {id: 'toggle_dark', label: '다크', icon: Moon},
+              { id: 'settings', label: '설정', icon: Settings },
             ] as Array<{ id: CommandQuickAction; label: string; icon: React.ComponentType<{ className?: string }> }>
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -243,7 +243,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
               {res.documents.length > 0 && (
                 <div>
                   <p className="mb-1.5 px-2 text-[11.5px] font-semibold text-lx-muted">
-                    서고 문서 (클릭 시 작업대로 불러오고 원문 열기)
+                    문서
                   </p>
                   <div className="space-y-0.5">
                     {res.documents.map((d) => {

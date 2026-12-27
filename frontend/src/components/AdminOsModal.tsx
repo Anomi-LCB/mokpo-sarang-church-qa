@@ -307,7 +307,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="행정 실무 OS"
+        aria-label="행정 관리"
         onClick={(e) => e.stopPropagation()}
         className="modal-enter flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-lx-border bg-white shadow-2xl"
       >
@@ -315,18 +315,15 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
         <div className="flex items-start justify-between border-b border-lx-border bg-lx-surface px-6 pt-5 pb-0">
           <div>
             <h2 className="text-[18px] font-bold tracking-[-0.02em] text-lx-ink">
-              행정 실무 OS · 교회 프로필 · OCR 정제
+              행정 관리
             </h2>
-            <p className="mt-1 text-[13px] text-lx-muted">
-              회의 정족수 감사 · 규정 신구조문 비교 · 타 교회 보급형 프로필 설정
-            </p>
-            <div className="mt-4 flex gap-6">
+            <div className="mt-3.5 flex gap-6">
               {(
                 [
-                  { id: 'meetings', label: '회의록 · 정족수 감사' },
-                  { id: 'resolutions', label: '살아있는 결의록 원장' },
-                  { id: 'diff', label: '규정 신·구조문 비교' },
-                  { id: 'profile', label: '교회 프로필 · OCR 정제' },
+                  { id: 'meetings', label: '회의록' },
+                  { id: 'resolutions', label: '결의록' },
+                  { id: 'diff', label: '조문 비교' },
+                  { id: 'profile', label: '교회 설정' },
                 ] as const
               ).map((t) => (
                 <button
@@ -367,7 +364,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
             <div className="space-y-8">
               <section className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-[15px] font-bold text-lx-ink">새 회의 준비 · 정족수 감사</h3>
+                  <h3 className="text-[15px] font-bold text-lx-ink">새 회의록</h3>
                   <button
                     type="button"
                     onClick={() => void handleRunQuorumAudit()}
@@ -577,7 +574,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
               </section>
 
               <section className="border-t border-black/[0.08] pt-6">
-                <h3 className="text-[15px] font-bold text-lx-ink">누적 회의록 · 결의록 ({meetings.length})</h3>
+                <h3 className="text-[15px] font-bold text-lx-ink">회의록 목록 ({meetings.length})</h3>
                 {meetings.length === 0 ? (
                   <p className="mt-2 text-[13.5px] text-lx-muted">저장된 회의록이 아직 없습니다.</p>
                 ) : (
@@ -643,7 +640,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                 <div>
                   <h3 className="flex items-center gap-1.5 text-[15px] font-bold text-lx-ink">
                     <ScrollText className="h-4 w-4 text-lx-accent" />
-                    <span>살아있는 결의록 원장 (Living Resolution Ledger)</span>
+                    <span>결의록 원장</span>
                   </h3>
                   <p className="mt-0.5 text-xs text-lx-muted">
                     당회·제직회·공동의회 결의의 발효일·일몰일·대체 관계를 추적합니다. (비공개 인사·징계 결의는 Q&amp;A 검색에서 자동 격리)
@@ -781,7 +778,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
                   className="inline-flex items-center justify-center gap-1.5 rounded-md bg-lx-ink px-3 py-2 text-[13px] font-semibold text-lx-surface hover:bg-lx-ink disabled:opacity-45"
                 >
                   {diffLoading && <span className="h-2 w-2 rounded-full bg-current opacity-75" />}
-                  <span>신·구조문 비교</span>
+                  <span>조문 비교</span>
                 </button>
               </div>
 
@@ -849,7 +846,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
               {/* OCR Auto-Cleaner */}
               <section className="flex flex-wrap items-center justify-between gap-4 border-b border-black/[0.08] pb-6">
                 <div className="max-w-xl">
-                  <h3 className="text-[15.5px] font-bold text-lx-ink">스캔 PDF OCR 오타 일괄 정제</h3>
+                  <h3 className="text-[15.5px] font-bold text-lx-ink">OCR 오타 정제</h3>
                   <p className="mt-1 text-[13.5px] leading-[1.7] text-lx-ink-2">
                     옛 스캔본의 깨진 조항 번호와 한자·자모 오타를 일괄 교정하고 검색 색인을 자동으로 갱신합니다.
                   </p>
@@ -881,7 +878,7 @@ export const AdminOsModal: React.FC<AdminOsModalProps> = ({
               <section className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-[15.5px] font-bold text-lx-ink">교회 프로필 설정 (타 교회 보급용)</h3>
+                    <h3 className="text-[15.5px] font-bold text-lx-ink">교회 프로필</h3>
                     <p className="mt-0.5 text-[13px] text-lx-muted">
                       교회명·교단·부서·결재선·양육 과정을 코드 수정 없이 변경하고 JSON으로 내보낼 수 있습니다.
                     </p>
