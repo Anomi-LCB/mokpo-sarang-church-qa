@@ -17,6 +17,214 @@ import type {
 } from '../types';
 import { LxSkeleton } from './ui/LxPrimitives';
 
+interface SlideThemePreviewPalette {
+  bg: string;
+  cover_bg: string;
+  cover_ink: string;
+  cover_sub: string;
+  rule: string;
+  ink: string;
+  accent: string;
+  kicker: string;
+  bar_muted: string;
+  signature: 'editorial' | 'consulting' | 'dark' | 'kinfolk' | 'swiss' | 'parchment';
+}
+
+const SLIDE_THEME_PREVIEW_PALETTES: Record<string, SlideThemePreviewPalette> = {
+  keynote_ivory: {
+    bg: '#F7F5F0',
+    cover_bg: '#F4F2EC',
+    cover_ink: '#14171F',
+    cover_sub: '#535B68',
+    rule: '#D2CDC2',
+    ink: '#14171F',
+    accent: '#163B5C',
+    kicker: '#8A6A32',
+    bar_muted: '#D8D4CA',
+    signature: 'editorial',
+  },
+  executive_navy: {
+    bg: '#FFFFFF',
+    cover_bg: '#0E223D',
+    cover_ink: '#FFFFFF',
+    cover_sub: '#C8D6E8',
+    rule: '#CBD6E2',
+    ink: '#0F1E33',
+    accent: '#1858A8',
+    kicker: '#A98223',
+    bar_muted: '#D4DEE8',
+    signature: 'consulting',
+  },
+  dark_keynote: {
+    bg: '#0B0E14',
+    cover_bg: '#090D14',
+    cover_ink: '#F4F1EA',
+    cover_sub: '#A9B5C7',
+    rule: '#283448',
+    ink: '#F4F1EA',
+    accent: '#6AB4F5',
+    kicker: '#DFB977',
+    bar_muted: '#232E40',
+    signature: 'dark',
+  },
+  kinfolk_sage: {
+    bg: '#F3F1EA',
+    cover_bg: '#E9E6DC',
+    cover_ink: '#1B2420',
+    cover_sub: '#4E5C55',
+    rule: '#C8C5B8',
+    ink: '#1B2420',
+    accent: '#355C4B',
+    kicker: '#9A5739',
+    bar_muted: '#D1CFC4',
+    signature: 'kinfolk',
+  },
+  swiss_vermilion: {
+    bg: '#FAFAFA',
+    cover_bg: '#101114',
+    cover_ink: '#FAFAFA',
+    cover_sub: '#C4C7CE',
+    rule: '#D0CECA',
+    ink: '#101114',
+    accent: '#C83E2B',
+    kicker: '#C83E2B',
+    bar_muted: '#E1DFDB',
+    signature: 'swiss',
+  },
+  sanctuary_parchment: {
+    bg: '#F2ECE1',
+    cover_bg: '#2B191C',
+    cover_ink: '#F7F1E5',
+    cover_sub: '#D9C7BC',
+    rule: '#C9BBA4',
+    ink: '#201914',
+    accent: '#6B2737',
+    kicker: '#9A742E',
+    bar_muted: '#D8CDBA',
+    signature: 'parchment',
+  },
+};
+
+const SlideThemePreview: React.FC<{ themeId: string }> = ({ themeId }) => {
+  const p = SLIDE_THEME_PREVIEW_PALETTES[themeId] ?? SLIDE_THEME_PREVIEW_PALETTES.keynote_ivory;
+
+  return (
+    <div
+      className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border"
+      style={{ borderColor: p.rule, backgroundColor: p.cover_bg }}
+      aria-hidden="true"
+    >
+      <svg
+        viewBox="0 0 160 90"
+        className="block h-full w-full"
+        preserveAspectRatio="xMidYMid slice"
+      >
+        {/* Cover canvas */}
+        <rect x="0" y="0" width="160" height="90" fill={p.cover_bg} />
+
+        {/* Subtle theme-specific editorial geometry */}
+        {p.signature === 'editorial' && (
+          <>
+            <line x1="12" y1="13" x2="148" y2="13" stroke={p.rule} strokeWidth="0.7" />
+            <line x1="12" y1="78" x2="80" y2="78" stroke={p.rule} strokeWidth="0.7" />
+          </>
+        )}
+        {p.signature === 'consulting' && (
+          <>
+            <rect x="0" y="0" width="4" height="90" fill={p.kicker} />
+            <line x1="14" y1="15" x2="146" y2="15" stroke={p.cover_sub} strokeOpacity="0.24" strokeWidth="0.7" />
+            <line x1="14" y1="77" x2="72" y2="77" stroke={p.accent} strokeWidth="1.2" />
+          </>
+        )}
+        {p.signature === 'dark' && (
+          <>
+            <circle cx="132" cy="18" r="32" fill={p.accent} fillOpacity="0.1" />
+            <circle cx="28" cy="76" r="24" fill={p.kicker} fillOpacity="0.06" />
+            <line x1="12" y1="14" x2="148" y2="14" stroke={p.rule} strokeWidth="0.7" />
+          </>
+        )}
+        {p.signature === 'kinfolk' && (
+          <>
+            <rect x="7" y="7" width="146" height="76" fill="none" stroke={p.rule} strokeWidth="0.65" />
+            <rect x="13" y="13" width="10" height="10" rx="5" fill={p.accent} fillOpacity="0.22" />
+          </>
+        )}
+        {p.signature === 'swiss' && (
+          <>
+            <rect x="12" y="11" width="16" height="3" fill={p.accent} />
+            <line x1="12" y1="20" x2="148" y2="20" stroke={p.cover_sub} strokeOpacity="0.2" strokeWidth="0.6" />
+            <line x1="88" y1="0" x2="88" y2="90" stroke={p.cover_sub} strokeOpacity="0.12" strokeWidth="0.6" />
+          </>
+        )}
+        {p.signature === 'parchment' && (
+          <>
+            <rect x="6" y="6" width="148" height="78" fill="none" stroke={p.kicker} strokeOpacity="0.45" strokeWidth="0.7" />
+            <rect x="9" y="9" width="142" height="72" fill="none" stroke={p.kicker} strokeOpacity="0.22" strokeWidth="0.5" />
+          </>
+        )}
+
+        {/* Cover kicker */}
+        <rect
+          x={p.signature === 'kinfolk' ? 28 : 13}
+          y={p.signature === 'swiss' ? 28 : 22}
+          width="24"
+          height="2.4"
+          rx="1.2"
+          fill={p.kicker}
+        />
+
+        {/* Cover title lines */}
+        <rect x="13" y="34" width="66" height="6.2" rx="1.6" fill={p.cover_ink} />
+        <rect x="13" y="44" width="48" height="6.2" rx="1.6" fill={p.cover_ink} fillOpacity="0.9" />
+
+        {/* Cover subtitle lines */}
+        <rect x="13" y="56" width="54" height="2.4" rx="1.2" fill={p.cover_sub} fillOpacity="0.75" />
+        <rect x="13" y="61.5" width="38" height="2.4" rx="1.2" fill={p.cover_sub} fillOpacity="0.55" />
+
+        {/* Soft shadow behind overlapping interior slide */}
+        <rect x="78" y="30" width="76" height="53" rx="3.5" fill="#000000" fillOpacity="0.18" />
+
+        {/* Interior slide miniature */}
+        <rect
+          x="76"
+          y="28"
+          width="76"
+          height="52"
+          rx="3"
+          fill={p.bg}
+          stroke={p.rule}
+          strokeWidth="0.8"
+        />
+
+        {/* Interior slide header */}
+        <rect x="82" y="34" width="14" height="1.8" rx="0.9" fill={p.kicker} />
+        <rect x="82" y="39" width="38" height="3.2" rx="1" fill={p.ink} />
+        <line x1="82" y1="45.5" x2="146" y2="45.5" stroke={p.rule} strokeWidth="0.6" />
+
+        {/* Interior hairline rows */}
+        <rect x="82" y="50" width="28" height="2" rx="0.8" fill={p.ink} fillOpacity="0.6" />
+        <line x1="82" y1="54.5" x2="112" y2="54.5" stroke={p.rule} strokeWidth="0.55" />
+        <rect x="82" y="58" width="24" height="2" rx="0.8" fill={p.ink} fillOpacity="0.48" />
+        <line x1="82" y1="62.5" x2="112" y2="62.5" stroke={p.rule} strokeWidth="0.55" />
+        <rect x="82" y="66" width="20" height="2" rx="0.8" fill={p.ink} fillOpacity="0.38" />
+
+        {/* Mini proportional horizontal bar chart */}
+        <rect x="119" y="50" width="27" height="3.4" rx="1" fill={p.bar_muted} />
+        <rect x="119" y="50" width="21" height="3.4" rx="1" fill={p.accent} />
+
+        <rect x="119" y="57.5" width="27" height="3.4" rx="1" fill={p.bar_muted} />
+        <rect x="119" y="57.5" width="15" height="3.4" rx="1" fill={p.accent} fillOpacity="0.8" />
+
+        <rect x="119" y="65" width="27" height="3.4" rx="1" fill={p.bar_muted} />
+        <rect x="119" y="65" width="9" height="3.4" rx="1" fill={p.kicker} />
+
+        {/* Tiny slide page index */}
+        <rect x="139" y="73.5" width="7" height="1.8" rx="0.9" fill={p.rule} />
+      </svg>
+    </div>
+  );
+};
+
 interface StudioCustomizeModalProps {
   open: boolean;
   notebookId: string;
@@ -161,6 +369,45 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
                 <div className={`grid gap-2.5 ${meta.formats.length > 3 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-3'}`}>
                   {meta.formats.map((fmt) => {
                     const active = formatId === fmt.id;
+                    if (artifactType === 'visual_deck') {
+                      return (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          title={fmt.desc}
+                          aria-pressed={active}
+                          onClick={() => setFormatId(fmt.id)}
+                          className={`lx-focus-ring group flex h-full flex-col rounded-2xl border p-2 text-left transition ${
+                            active
+                              ? 'border-lx-accent bg-lx-accent-soft/80 text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                              : 'border-lx-border bg-lx-surface text-lx-ink-2 hover:border-lx-border-strong hover:bg-lx-hover'
+                          }`}
+                        >
+                          <SlideThemePreview themeId={fmt.id} />
+                          <div className="mt-2 flex items-center justify-between gap-2 px-1 pb-0.5">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-[12.5px] font-bold text-lx-ink">
+                                {fmt.label}
+                              </span>
+                              {fmt.badge && (
+                                <span className="shrink-0 rounded-md bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-semibold leading-none text-lx-ink-2">
+                                  {fmt.badge}
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
+                                active
+                                  ? 'border-lx-accent bg-lx-accent text-lx-accent-ink'
+                                  : 'border-lx-border-strong bg-lx-elevated'
+                              }`}
+                            >
+                              {active && <Check className="h-2.5 w-2.5" strokeWidth={2.75} />}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    }
                     return (
                       <button
                         key={fmt.id}
