@@ -13,6 +13,7 @@ import {
   Plus,
   Redo2,
   ShieldCheck,
+  SlidersHorizontal,
   Undo2,
 } from 'lucide-react';
 import { api } from '../../api';
@@ -169,6 +170,9 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   const [exportOpen, setExportOpen] = useState(false);
   const [exportAnchor, setExportAnchor] = useState<{ top: number; right: number } | null>(null);
   const exportBtnRef = useRef<HTMLButtonElement>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsAnchor, setToolsAnchor] = useState<{ top: number; right: number } | null>(null);
+  const toolsBtnRef = useRef<HTMLButtonElement>(null);
   const [densityConfirm, setDensityConfirm] = useState<string | null>(null);
   const [showLectern, setShowLectern] = useState(false);
   const [showTocModal, setShowTocModal] = useState(false);
@@ -580,17 +584,31 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     toast(`${wk.week_no}주차 강의안을 생성했습니다.`);
   };
 
-  // Click outside closes export dropdown
+  // Click outside or Escape closes export & tools dropdowns
   useEffect(() => {
-    if (!exportOpen) return;
+    if (!exportOpen && !toolsOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-export-menu]') || target?.closest('[data-export-trigger]')) return;
-      setExportOpen(false);
+      if (exportOpen && !target?.closest('[data-export-menu]') && !target?.closest('[data-export-trigger]')) {
+        setExportOpen(false);
+      }
+      if (toolsOpen && !target?.closest('[data-tools-menu]') && !target?.closest('[data-tools-trigger]')) {
+        setToolsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setExportOpen(false);
+        setToolsOpen(false);
+      }
     };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [exportOpen]);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [exportOpen, toolsOpen]);
 
   return (
     <div className="relative flex min-h-0 w-full max-w-full flex-1 overflow-hidden bg-lx-canvas text-lx-ink">
@@ -672,15 +690,16 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
 
       {/* Right Main Column: optional context toolbar + body (aligned with Q&A / Standardization shell) */}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-lx-subtle">
-        {/* Slim Studio Bar — scoped inside main column and only shown when editing a plan (or uncontrolled) */}
+        {/* Slim Studio Bar — crisp 2-zone editorial toolbar */}
         {((activePlan && !activeCourse) || sidebarOpen === undefined) && (
-        <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-canvas px-3 py-1.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-h-[44px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-lx-border bg-lx-canvas px-3 py-1.5">
+          {/* Left Zone: Mode, Density, Save state */}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {sidebarOpen === undefined && (
               <button
                 type="button"
                 onClick={() => setLeftOpen((v) => !v)}
-                className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-medium transition ${
+                className={`chip-nowrap inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-medium transition ${
                   leftOpen
                     ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
                     : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
@@ -700,33 +719,37 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                     const res = await api.lectureUpdatePlan(activePlan.id, { lecture_mode: e.target.value });
                     setActivePlan(res.plan);
                   }}
-                  className="lx-focus-ring h-7 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] text-lx-ink"
+                  className="lx-focus-ring h-7 max-w-[148px] truncate rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] text-lx-ink"
                 >
                   {(meta?.lecture_modes || []).map((m) => (
                     <option key={m.id} value={m.id}>{m.label}</option>
                   ))}
                 </select>
 
-                <div className="flex rounded-[6px] border border-lx-border bg-lx-rail p-0.5">
+                <div className="flex shrink-0 rounded-[6px] border border-lx-border bg-lx-rail p-0.5">
                   {(meta?.density_modes || []).map((d) => (
                     <button
                       key={d.id}
                       type="button"
+                      title={d.label}
                       onClick={() => {
                         if (d.id !== activePlan.density) setDensityConfirm(d.id);
                       }}
-                      className={`whitespace-nowrap rounded-[4px] px-2 py-0.5 text-[11.5px] font-medium ${
+                      className={`chip-nowrap rounded-[4px] px-2 py-0.5 text-[11.5px] font-medium transition ${
                         activePlan.density === d.id
                           ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)]'
                           : 'text-lx-muted hover:text-lx-ink'
                       }`}
                     >
-                      {d.label.replace('형', '')}
+                      {d.label.replace('구어체 ', '').replace(' 인도자', '').replace('형', '')}
                     </button>
                   ))}
                 </div>
 
-                <span className="inline-flex items-center gap-1.5 px-1.5 text-[11.5px] text-lx-muted">
+                <span
+                  title={saveState === 'saving' ? '저장 중…' : saveState === 'dirty' ? '수정됨' : '저장됨'}
+                  className="inline-flex shrink-0 items-center gap-1.5 px-1 text-[11.5px] text-lx-muted"
+                >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
                       saveState === 'saving'
@@ -737,147 +760,107 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                     }`}
                     aria-hidden="true"
                   />
-                  {saveState === 'saving' ? '저장 중…' : saveState === 'dirty' ? '수정됨' : '저장됨'}
+                  <span className="hidden xl:inline">
+                    {saveState === 'saving' ? '저장 중…' : saveState === 'dirty' ? '수정됨' : '저장됨'}
+                  </span>
                 </span>
-
-                <select
-                  value={activePlan.group_id ? `group:${activePlan.group_id}` : activePlan.is_shared ? 'team' : 'private'}
-                  onChange={async (e) => {
-                    const v = e.target.value;
-                    const patch =
-                      v === 'private'
-                        ? { is_shared: false, group_id: '' }
-                        : v === 'team'
-                          ? { is_shared: true, group_id: '' }
-                          : { is_shared: false, group_id: v.slice(6) };
-                    const res = await api.lectureUpdatePlan(activePlan.id, patch);
-                    setActivePlan(res.plan);
-                    setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
-                    toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
-                  }}
-                  title="공유 범위 변경"
-                  className="lx-focus-ring h-7 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink"
-                >
-                  <option value="private">비공개 (나만)</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={`group:${g.id}`}>
-                      그룹: {g.name}
-                    </option>
-                  ))}
-                  <option value="team">팀 전체 공유</option>
-                </select>
               </>
             )}
           </div>
 
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {/* Right Zone: History | Primary Actions | Tools Menu | Export */}
+          <div className="flex shrink-0 items-center gap-1.5">
             {activePlan && !activeCourse && (
               <>
-                <button type="button" onClick={handleUndo} className="rounded p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink" title="실행 취소 (Ctrl+Z)">
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  aria-label="실행 취소"
+                  className="rounded-[6px] p-1.5 text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
+                  title="실행 취소 (Ctrl+Z)"
+                >
                   <Undo2 className="h-3.5 w-3.5" />
                 </button>
-                <button type="button" onClick={handleRedo} className="rounded p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink" title="다시 실행 (Ctrl+Shift+Z)">
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  aria-label="다시 실행"
+                  className="rounded-[6px] p-1.5 text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
+                  title="다시 실행 (Ctrl+Shift+Z)"
+                >
                   <Redo2 className="h-3.5 w-3.5" />
                 </button>
-                <button type="button" onClick={() => void flushAutosave().then(() => setShowSnapshots(true))} className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover" title="버전 스냅샷">
-                  <History className="h-3.5 w-3.5" /> 버전
-                </button>
+                <span className="mx-0.5 h-4 w-px bg-lx-border" aria-hidden="true" />
+
                 <button
                   type="button"
                   onClick={() => {
                     setVisualInitialTab('image');
                     setShowVisualStudio(true);
                   }}
-                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--lx-accent-border)] bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
-                  title="이미지·카드뉴스·포스터·인포그래픽 제작실 열기"
+                  className="chip-nowrap inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--lx-accent-border)] bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent transition hover:opacity-90"
+                  title="이미지·카드뉴스·포스터·인포그래픽 생성"
                 >
-                  <ImageIcon className="h-3.5 w-3.5" /> 비주얼 · 이미지
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>이미지 생성</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setShowPolicyTranspiler(true)}
-                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-accent-border bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
-                  title="행정규정·정관을 직분자 교육 강의안·교재로 자동 변환"
-                >
-                  <ArrowRightLeft className="h-3.5 w-3.5" /> 규정→강의
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowTriPillar(true)}
-                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover"
-                  title="교재 · 성경 66권 · 교회 법규/결의록 삼각 증거 그래프"
-                >
-                  <Network className="h-3.5 w-3.5 text-lx-accent" /> 삼각 증거
-                </button>
                 <button
                   type="button"
                   onClick={() => setShowLectern(true)}
-                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover"
+                  className="chip-nowrap inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-lx-border bg-lx-elevated px-2.5 text-[11.5px] font-medium text-lx-ink transition hover:bg-lx-hover"
                 >
-                  <Mic className="h-3.5 w-3.5" /> 강단 뷰
+                  <Mic className="h-3.5 w-3.5" />
+                  <span>강단 뷰</span>
                 </button>
 
+                {/* Grouped Tools Dropdown */}
                 <button
+                  ref={toolsBtnRef}
+                  data-tools-trigger
                   type="button"
-                  disabled={checkingQuality}
-                  onClick={async () => {
-                    setCheckingQuality(true);
-                    try {
-                      const rep = await api.evaluateQuality('lecture', {
-                        plan: { ...activePlan, blocks: draftBlocks, title: draftTitle },
-                      });
-                      setQualityModal(rep);
-                    } catch (e) {
-                      toast(e instanceof Error ? e.message : '품질 점검에 실패했습니다.');
-                    } finally {
-                      setCheckingQuality(false);
+                  onClick={() => {
+                    setExportOpen(false);
+                    const rect = toolsBtnRef.current?.getBoundingClientRect();
+                    if (rect) {
+                      setToolsAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
                     }
+                    setToolsOpen((v) => !v);
                   }}
-                  title="54항목 전문가 품질 점검 실행"
-                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-50"
+                  className={`chip-nowrap inline-flex h-7 items-center gap-1.5 rounded-[6px] border px-2.5 text-[11.5px] font-medium transition ${
+                    toolsOpen
+                      ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
+                      : 'border-lx-border bg-lx-elevated text-lx-ink hover:bg-lx-hover'
+                  }`}
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 text-lx-accent" />
-                  <span>품질 점검</span>
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>도구</span>
                   {typeof activePlan.quality_report?.overall_score === 'number' && (
-                    <span className="tabular-nums-safe rounded bg-lx-accent-soft px-1 text-[11.5px] font-semibold text-lx-accent">
+                    <span className="tabular-nums-safe rounded bg-lx-accent-soft px-1 font-mono text-[11.5px] font-semibold text-lx-accent">
                       {activePlan.quality_report.overall_score.toFixed(0)}
                     </span>
                   )}
-                </button>
-
-                {/* Variant C Right Toggle Drawer */}
-                <button
-                  type="button"
-                  onClick={handleToggleRight}
-                  className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-semibold transition ${
-                    effectiveRightOpen
-                      ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
-                      : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
-                  }`}
-                >
-                  <PanelRight className="h-3.5 w-3.5" />
-                  교차검색 · AI
+                  <ChevronDown className="h-3 w-3 opacity-70" />
                 </button>
 
                 {/* Export Dropdown (rendered via fixed positioning so it can never be clipped) */}
-                <div className="relative">
-                  <button
-                    ref={exportBtnRef}
-                    data-export-trigger
-                    type="button"
-                    onClick={() => {
-                      const rect = exportBtnRef.current?.getBoundingClientRect();
-                      if (rect) {
-                        setExportAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
-                      }
-                      setExportOpen((v) => !v);
-                    }}
-                    className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-lx-ink px-2.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
-                  >
-                    내보내기 <ChevronDown className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <button
+                  ref={exportBtnRef}
+                  data-export-trigger
+                  type="button"
+                  onClick={() => {
+                    setToolsOpen(false);
+                    const rect = exportBtnRef.current?.getBoundingClientRect();
+                    if (rect) {
+                      setExportAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+                    }
+                    setExportOpen((v) => !v);
+                  }}
+                  className="chip-nowrap inline-flex h-7 items-center gap-1 rounded-[6px] bg-lx-ink px-2.5 text-[11.5px] font-semibold text-lx-surface transition hover:opacity-90"
+                >
+                  <span>내보내기</span>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
               </>
             )}
           </div>
@@ -1299,11 +1282,135 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         }}
       />
 
+      {toolsOpen && activePlan && toolsAnchor && (
+        <div
+          data-tools-menu
+          style={{ top: toolsAnchor.top, right: toolsAnchor.right }}
+          className="fixed z-50 w-64 rounded-xl border border-lx-border-strong bg-lx-elevated p-2 shadow-[var(--lx-shadow-popover)]"
+        >
+          <div className="px-1.5 pb-1 text-[11.5px] font-semibold text-lx-faint">공유 범위</div>
+          <div className="px-1 pb-1">
+            <select
+              value={activePlan.group_id ? `group:${activePlan.group_id}` : activePlan.is_shared ? 'team' : 'private'}
+              onChange={async (e) => {
+                const v = e.target.value;
+                const patch =
+                  v === 'private'
+                    ? { is_shared: false, group_id: '' }
+                    : v === 'team'
+                      ? { is_shared: true, group_id: '' }
+                      : { is_shared: false, group_id: v.slice(6) };
+                const res = await api.lectureUpdatePlan(activePlan.id, patch);
+                setActivePlan(res.plan);
+                setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
+                toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
+              }}
+              aria-label="공유 범위 변경"
+              className="lx-focus-ring h-8 w-full rounded-[6px] border border-lx-border bg-lx-surface px-2 text-[12px] font-medium text-lx-ink"
+            >
+              <option value="private">비공개 (나만)</option>
+              {groups.map((g) => (
+                <option key={g.id} value={`group:${g.id}`}>
+                  그룹: {g.name}
+                </option>
+              ))}
+              <option value="team">팀 전체 공유</option>
+            </select>
+          </div>
+
+          <div className="my-1.5 h-px bg-lx-border" />
+          <div className="px-1.5 py-1 text-[11.5px] font-semibold text-lx-faint">전문 도구</div>
+          <button
+            type="button"
+            onClick={() => {
+              setToolsOpen(false);
+              setShowPolicyTranspiler(true);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5 text-lx-accent" />
+            <span>규정 → 강의 변환</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setToolsOpen(false);
+              setShowTriPillar(true);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover"
+          >
+            <Network className="h-3.5 w-3.5 text-lx-accent" />
+            <span>삼각 증거 그래프</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setToolsOpen(false);
+              handleToggleRight();
+            }}
+            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover"
+          >
+            <span className="inline-flex items-center gap-2">
+              <PanelRight className="h-3.5 w-3.5 text-lx-muted" />
+              <span>교차검색 · AI 패널</span>
+            </span>
+            {effectiveRightOpen && (
+              <span className="rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-accent">
+                열림
+              </span>
+            )}
+          </button>
+
+          <div className="my-1.5 h-px bg-lx-border" />
+          <div className="px-1.5 py-1 text-[11.5px] font-semibold text-lx-faint">검증 · 기록</div>
+          <button
+            type="button"
+            disabled={checkingQuality}
+            onClick={async () => {
+              setToolsOpen(false);
+              setCheckingQuality(true);
+              try {
+                const rep = await api.evaluateQuality('lecture', {
+                  plan: { ...activePlan, blocks: draftBlocks, title: draftTitle },
+                });
+                setQualityModal(rep);
+              } catch (e) {
+                toast(e instanceof Error ? e.message : '품질 점검에 실패했습니다.');
+              } finally {
+                setCheckingQuality(false);
+              }
+            }}
+            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover disabled:opacity-50"
+          >
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="h-3.5 w-3.5 text-lx-accent" />
+              <span>품질 점검</span>
+            </span>
+            {typeof activePlan.quality_report?.overall_score === 'number' && (
+              <span className="tabular-nums-safe rounded bg-lx-accent-soft px-1.5 py-0.5 font-mono text-[11.5px] font-semibold text-lx-accent">
+                {activePlan.quality_report.overall_score.toFixed(0)}점
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setToolsOpen(false);
+              void flushAutosave().then(() => setShowSnapshots(true));
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink transition hover:bg-lx-hover"
+          >
+            <History className="h-3.5 w-3.5 text-lx-muted" />
+            <span>버전 스냅샷</span>
+          </button>
+        </div>
+      )}
+
       {exportOpen && activePlan && exportAnchor && (
         <div
           data-export-menu
           style={{ top: exportAnchor.top, right: exportAnchor.right }}
-          className="fixed z-50 w-64 rounded-[10px] border border-lx-border bg-white p-1.5 shadow-2xl dark:border-white/12 bg-lx-subtle"
+          className="fixed z-50 w-64 rounded-xl border border-lx-border-strong bg-lx-elevated p-1.5 shadow-[var(--lx-shadow-popover)]"
         >
           <div className="px-2 py-1 text-[11.5px] font-semibold text-lx-faint">16:9 PPTX 슬라이드 (강사메모 분리)</div>
           {(meta?.export_themes?.pptx || []).map((th) => (
@@ -1317,23 +1424,23 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                   .catch(() => toast('PPTX 내보내기에 실패했습니다.'));
                 toast(`PPTX 저장 시작 (${th.label})`);
               }}
-              className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] hover:bg-lx-hover dark:hover:bg-white/8"
+              className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[12px] text-lx-ink hover:bg-lx-hover"
             >
               <span className="truncate">{th.label}</span>
             </button>
           ))}
-          <div className="my-1 h-px bg-lx-pill bg-lx-pill" />
+          <div className="my-1 h-px bg-lx-border" />
           <button
             type="button"
             onClick={() => {
               setExportOpen(false);
               void flushAutosave().then(() => setExportPreview('worksheet'));
             }}
-            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] font-medium hover:bg-lx-hover dark:hover:bg-white/8"
+            className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[12px] font-medium text-lx-ink hover:bg-lx-hover"
           >
             <span>A4 학습지 · 정답지 미리보기</span>
           </button>
-          <div className="my-1 h-px bg-lx-pill bg-lx-pill" />
+          <div className="my-1 h-px bg-lx-border" />
           <div className="px-2 py-1 text-[11.5px] font-semibold text-lx-faint">보조 공유 · 요약</div>
           <button
             type="button"
@@ -1341,7 +1448,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               setExportOpen(false);
               void flushAutosave().then(() => setExportPreview('kakao'));
             }}
-            className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-lx-hover dark:hover:bg-white/8"
+            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] text-lx-ink hover:bg-lx-hover"
           >
             <Copy className="h-3.5 w-3.5 text-lx-muted" /> 카톡 예습·복습 안내 복사
           </button>
@@ -1352,9 +1459,9 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               setVisualInitialTab('infographic');
               setShowVisualStudio(true);
             }}
-            className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[12px] hover:bg-lx-hover dark:hover:bg-white/8"
+            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] text-lx-ink hover:bg-lx-hover"
           >
-            <Palette className="h-3.5 w-3.5 text-lx-muted" /> 8종 인포그래픽 · 이미지 제작실
+            <Palette className="h-3.5 w-3.5 text-lx-muted" /> 이미지 생성 · 인포그래픽
           </button>
         </div>
       )}
