@@ -150,6 +150,31 @@ export const SourcesPanel: React.FC<Props> = memo(({
     });
   };
 
+  const [collapsedChatCats, setCollapsedChatCats] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('lexia_chat_cat_collapsed_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed as Record<string, boolean>;
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
+
+  const toggleChatCat = (catKey: string) => {
+    setCollapsedChatCats((prev) => {
+      const next = { ...prev, [catKey]: !prev[catKey] };
+      try {
+        localStorage.setItem('lexia_chat_cat_collapsed_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
   const shelfDocs = useMemo(() => [...pinnedDocs, ...loadedDocs], [pinnedDocs, loadedDocs]);
   const shelfIds = useMemo(() => new Set(shelfDocs.map((d) => d.id)), [shelfDocs]);
   const selectedOnShelfCount = useMemo(
@@ -543,7 +568,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               }`}
             >
               <Lock className="h-3 w-3 shrink-0" />
-              <span className="truncate">내 비공개 대화</span>
+              <span className="truncate">내 비공개</span>
             </button>
 
             {groups.map((g) => (
@@ -574,7 +599,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               }`}
             >
               <Globe className="h-3 w-3 shrink-0" />
-              <span className="truncate">전체 팀 공유</span>
+              <span className="truncate">전체 공유</span>
             </button>
 
             <div className="my-1 border-t border-black/[0.06]" />
@@ -837,25 +862,67 @@ export const SourcesPanel: React.FC<Props> = memo(({
               저장된 대화가 없습니다. 질문을 시작하거나 그룹 초대를 받으면 여기에 표시됩니다.
             </p>
           ) : (
-            <div className="space-y-3">
-              {groupSessions.length > 0 && (
-                <div className="space-y-0.5">
-                  <p className="px-2 text-[11.5px] font-semibold text-lx-accent">그룹 공동 대화</p>
-                  {groupSessions.map(renderSessionRow)}
-                </div>
-              )}
-              {privateSessions.length > 0 && (
-                <div className="space-y-0.5">
-                  <p className="px-2 text-[11.5px] font-semibold text-lx-muted">내 비공개 대화</p>
-                  {privateSessions.map(renderSessionRow)}
-                </div>
-              )}
-              {teamSessions.length > 0 && (
-                <div className="space-y-0.5">
-                  <p className="px-2 text-[11.5px] font-semibold text-lx-muted">전체 팀 공유</p>
-                  {teamSessions.map(renderSessionRow)}
-                </div>
-              )}
+            <div className="space-y-2">
+              {(() => {
+                const groupsById = new Map<string, { label: string; items: ChatSession[] }>();
+                for (const s of groupSessions) {
+                  const gid = s.group_id || 'default';
+                  const entry = groupsById.get(gid);
+                  if (entry) {
+                    entry.items.push(s);
+                  } else {
+                    groupsById.set(gid, { label: s.group_name || '그룹 대화', items: [s] });
+                  }
+                }
+                const categories: Array<{
+                  key: string;
+                  label: string;
+                  items: ChatSession[];
+                  accent?: boolean;
+                }> = [];
+                for (const [gid, entry] of groupsById.entries()) {
+                  categories.push({
+                    key: `group:${gid}`,
+                    label: entry.label,
+                    items: entry.items,
+                    accent: true,
+                  });
+                }
+                if (privateSessions.length > 0) {
+                  categories.push({ key: 'private', label: '내 비공개', items: privateSessions });
+                }
+                if (teamSessions.length > 0) {
+                  categories.push({ key: 'team', label: '전체 공유', items: teamSessions });
+                }
+                return categories.map((cat) => {
+                  const isCollapsed = Boolean(collapsedChatCats[cat.key]);
+                  return (
+                    <div key={cat.key} className="space-y-0.5">
+                      <button
+                        type="button"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleChatCat(cat.key)}
+                        className={`lx-focus-ring flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-1 text-left text-[11.5px] font-semibold transition hover:bg-lx-hover ${
+                          cat.accent ? 'text-lx-accent' : 'text-lx-muted hover:text-lx-ink'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-1">
+                          {isCollapsed ? (
+                            <ChevronRight className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3 shrink-0" />
+                          )}
+                          <span className="truncate">{cat.label}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[11.5px] font-medium text-lx-faint tabular-nums-safe">
+                          {cat.items.length}
+                        </span>
+                      </button>
+                      {!isCollapsed && cat.items.map(renderSessionRow)}
+                    </div>
+                  );
+                });
+              })()}
             </div>
           )}
         </div>
