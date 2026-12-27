@@ -3,7 +3,8 @@ import type { StdBoardStatus, StdSubmission } from '../../types';
 export const STD_ACCEPT_ATTR =
   '.pdf,.docx,.hwpx,.xlsx,.pptx,.txt,.md,.png,.jpg,.jpeg,.webp,.bmp,.gif,.tif,.tiff,.zip';
 export const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff']);
-export const STD_MAX_BULK_FILES = 300;
+export const STD_MAX_BULK_FILES = 3000;
+export const STD_UPLOAD_CHUNK_SIZE = 150;
 export const STD_PAGE_SIZE = 30;
 
 export function isZipFile(name?: string): boolean {

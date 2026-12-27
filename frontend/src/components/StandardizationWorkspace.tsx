@@ -80,6 +80,7 @@ import {
   STD_ACCEPT_ATTR,
   STD_MAX_BULK_FILES,
   STD_PAGE_SIZE,
+  STD_UPLOAD_CHUNK_SIZE,
   STATUS_META,
   computeDeadlineInfo,
   formatFileSize,
@@ -604,19 +605,41 @@ export const StandardizationWorkspace: React.FC<Props> = ({
         subFiles.some((f) => isZipFile(f.name) || Boolean(getQueuedRelPath(f)));
 
       if (useBulkEndpoint) {
-        setUploadProgressText(`대량 파일 ${subFiles.length}건 전송 중...`);
-        const fd = new FormData();
-        const relPaths: string[] = [];
-        for (const f of subFiles) {
-          fd.append('files', f);
-          relPaths.push(getQueuedRelPath(f) || f.name);
-        }
-        fd.append('relative_paths_json', JSON.stringify(relPaths));
-        fd.append('notes', subNotes.trim());
-        fd.append('ai_mode', bulkAiMode);
-        fd.append('skip_duplicates', bulkSkipDuplicates ? 'true' : 'false');
+        const totalSelected = subFiles.length;
+        const totalChunks = Math.max(1, Math.ceil(totalSelected / STD_UPLOAD_CHUNK_SIZE));
+        let lastRes: Awaited<ReturnType<typeof api.stdBulkSubmit>> | null = null;
+        let totalQueued = 0;
+        let totalSkipped = 0;
+        const mergedSkipped: Array<{ path: string; reason: string }> = [];
 
-        const res = await api.stdBulkSubmit(activeBoardId, fd);
+        for (let ci = 0; ci < totalChunks; ci++) {
+          const slice = subFiles.slice(ci * STD_UPLOAD_CHUNK_SIZE, (ci + 1) * STD_UPLOAD_CHUNK_SIZE);
+          setUploadProgressText(
+            totalChunks > 1
+              ? `대량 파일 배치 ${ci + 1}/${totalChunks} 전송 중 (${Math.min((ci + 1) * STD_UPLOAD_CHUNK_SIZE, totalSelected)}/${totalSelected}건)...`
+              : `대량 파일 ${totalSelected}건 전송 중...`
+          );
+          const fd = new FormData();
+          const relPaths: string[] = [];
+          for (const f of slice) {
+            fd.append('files', f);
+            relPaths.push(getQueuedRelPath(f) || f.name);
+          }
+          fd.append('relative_paths_json', JSON.stringify(relPaths));
+          fd.append('notes', subNotes.trim());
+          fd.append('ai_mode', bulkAiMode);
+          fd.append('skip_duplicates', bulkSkipDuplicates ? 'true' : 'false');
+
+          const res = await api.stdBulkSubmit(activeBoardId, fd);
+          lastRes = res;
+          totalQueued += res.queued;
+          totalSkipped += res.skipped_count;
+          if (mergedSkipped.length < 50 && res.skipped_items?.length) {
+            mergedSkipped.push(...res.skipped_items.slice(0, 50 - mergedSkipped.length));
+          }
+        }
+
+        if (!lastRes) return;
         setSubTitle('');
         setSubNotes('');
         setSubFiles([]);
@@ -625,21 +648,24 @@ export const StandardizationWorkspace: React.FC<Props> = ({
         if (folderRef.current) folderRef.current.value = '';
         setShowSkippedDetails(false);
         setBulkJob({
-          id: res.job_id,
+          id: lastRes.job_id,
           status: 'running',
           progress: 0,
           processed: 0,
-          total: res.queued,
+          total: totalQueued,
           succeeded: 0,
           skipped_duplicates: 0,
           failed: 0,
-          skipped_count: res.skipped_count,
-          skipped_items: res.skipped_items,
+          skipped_count: totalSkipped,
+          skipped_items: mergedSkipped,
           current_file: '',
-          message: `대량 자료 ${res.queued}건 처리 시작 (제외/미지원 ${res.skipped_count}건)...`,
+          message:
+            totalChunks > 1
+              ? `총 ${totalQueued}건 (${totalChunks}개 배치) 무손실 최적화 처리 시작...`
+              : `대량 자료 ${totalQueued}건 처리 시작 (제외/미지원 ${totalSkipped}건)...`,
           error: '',
         });
-        pollBulkJob(res.job_id, activeBoardId);
+        pollBulkJob(lastRes.job_id, activeBoardId);
         return;
       }
 
@@ -1885,7 +1911,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         </span>
                         <div className="flex items-center gap-2">
                           <span className="text-[11.5px] text-lx-muted">
-                            문서 · PPTX · 이미지 · ZIP · 폴더 (최대 {STD_MAX_BULK_FILES}개, 총 500MB)
+                            문서 · PPTX · 이미지 · ZIP · 폴더 (최대 {STD_MAX_BULK_FILES.toLocaleString()}개, 총 2GB)
                           </span>
                           <button
                             type="button"

@@ -779,7 +779,7 @@ async def create_submissions_bulk(
     skip_duplicates: bool = Form(True),
     user: AuthUser = Depends(require_user),
 ) -> dict[str, Any]:
-    """Bulk ingest up to 300 files, nested PC folders, and .zip archives in a background job."""
+    """Bulk ingest up to 3,000 files, nested PC folders, and .zip archives in a background job."""
     store = _get_store(request)
     db: Database = request.app.state.db
     board = store.get_board(board_id)
@@ -842,7 +842,7 @@ async def create_submissions_bulk(
                         limit_hit = "개별 파일 용량(30MB) 초과"
                         break
                     if total_uploaded_bytes > MAX_STD_BULK_TOTAL_BYTES:
-                        limit_hit = "일괄 업로드 총 용량(500MB) 초과"
+                        limit_hit = "일괄 업로드 총 용량(2GB) 초과"
                         break
                     out_f.write(chunk)
 
@@ -973,7 +973,7 @@ async def create_submissions_bulk(
                 }
 
             sem_ai = asyncio.Semaphore(3)
-            with ThreadPoolExecutor(max_workers=3) as pool:
+            with ThreadPoolExecutor(max_workers=4) as pool:
                 tasks = [loop.run_in_executor(pool, _hash_and_extract, it) for it in queued_with_ids]
                 for fut in asyncio.as_completed(tasks):
                     if job_state.get("cancel_requested"):
@@ -1103,28 +1103,28 @@ async def create_submissions_bulk(
                     )
 
             if use_ai_flag and created_subs and not job_state.get("cancel_requested"):
-                ai_done = 0
-                ai_total = len(created_subs)
+                from core.std_optimizer import analyze_submissions_batch_token_optimized
 
-                async def _ai_one(sub_item: dict[str, Any]) -> None:
-                    nonlocal ai_done
-                    if job_state.get("cancel_requested"):
-                        return
-                    async with sem_ai:
-                        if job_state.get("cancel_requested"):
-                            return
-                        try:
-                            await analyze_submission_and_cross_routes(
-                                db=db, store=store, board=board, submission=sub_item, use_ai=True
-                            )
-                        except Exception:
-                            pass
-                        finally:
-                            ai_done += 1
-                            job_state["progress"] = min(99, 70 + int((ai_done / max(1, ai_total)) * 29))
-                            job_state["message"] = f"AI 정밀 분류 분석 중 ({ai_done}/{ai_total})..."
+                def _ai_progress(done_cnt: int, total_cnt: int, msg: str) -> None:
+                    job_state["progress"] = min(99, 70 + int((done_cnt / max(1, total_cnt)) * 29))
+                    job_state["message"] = msg
 
-                await asyncio.gather(*(_ai_one(s) for s in created_subs))
+                opt_stats = await analyze_submissions_batch_token_optimized(
+                    db=db,
+                    store=store,
+                    board=board,
+                    submissions=created_subs,
+                    batch_size=12,
+                    progress_cb=_ai_progress,
+                )
+                job_state["optimization"] = opt_stats
+                saved_pct = opt_stats.get("estimated_tokens_saved_pct", 0.0)
+                canon_cnt = opt_stats.get("canonical_count", len(created_subs))
+                if saved_pct > 0:
+                    job_state["message"] = (
+                        f"대량 최적화 완료: {len(created_subs)}건 → 핵심 계열 {canon_cnt}개 압축 "
+                        f"(토큰 약 {saved_pct:.0f}% 절감)"
+                    )
 
             if job_state.get("cancel_requested"):
                 job_state["status"] = "cancelled"
@@ -1142,10 +1142,18 @@ async def create_submissions_bulk(
             job_state["progress"] = 100
             job_state["status"] = "done"
             job_state["current_file"] = ""
+            opt_suffix = ""
+            opt_info = job_state.get("optimization")
+            if isinstance(opt_info, dict) and opt_info.get("estimated_tokens_saved_pct", 0) > 0:
+                opt_suffix = (
+                    f" · 핵심 계열 {opt_info['canonical_count']}개 무손실 압축 "
+                    f"(토큰 약 {opt_info['estimated_tokens_saved_pct']:.0f}% 절감)"
+                )
             job_state["message"] = (
                 f"대량 업로드 완료: 성공 {job_state['succeeded']}건"
                 + (f", 중복 제외 {job_state['skipped_duplicates']}건" if job_state["skipped_duplicates"] else "")
                 + (f", 실패 {job_state['failed']}건" if job_state["failed"] else "")
+                + opt_suffix
             )
             store.update_job(
                 job_id,
@@ -1643,7 +1651,17 @@ async def generate_proposals(
     _assert_board_manage(board, db, user)
     created = await generate_voting_proposals_for_board(db, store, board, use_ai=use_ai)
     _emit_std(request, board_id, group_id=board.get("group_id", ""), actor_label=user.label)
-    return {"ok": True, "created": created, "count": len(created)}
+    total_subs = len(store.list_submissions(board_id, include_archived=False))
+    return {
+        "ok": True,
+        "created": created,
+        "count": len(created),
+        "optimization_summary": {
+            "total_submissions_covered": total_subs,
+            "mode": "hierarchical_map_reduce" if use_ai else "offline_lossless",
+            "max_bulk_files": MAX_STD_BULK_FILES,
+        },
+    }
 
 
 @router.post("/boards/{board_id}/proposals")

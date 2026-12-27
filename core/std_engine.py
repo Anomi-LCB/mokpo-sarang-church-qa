@@ -32,8 +32,8 @@ IMAGE_EXTENSIONS: set[str] = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", 
 STD_LEAF_EXTENSIONS: set[str] = (SUPPORTED_EXTENSIONS - {".zip"}) | IMAGE_EXTENSIONS | {".pptx"}
 STD_ALLOWED_EXTENSIONS: set[str] = STD_LEAF_EXTENSIONS | {".zip"}
 MAX_STD_FILE_BYTES: int = 30 * 1024 * 1024  # 30 MB per uploaded file
-MAX_STD_BULK_FILES: int = 300
-MAX_STD_BULK_TOTAL_BYTES: int = 500 * 1024 * 1024  # 500 MB per bulk upload batch
+MAX_STD_BULK_FILES: int = 3000
+MAX_STD_BULK_TOTAL_BYTES: int = 2 * 1024 * 1024 * 1024  # 2 GB per bulk upload session
 
 _IGNORED_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
 _IGNORED_DIRS = {"__macosx", ".git", ".svn", "node_modules"}
@@ -74,7 +74,7 @@ def expand_zip_archive(
     zip_path: Path,
     out_dir: Path,
     max_files: int = MAX_STD_BULK_FILES,
-    max_total_bytes: int = 300 * 1024 * 1024,
+    max_total_bytes: int = 1500 * 1024 * 1024,
 ) -> tuple[list[tuple[Path, str, str]], list[dict[str, str]]]:
     """Safely unpack a .zip archive (with Zip-Slip, Korean CP949/UTF-8, and bomb protection).
 
@@ -848,6 +848,7 @@ async def generate_voting_proposals_for_board(
     ai_cfg = load_ai_config(db)
     provider_id = ai_cfg.cli_provider
     failover = ai_cfg.failover_enabled
+    from core.std_optimizer import synthesize_cluster_proposal_map_reduce
 
     for cluster_key, items in groups.items():
         if cluster_key in existing_by_title:
@@ -921,49 +922,21 @@ async def generate_voting_proposals_for_board(
                 }
             )
 
-        # Synthesize an AI Improved consensus option covering up to 30 submissions in the cluster
+        # Lossless Hierarchical Map-Reduce synthesis covering 100% of submissions in cluster (zero [:30] cutoff!)
         church_name = str(load_church_profile(db).get("church_name") or "교회").strip()
-        ai_content = ""
-        ai_summary = f"제출된 {len(items)}건의 유사 행정 자료를 비교하고 공통 표준 규격을 선택하는 투표 안건입니다."
-        synth_items = ranked_items[:30]
-        if use_ai:
-            per_excerpt_cap = 1400 if len(synth_items) <= 4 else (500 if len(synth_items) <= 12 else 220)
-            materials = "\n\n---\n\n".join(
-                f"[자료 {i + 1}: {s['title']}]\n요약: {s.get('ai_summary', '')[:200]}\n메모: {s['notes'][:250]}\n본문:\n{(s['extracted_text'] or '')[:per_excerpt_cap]}"
-                for i, s in enumerate(synth_items)
-            )
-            prompt = f"""당신은 {church_name} 행정 규격 표준화 위원회 전문 편집자입니다.
-아래 '{cluster_key}' 주제로 여러 목사님들이 제출한 자료 {len(items)}건(대표/핵심 {len(synth_items)}건 수합)의 장점만 통합하고, 중복·모호한 표현을 개선한 **'AI 통합 개선안'**을 깔끔한 한국어 마크다운으로 작성하세요.
-(핵심 목적, 표준 항목/절차, 개선된 보완 포인트 3가지를 간결하게 정리, 950자 이내)
-
-{materials}
-"""
-            try:
-                chunks: list[str] = []
-                async for _, c in stream_cli_with_failover(
-                    provider_id, prompt, failover_enabled=failover, timeout_sec=55, ai_config=ai_cfg
-                ):
-                    chunks.append(c)
-                ai_content = "".join(chunks).strip()
-            except Exception:
-                ai_content = ""
-
-        if not ai_content:
-            # Clean 100% offline synthesis summarizing up to 30 items
-            bullet_lines = "\n".join(
-                f"- **{s['title']}**: {s['ai_summary'] or (s['notes'] or s['extracted_text'])[:120]}"
-                for s in synth_items
-            )
-            extra_note = f"\n- ...외 {len(items) - len(synth_items)}건 포함" if len(items) > len(synth_items) else ""
-            ai_content = (
-                f"### {cluster_key} 표준 통합 개선안 ({len(items)}건 통합)\n\n"
-                f"제출된 {len(items)}건의 원안을 통합하여 항목 체계를 단일화하고 실무 가독성을 높인 안입니다.\n\n"
-                f"#### 반영된 원안 핵심\n{bullet_lines}{extra_note}\n\n"
-                f"#### 표준화 개선 포인트\n"
-                f"1. 중복 기입 항목을 통합하고 필수 기재란과 선택 기재란을 명확히 분리\n"
-                f"2. {church_name} 정관 및 시행세칙 결재 위계(담당자 → 부서장 → 당회장)에 맞춘 서명란 통일\n"
-                f"3. 인쇄·보관용 A4 표준 규격과 파일 명명 규칙 일원화"
-            )
+        ai_content, opt_meta = await synthesize_cluster_proposal_map_reduce(
+            db=db,
+            church_name=church_name,
+            cluster_key=cluster_key,
+            items=items,
+            use_ai=use_ai,
+        )
+        ai_summary = (
+            f"총 {len(items)}건 전수 분석(핵심 계열 {opt_meta['canonical_count']}개 · "
+            f"중복 압축 {opt_meta['near_duplicates_collapsed']}건) 기반 표준 규격 투표 안건입니다."
+        )
+        if opt_meta.get("estimated_tokens_saved_pct", 0) > 0:
+            ai_summary += f" (토큰 약 {opt_meta['estimated_tokens_saved_pct']:.0f}% 절감)"
 
         options.append(
             {
