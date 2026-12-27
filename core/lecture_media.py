@@ -83,32 +83,112 @@ VISUAL_PRESETS: list[dict[str, Any]] = [
 
 VISUAL_STYLES: list[dict[str, Any]] = [
     {
-        "id": "swiss_line",
-        "label": "스위스 에디토리얼",
-        "tagline": "그리드·비대칭 색면·건축적 선",
-        "bg": "#F7F5F0",
+        "id": "sketchnote",
+        "label": "스케치노트",
+        "tagline": "도트 노트·형광펜·손그림 낙서 도식",
+        "bg": "#FAF8F1",
         "surface": "#FFFFFF",
-        "ink": "#14181F",
-        "muted": "#565E6A",
-        "accent": "#1E3A5F",
-        "accent_soft": "#DCE5F0",
-        "prompt_hint": "minimalist swiss editorial illustration, architectural hairline geometry, warm ivory paper texture, muted slate navy accent, calm sacred academic mood, no text",
+        "ink": "#20242B",
+        "muted": "#5C6370",
+        "accent": "#2E5EAA",
+        "accent_soft": "#FFF2A8",
+        "is_dark": False,
+        "prompt_hint": "hand-drawn sketchnote illustration on warm dotted cream notebook paper, fine black fountain pen doodles, soft yellow highlighter marker accents, charming editorial diagram drawings, Google NotebookLM sketchnote aesthetic, warm inviting scholarly style, no text",
     },
     {
         "id": "watercolor",
-        "label": "따뜻한 수채화",
-        "tagline": "은은한 물감 번짐·코튼지 질감",
+        "label": "보태니컬 수채화",
+        "tagline": "물감 번짐·코튼지·식물 세밀화",
         "bg": "#FBF6EC",
         "surface": "#FFFDF8",
         "ink": "#2B221B",
         "muted": "#6D5B4C",
         "accent": "#9A5B36",
         "accent_soft": "#F1DFC7",
-        "prompt_hint": "warm contemplative watercolor painting, soft sunlit washes, textured cotton paper, subtle olive and ochre tones, serene pastoral atmosphere, no text",
+        "is_dark": False,
+        "prompt_hint": "rich botanical watercolor painting on textured cold-press cotton paper, sunlit washes of terracotta, sage olive, and warm ochre, delicate olive branch ink outlines, lush museum storybook illustration, soft natural shadows, no text",
+    },
+    {
+        "id": "paper_craft",
+        "label": "3D 페이퍼컷",
+        "tagline": "입체 종이 레이어·깊은 그림자 부조",
+        "bg": "#EFEAE1",
+        "surface": "#FFFFFF",
+        "ink": "#1E293B",
+        "muted": "#5B6472",
+        "accent": "#B85C38",
+        "accent_soft": "#E6D5C3",
+        "is_dark": False,
+        "prompt_hint": "layered 3D paper-cut craft diorama illustration, sculpted stacked cream, teal, terracotta, and gold matte cardstock layers, soft directional studio drop shadows, tactile handmade relief depth, serene editorial aesthetic, no text",
+    },
+    {
+        "id": "risograph",
+        "label": "리소그래프",
+        "tagline": "2도 하프톤 망점·어긋난 인쇄 감성",
+        "bg": "#F7F3EA",
+        "surface": "#FFFDF7",
+        "ink": "#1A2238",
+        "muted": "#555B6E",
+        "accent": "#E05A47",
+        "accent_soft": "#CFE3DF",
+        "is_dark": False,
+        "prompt_hint": "indie risograph print illustration, charming two-tone halftone dot screen texture, slight ink overprint misregistration in Prussian blue, warm coral vermilion, and cream paper, tactile zine editorial art, no text",
+    },
+    {
+        "id": "friendly_flat",
+        "label": "친근한 일러스트",
+        "tagline": "구글 감성 따뜻한 플랫·스토리북",
+        "bg": "#F4F6FA",
+        "surface": "#FFFFFF",
+        "ink": "#1D2433",
+        "muted": "#5B6577",
+        "accent": "#2C6E63",
+        "accent_soft": "#FCE5C8",
+        "is_dark": False,
+        "prompt_hint": "Google NotebookLM style warm flat editorial illustration, friendly rounded storybook shapes, soft matte gouache grain, harmonious teal, apricot, mustard, and warm slate palette, uplifting modern educational art, no text",
+    },
+    {
+        "id": "blueprint",
+        "label": "건축 블루프린트",
+        "tagline": "프러시안 청사진·설계 격자·콤파스",
+        "bg": "#0F2B46",
+        "surface": "#163B5E",
+        "ink": "#F2F6FA",
+        "muted": "#B6C9DC",
+        "accent": "#7CC4FA",
+        "accent_soft": "#1D4E7A",
+        "is_dark": True,
+        "prompt_hint": "architectural technical blueprint illustration on deep Prussian cyanotype paper, crisp fine white and pale gold drafting lines, compass geometry, cathedral arch elevation schematic, timeless engineering draftsmanship, no text",
+    },
+    {
+        "id": "stained_glass",
+        "label": "스테인드글라스",
+        "tagline": "보석빛 모자이크 유리·금빛 납선",
+        "bg": "#151929",
+        "surface": "#1F263D",
+        "ink": "#F8F3E8",
+        "muted": "#C7C2B8",
+        "accent": "#E8B954",
+        "accent_soft": "#2F4A78",
+        "is_dark": True,
+        "prompt_hint": "luminous cathedral stained glass mosaic art, rich jewel-toned sapphire, amber gold, emerald, and ruby translucent glass panes separated by crisp dark lead cames, warm sunlight streaming through, reverent sacred artistry, no text",
+    },
+    {
+        "id": "woodcut",
+        "label": "고전 목판화",
+        "tagline": "앤티크 양피지·해칭·고전 장서표",
+        "bg": "#F1EBE0",
+        "surface": "#F8F4EC",
+        "ink": "#1E1812",
+        "muted": "#5E5143",
+        "accent": "#6E3526",
+        "accent_soft": "#E5D5C8",
+        "is_dark": False,
+        "prompt_hint": "vintage botanical woodcut engraving and fine line etching illustration, antique cream parchment, sepia charcoal ink crosshatching, classical bookplate ornament, no text",
     },
     {
         "id": "fine_art",
-        "label": "클래식 명화풍",
+        "label": "클래식 명화",
         "tagline": "깊은 명암·촛불 조명·금빛 액자",
         "bg": "#13161C",
         "surface": "#1C212A",
@@ -116,6 +196,7 @@ VISUAL_STYLES: list[dict[str, Any]] = [
         "muted": "#BDB6A7",
         "accent": "#D4AE6A",
         "accent_soft": "#2F2A20",
+        "is_dark": True,
         "prompt_hint": "classic chiaroscuro oil painting aesthetic, warm candlelight and deep charcoal shadows, museum fine art composition, reverent quiet mood, no text",
     },
     {
@@ -128,31 +209,34 @@ VISUAL_STYLES: list[dict[str, Any]] = [
         "muted": "#525D56",
         "accent": "#345947",
         "accent_soft": "#D3E1D8",
+        "is_dark": False,
         "prompt_hint": "soft morning sunlight photography, open book on oak desk beside linen curtains, shallow depth of field, calm meditative aesthetic, natural muted greens and warm wood, no text",
     },
     {
-        "id": "woodcut",
-        "label": "고전 판화 · 에칭",
-        "tagline": "앤티크 양피지·해칭·고전 장서표",
-        "bg": "#F1EBE0",
-        "surface": "#F8F4EC",
-        "ink": "#1E1812",
-        "muted": "#5E5143",
-        "accent": "#6E3526",
-        "accent_soft": "#E5D5C8",
-        "prompt_hint": "vintage botanical woodcut engraving and fine line etching illustration, antique cream parchment, sepia charcoal ink crosshatching, classical bookplate ornament, no text",
-    },
-    {
         "id": "clean_vector",
-        "label": "정갈한 벡터",
-        "tagline": "바우하우스 기하학·산뜻한 면 분할",
+        "label": "바우하우스 기하학",
+        "tagline": "원·호·면 분할의 모더니스트 조형",
         "bg": "#F2F5F9",
         "surface": "#FFFFFF",
         "ink": "#122030",
         "muted": "#4C5E72",
         "accent": "#0F4C81",
         "accent_soft": "#DAE7F4",
-        "prompt_hint": "clean flat editorial vector art, calm Scandinavian geometric shapes, subtle grain, muted indigo and sand palette, modern educational publication style, no text",
+        "is_dark": False,
+        "prompt_hint": "clean Bauhaus editorial vector art, bold balanced geometric circles and arches, subtle paper grain, muted indigo, vermilion, mustard, and sand palette, modern museum exhibition poster style, no text",
+    },
+    {
+        "id": "swiss_line",
+        "label": "스위스 매거진",
+        "tagline": "그리드·비대칭 색면·건축적 선",
+        "bg": "#F7F5F0",
+        "surface": "#FFFFFF",
+        "ink": "#14181F",
+        "muted": "#565E6A",
+        "accent": "#1E3A5F",
+        "accent_soft": "#DCE5F0",
+        "is_dark": False,
+        "prompt_hint": "minimalist swiss editorial illustration, architectural hairline geometry, warm ivory paper texture, muted slate navy accent, calm sacred academic mood, no text",
     },
 ]
 
@@ -420,6 +504,127 @@ def _svg_ornament(
     )
     uid = f"{sid}_{preset_id}_{width}"
 
+    if sid == "sketchnote":
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<defs>{grain_def}'
+            f'<pattern id="skDot_{uid}" width="26" height="26" patternUnits="userSpaceOnUse">'
+            f'<circle cx="13" cy="13" r="1.35" fill="#9AA4B2" fill-opacity="0.34"/></pattern></defs>'
+            f'<rect width="{width}" height="{height}" fill="{bg}"/>'
+            f'<rect width="{width}" height="{height}" fill="url(#skDot_{uid})"/>'
+            f'<path d="M {int(width * 0.68)} {int(height * 0.08)} Q {int(width * 0.85)} {int(height * 0.03)} {int(width * 0.94)} {int(height * 0.14)}" fill="none" stroke="{mood_ac}" stroke-width="4" stroke-linecap="round" stroke-opacity="0.30"/>'
+            f'<rect x="26" y="26" width="{width - 52}" height="{height - 52}" rx="18" fill="none" stroke="{ink}" stroke-width="2" stroke-dasharray="10 6" stroke-opacity="0.22"/>'
+            f'<path d="M {int(width * 0.06)} {int(height * 0.92)} C {int(width * 0.22)} {int(height * 0.88)}, {int(width * 0.40)} {int(height * 0.95)}, {int(width * 0.56)} {int(height * 0.90)}" fill="none" stroke="#F4D35E" stroke-width="14" stroke-linecap="round" stroke-opacity="0.48"/>'
+            f'<circle cx="{int(width * 0.92)}" cy="{int(height * 0.86)}" r="34" fill="#FFF2A8" fill-opacity="0.55" stroke="{ink}" stroke-width="1.8" stroke-dasharray="5 4" stroke-opacity="0.35"/>'
+            f'<rect width="{width}" height="{height}" filter="url(#lxGrain)" opacity="0.65"/>'
+            f'</svg>'
+        )
+
+    if sid == "paper_craft":
+        p1 = _mix_hex("#D9CBB8", m["tint"], 0.22)
+        p2 = _mix_hex("#2E6F73", m["tint"], 0.28)
+        p3 = _mix_hex("#C97B55", sec, 0.26)
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<defs>{grain_def}'
+            f'<filter id="pcDrop_{uid}" x="-20%" y="-20%" width="140%" height="140%">'
+            f'<feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#1E1812" flood-opacity="0.22"/></filter></defs>'
+            f'<rect width="{width}" height="{height}" fill="{bg}"/>'
+            f'<path d="M 0 {int(height * 0.72)} Q {int(width * 0.26)} {int(height * 0.58)} {int(width * 0.56)} {int(height * 0.70)} T {width} {int(height * 0.60)} L {width} {height} L 0 {height} Z" fill="{p1}" filter="url(#pcDrop_{uid})"/>'
+            f'<path d="M 0 {int(height * 0.82)} Q {int(width * 0.34)} {int(height * 0.72)} {int(width * 0.68)} {int(height * 0.84)} T {width} {int(height * 0.76)} L {width} {height} L 0 {height} Z" fill="{p2}" fill-opacity="0.88" filter="url(#pcDrop_{uid})"/>'
+            f'<circle cx="{int(width * 0.86)}" cy="{int(height * 0.20)}" r="{int(min(width, height) * 0.16)}" fill="{p3}" fill-opacity="0.86" filter="url(#pcDrop_{uid})"/>'
+            f'<circle cx="{int(width * 0.86)}" cy="{int(height * 0.20)}" r="{int(min(width, height) * 0.09)}" fill="{bg}" filter="url(#pcDrop_{uid})"/>'
+            f'<path d="M {int(width * 0.08)} 0 A {int(min(width, height) * 0.22)} {int(min(width, height) * 0.22)} 0 0 1 0 {int(min(width, height) * 0.22)} L 0 0 Z" fill="{sec}" fill-opacity="0.45" filter="url(#pcDrop_{uid})"/>'
+            f'<rect width="{width}" height="{height}" filter="url(#lxGrain)" opacity="0.85"/>'
+            f'</svg>'
+        )
+
+    if sid == "risograph":
+        teal = "#2E7D78"
+        coral = "#E05A47"
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<defs>{grain_def}'
+            f'<pattern id="risoDot_{uid}" width="12" height="12" patternUnits="userSpaceOnUse">'
+            f'<circle cx="6" cy="6" r="2.2" fill="{teal}" fill-opacity="0.22"/></pattern></defs>'
+            f'<rect width="{width}" height="{height}" fill="{bg}"/>'
+            f'<circle cx="{int(width * 0.84)}" cy="{int(height * 0.22)}" r="{int(min(width, height) * 0.22)}" fill="{coral}" fill-opacity="0.26"/>'
+            f'<circle cx="{int(width * 0.86)}" cy="{int(height * 0.24)}" r="{int(min(width, height) * 0.22)}" fill="url(#risoDot_{uid})"/>'
+            f'<rect x="0" y="{int(height * 0.84)}" width="{width}" height="{int(height * 0.16)}" fill="{teal}" fill-opacity="0.16"/>'
+            f'<rect x="14" y="{int(height * 0.855)}" width="{width - 28}" height="8" fill="{coral}" fill-opacity="0.55"/>'
+            f'<rect x="26" y="26" width="{width - 52}" height="{height - 52}" fill="none" stroke="{ink}" stroke-width="2.5" stroke-opacity="0.72"/>'
+            f'<rect x="33" y="33" width="{width - 66}" height="{height - 66}" fill="none" stroke="{coral}" stroke-width="1.5" stroke-opacity="0.45"/>'
+            f'<rect width="{width}" height="{height}" filter="url(#lxGrain)" opacity="1.25"/>'
+            f'</svg>'
+        )
+
+    if sid == "friendly_flat":
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<defs>{grain_def}</defs>'
+            f'<rect width="{width}" height="{height}" fill="{bg}"/>'
+            f'<path id="ffBlob_{uid}" d="M {int(width * 0.72)} 0 C {int(width * 0.62)} {int(height * 0.22)}, {int(width * 0.88)} {int(height * 0.34)}, {width} {int(height * 0.28)} L {width} 0 Z" fill="#FCE5C8" fill-opacity="0.9"/>'
+            f'<path d="M 0 {int(height * 0.78)} C {int(width * 0.18)} {int(height * 0.68)}, {int(width * 0.30)} {int(height * 0.88)}, {int(width * 0.44)} {height} L 0 {height} Z" fill="#D4E9E2" fill-opacity="0.92"/>'
+            f'<circle cx="{int(width * 0.88)}" cy="{int(height * 0.84)}" r="{int(min(width, height) * 0.12)}" fill="#F5D37F" fill-opacity="0.58"/>'
+            f'<circle cx="{int(width * 0.10)}" cy="{int(height * 0.12)}" r="{int(min(width, height) * 0.045)}" fill="{accent_col if (accent_col := base_ac) else mood_ac}" fill-opacity="0.22"/>'
+            f'<rect width="{width}" height="{height}" filter="url(#lxGrain)" opacity="0.55"/>'
+            f'</svg>'
+        )
+
+    if sid == "blueprint":
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<defs>{grain_def}'
+            f'<pattern id="bpGrid_{uid}" width="40" height="40" patternUnits="userSpaceOnUse">'
+            f'<path d="M 40 0 L 0 0 0 40" fill="none" stroke="#9ED0FA" stroke-opacity="0.18" stroke-width="0.8"/>'
+            f'<path d="M 20 0 L 20 40 M 0 20 L 40 20" fill="none" stroke="#9ED0FA" stroke-opacity="0.07" stroke-width="0.5"/>'
+            f'</pattern></defs>'
+            f'<rect width="{width}" height="{height}" fill="{bg}"/>'
+            f'<rect width="{width}" height="{height}" fill="url(#bpGrid_{uid})"/>'
+            f'<rect x="26" y="26" width="{width - 52}" height="{height - 52}" fill="none" stroke="#CBE5FC" stroke-opacity="0.65" stroke-width="1.6"/>'
+            f'<rect x="36" y="36" width="{width - 72}" height="{height - 72}" fill="none" stroke="#7CC4FA" stroke-opacity="0.32" stroke-width="0.8"/>'
+            f'<circle cx="{int(width * 0.86)}" cy="{int(height * 0.22)}" r="{int(min(width, height) * 0.16)}" fill="none" stroke="#E2F1FE" stroke-opacity="0.28" stroke-width="1.2" stroke-dasharray="6 4"/>'
+            f'<line x1="{int(width * 0.64)}" y1="{int(height * 0.22)}" x2="{width - 36}" y2="{int(height * 0.22)}" stroke="#E2F1FE" stroke-opacity="0.24" stroke-width="1"/>'
+            f'<line x1="{int(width * 0.86)}" y1="36" x2="{int(width * 0.86)}" y2="{int(height * 0.48)}" stroke="#E2F1FE" stroke-opacity="0.24" stroke-width="1"/>'
+            f'<rect width="{width}" height="{height}" filter="url(#lxGrain)" opacity="0.65"/>'
+            f'</svg>'
+        )
+
+    if sid == "stained_glass":
+        panes = [
+            (0, 0, 0.24, 0.30, "#1E437A"),
+            (0.24, 0, 0.28, 0.22, "#245D5A"),
+            (0.52, 0, 0.24, 0.28, "#7D2C3F"),
+            (0.76, 0, 0.24, 0.32, "#B8842E"),
+            (0, 0.72, 0.26, 0.28, "#6E2A3C"),
+            (0.26, 0.78, 0.24, 0.22, "#1F4F6B"),
+            (0.50, 0.76, 0.26, 0.24, "#9A6F26"),
+            (0.76, 0.70, 0.24, 0.30, "#23534A"),
+        ]
+        pane_svg = "".join(
+            f'<rect id="sgPane_{uid}_{i}" x="{int(width * px)}" y="{int(height * py)}" width="{int(width * pw)}" height="{int(height * ph)}" fill="{col}" fill-opacity="0.52" stroke="#D8B362" stroke-opacity="0.68" stroke-width="3"/>'
+            for i, (px, py, pw, ph, col) in enumerate(panes)
+        )
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">'
+            f'<defs>{grain_def}'
+            f'<radialGradient id="sgGlow_{uid}" cx="50%" cy="42%" r="65%">'
+            f'<stop offset="0%" stop-color="#E8B954" stop-opacity="0.20"/>'
+            f'<stop offset="100%" stop-color="#0E111E" stop-opacity="0.92"/></radialGradient></defs>'
+            f'<rect width="{width}" height="{height}" fill="{bg}"/>'
+            f'{pane_svg}'
+            f'<rect width="{width}" height="{height}" fill="url(#sgGlow_{uid})"/>'
+            f'<rect x="24" y="24" width="{width - 48}" height="{height - 48}" fill="none" stroke="#E8B954" stroke-opacity="0.72" stroke-width="2.4"/>'
+            f'<rect width="{width}" height="{height}" filter="url(#lxGrain)" opacity="1.2"/>'
+            f'</svg>'
+        )
+
     if sid == "swiss_line":
         pillar_w = int(width * 0.028)
         grid_lines = "".join(
@@ -677,28 +882,56 @@ def _build_visual_html(
     body_txt = (custom_body or "").strip()
 
     m = mood or _infer_content_mood(title, subtitle, body_txt or info.get("quote", ""), info.get("doc_title", ""))
-    is_dark = bool(bg_data_uri) or sid == "fine_art"
+    is_dark = sid in ("fine_art", "blueprint", "stained_glass")
 
     ink = "#F7F3EA" if is_dark else style["ink"]
-    muted = "rgba(247,243,234,0.78)" if is_dark else style["muted"]
+    muted = "rgba(247,243,234,0.80)" if is_dark else style["muted"]
     accent = (
-        m["dark_glow"] if is_dark else _mix_hex(style["accent"], m["tint"], 0.42)
+        style["accent"] if sid in ("blueprint", "stained_glass") else (m["dark_glow"] if is_dark else _mix_hex(style["accent"], m["tint"], 0.36))
     )
     sec = m["secondary"]
-    accent_deep = _mix_hex(style["accent"], m["tint"], 0.55)
+    accent_deep = _mix_hex(style["accent"], m["tint"], 0.50)
     if is_dark:
-        accent_deep = _mix_hex("#161A22", m["tint"], 0.42)
+        accent_deep = _mix_hex(style["surface"], style["accent"], 0.38)
 
     serif_stack = "'Gowun Batang','Batang','Noto Serif KR',Georgia,serif"
     sans_stack = "'Pretendard Variable','Pretendard','Malgun Gothic','Apple SD Gothic Neo',sans-serif"
-    heading_font = serif_stack if sid in ("fine_art", "watercolor", "woodcut") else sans_stack
+    heading_font = serif_stack if sid in ("fine_art", "watercolor", "woodcut", "stained_glass") else sans_stack
     body_font = sans_stack
 
-    # Style-distinct card surfaces & borders
-    if bg_data_uri:
-        panel_css = "background:rgba(15,19,26,0.58);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.22);border-radius:10px;"
-        panel_bd = "rgba(255,255,255,0.22)"
-        pill_css = f"background:rgba(255,255,255,0.12);border:1px solid {_rgba(accent, 0.55)};color:{accent};border-radius:999px;"
+    # Style-distinct card surfaces & borders (preserving bright AI artwork when generated!)
+    if bg_data_uri and not is_dark:
+        panel_css = f"background:rgba(255,253,249,0.86);backdrop-filter:blur(8px);border:1.5px solid {_rgba(accent, 0.28)};box-shadow:0 16px 38px rgba(20,24,31,0.12);border-radius:{'18px' if sid in ('friendly_flat','paper_craft') else '12px'};"
+        panel_bd = _rgba(accent, 0.22)
+        pill_css = f"background:rgba(255,253,249,0.92);border:1px solid {_rgba(accent, 0.42)};color:{accent};border-radius:999px;"
+    elif bg_data_uri and is_dark:
+        panel_css = f"background:rgba(13,18,28,0.72);backdrop-filter:blur(10px);border:1px solid {_rgba(accent, 0.48)};box-shadow:0 18px 44px rgba(0,0,0,0.40);border-radius:6px;"
+        panel_bd = _rgba(accent, 0.38)
+        pill_css = f"background:rgba(15,20,32,0.82);border:1px solid {_rgba(accent, 0.55)};color:{accent};border-radius:999px;"
+    elif sid == "sketchnote":
+        panel_css = f"background:#FFFFFF;border:2px solid #20242B;box-shadow:5px 5px 0 rgba(46,94,170,0.18);border-radius:14px;"
+        panel_bd = "rgba(32,36,43,0.20)"
+        pill_css = f"background:#FFF2A8;border:1.5px solid #20242B;color:#20242B;border-radius:999px;"
+    elif sid == "paper_craft":
+        panel_css = f"background:#FFFFFF;border:1px solid rgba(30,41,59,0.08);box-shadow:0 18px 34px rgba(30,24,18,0.14),0 4px 10px rgba(30,24,18,0.08);border-radius:18px;"
+        panel_bd = "rgba(30,41,59,0.12)"
+        pill_css = f"background:{_rgba(accent, 0.14)};border:1px solid {_rgba(accent, 0.36)};color:{accent};border-radius:999px;"
+    elif sid == "risograph":
+        panel_css = f"background:#FFFDF7;border:2.2px solid #1A2238;box-shadow:7px 7px 0 #E05A47;border-radius:4px;"
+        panel_bd = "rgba(26,34,56,0.25)"
+        pill_css = f"background:#CFE3DF;border:1.5px solid #1A2238;color:#1A2238;border-radius:2px;"
+    elif sid == "friendly_flat":
+        panel_css = f"background:#FFFFFF;border:1.5px solid rgba(44,110,99,0.16);box-shadow:0 12px 28px rgba(29,36,51,0.07);border-radius:24px;"
+        panel_bd = "rgba(44,110,99,0.16)"
+        pill_css = f"background:#FCE5C8;border:1px solid rgba(184,115,51,0.30);color:#7D4719;border-radius:999px;"
+    elif sid == "blueprint":
+        panel_css = f"background:rgba(15,43,70,0.78);border:1.5px solid rgba(203,229,252,0.58);box-shadow:0 0 0 4px rgba(124,196,250,0.08);border-radius:2px;"
+        panel_bd = "rgba(203,229,252,0.35)"
+        pill_css = f"background:rgba(124,196,250,0.16);border:1px solid rgba(203,229,252,0.55);color:#CBE5FC;border-radius:2px;"
+    elif sid == "stained_glass":
+        panel_css = f"background:rgba(21,25,41,0.82);border:2.5px solid #D8B362;box-shadow:0 16px 40px rgba(0,0,0,0.45);border-radius:6px;"
+        panel_bd = "rgba(232,185,84,0.42)"
+        pill_css = f"background:rgba(232,185,84,0.18);border:1.5px solid #E8B954;color:#F8E1A6;border-radius:4px;"
     elif sid == "fine_art":
         panel_css = f"background:rgba(20,23,30,0.74);border:1px solid {_rgba(m['dark_glow'], 0.36)};box-shadow:0 18px 46px rgba(0,0,0,0.38);border-radius:2px;"
         panel_bd = _rgba(m["dark_glow"], 0.28)
@@ -731,11 +964,15 @@ def _build_visual_html(
         f'{_esc(m["label"])}</span>'
     )
 
-    bg_layer = ""
     if bg_data_uri:
+        veil = (
+            "linear-gradient(180deg, rgba(10,14,22,0.44) 0%, rgba(10,14,22,0.68) 100%)"
+            if is_dark
+            else "linear-gradient(180deg, rgba(252,250,245,0.22) 0%, rgba(252,250,245,0.42) 100%)"
+        )
         bg_layer = (
             f'<img src="{bg_data_uri}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;"/>'
-            '<div style="position:absolute;inset:0;background:linear-gradient(180deg, rgba(12,16,22,0.52) 0%, rgba(12,16,22,0.74) 100%);"></div>'
+            f'<div style="position:absolute;inset:0;background:{veil};"></div>'
         )
     else:
         bg_layer = _svg_ornament(style, pid, w, h, mood=m)
@@ -868,7 +1105,37 @@ def _build_visual_html(
         s_fs = _fit_font(subtitle, 24, 52, 20, 96, 17)
         b_fs = _fit_font(pts[:280], 21, 110, 18, 200, 16)
 
-        if sid == "fine_art":
+        if sid == "sketchnote":
+            hero_bg = "linear-gradient(145deg, #2B4C7E 0%, #3F6AA8 100%)"
+            hero_fg = "#FFFDF6"
+            hero_muted = "#FFF2A8"
+            hero_line = "#F4D35E"
+        elif sid == "paper_craft":
+            hero_bg = f"linear-gradient(145deg, {_mix_hex('#2E6F73', m['tint'], 0.25)} 0%, #B85C38 100%)"
+            hero_fg = "#FFFDF8"
+            hero_muted = "#F6E7D6"
+            hero_line = "#F2CFA5"
+        elif sid == "risograph":
+            hero_bg = "linear-gradient(145deg, #1A2238 0%, #2E7D78 100%)"
+            hero_fg = "#FFFDF7"
+            hero_muted = "#CFE3DF"
+            hero_line = "#E05A47"
+        elif sid == "friendly_flat":
+            hero_bg = "linear-gradient(135deg, #2C6E63 0%, #4E9384 100%)"
+            hero_fg = "#FFFFFF"
+            hero_muted = "#FCE5C8"
+            hero_line = "#F5D37F"
+        elif sid == "blueprint":
+            hero_bg = "linear-gradient(150deg, #0A2036 0%, #163B5E 100%)"
+            hero_fg = "#F2F6FA"
+            hero_muted = "#B6C9DC"
+            hero_line = "#7CC4FA"
+        elif sid == "stained_glass":
+            hero_bg = "linear-gradient(140deg, #1E437A 0%, #7D2C3F 55%, #B8842E 100%)"
+            hero_fg = "#FFF9EE"
+            hero_muted = "#F8E1A6"
+            hero_line = "#E8B954"
+        elif sid == "fine_art":
             hero_bg = f"linear-gradient(150deg, {_mix_hex('#14171E', m['tint'], 0.48)} 0%, #0D1015 100%)"
             hero_fg = "#F7F2E8"
             hero_muted = _rgba(m["dark_glow"], 0.90)
@@ -901,7 +1168,37 @@ def _build_visual_html(
             hero_line = sec
 
         gilded_frame_overlay = ""
-        if sid == "fine_art":
+        if sid == "sketchnote":
+            hero_bg = "linear-gradient(145deg, #2B4C7E 0%, #3F6AA8 100%)"
+            hero_fg = "#FFFDF6"
+            hero_muted = "#FFF2A8"
+            hero_line = "#F4D35E"
+        elif sid == "paper_craft":
+            hero_bg = f"linear-gradient(145deg, {_mix_hex('#2E6F73', m['tint'], 0.25)} 0%, #B85C38 100%)"
+            hero_fg = "#FFFDF8"
+            hero_muted = "#F6E7D6"
+            hero_line = "#F2CFA5"
+        elif sid == "risograph":
+            hero_bg = "linear-gradient(145deg, #1A2238 0%, #2E7D78 100%)"
+            hero_fg = "#FFFDF7"
+            hero_muted = "#CFE3DF"
+            hero_line = "#E05A47"
+        elif sid == "friendly_flat":
+            hero_bg = "linear-gradient(135deg, #2C6E63 0%, #4E9384 100%)"
+            hero_fg = "#FFFFFF"
+            hero_muted = "#FCE5C8"
+            hero_line = "#F5D37F"
+        elif sid == "blueprint":
+            hero_bg = "linear-gradient(150deg, #0A2036 0%, #163B5E 100%)"
+            hero_fg = "#F2F6FA"
+            hero_muted = "#B6C9DC"
+            hero_line = "#7CC4FA"
+        elif sid == "stained_glass":
+            hero_bg = "linear-gradient(140deg, #1E437A 0%, #7D2C3F 55%, #B8842E 100%)"
+            hero_fg = "#FFF9EE"
+            hero_muted = "#F8E1A6"
+            hero_line = "#E8B954"
+        elif sid == "fine_art":
             gilded_frame_overlay = (
                 f'<div style="position:absolute;inset:26px;border:1.5px solid {_rgba(m["dark_glow"], 0.56)};pointer-events:none;z-index:10;"></div>'
                 f'<div style="position:absolute;inset:38px;border:1px solid {_rgba(m["dark_glow"], 0.22)};pointer-events:none;z-index:10;"></div>'
@@ -1203,13 +1500,53 @@ async def _try_generate_ai_background_ex(
     prompt: str,
     preset: dict[str, Any],
 ) -> tuple[bytes | None, str, str]:
-    """Attempt OpenAI gpt-image-1 or Gemini imagen-3.0-generate-002 background artwork, surfacing real errors."""
+    """Generate background art via live Gemini Nano Banana image models first, then OpenAI fallback."""
     ai_cfg = load_ai_config(db)
     w, h = int(preset["width"]), int(preset["height"])
     oa_size = "1024x1024" if w == h else ("1536x1024" if w > h else "1024x1536")
     gm_ratio = preset["ratio"]
     errors: list[str] = []
 
+    # 1) Gemini Nano Banana models via generateContent (supports aspectRatio natively)
+    gm_key = (ai_cfg.get_api_key("gemini_api") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    if gm_key:
+        for model_name in ("gemini-3.1-flash-image", "gemini-2.5-flash-image"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            for include_cfg in (True, False):
+                gen_cfg: dict[str, Any] = {"responseModalities": ["IMAGE"]}
+                if include_cfg:
+                    gen_cfg["imageConfig"] = {"aspectRatio": gm_ratio}
+                try:
+                    async with httpx.AsyncClient(timeout=55) as client:
+                        r = await client.post(
+                            url,
+                            headers={"x-goog-api-key": gm_key, "Content-Type": "application/json"},
+                            json={
+                                "contents": [{"parts": [{"text": prompt}]}],
+                                "generationConfig": gen_cfg,
+                            },
+                        )
+                    if r.status_code == 200:
+                        data = r.json()
+                        for cand in data.get("candidates") or []:
+                            parts = ((cand.get("content") or {}).get("parts")) or []
+                            for part in parts:
+                                inline = part.get("inlineData") or part.get("inline_data") or {}
+                                b64 = inline.get("data") or ""
+                                if b64:
+                                    return base64.b64decode(b64), f"gemini:{model_name}", ""
+                        errors.append(f"Gemini {model_name} 응답에 이미지 데이터가 비어 있습니다.")
+                        break
+                    if r.status_code == 400 and include_cfg and "imageConfig" in r.text:
+                        continue
+                    errors.append(f"Gemini {model_name} 오류 (HTTP {r.status_code}: {r.text[:140]})")
+                    break
+                except Exception as exc:
+                    logger.warning("Gemini %s image generation error: %s", model_name, exc)
+                    errors.append(f"Gemini {model_name} 요청 실패: {exc}")
+                    break
+
+    # 2) OpenAI gpt-image-1 fallback
     oa_key = (ai_cfg.get_api_key("openai") or os.environ.get("OPENAI_API_KEY") or "").strip()
     if oa_key:
         try:
@@ -1225,35 +1562,10 @@ async def _try_generate_ai_background_ex(
                     return base64.b64decode(b64), "openai:gpt-image-1", ""
                 errors.append("OpenAI 응답에 이미지 데이터가 비어 있습니다.")
             else:
-                errors.append(f"OpenAI 이미지 생성 오류 (HTTP {r.status_code}: {r.text[:160]})")
+                errors.append(f"OpenAI 이미지 생성 오류 (HTTP {r.status_code}: {r.text[:140]})")
         except Exception as exc:
             logger.warning("OpenAI image generation error: %s", exc)
             errors.append(f"OpenAI 요청 실패: {exc}")
-
-    # P0-14: Use canonical provider id 'gemini_api' (with GEMINI_API_KEY env fallback)
-    gm_key = (ai_cfg.get_api_key("gemini_api") or os.environ.get("GEMINI_API_KEY") or "").strip()
-    if gm_key:
-        try:
-            async with httpx.AsyncClient(timeout=45) as client:
-                r = await client.post(
-                    "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict",
-                    headers={"x-goog-api-key": gm_key, "Content-Type": "application/json"},
-                    json={
-                        "instances": [{"prompt": prompt}],
-                        "parameters": {"sampleCount": 1, "aspectRatio": gm_ratio},
-                    },
-                )
-            if r.status_code == 200:
-                preds = r.json().get("predictions") or []
-                b64 = (preds[0].get("bytesBase64Encoded") if preds else "") or ""
-                if b64:
-                    return base64.b64decode(b64), "gemini:imagen-3", ""
-                errors.append("Gemini Imagen 응답에 이미지 데이터가 비어 있습니다.")
-            else:
-                errors.append(f"Gemini Imagen 오류 (HTTP {r.status_code}: {r.text[:160]})")
-        except Exception as exc:
-            logger.warning("Gemini Imagen generation error: %s", exc)
-            errors.append(f"Gemini 요청 실패: {exc}")
 
     return None, "offline_editorial", "; ".join(errors)
 

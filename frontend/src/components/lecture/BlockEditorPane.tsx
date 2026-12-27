@@ -20,6 +20,7 @@ import type {
   LecturePlanStatus,
 } from '../../types';
 import { BLOCK_TYPE_META, BLOCK_TYPE_ORDER, ORIGIN_LABEL, STATUS_META } from './constants';
+import { AuthImg } from '../ui/AuthImg';
 
 interface BlockEditorPaneProps {
   title: string;
@@ -395,7 +396,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                 {blk.image_url && (
                   <div className="mb-2 overflow-hidden rounded-lg border border-lx-border bg-lx-rail p-2">
                     <div className="relative flex justify-center">
-                      <img
+                      <AuthImg
                         src={blk.image_url}
                         alt={blk.image_caption || blk.title || '삽입 이미지'}
                         className="max-h-64 rounded object-contain"

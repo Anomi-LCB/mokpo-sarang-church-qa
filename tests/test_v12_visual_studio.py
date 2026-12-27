@@ -47,8 +47,8 @@ def test_infer_content_mood_distinguishes_all_thematic_moods() -> None:
     assert len(CONTENT_MOODS) == 6
 
 
-def test_all_six_art_styles_produce_distinct_html_and_svg_artwork() -> None:
-    assert len(VISUAL_STYLES) == 6
+def test_all_twelve_art_styles_produce_distinct_html_and_svg_artwork() -> None:
+    assert len(VISUAL_STYLES) == 12
     info = _sample_info(
         "이겨야 한다, 이겨야 한다 — 신랑이 신부에게 보낸 한결같은 당부",
         "요한계시록은 러브레터입니다.",
@@ -69,14 +69,38 @@ def test_all_six_art_styles_produce_distinct_html_and_svg_artwork() -> None:
         assert mood["label"] in html
         rendered[st["id"]] = html
 
-    # All 6 style outputs must be unique and carry their distinct signature markers
-    assert len(set(rendered.values())) == 6
+    # All 12 style outputs must be unique and carry their distinct signature markers
+    assert len(set(rendered.values())) == 12
+    assert "skDot_" in rendered["sketchnote"]
     assert "wcBlur1" in rendered["watercolor"]
+    assert "pcDrop_" in rendered["paper_craft"]
+    assert "risoDot_" in rendered["risograph"]
+    assert "ffBlob_" in rendered["friendly_flat"]
+    assert "bpGrid_" in rendered["blueprint"]
+    assert "sgPane_" in rendered["stained_glass"]
     assert "faGlow_" in rendered["fine_art"]
     assert "wpRay_" in rendered["warm_photo"]
     assert "wcHatch_" in rendered["woodcut"]
     assert "sw_" in rendered["swiss_line"]
     assert "lxGrain" in rendered["clean_vector"]
+
+    # Bright AI style keeps light frosted veil; dark style keeps deep gallery veil
+    bright_ai = _build_visual_html(
+        PRESET_BY_ID["cover_banner"],
+        STYLE_BY_ID["sketchnote"],
+        info,
+        bg_data_uri="data:image/png;base64,AAAA",
+        mood=mood,
+    )
+    dark_ai = _build_visual_html(
+        PRESET_BY_ID["cover_banner"],
+        STYLE_BY_ID["blueprint"],
+        info,
+        bg_data_uri="data:image/png;base64,AAAA",
+        mood=mood,
+    )
+    assert "rgba(255,253,249,0.86)" in bright_ai
+    assert "rgba(13,18,28,0.72)" in dark_ai
 
 
 def test_all_six_presets_have_ratio_native_layouts_and_valid_pillow_fallback(tmp_path: Path) -> None:
@@ -115,3 +139,42 @@ def test_headless_png_render_preserves_exact_aspect_ratio(tmp_path: Path) -> Non
     with Image.open(out) as im:
         w, h = im.size
         assert abs((w / h) - (p["width"] / p["height"])) < 0.01
+
+
+def test_gemini_image_generation_uses_nano_banana_generate_content(tmp_path: Path) -> None:
+    import asyncio
+    import base64
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from core.database import Database
+    from core.lecture_media import _try_generate_ai_background_ex
+
+    fake_png = b"\x89PNG\r\n\x1a\nfakebytes"
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(fake_png).decode("ascii")}}
+                    ]
+                }
+            }
+        ]
+    }
+    fake_client = AsyncMock()
+    fake_client.__aenter__.return_value = fake_client
+    fake_client.post.return_value = fake_resp
+
+    db = Database(tmp_path / "gm.db")
+    mock_cfg = MagicMock()
+    mock_cfg.get_api_key.side_effect = lambda p: "test-key" if p == "gemini_api" else ""
+    with patch("core.lecture_media.load_ai_config", return_value=mock_cfg), patch(
+        "core.lecture_media.httpx.AsyncClient", return_value=fake_client
+    ):
+        raw, eng, err = asyncio.run(_try_generate_ai_background_ex(db, "botanical art", PRESET_BY_ID["cover_banner"]))
+    assert raw == fake_png
+    assert eng == "gemini:gemini-3.1-flash-image"
+    assert err == ""
+    called_url = fake_client.post.call_args.args[0]
+    assert "gemini-3.1-flash-image:generateContent" in called_url

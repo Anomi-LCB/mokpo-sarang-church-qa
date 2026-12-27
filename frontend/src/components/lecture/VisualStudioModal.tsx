@@ -27,6 +27,7 @@ import type {
   LectureVisualAsset,
 } from '../../types';
 import { ConfirmModal } from '../ConfirmModal';
+import { AuthImg } from '../ui/AuthImg';
 import { LxSkeleton } from '../ui/LxPrimitives';
 
 interface VisualStudioModalProps {
@@ -52,12 +53,18 @@ const FALLBACK_PRESETS: LectureMediaPresets = {
     { id: 'weekly_challenge', label: '한 주간 실천 카드', ratio: '4:5', width: 1080, height: 1350, desc: '수강생 실천 체크리스트 카드' },
   ],
   styles: [
-    { id: 'swiss_line', label: '스위스 에디토리얼', tagline: '그리드·비대칭 색면·건축적 선', bg: '#F7F5F0', surface: '#FFFFFF', ink: '#14181F', muted: '#565E6A', accent: '#1E3A5F', accent_soft: '#DCE5F0' },
-    { id: 'watercolor', label: '따뜻한 수채화', tagline: '은은한 물감 번짐·코튼지 질감', bg: '#FBF6EC', surface: '#FFFDF8', ink: '#2B221B', muted: '#6D5B4C', accent: '#9A5B36', accent_soft: '#F1DFC7' },
-    { id: 'fine_art', label: '클래식 명화풍', tagline: '깊은 명암·촛불 조명·금빛 액자', bg: '#13161C', surface: '#1C212A', ink: '#F6F1E7', muted: '#BDB6A7', accent: '#D4AE6A', accent_soft: '#2F2A20' },
+    { id: 'sketchnote', label: '스케치노트', tagline: '도트 노트·형광펜·손그림 낙서 도식', bg: '#FAF8F1', surface: '#FFFFFF', ink: '#20242B', muted: '#5C6370', accent: '#2E5EAA', accent_soft: '#FFF2A8' },
+    { id: 'watercolor', label: '보태니컬 수채화', tagline: '물감 번짐·코튼지·식물 세밀화', bg: '#FBF6EC', surface: '#FFFDF8', ink: '#2B221B', muted: '#6D5B4C', accent: '#9A5B36', accent_soft: '#F1DFC7' },
+    { id: 'paper_craft', label: '3D 페이퍼컷', tagline: '입체 종이 레이어·깊은 그림자 부조', bg: '#EFEAE1', surface: '#FFFFFF', ink: '#1E293B', muted: '#5B6472', accent: '#B85C38', accent_soft: '#E6D5C3' },
+    { id: 'risograph', label: '리소그래프', tagline: '2도 하프톤 망점·어긋난 인쇄 감성', bg: '#F7F3EA', surface: '#FFFDF7', ink: '#1A2238', muted: '#555B6E', accent: '#E05A47', accent_soft: '#CFE3DF' },
+    { id: 'friendly_flat', label: '친근한 일러스트', tagline: '구글 감성 따뜻한 플랫·스토리북', bg: '#F4F6FA', surface: '#FFFFFF', ink: '#1D2433', muted: '#5B6577', accent: '#2C6E63', accent_soft: '#FCE5C8' },
+    { id: 'blueprint', label: '건축 블루프린트', tagline: '프러시안 청사진·설계 격자·콤파스', bg: '#0F2B46', surface: '#163B5E', ink: '#F2F6FA', muted: '#B6C9DC', accent: '#7CC4FA', accent_soft: '#1D4E7A' },
+    { id: 'stained_glass', label: '스테인드글라스', tagline: '보석빛 모자이크 유리·금빛 납선', bg: '#151929', surface: '#1F263D', ink: '#F8F3E8', muted: '#C7C2B8', accent: '#E8B954', accent_soft: '#2F4A78' },
+    { id: 'woodcut', label: '고전 목판화', tagline: '앤티크 양피지·해칭·고전 장서표', bg: '#F1EBE0', surface: '#F8F4EC', ink: '#1E1812', muted: '#5E5143', accent: '#6E3526', accent_soft: '#E5D5C8' },
+    { id: 'fine_art', label: '클래식 명화', tagline: '깊은 명암·촛불 조명·금빛 액자', bg: '#13161C', surface: '#1C212A', ink: '#F6F1E7', muted: '#BDB6A7', accent: '#D4AE6A', accent_soft: '#2F2A20' },
     { id: 'warm_photo', label: '자연광 사진풍', tagline: '창가 햇살 사선·보케·유리 카드', bg: '#EAEBE4', surface: '#FFFFFF', ink: '#1C2420', muted: '#525D56', accent: '#345947', accent_soft: '#D3E1D8' },
-    { id: 'woodcut', label: '고전 판화 · 에칭', tagline: '앤티크 양피지·해칭·고전 장서표', bg: '#F1EBE0', surface: '#F8F4EC', ink: '#1E1812', muted: '#5E5143', accent: '#6E3526', accent_soft: '#E5D5C8' },
-    { id: 'clean_vector', label: '정갈한 벡터', tagline: '바우하우스 기하학·산뜻한 면 분할', bg: '#F2F5F9', surface: '#FFFFFF', ink: '#122030', muted: '#4C5E72', accent: '#0F4C81', accent_soft: '#DAE7F4' },
+    { id: 'clean_vector', label: '바우하우스 기하학', tagline: '원·호·면 분할의 모더니스트 조형', bg: '#F2F5F9', surface: '#FFFFFF', ink: '#122030', muted: '#4C5E72', accent: '#0F4C81', accent_soft: '#DAE7F4' },
+    { id: 'swiss_line', label: '스위스 매거진', tagline: '그리드·비대칭 색면·건축적 선', bg: '#F7F5F0', surface: '#FFFFFF', ink: '#14181F', muted: '#565E6A', accent: '#1E3A5F', accent_soft: '#DCE5F0' },
   ],
   infographic_templates: [],
   infographic_palettes: [],
@@ -176,31 +183,117 @@ const StyleSwatchPreview: React.FC<{
   accent: string;
   accentSoft: string;
 }> = ({ styleId, bg, accent, accentSoft }) => {
+  if (styleId === 'sketchnote') {
+    return (
+      <svg viewBox="0 0 120 58" className="h-[50px] w-full rounded-lg border border-black/15" style={{ backgroundColor: bg }}>
+        <pattern id="st_skdot" width="10" height="10" patternUnits="userSpaceOnUse">
+          <circle cx="5" cy="5" r="0.9" fill="#9AA4B2" fillOpacity="0.55" />
+        </pattern>
+        <rect width="120" height="58" fill="url(#st_skdot)" />
+        <rect x="10" y="25" width="54" height="10" rx="3" fill="#F4D35E" fillOpacity="0.85" />
+        <rect x="10" y="12" width="52" height="22" rx="6" fill="#FFFFFF" stroke="#20242B" strokeWidth="1.5" />
+        <line x1="17" y1="20" x2="52" y2="20" stroke="#20242B" strokeWidth="1.8" strokeLinecap="round" />
+        <line x1="17" y1="27" x2="40" y2="27" stroke="#2E5EAA" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M68 23 Q80 18 86 28" fill="none" stroke="#20242B" strokeWidth="1.4" strokeLinecap="round" strokeDasharray="3 2" />
+        <circle cx="96" cy="30" r="11" fill="#FFF2A8" stroke="#20242B" strokeWidth="1.4" />
+        <path d="M92 30 L95 33 L101 26" fill="none" stroke="#20242B" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (styleId === 'paper_craft') {
+    return (
+      <svg viewBox="0 0 120 58" className="h-[50px] w-full rounded-lg border border-black/10" style={{ backgroundColor: bg }}>
+        <circle cx="90" cy="18" r="15" fill="#C97B55" opacity="0.92" />
+        <circle cx="90" cy="18" r="8" fill={bg} />
+        <path d="M0 40 Q32 22 68 38 T120 26 V58 H0 Z" fill="#D5C2AC" />
+        <path d="M0 46 Q42 32 82 47 T120 38 V58 H0 Z" fill="#2E6F73" opacity="0.94" />
+        <path d="M0 52 Q28 45 58 53 T120 48 V58 H0 Z" fill="#1E4D51" opacity="0.92" />
+      </svg>
+    );
+  }
+  if (styleId === 'risograph') {
+    return (
+      <svg viewBox="0 0 120 58" className="h-[50px] w-full rounded-lg border border-black/20" style={{ backgroundColor: bg }}>
+        <pattern id="st_riso" width="6" height="6" patternUnits="userSpaceOnUse">
+          <circle cx="3" cy="3" r="1.3" fill="#2E7D78" fillOpacity="0.55" />
+        </pattern>
+        <circle cx="78" cy="24" r="17" fill="#E05A47" fillOpacity="0.82" />
+        <circle cx="83" cy="28" r="17" fill="url(#st_riso)" />
+        <rect x="12" y="14" width="44" height="30" fill="#E05A47" />
+        <rect x="9" y="11" width="44" height="30" fill="#FFFDF7" stroke="#1A2238" strokeWidth="1.8" />
+        <line x1="16" y1="22" x2="45" y2="22" stroke="#1A2238" strokeWidth="2.2" />
+        <line x1="16" y1="30" x2="38" y2="30" stroke="#2E7D78" strokeWidth="2.2" />
+      </svg>
+    );
+  }
+  if (styleId === 'friendly_flat') {
+    return (
+      <svg viewBox="0 0 120 58" className="h-[50px] w-full rounded-lg border border-black/10" style={{ backgroundColor: bg }}>
+        <path d="M74 0 C64 20 96 28 120 22 V0 Z" fill="#FCE5C8" />
+        <path d="M0 40 C24 30 40 48 56 58 H0 Z" fill="#D4E9E2" />
+        <circle cx="96" cy="40" r="11" fill="#F5D37F" />
+        <rect x="14" y="14" width="52" height="28" rx="10" fill="#FFFFFF" stroke="#2C6E63" strokeWidth="1.2" strokeOpacity="0.3" />
+        <circle cx="28" cy="28" r="7" fill="#2C6E63" opacity="0.88" />
+        <rect x="40" y="22" width="18" height="4" rx="2" fill="#2C6E63" opacity="0.7" />
+        <rect x="40" y="30" width="12" height="3.5" rx="1.75" fill="#B87333" opacity="0.65" />
+      </svg>
+    );
+  }
+  if (styleId === 'blueprint') {
+    return (
+      <svg viewBox="0 0 120 58" className="h-[50px] w-full rounded-lg border border-sky-300/40" style={{ backgroundColor: bg }}>
+        <pattern id="st_bp" width="12" height="12" patternUnits="userSpaceOnUse">
+          <path d="M12 0 H0 V12" fill="none" stroke="#9ED0FA" strokeOpacity="0.28" strokeWidth="0.6" />
+        </pattern>
+        <rect width="120" height="58" fill="url(#st_bp)" />
+        <rect x="6" y="6" width="108" height="46" fill="none" stroke="#CBE5FC" strokeWidth="1" strokeOpacity="0.7" />
+        <path d="M36 44 V26 A20 20 0 0 1 76 26 V44 Z" fill="none" stroke="#E2F1FE" strokeWidth="1.3" />
+        <circle cx="92" cy="22" r="10" fill="none" stroke="#7CC4FA" strokeWidth="1" strokeDasharray="3 2" />
+        <line x1="78" y1="22" x2="106" y2="22" stroke="#7CC4FA" strokeWidth="0.7" />
+      </svg>
+    );
+  }
+  if (styleId === 'stained_glass') {
+    return (
+      <svg viewBox="0 0 120 58" className="h-[50px] w-full rounded-lg border border-amber-400/60" style={{ backgroundColor: bg }}>
+        <rect x="0" y="0" width="32" height="29" fill="#1E437A" stroke="#D8B362" strokeWidth="2" />
+        <rect x="32" y="0" width="28" height="22" fill="#245D5A" stroke="#D8B362" strokeWidth="2" />
+        <rect x="60" y="0" width="30" height="32" fill="#7D2C3F" stroke="#D8B362" strokeWidth="2" />
+        <rect x="90" y="0" width="30" height="29" fill="#B8842E" stroke="#D8B362" strokeWidth="2" />
+        <rect x="0" y="29" width="32" height="29" fill="#6E2A3C" stroke="#D8B362" strokeWidth="2" />
+        <rect x="32" y="22" width="28" height="36" fill="#E8B954" fillOpacity="0.82" stroke="#D8B362" strokeWidth="2" />
+        <rect x="60" y="32" width="30" height="26" fill="#1F4F6B" stroke="#D8B362" strokeWidth="2" />
+        <rect x="90" y="29" width="30" height="29" fill="#23534A" stroke="#D8B362" strokeWidth="2" />
+      </svg>
+    );
+  }
   if (styleId === 'fine_art') {
     return (
       <div
-        className="relative h-[46px] w-full overflow-hidden rounded-lg border border-[#D4AE6A]/60"
-        style={{ background: 'radial-gradient(circle at 70% 28%, rgba(229,185,106,0.52), #14171D 76%)' }}
+        className="relative h-[50px] w-full overflow-hidden rounded-lg border border-amber-300/60"
+        style={{ background: 'radial-gradient(circle at 70% 28%, rgba(229,185,106,0.58), #14171D 76%)' }}
       >
-        <div className="absolute inset-[4px] border border-[#D4AE6A]/60" />
-        <div className="absolute inset-[7px] border border-[#D4AE6A]/25" />
+        <div className="absolute inset-[4px] border border-amber-300/60" />
+        <div className="absolute inset-[7px] border border-amber-300/25" />
       </div>
     );
   }
   if (styleId === 'watercolor') {
     return (
-      <div
-        className="relative h-[46px] w-full overflow-hidden rounded-lg border border-black/10"
-        style={{
-          background: `radial-gradient(circle at 78% 22%, ${accentSoft} 0%, transparent 62%), radial-gradient(circle at 20% 82%, ${accent}66 0%, transparent 64%), radial-gradient(circle at 48% 50%, #F4E3CC 0%, transparent 68%), ${bg}`,
-        }}
-      />
+      <svg viewBox="0 0 120 58" className="h-[50px] w-full rounded-lg border border-black/10" style={{ backgroundColor: bg }}>
+        <ellipse cx="92" cy="14" rx="34" ry="22" fill={accentSoft} opacity="0.92" />
+        <ellipse cx="26" cy="48" rx="38" ry="20" fill={accent} opacity="0.34" />
+        <ellipse cx="62" cy="30" rx="28" ry="18" fill="#F4E3CC" opacity="0.72" />
+        <path d="M56 48 C58 34 62 20 68 10" fill="none" stroke="#5F7A5E" strokeWidth="1.5" strokeLinecap="round" />
+        <path d="M59 38 C46 34 40 26 42 22 C50 24 56 30 59 38 Z" fill="#5F7A5E" fillOpacity="0.45" />
+        <path d="M62 28 C74 24 80 18 82 14 C74 14 66 20 62 28 Z" fill="#5F7A5E" fillOpacity="0.38" />
+      </svg>
     );
   }
   if (styleId === 'warm_photo') {
     return (
       <div
-        className="relative h-[46px] w-full overflow-hidden rounded-lg border border-black/10"
+        className="relative h-[50px] w-full overflow-hidden rounded-lg border border-black/10"
         style={{
           background: `linear-gradient(135deg, #FFF3D8 0%, #D3DFD5 55%, ${accent}66 100%)`,
         }}
@@ -215,33 +308,32 @@ const StyleSwatchPreview: React.FC<{
   if (styleId === 'woodcut') {
     return (
       <div
-        className="relative h-[46px] w-full overflow-hidden rounded-lg border-[1.5px] border-[#1E1812]/65"
+        className="relative h-[50px] w-full overflow-hidden rounded-lg border-[1.5px] border-black/55"
         style={{
-          backgroundImage: `repeating-linear-gradient(45deg, ${accent}28, ${accent}28 2px, transparent 2px, transparent 5px)`,
+          backgroundImage: `repeating-linear-gradient(45deg, ${accent}38, ${accent}38 2px, transparent 2px, transparent 5px)`,
           backgroundColor: bg,
         }}
       >
-        <div className="absolute inset-[5px] border border-[#6E3526]/60 bg-[#F8F4EC]/80" />
+        <div className="absolute inset-[5px] border border-black/45" style={{ backgroundColor: 'rgba(248,244,236,0.82)' }} />
       </div>
     );
   }
   if (styleId === 'clean_vector') {
     return (
-      <div
-        className="relative h-[46px] w-full overflow-hidden rounded-lg border border-black/10"
-        style={{ backgroundColor: bg }}
-      >
-        <div className="absolute left-0 right-0 top-0 h-[5px]" style={{ backgroundColor: accent }} />
-        <div className="absolute -bottom-3 -right-2 h-8 w-10 rounded-tl-full bg-[#E8DEC8]" />
-        <div className="absolute right-4 top-3 h-3.5 w-3.5 rounded-full" style={{ backgroundColor: accent, opacity: 0.25 }} />
-        <div className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full" style={{ backgroundColor: accent, opacity: 0.78 }} />
-      </div>
+      <svg viewBox="0 0 120 58" className="h-[50px] w-full rounded-lg border border-black/10" style={{ backgroundColor: bg }}>
+        <rect x="0" y="0" width="120" height="6" fill={accent} />
+        <rect x="0" y="0" width="36" height="6" fill="#C8553D" />
+        <path d="M72 58 A36 36 0 0 1 120 22 V58 Z" fill="#E8DEC8" />
+        <circle cx="90" cy="22" r="10" fill={accent} fillOpacity="0.22" />
+        <circle cx="98" cy="18" r="5" fill="#C8553D" fillOpacity="0.82" />
+        <rect x="14" y="18" width="24" height="24" fill={accent} fillOpacity="0.16" />
+      </svg>
     );
   }
   // swiss_line
   return (
     <div
-      className="relative h-[46px] w-full overflow-hidden rounded-lg border border-black/15"
+      className="relative h-[50px] w-full overflow-hidden rounded-lg border border-black/15"
       style={{ backgroundColor: bg }}
     >
       <div className="absolute bottom-0 left-0 top-0 w-[6px]" style={{ backgroundColor: accent }} />
@@ -585,8 +677,11 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                 </div>
 
                 <div>
-                  <div className="mb-2 text-[12px] font-semibold text-lx-ink-2">아트 스타일</div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-lx-ink-2">아트 스타일</span>
+                    <span className="font-mono text-[11.5px] text-lx-muted">{presets.styles.length}종</span>
+                  </div>
+                  <div className="grid max-h-[296px] grid-cols-3 gap-2 overflow-y-auto pr-0.5">
                     {presets.styles.map((s) => {
                       const active = styleId === s.id;
                       return (
@@ -753,12 +848,15 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                             className="lx-focus-ring relative block w-full overflow-hidden bg-lx-rail text-left"
                             style={{ ...getAssetAspectStyle(ast), maxHeight: '380px' }}
                           >
-                            <img
+                            <AuthImg
                               src={ast.url}
                               alt={ast.title}
                               loading="lazy"
                               className="h-full w-full object-contain transition duration-200 group-hover:scale-[1.015]"
                             />
+                            <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/65 px-1.5 py-0.5 text-[11.5px] font-semibold text-white backdrop-blur-sm">
+                              {ast.style_label || '스타일'}
+                            </span>
                             <span className="pointer-events-none absolute right-2 top-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[11.5px] text-white backdrop-blur-sm">
                               {ast.ratio}
                             </span>
@@ -770,12 +868,22 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                             </div>
                           </button>
                           <div className="flex items-center gap-1.5 px-2.5 py-2">
-                            <span
-                              title={`${ast.title} (${metaTooltip})`}
-                              className="min-w-0 flex-1 truncate text-[12px] font-semibold text-lx-ink"
-                            >
-                              {ast.title}
-                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div
+                                title={`${ast.title} (${metaTooltip})`}
+                                className="truncate text-[12px] font-semibold text-lx-ink"
+                              >
+                                {ast.title}
+                              </div>
+                              <div className="truncate text-[11.5px] text-lx-muted">
+                                {String(ast.engine || '').startsWith('gemini')
+                                  ? 'Gemini AI'
+                                  : String(ast.engine || '').startsWith('openai')
+                                    ? 'OpenAI'
+                                    : '에디토리얼'}
+                                {ast.preset_label ? ` · ${SHORT_PRESET_LABELS[ast.preset_id] || ast.preset_label}` : ''}
+                              </div>
+                            </div>
                             {canEdit && (
                               <button
                                 type="button"
@@ -1051,7 +1159,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                   <ChevronLeft className="h-5 w-5" />
                 </button>
               )}
-              <img
+              <AuthImg
                 src={lightboxAsset.url}
                 alt={lightboxAsset.title}
                 onClick={(e) => {
