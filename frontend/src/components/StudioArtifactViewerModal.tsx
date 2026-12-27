@@ -128,10 +128,28 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   const [cardMarks, setCardMarks] = useState<Record<string, 'ok' | 'retry'>>({});
 
   // Briefing A/B/C variant tab
-  const [briefingVariantKey, setBriefingVariantKey] = useState('A');
+  const [briefingVariantKey, setBriefingVariantKey] = useState(
+    String(artifact.payload?.default_variant || 'A')
+  );
+
+  // Slide Deck viewer state (focus vs grid + speaker notes)
+  const [slideViewMode, setSlideViewMode] = useState<'focus' | 'grid'>('focus');
+  const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [showSpeakerNotes, setShowSpeakerNotes] = useState(true);
 
   // Progressive FAQ open/closed state
   const [openFaqIds, setOpenFaqIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setBriefingVariantKey(String(artifact.payload?.default_variant || 'A'));
+    setActiveCardIdx(0);
+    setFlippedCardIds({});
+    setCardMarks({});
+    setQuizAnswers({});
+    setOpenFaqIds({});
+    setActiveSlideIdx(0);
+    setSelectedLeaf(null);
+  }, [artifact.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -850,37 +868,266 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
 
     if (kind === 'visual_deck') {
       const slides = Array.isArray(p.slides) ? (p.slides as Array<Record<string, unknown>>) : [];
-      return (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {slides.map((sl, si) => (
-            <div
-              key={si}
-              data-paper="a4"
-              className="flex min-h-[220px] flex-col justify-between rounded-xl border border-lx-border bg-[#fbfbf9] p-5 shadow-[var(--lx-shadow-xs)]"
-            >
-              <div>
-                <div className="mb-2 h-1 w-10 rounded-full bg-[#134b7a]" />
-                <p className="font-mono text-[11.5px] font-semibold tracking-wide text-[#8c6823]">
-                  {String(sl.kicker || '')}
+      const fallbackPal = {
+        id: 'keynote_ivory',
+        label: '에디토리얼 아이보리',
+        bg: '#FBFBF9',
+        cover_bg: '#F4F2EC',
+        cover_ink: '#111827',
+        cover_sub: '#525866',
+        card_bg: '#FFFFFF',
+        card_border: '#E3E1DA',
+        ink: '#111827',
+        muted: '#616873',
+        accent: '#134B7A',
+        accent_soft: '#E6EEF6',
+        kicker: '#8C6823',
+        takeaway_bg: '#F1EFE9',
+      };
+      const pal =
+        p.theme_palette && typeof p.theme_palette === 'object'
+          ? { ...fallbackPal, ...(p.theme_palette as Record<string, string>) }
+          : fallbackPal;
+
+      const renderSlideCard = (sl: Record<string, unknown>, si: number, large: boolean) => {
+        const layout = String(sl.layout || (si === 0 ? 'cover' : 'content'));
+        const isCover = layout === 'cover';
+        const kpis = Array.isArray(sl.kpis)
+          ? (sl.kpis as Array<{ value?: string; label?: string }>)
+          : [];
+        const leftBullets = Array.isArray(sl.left_bullets) ? sl.left_bullets : [];
+        const rightBullets = Array.isArray(sl.right_bullets) ? sl.right_bullets : [];
+        const bullets = Array.isArray(sl.bullets) ? sl.bullets : [];
+        return (
+          <div
+            key={si}
+            data-paper="a4"
+            style={{
+              backgroundColor: isCover ? pal.cover_bg : pal.bg,
+              borderColor: pal.card_border,
+              color: isCover ? pal.cover_ink : pal.ink,
+            }}
+            className={`flex aspect-[16/9] w-full flex-col justify-between overflow-hidden rounded-2xl border shadow-md ${
+              large ? 'p-6 sm:p-8' : 'p-4 sm:p-5'
+            }`}
+          >
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <div
+                style={{ backgroundColor: isCover && pal.id === 'executive_navy' ? pal.kicker : pal.accent }}
+                className={`${large ? 'mb-3 h-1.5 w-14' : 'mb-2 h-1 w-10'} rounded-full`}
+              />
+              <p
+                style={{ color: pal.kicker }}
+                className={`font-mono font-bold tracking-wider uppercase ${large ? 'text-[12px]' : 'text-[11.5px]'}`}
+              >
+                {String(sl.kicker || '')}
+              </p>
+              <h4
+                style={{ color: isCover ? pal.cover_ink : pal.ink }}
+                className={`mt-1.5 font-serif font-bold leading-snug ${
+                  isCover
+                    ? large ? 'text-[28px] sm:text-[34px]' : 'text-[19px]'
+                    : large ? 'text-[22px] sm:text-[26px]' : 'text-[16px]'
+                }`}
+              >
+                {String(sl.title || '')}
+              </h4>
+              {isCover && Boolean(sl.subtitle) && (
+                <p
+                  style={{ color: pal.cover_sub }}
+                  className={`mt-2 leading-relaxed ${large ? 'text-[15px]' : 'text-[12px]'}`}
+                >
+                  {String(sl.subtitle)}
                 </p>
-                <h4 className="mt-1 font-serif text-[18px] font-bold leading-snug text-[#111827]">
-                  {String(sl.title || '')}
-                </h4>
-                <ul className="mt-3 space-y-1.5 text-[12.5px] leading-relaxed text-[#374151]">
-                  {(Array.isArray(sl.bullets) ? sl.bullets : []).map((b, bi) => (
-                    <li key={bi} className="flex items-start gap-1.5">
-                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#134b7a]" />
-                      <span>{String(b)}</span>
+              )}
+
+              {layout === 'kpi_grid' && kpis.length > 0 ? (
+                <div className={`mt-4 grid gap-2.5 ${kpis.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'}`}>
+                  {kpis.slice(0, 4).map((kp, ki) => (
+                    <div
+                      key={ki}
+                      style={{ backgroundColor: pal.card_bg, borderColor: pal.card_border }}
+                      className={`rounded-xl border ${large ? 'p-4' : 'p-2.5'}`}
+                    >
+                      <div
+                        style={{ color: pal.accent }}
+                        className={`font-bold tracking-tight ${large ? 'text-[24px] sm:text-[28px]' : 'text-[17px]'}`}
+                      >
+                        {String(kp.value || '')}
+                      </div>
+                      <div style={{ color: pal.muted }} className="mt-1 text-[11.5px] font-medium">
+                        {String(kp.label || '')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : layout === 'two_column' ? (
+                <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {[
+                    { title: String(sl.left_title || '핵심 기준'), items: leftBullets },
+                    { title: String(sl.right_title || '실무 점검'), items: rightBullets },
+                  ].map((col, ci) => (
+                    <div
+                      key={ci}
+                      style={{ backgroundColor: pal.card_bg, borderColor: pal.card_border }}
+                      className={`rounded-xl border ${large ? 'p-4' : 'p-2.5'}`}
+                    >
+                      <div style={{ color: pal.accent }} className={`font-bold ${large ? 'text-[13.5px]' : 'text-[12px]'}`}>
+                        {col.title}
+                      </div>
+                      <ul className={`mt-2 space-y-1.5 leading-relaxed ${large ? 'text-[12.5px]' : 'text-[11.5px]'}`}>
+                        {col.items.slice(0, 3).map((b, bi) => (
+                          <li key={bi} style={{ color: pal.ink }} className="flex items-start gap-1.5">
+                            <span style={{ backgroundColor: pal.accent }} className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" />
+                            <span className="line-clamp-2">{String(b)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <ul className={`${isCover ? 'mt-5' : 'mt-3.5'} space-y-2 leading-relaxed ${large ? 'text-[14px]' : 'text-[12px]'}`}>
+                  {bullets.slice(0, 4).map((b, bi) => (
+                    <li
+                      key={bi}
+                      style={{ color: isCover ? pal.cover_sub : pal.ink }}
+                      className="flex items-start gap-2"
+                    >
+                      <span
+                        style={{ backgroundColor: isCover && pal.id === 'executive_navy' ? pal.kicker : pal.accent }}
+                        className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full"
+                      />
+                      <span className={large ? '' : 'line-clamp-2'}>{String(b)}</span>
                     </li>
                   ))}
                 </ul>
-              </div>
-              <div className="mt-4 flex items-center justify-between border-t border-black/[0.08] pt-2 text-[11.5px] text-[#616873]">
-                <span>Slide {String(sl.slide_no || si + 1)}</span>
-                <span className="truncate pl-2">{String(sl.citation || sl.subtitle || '')}</span>
+              )}
+            </div>
+
+            <div className="mt-3 shrink-0 space-y-2">
+              {Boolean(sl.takeaway) && !isCover && large && (
+                <div
+                  style={{ backgroundColor: pal.takeaway_bg, color: pal.accent }}
+                  className="rounded-lg px-3.5 py-2 text-[12px] font-bold"
+                >
+                  {String(sl.takeaway)}
+                </div>
+              )}
+              <div
+                style={{ borderColor: pal.card_border, color: isCover ? pal.cover_sub : pal.muted }}
+                className="flex items-center justify-between border-t pt-2 text-[11.5px]"
+              >
+                <span className="font-mono tabular-nums-safe">
+                  {String(sl.slide_no || si + 1)} / {slides.length}
+                </span>
+                <span className="truncate pl-2">{String(sl.citation || sl.subtitle || pal.label)}</span>
               </div>
             </div>
-          ))}
+          </div>
+        );
+      };
+
+      const safeIdx = Math.min(activeSlideIdx, Math.max(0, slides.length - 1));
+      const curSlide = slides[safeIdx];
+
+      return (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lx-border bg-lx-rail px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                style={{ backgroundColor: pal.cover_bg, borderColor: pal.card_border }}
+                className="inline-block h-4 w-4 rounded border"
+                aria-hidden="true"
+              />
+              <span className="text-[12.5px] font-bold text-lx-ink">{pal.label}</span>
+              <span className="font-mono text-[11.5px] text-lx-muted">총 {slides.length}장 · 16:9</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-lx-border bg-lx-elevated p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSlideViewMode('focus')}
+                  className={`lx-focus-ring rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
+                    slideViewMode === 'focus' ? 'bg-lx-ink text-lx-elevated' : 'text-lx-muted'
+                  }`}
+                >
+                  1장 발표 보기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSlideViewMode('grid')}
+                  className={`lx-focus-ring rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
+                    slideViewMode === 'grid' ? 'bg-lx-ink text-lx-elevated' : 'text-lx-muted'
+                  }`}
+                >
+                  전체 그리드
+                </button>
+              </div>
+              {slideViewMode === 'focus' && (
+                <button
+                  type="button"
+                  onClick={() => setShowSpeakerNotes((v) => !v)}
+                  className={`lx-focus-ring rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                    showSpeakerNotes
+                      ? 'border-lx-accent-border bg-lx-accent-soft text-lx-accent'
+                      : 'border-lx-border bg-lx-elevated text-lx-muted'
+                  }`}
+                >
+                  발표자 노트
+                </button>
+              )}
+            </div>
+          </div>
+
+          {slideViewMode === 'focus' && curSlide ? (
+            <div className="space-y-3">
+              {renderSlideCard(curSlide, safeIdx, true)}
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={safeIdx <= 0}
+                  onClick={() => setActiveSlideIdx((i) => Math.max(0, i - 1))}
+                  className="lx-focus-ring rounded-full border border-lx-border bg-lx-surface px-4 py-1.5 text-[12px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                >
+                  ← 이전 슬라이드
+                </button>
+                <div className="flex flex-wrap justify-center gap-1">
+                  {slides.map((_, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setActiveSlideIdx(i)}
+                      className={`h-2 rounded-full transition-all ${
+                        i === safeIdx ? 'w-6 bg-lx-accent' : 'w-2 bg-lx-border-strong hover:bg-lx-muted'
+                      }`}
+                      aria-label={`슬라이드 ${i + 1}`}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={safeIdx >= slides.length - 1}
+                  onClick={() => setActiveSlideIdx((i) => Math.min(slides.length - 1, i + 1))}
+                  className="lx-focus-ring rounded-full border border-lx-border bg-lx-surface px-4 py-1.5 text-[12px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-40"
+                >
+                  다음 슬라이드 →
+                </button>
+              </div>
+              {showSpeakerNotes && Boolean(curSlide.speaker_notes) && (
+                <div className="rounded-xl border border-lx-border bg-lx-rail px-4 py-3">
+                  <div className="text-[11.5px] font-semibold text-lx-muted">발표자 노트</div>
+                  <p className="mt-1 text-[12.5px] leading-relaxed text-lx-ink-2">
+                    {String(curSlide.speaker_notes)}
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {slides.map((sl, si) => renderSlideCard(sl, si, false))}
+            </div>
+          )}
         </div>
       );
     }
@@ -950,7 +1197,17 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                         </button>
                         {isOpen && (
                           <div className="space-y-2 border-t border-lx-border bg-lx-elevated/60 px-4 py-3">
+                            {Boolean(fq.easy_summary) && (
+                              <div className="rounded-lg bg-lx-accent-soft/70 px-3 py-1.5 text-[12px] font-semibold text-lx-accent">
+                                한 줄 요약 · {String(fq.easy_summary)}
+                              </div>
+                            )}
                             <p className="text-[13px] leading-[1.72] text-lx-ink-2">{String(fq.answer || '')}</p>
+                            {Boolean(fq.pitfall_note) && (
+                              <div className="rounded-lg border border-lx-warn-ink/30 bg-lx-warn-bg px-3 py-1.5 text-[11.5px] font-medium text-lx-warn-ink">
+                                실무 주의 · {String(fq.pitfall_note)}
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                               {fq.follow_up_hint ? (
                                 <span className="text-[11.5px] text-lx-muted">
@@ -1210,6 +1467,12 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
               <span className="chip-nowrap rounded-md bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
                 {TYPE_LABEL[artifact.artifact_type] || artifact.artifact_type}
               </span>
+              {Boolean(p.format_label) && (
+                <span className="chip-nowrap rounded-md border border-lx-border bg-lx-elevated px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2">
+                  {String(p.format_label)}
+                  {p.length ? ` · ${String(p.length)}` : ''}
+                </span>
+              )}
               <span className="chip-nowrap inline-flex items-center gap-1 rounded-full bg-lx-positive-bg px-2 py-0.5 font-mono text-[11.5px] font-semibold text-lx-positive-ink tabular-nums-safe">
                 <ShieldCheck className="h-3 w-3" />
                 <span>근거 검증 {artifact.grounding_score.toFixed(0)}% ({artifact.verified_citations}건)</span>

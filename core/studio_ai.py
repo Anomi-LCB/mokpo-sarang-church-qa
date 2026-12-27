@@ -573,13 +573,27 @@ async def enhance_studio_artifact_with_ai(
                 payload = dict(artifact.get("payload") or {})
                 payload["variants"] = cleaned_vars
                 payload["selected_format"] = format_id or "abc_all"
+                payload["default_variant"] = "B" if format_id == "persuasive" else "A"
+                payload["tone"] = tone
+                payload["length"] = length
                 md = _render_briefing_markdown(artifact["title"], cleaned_vars)
                 ms = (time.perf_counter() - t0) * 1000
                 return _persist_artifact_update(db, artifact, payload, md, f"ai:{eng}", ms)
 
     elif atype == "faq":
+        faq_target = 6 if length == "간결" else (12 if length == "상세" else 8)
+        faq_style_guide = (
+            "현장 담당자가 놓치기 쉬운 기한·정족수·예외·제한 사항 중심으로 구성하고, 각 항목에 pitfall_note(주의 한 줄)를 포함하세요."
+            if format_id == "practical"
+            else (
+                "입문자도 쉽게 이해하도록 전문 용어를 풀어 쓰고, 각 항목에 easy_summary(쉬운 한 줄 요약)를 포함하세요."
+                if format_id == "onboarding"
+                else "질문이 4단계 추이 흐름(도입 → 실무 적용 → 예외·쟁점 → 의결·후속 조치)으로 자연스럽게 이어지게 구성하고, follow_up_hint를 포함하세요."
+            )
+        )
         prompt = f"""당신은 문서 기반 실무 FAQ 설계 전문가입니다.
-아래 검증된 원문 발췌만을 근거로, 질문이 **4단계 추이 흐름(도입 → 실무 적용 → 예외·쟁점 → 의결·후속 조치)**으로 자연스럽게 이어지는 단계별 FAQ를 순수 JSON으로 작성하세요.
+아래 검증된 원문 발췌만을 근거로 FAQ 총 {faq_target}문항 내외를 순수 JSON으로 작성하세요.
+- 스타일: {faq_style_guide}
 - 어조: {tone} / 분량: {length} / 요청 형식: {format_id or 'progressive'}
 - 집중 주제: {focus_prompt or artifact.get('title', '')}
 - 각 답변은 명확하고 간결하게, 절대 원문에 없는 내용을 지어내지 마세요.
@@ -592,15 +606,14 @@ async def enhance_studio_artifact_with_ai(
   "stages": [
     {{
       "stage_no": 1,
-      "title": "1단계 · 핵심 개념 · 도입",
+      "title": "단계 제목",
       "summary": "이 단계가 다루는 흐름 한 줄 요약",
       "items": [
-        {{"question": "자연스러운 질문?", "answer": "원문 근거에 충실한 명확한 답변", "follow_up_hint": "이어서 궁금할 다음 단계 질문", "cite_index": 1}}
+        {{"question": "자연스러운 질문?", "answer": "원문 근거에 충실한 명확한 답변", "follow_up_hint": "이어서 궁금할 다음 질문", "pitfall_note": "실무 주의사항(practical형)", "easy_summary": "쉬운 한 줄 요약(onboarding형)", "cite_index": 1}}
       ]
     }}
   ]
-}}
-(4개 stage, 각 stage당 2문항 작성)"""
+}}"""
         obj, eng = await run_ai_json_task(db, prompt, timeout_sec=95)
         raw_stages = obj.get("stages") if isinstance(obj, dict) else None
         if isinstance(raw_stages, list) and raw_stages:
@@ -611,11 +624,11 @@ async def enhance_studio_artifact_with_ai(
                 if not isinstance(rs, dict):
                     continue
                 items = []
-                for it in (rs.get("items") or [])[:4]:
+                for it in (rs.get("items") or [])[:5]:
                     if not isinstance(it, dict) or not str(it.get("question") or "").strip():
                         continue
                     cite = _safe_cite(citations, it.get("cite_index"), q_seq - 1)
-                    entry = {
+                    entry: dict[str, Any] = {
                         "id": f"faq_{q_seq}",
                         "stage_no": si + 1,
                         "persona": _PHASE_TITLES[si] if si < 4 else f"{si + 1}단계",
@@ -627,6 +640,10 @@ async def enhance_studio_artifact_with_ai(
                         "page_start": cite["page_start"],
                         "cite_idx": cite["index"],
                     }
+                    if it.get("pitfall_note"):
+                        entry["pitfall_note"] = str(it["pitfall_note"]).strip()[:180]
+                    if it.get("easy_summary"):
+                        entry["easy_summary"] = str(it["easy_summary"]).strip()[:140]
                     items.append(entry)
                     flat_faqs.append(entry)
                     q_seq += 1
@@ -634,7 +651,7 @@ async def enhance_studio_artifact_with_ai(
                     stages.append(
                         {
                             "stage_no": si + 1,
-                            "title": str(rs.get("title") or _PHASE_TITLES[si] if si < 4 else f"{si + 1}단계")[:50],
+                            "title": str(rs.get("title") or (_PHASE_TITLES[si] if si < 4 else f"{si + 1}단계"))[:50],
                             "summary": str(rs.get("summary") or "")[:120],
                             "items": items,
                         }
@@ -644,13 +661,26 @@ async def enhance_studio_artifact_with_ai(
                 payload["stages"] = stages
                 payload["faqs"] = flat_faqs
                 payload["selected_format"] = format_id or "progressive"
+                payload["tone"] = tone
+                payload["length"] = length
                 md = _render_faq_markdown(artifact["title"], stages)
                 ms = (time.perf_counter() - t0) * 1000
                 return _persist_artifact_update(db, artifact, payload, md, f"ai:{eng}", ms)
 
     elif atype == "study_guide":
+        card_target = 5 if length == "간결" else (12 if length == "상세" else 8)
+        quiz_style_guide = (
+            "연령·일수·정족수·주체 기관 등 정확한 수치와 기한 암기에 집중한 질문으로 작성하세요."
+            if format_id == "flash_drill"
+            else (
+                "실제 현장 상황을 가정해 어떤 기준·절차를 적용해야 할지 판단하는 응용 사례 질문으로 작성하세요."
+                if format_id == "case_eval"
+                else "핵심을 찌르는 뉴스카드 제목과 흥미로운 질문-정답 구조로 작성하세요."
+            )
+        )
         prompt = f"""당신은 에디토리얼 퀴즈 뉴스카드 기획자입니다.
-아래 검증된 원문 발췌만을 근거로, **앞면(질문 뉴스카드)을 클릭하면 뒷면(정답·해설·근거)으로 뒤집히는 퀴즈 카드 6~8장**을 순수 JSON으로 작성하세요.
+아래 검증된 원문 발췌만을 근거로, **앞면(질문 뉴스카드)을 클릭하면 뒷면(정답·해설·근거)으로 뒤집히는 퀴즈 카드 {card_target}장**을 순수 JSON으로 작성하세요.
+- 스타일: {quiz_style_guide}
 - 어조: {tone} / 분량: {length} / 요청 형식: {format_id or 'flip_cards'}
 - 집중 주제: {focus_prompt or artifact.get('title', '')}
 - 질문은 흥미롭고 핵심을 찌르게, 정답은 짧고 명쾌하게(1~2줄), 해설은 근거 중심으로 작성하세요.
@@ -678,7 +708,7 @@ async def enhance_studio_artifact_with_ai(
         raw_cards = obj.get("cards") if isinstance(obj, dict) else None
         if isinstance(raw_cards, list) and raw_cards:
             cards: list[dict[str, Any]] = []
-            for ci, rc in enumerate(raw_cards[:10]):
+            for ci, rc in enumerate(raw_cards[:12]):
                 if not isinstance(rc, dict) or not str(rc.get("question") or "").strip():
                     continue
                 cite = _safe_cite(citations, rc.get("cite_index"), ci)
@@ -686,7 +716,7 @@ async def enhance_studio_artifact_with_ai(
                     {
                         "id": f"card_{ci + 1}",
                         "card_no": ci + 1,
-                        "category_tag": str(rc.get("category_tag") or "핵심 포인트")[:18],
+                        "category_tag": str(rc.get("category_tag") or ("수치 · 기한 암기" if format_id == "flash_drill" else ("실전 사례 적용" if format_id == "case_eval" else "핵심 포인트")))[:18],
                         "headline": str(rc.get("headline") or f"핵심 점검 {ci + 1}")[:44],
                         "question": str(rc.get("question")).strip()[:220],
                         "hint": str(rc.get("hint") or "").strip()[:100],
@@ -703,9 +733,91 @@ async def enhance_studio_artifact_with_ai(
                 payload = dict(artifact.get("payload") or {})
                 payload["cards"] = cards
                 payload["selected_format"] = format_id or "flip_cards"
+                payload["tone"] = tone
+                payload["length"] = length
                 md = _render_quiz_markdown(artifact["title"], cards)
                 ms = (time.perf_counter() - t0) * 1000
                 return _persist_artifact_update(db, artifact, payload, md, f"ai:{eng}", ms)
+
+    elif atype == "visual_deck":
+        from core.studio_generator import SLIDE_THEMES
+
+        theme_id = format_id if format_id in SLIDE_THEMES else str((artifact.get("payload") or {}).get("theme_id") or "keynote_ivory")
+        theme = SLIDE_THEMES[theme_id]
+        slide_target = 5 if length == "간결" else (11 if length == "상세" else 8)
+        prompt = f"""당신은 Apple·Google·McKinsey 수준의 프레젠테이션 아트 디렉터입니다.
+아래 검증된 원문 발췌([1]~[{len(citations[:12])}])만을 근거로 총 {slide_target}장의 **결론 중심 Action Title 슬라이드 덱**을 순수 JSON으로 작성하세요.
+- 테마: {theme['label']} ({theme_id}) / 어조: {tone} / 분량: {length}
+- 집중 주제: {focus_prompt or artifact.get('title', '')}
+- 규칙: 각 슬라이드 bullets는 3개 이내·각 70자 이내, 원문에 없는 숫자/사실 창작 금지, layouts는 cover/kpi_grid/two_column/content/action_roadmap를 다양하게 섞으세요.
+
+[검증 원문]
+{dossier}
+
+[출력 JSON 스키마]
+{{
+  "slides": [
+    {{"slide_no": 1, "layout": "cover", "kicker": "LEXIA DECK", "title": "핵심 제목", "subtitle": "부제", "bullets": ["핵심 범위"], "speaker_notes": "발표자 멘트"}},
+    {{"slide_no": 2, "layout": "kpi_grid", "kicker": "SNAPSHOT", "title": "핵심 기준 수치", "kpis": [{{"value": "3분의 2", "label": "의결 정족수"}}], "bullets": [], "takeaway": "한 줄 결론", "cite_index": 1, "speaker_notes": "발표자 멘트"}},
+    {{"slide_no": 3, "layout": "two_column", "kicker": "COMPARE", "title": "기준과 실무 적용", "left_title": "핵심 기준", "left_bullets": ["요점1", "요점2"], "right_title": "실무 점검", "right_bullets": ["점검1", "점검2"], "takeaway": "한 줄 결론", "cite_index": 2, "speaker_notes": "발표자 멘트"}},
+    {{"slide_no": 4, "layout": "content", "kicker": "KEY POINT", "title": "결론이 담긴 Action Title", "bullets": ["요점1", "요점2", "요점3"], "takeaway": "핵심 결론", "cite_index": 3, "speaker_notes": "발표자 멘트"}}
+  ]
+}}"""
+        obj, eng = await run_ai_json_task(db, prompt, timeout_sec=100)
+        raw_slides = obj.get("slides") if isinstance(obj, dict) else None
+        if isinstance(raw_slides, list) and len(raw_slides) >= 3:
+            cleaned_slides: list[dict[str, Any]] = []
+            for si, rs in enumerate(raw_slides[:14]):
+                if not isinstance(rs, dict):
+                    continue
+                layout = str(rs.get("layout") or ("cover" if si == 0 else "content"))
+                if layout not in ("cover", "kpi_grid", "two_column", "content", "action_roadmap"):
+                    layout = "content"
+                cite = _safe_cite(citations, rs.get("cite_index"), max(0, si - 1))
+                entry: dict[str, Any] = {
+                    "slide_no": si + 1,
+                    "layout": layout,
+                    "kicker": str(rs.get("kicker") or "LEXIA STUDIO")[:38],
+                    "title": str(rs.get("title") or artifact["title"])[:52],
+                    "subtitle": str(rs.get("subtitle") or (f"원문 p.{cite['page_start']}" if si > 0 else ""))[:80],
+                    "bullets": [str(b).strip()[:100] for b in (rs.get("bullets") or [])[:4] if str(b).strip()],
+                    "takeaway": str(rs.get("takeaway") or "").strip()[:110],
+                    "speaker_notes": str(rs.get("speaker_notes") or "").strip()[:300],
+                    "citation": "" if si == 0 else f"{cite['doc_title']} p.{cite['page_start']}",
+                    "doc_id": cite["doc_id"],
+                    "page_start": cite["page_start"],
+                    "cite_idx": cite["index"],
+                }
+                if layout == "kpi_grid" and isinstance(rs.get("kpis"), list):
+                    entry["kpis"] = [
+                        {"value": str(k.get("value") or "")[:16], "label": str(k.get("label") or "")[:24]}
+                        for k in rs["kpis"][:4]
+                        if isinstance(k, dict) and str(k.get("value") or "").strip()
+                    ]
+                if layout == "two_column":
+                    entry["left_title"] = str(rs.get("left_title") or "핵심 기준")[:24]
+                    entry["left_bullets"] = [str(b).strip()[:100] for b in (rs.get("left_bullets") or [])[:4] if str(b).strip()]
+                    entry["right_title"] = str(rs.get("right_title") or "실무 점검")[:24]
+                    entry["right_bullets"] = [str(b).strip()[:100] for b in (rs.get("right_bullets") or [])[:4] if str(b).strip()]
+                cleaned_slides.append(entry)
+            if cleaned_slides:
+                payload = dict(artifact.get("payload") or {})
+                payload["slides"] = cleaned_slides
+                payload["theme_id"] = theme_id
+                payload["theme_palette"] = theme
+                payload["selected_format"] = theme_id
+                payload["tone"] = tone
+                payload["length"] = length
+                md_lines = [f"# {artifact['title']}", f"> 테마: {theme['label']} · AI 심층 ({len(cleaned_slides)}장)", ""]
+                for sl in cleaned_slides:
+                    md_lines.append(f"## Slide {sl['slide_no']}. {sl['title']}")
+                    for b in sl.get("bullets") or sl.get("left_bullets") or []:
+                        md_lines.append(f"- {b}")
+                    if sl.get("citation"):
+                        md_lines.append(f"> 출처: {sl['citation']}")
+                    md_lines.append("")
+                ms = (time.perf_counter() - t0) * 1000
+                return _persist_artifact_update(db, artifact, payload, "\n".join(md_lines), f"ai:{eng}", ms)
 
     return artifact
 
@@ -734,6 +846,7 @@ def export_artifact_quiz_html(artifact: dict[str, Any]) -> bytes:
         ]
 
     title_esc = html.escape(str(artifact.get("title") or "LEXIA 퀴즈 뉴스카드"))
+    fmt_label_esc = html.escape(str(payload.get("format_label") or "3D 뉴스카드 퀴즈"))
     cards_json = json.dumps(cards, ensure_ascii=False).replace("</", "<\\/")
 
     doc = f"""<!DOCTYPE html>
@@ -874,7 +987,7 @@ def export_artifact_quiz_html(artifact: dict[str, Any]) -> bytes:
 <div class="wrap">
   <div class="topbar">
     <div>
-      <div class="brand">LEXIA · QUIZ NEWS CARDS</div>
+      <div class="brand">LEXIA · {fmt_label_esc}</div>
       <h1>{title_esc}</h1>
     </div>
     <div class="controls">

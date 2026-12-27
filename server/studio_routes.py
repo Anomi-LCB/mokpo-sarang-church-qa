@@ -112,6 +112,7 @@ async def api_generate_studio_artifact(
             body.title,
             user.label,
             False,
+            opts,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
