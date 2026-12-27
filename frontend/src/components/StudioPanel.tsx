@@ -21,8 +21,10 @@ import type {
   StudioArtifactDetail,
   StudioArtifactSummary,
   StudioArtifactType,
+  StudioGenerateOptions,
 } from '../types';
 import { StudioArtifactViewerModal } from './StudioArtifactViewerModal';
+import { StudioCustomizeModal } from './StudioCustomizeModal';
 import { LxEmptyState } from './ui/LxPrimitives';
 
 interface Props {
@@ -64,6 +66,7 @@ export const StudioPanel: React.FC<Props> = memo(({
   const [generatingType, setGeneratingType] = useState<string>('');
   const [batchBusy, setBatchBusy] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<StudioArtifactDetail | null>(null);
+  const [customizeType, setCustomizeType] = useState<StudioArtifactType | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string>('');
   const [notice, setNotice] = useState('');
 
@@ -81,17 +84,25 @@ export const StudioPanel: React.FC<Props> = memo(({
     void loadList();
   }, [loadList]);
 
-  const handleGenerate = async (atype: StudioArtifactType) => {
-    if (selectedDocIds.length === 0 || generatingType || batchBusy) return;
+  const handleGenerate = async (
+    atype: StudioArtifactType,
+    docIds?: string[],
+    options?: StudioGenerateOptions
+  ) => {
+    const ids = docIds && docIds.length > 0 ? docIds : selectedDocIds;
+    if (ids.length === 0 || generatingType || batchBusy) return;
     setGeneratingType(atype);
     setNotice('');
     try {
       const res = await api.generateStudioArtifact({
         notebook_id: notebookId,
         artifact_type: atype,
-        doc_ids: selectedDocIds,
-        topic: topic.trim(),
+        doc_ids: ids,
+        topic: (options?.focus_prompt || topic).trim(),
+        use_ai: Boolean(options?.use_ai),
+        options: options || {},
       });
+      setCustomizeType(null);
       setActiveArtifact(res.artifact);
       await loadList();
     } catch (err) {
@@ -186,7 +197,7 @@ export const StudioPanel: React.FC<Props> = memo(({
                 type="button"
                 title={badge ? `${label} (${badge})` : label}
                 disabled={selectedDocIds.length === 0 || Boolean(generatingType) || batchBusy}
-                onClick={() => void handleGenerate(type)}
+                onClick={() => setCustomizeType(type)}
                 className="lx-focus-ring group flex flex-col items-center justify-center gap-1.5 rounded-xl border border-lx-border bg-lx-elevated px-2 py-2.5 text-center transition hover:border-lx-accent-border hover:bg-lx-accent-soft/40 disabled:opacity-45"
               >
                 {busy ? (
@@ -293,6 +304,26 @@ export const StudioPanel: React.FC<Props> = memo(({
           </div>
         )}
       </div>
+
+      {customizeType && (() => {
+        const cardMeta = STUDIO_CARDS.find((c) => c.type === customizeType) || STUDIO_CARDS[0];
+        return (
+          <StudioCustomizeModal
+            open
+            notebookId={notebookId}
+            artifactType={customizeType}
+            artifactLabel={cardMeta.label}
+            Icon={cardMeta.icon}
+            initialDocIds={selectedDocIds}
+            initialTopic={topic}
+            busy={generatingType === customizeType}
+            onClose={() => {
+              if (!generatingType) setCustomizeType(null);
+            }}
+            onGenerate={(docIds, opts) => void handleGenerate(customizeType, docIds, opts)}
+          />
+        );
+      })()}
 
       {activeArtifact && (
         <StudioArtifactViewerModal

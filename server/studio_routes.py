@@ -11,6 +11,11 @@ from pydantic import BaseModel, Field
 
 from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
+from core.studio_ai import (
+    enhance_studio_artifact_with_ai,
+    export_artifact_quiz_html,
+    get_studio_customize_meta,
+)
 from core.studio_generator import (
     STUDIO_ARTIFACT_TYPES,
     delete_studio_artifact,
@@ -36,6 +41,21 @@ class StudioGenerateReq(BaseModel):
     topic: str = Field(default="", max_length=200)
     title: str = Field(default="", max_length=120)
     use_ai: bool = False
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/api/studio/customize-meta")
+async def api_studio_customize_meta(
+    request: Request,
+    notebook_id: str = Query(default=DEFAULT_NOTEBOOK_ID, max_length=80),
+    artifact_type: str = Query(default="briefing", max_length=40),
+    doc_ids: str = Query(default="", max_length=1500),
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    parsed_ids = [d.strip() for d in doc_ids.split(",") if d.strip()] if doc_ids else None
+    meta = await asyncio.to_thread(get_studio_customize_meta, db, notebook_id, artifact_type, parsed_ids)
+    return meta
 
 
 class StudioBatchGenerateReq(BaseModel):
@@ -78,6 +98,9 @@ async def api_generate_studio_artifact(
     user: AuthUser = Depends(require_user),
 ) -> dict[str, Any]:
     db: Database = request.app.state.db
+    opts = dict(body.options or {})
+    effective_topic = str(opts.get("focus_prompt") or body.topic or "").strip()
+    want_ai = bool(body.use_ai or opts.get("use_ai"))
     try:
         art = await asyncio.to_thread(
             generate_studio_artifact,
@@ -85,19 +108,21 @@ async def api_generate_studio_artifact(
             body.notebook_id,
             body.artifact_type,
             body.doc_ids,
-            body.topic,
+            effective_topic,
             body.title,
             user.label,
-            body.use_ai,
+            False,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if want_ai:
+        art = await enhance_studio_artifact_with_ai(db, art, {**opts, "focus_prompt": effective_topic})
     db.log_audit(
         "studio_generate",
         user.role,
         user.label,
         get_client_ip(request),
-        f"유형={body.artifact_type} · 제목={art['title'][:40]} · 근거={art['verified_citations']}건",
+        f"유형={body.artifact_type} · 모드={art['mode']} · 제목={art['title'][:40]} · 근거={art['verified_citations']}건",
     )
     return {"ok": True, "artifact": art}
 
@@ -207,6 +232,10 @@ async def api_export_studio_artifact(
         data = export_artifact_svg(art)
         media = "image/svg+xml; charset=utf-8"
         ext = "svg"
+    elif fmt_l == "html":
+        data = export_artifact_quiz_html(art)
+        media = "text/html; charset=utf-8"
+        ext = "html"
     else:
         raise HTTPException(status_code=400, detail=f"지원하지 않는 내보내기 형식입니다: {fmt}")
 

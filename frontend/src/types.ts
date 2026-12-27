@@ -1449,7 +1449,52 @@ export interface StudioArtifactTypeInfo {
   short_label: string;
   desc: string;
   badge: string;
-  exports: Array<'md' | 'docx' | 'xlsx' | 'pptx' | 'svg'>;
+  exports: Array<'md' | 'docx' | 'xlsx' | 'pptx' | 'svg' | 'html'>;
+}
+
+export interface StudioCustomizeFormat {
+  id: string;
+  label: string;
+  desc: string;
+  badge?: string;
+}
+
+export interface StudioCustomizeSource {
+  id: string;
+  title: string;
+  category: string;
+  page_count: number;
+  selected: boolean;
+}
+
+export interface StudioAiStatus {
+  configured: boolean;
+  provider_id: string;
+  provider_label: string;
+  model_label: string;
+  estimated_tokens: number;
+  usage_pct: number;
+  offline_fallback_ready: boolean;
+}
+
+export interface StudioCustomizeMeta {
+  artifact_type: StudioArtifactType;
+  formats: StudioCustomizeFormat[];
+  tones: string[];
+  lengths: string[];
+  prompt_label: string;
+  prompt_placeholder: string;
+  suggested_topics: string[];
+  sources: StudioCustomizeSource[];
+  ai_status: StudioAiStatus;
+}
+
+export interface StudioGenerateOptions {
+  format_id?: string;
+  tone?: string;
+  length?: string;
+  focus_prompt?: string;
+  use_ai?: boolean;
 }
 
 export interface StudioCitation {

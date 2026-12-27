@@ -76,6 +76,8 @@ import type {
   StudioArtifactSummary,
   StudioArtifactType,
   StudioArtifactTypeInfo,
+  StudioCustomizeMeta,
+  StudioGenerateOptions,
 } from './types';
 import { cacheFormPdfBlob, getCachedFormPdf, purgeAllOfflineData, type OfflineBundle } from './offlineStore';
 
@@ -1884,6 +1886,14 @@ export const api = {
   // ---- LEXIA One-Click Studio Suite ----
   getStudioTypes: () =>
     reqJson<{ types: StudioArtifactTypeInfo[] }>('/api/studio/types'),
+  getStudioCustomizeMeta: (notebookId: string, artifactType: StudioArtifactType, docIds?: string[]) => {
+    const qs = new URLSearchParams({
+      notebook_id: notebookId,
+      artifact_type: artifactType,
+    });
+    if (docIds && docIds.length > 0) qs.set('doc_ids', docIds.join(','));
+    return reqJson<StudioCustomizeMeta>(`/api/studio/customize-meta?${qs.toString()}`);
+  },
   listStudioArtifacts: (notebookId: string, limit = 40) =>
     reqJson<{ items: StudioArtifactSummary[]; total: number }>(
       `/api/studio/artifacts?notebook_id=${encodeURIComponent(notebookId)}&limit=${limit}`
@@ -1895,6 +1905,7 @@ export const api = {
     topic?: string;
     title?: string;
     use_ai?: boolean;
+    options?: StudioGenerateOptions;
   }) =>
     reqJson<{ ok: boolean; artifact: StudioArtifactDetail }>('/api/studio/generate', {
       method: 'POST',

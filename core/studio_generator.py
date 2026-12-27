@@ -41,9 +41,9 @@ STUDIO_ARTIFACT_TYPES: list[dict[str, Any]] = [
         "id": "study_guide",
         "label": "학습 가이드 · 퀴즈",
         "short_label": "학습·퀴즈",
-        "desc": "자가 채점 인터랙티브 퀴즈 + 용어 사전 + 학습지",
-        "badge": "인터랙티브",
-        "exports": ["md", "docx", "xlsx"],
+        "desc": "3D 뒤집기 뉴스카드 퀴즈 HTML + 용어 사전 + 학습지",
+        "badge": "3D 카드",
+        "exports": ["html", "md", "docx", "xlsx"],
     },
     {
         "id": "timeline",
@@ -372,6 +372,108 @@ def _build_briefing(corpus: dict[str, Any], nb_name: str) -> tuple[str, dict[str
     all_metrics = list(dict.fromkeys(m for ch in ordered for m in _DEADLINE_RE.findall(ch["content"])))[:8]
     all_orgs = list(dict.fromkeys(o for ch in ordered for o in _BODY_ORG_RE.findall(ch["content"])))[:6]
 
+    # Build rich A / B / C briefing variants tailored for different meeting settings
+    exec_sections = [
+        {
+            "heading": sec["tier"],
+            "bullets": [
+                f"{b['heading']} — {b['summary'][:120]}"
+                + (f" ({', '.join(b['key_metrics'][:2])})" if b.get("key_metrics") else "")
+                for b in sec["items"][:3]
+            ],
+            "citations": [
+                {"doc_id": b["doc_id"], "doc_title": b["doc_title"], "page_start": b["page_start"]}
+                for b in sec["items"][:3]
+            ],
+        }
+        for sec in sections[:3]
+    ]
+    story_sections = [
+        {
+            "heading": f"핵심 맥락 · {sec['tier']}",
+            "bullets": [
+                f"{b['doc_title']}의 '{b['heading']}' 기준은 {b['summary'][:135]}"
+                for b in sec["items"][:2]
+            ],
+            "citations": [
+                {"doc_id": b["doc_id"], "doc_title": b["doc_title"], "page_start": b["page_start"]}
+                for b in sec["items"][:2]
+            ],
+        }
+        for sec in sections[:3]
+    ]
+    action_items = [
+        {
+            "heading": "실무 점검 항목 · 기한·책임",
+            "bullets": [
+                f"[확인] {b['heading']}"
+                + (f" ({', '.join(b['key_metrics'][:2])})" if b.get("key_metrics") else "")
+                + (f" · 소관: {', '.join(b['bodies'][:2])}" if b.get("bodies") else "")
+                for sec in sections
+                for b in sec["items"][:2]
+            ][:6],
+            "citations": [
+                {"doc_id": c["doc_id"], "doc_title": c["doc_title"], "page_start": c["page_start"]}
+                for c in citations[:4]
+            ],
+        }
+    ]
+    if forms:
+        action_items.append(
+            {
+                "heading": "함께 준비할 서식 · 양식",
+                "bullets": [f"[서식] {f['title']} ({f['doc_title']} p.{f['page_start']})" for f in forms[:4]],
+                "citations": [
+                    {"doc_id": f["doc_id"], "doc_title": f["doc_title"], "page_start": f["page_start"]}
+                    for f in forms[:3]
+                ],
+            }
+        )
+
+    variants = [
+        {
+            "key": "A",
+            "label": "임원 · 의사결정 요약형",
+            "setting_tag": "5분 보고 · 결론 우선",
+            "audience": "당회 · 위원회 · 임원회의",
+            "headline": f"{topic or nb_name}: 핵심 근거 {len(ordered)}건 기반 즉시 보고안",
+            "opening": (
+                f"선택된 {len(docs)}권의 상위·하위 자료를 법규 위계순으로 교차 확인했습니다."
+                + (f" 주요 기준·기한: {', '.join(all_metrics[:3])}." if all_metrics else "")
+            ),
+            "sections": exec_sections,
+            "closing_action": "위 조항의 정족수·기한 기준을 확인해 오늘 회의에서 적용 여부를 확정해 주세요.",
+            "one_liner": f"{len(docs)}권 원문 근거 · 위계순 핵심 {len(ordered)}건 압축 보고",
+        },
+        {
+            "key": "B",
+            "label": "전체 구성원 · 공유 스토리형",
+            "setting_tag": "10분 공유 · 쉬운 설명",
+            "audience": "제직회 · 부서 모임 · 안내",
+            "headline": f"함께 이해하는 {topic or nb_name} 핵심 안내",
+            "opening": (
+                "처음 접하는 구성원도 전체 맥락과 취지를 쉽게 파악할 수 있도록 "
+                "핵심 원리부터 적용 기준까지 흐름대로 정리했습니다."
+            ),
+            "sections": story_sections,
+            "closing_action": "궁금한 사항이나 예외 사례는 관련 원문 쪽수와 함께 부서 담당자에게 확인해 주세요.",
+            "one_liner": "누구나 한 번에 이해하는 배경·핵심 원리 중심 브리핑",
+        },
+        {
+            "key": "C",
+            "label": "실무 · 체크리스트 실행형",
+            "setting_tag": "즉시 실행 · 서식 연계",
+            "audience": "행정 간사 · 실무 담당자",
+            "headline": f"{topic or nb_name} 현장 실행 체크리스트",
+            "opening": (
+                "실제 업무 처리 시 누락이 없도록 확인해야 할 기한·소관 기관·관련 서식을 순서대로 묶었습니다."
+            ),
+            "sections": action_items,
+            "closing_action": "사전 점검 항목과 첨부 서식을 모두 확인한 뒤 결재·시행을 진행해 주세요.",
+            "one_liner": f"기한·소관·서식 {len(forms[:4])}건까지 묶은 실무 체크 브리핑",
+        },
+    ]
+
     title = f"{topic} 핵심 브리핑" if topic else f"{nb_name} 핵심 브리핑 문서"
     payload = {
         "kind": "briefing",
@@ -382,6 +484,7 @@ def _build_briefing(corpus: dict[str, Any], nb_name: str) -> tuple[str, dict[str
         "key_metrics": all_metrics,
         "key_bodies": all_orgs,
         "sections": sections,
+        "variants": variants,
         "related_forms": [
             {"id": f["id"], "title": f["title"], "doc_id": f["doc_id"], "doc_title": f["doc_title"], "page_start": f["page_start"]}
             for f in forms[:6]
@@ -442,10 +545,33 @@ def _build_faq(corpus: dict[str, Any], nb_name: str) -> tuple[str, dict[str, Any
             }
         )
 
+    # Organize FAQs into 4 progressive stages (도입 → 실무 → 예외/쟁점 → 의결/후속)
+    stage_defs = [
+        (1, "1단계 · 핵심 개념 · 도입", "처음 이해할 때 반드시 확인하는 기본 기준"),
+        (2, "2단계 · 실무 적용 · 절차", "실제 진행 시 확인하는 기한·담당·절차"),
+        (3, "3단계 · 예외 · 쟁점 · 주의", "혼동하거나 누락하기 쉬운 세부 유의사항"),
+        (4, "4단계 · 의결 · 후속 조치", "최종 확정·시행·기록 보관까지 마무리"),
+    ]
+    stage_buckets: list[list[dict[str, Any]]] = [[], [], [], []]
+    for i, item in enumerate(faqs):
+        s_idx = min(3, (i * 4) // max(1, len(faqs)))
+        item["stage_no"] = s_idx + 1
+        next_q = faqs[i + 1]["question"] if i + 1 < len(faqs) else ""
+        if next_q:
+            item["follow_up_hint"] = next_q[:72]
+        stage_buckets[s_idx].append(item)
+
+    stages = [
+        {"stage_no": no, "title": st_title, "summary": st_sum, "items": stage_buckets[no - 1]}
+        for no, st_title, st_sum in stage_defs
+        if stage_buckets[no - 1]
+    ]
+
     title = f"{topic} 실무 FAQ {len(faqs)}선" if topic else f"{nb_name} 실무 FAQ {len(faqs)}선"
     payload = {
         "kind": "faq",
         "faqs": faqs,
+        "stages": stages,
         "related_forms": [
             {"id": f["id"], "title": f["title"], "doc_id": f["doc_id"], "doc_title": f["doc_title"], "page_start": f["page_start"]}
             for f in forms[:5]
@@ -553,6 +679,28 @@ def _build_study_guide(corpus: dict[str, Any], nb_name: str) -> tuple[str, dict[
                     }
                 )
 
+    # Build news-card style 3D flip cards alongside the existing multiple-choice quiz array
+    cards = [
+        {
+            "id": f"card_{i + 1}",
+            "card_no": i + 1,
+            "category_tag": (
+                "기한 · 정족수" if _DEADLINE_RE.search(q["answer"]) else ("소관 · 기관" if _BODY_ORG_RE.search(q["answer"]) else "핵심 규정")
+            ),
+            "headline": f"{q['doc_title'][:18]} · 핵심 점검 {i + 1}",
+            "question": q["prompt"],
+            "hint": q["context"][:92] + ("…" if len(q["context"]) > 92 else ""),
+            "answer": q["answer"],
+            "explanation": q["explanation"],
+            "key_quote": q["context"],
+            "doc_id": q["doc_id"],
+            "doc_title": q["doc_title"],
+            "page_start": q["page_start"],
+            "cite_idx": q["cite_idx"],
+        }
+        for i, q in enumerate(quiz)
+    ]
+
     title = f"{topic} 학습 가이드 · 퀴즈" if topic else f"{nb_name} 학습 가이드 · 퀴즈"
     payload = {
         "kind": "study_guide",
@@ -561,6 +709,7 @@ def _build_study_guide(corpus: dict[str, Any], nb_name: str) -> tuple[str, dict[
             for d in corpus["docs"][:4]
         ],
         "quiz": quiz,
+        "cards": cards,
         "glossary": glossary,
     }
     md_lines = [f"# {title}", "", "## 학습 목표"]
