@@ -408,6 +408,194 @@ def _ensure_no_consecutive_dups(slides: list[dict[str, Any]]) -> list[dict[str, 
     return slides
 
 
+def _normalize_slide_fields(
+    sl: dict[str, Any],
+    fallback_sl: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Repair AI-variant or partial slide schemas so every layout renders rich, balanced content."""
+    s = dict(sl)
+    fb = fallback_sl or {}
+    layout = str(s.get("layout") or "asymmetric_split")
+    bullets = [str(b).strip() for b in (s.get("bullets") or []) if str(b).strip()]
+    rows_raw = [r for r in (s.get("rows") or []) if isinstance(r, dict)]
+    note_sents = _split_sentences(str(s.get("speaker_notes") or ""), limit=4, max_len=78)
+
+    if layout == "process_rail":
+        raw_steps = s.get("steps") or []
+        norm_steps: list[dict[str, str]] = []
+        for idx, st in enumerate(raw_steps[:4]):
+            if isinstance(st, dict):
+                heading = str(st.get("heading") or st.get("label") or st.get("title") or f"단계 {idx + 1}").strip()
+                detail = str(st.get("detail") or st.get("desc") or "").strip()
+                num = str(st.get("num") or f"0{idx + 1}").strip()
+                norm_steps.append({"num": num, "heading": heading, "detail": detail})
+            elif str(st).strip():
+                norm_steps.append({"num": f"0{idx + 1}", "heading": _clean_line(str(st), 20), "detail": ""})
+        if not norm_steps and rows_raw:
+            for idx, r in enumerate(rows_raw[:4]):
+                norm_steps.append({
+                    "num": f"0{idx + 1}",
+                    "heading": str(r.get("label") or r.get("heading") or f"단계 {idx + 1}").strip(),
+                    "detail": str(r.get("detail") or "").strip(),
+                })
+        if not norm_steps and bullets:
+            for idx, b in enumerate(bullets[:4]):
+                norm_steps.append({"num": f"0{idx + 1}", "heading": _clean_line(b, 20), "detail": b})
+        if not norm_steps and isinstance(fb.get("steps"), list):
+            norm_steps = [dict(x) for x in fb["steps"][:4] if isinstance(x, dict)]
+        s["steps"] = norm_steps
+
+    elif layout == "comparison_matrix":
+        t_rows = [list(r) for r in (s.get("table_rows") or []) if isinstance(r, (list, tuple)) and r]
+        t_headers = [str(h).strip() for h in (s.get("table_headers") or []) if str(h).strip()]
+        if not t_rows and rows_raw:
+            if any(isinstance(r.get("values"), list) for r in rows_raw):
+                max_len = max(len(r.get("values") or []) for r in rows_raw if isinstance(r.get("values"), list))
+                t_headers = t_headers or (["구분"] + [f"유형 {i + 1}" for i in range(max_len)])
+                t_rows = [
+                    [str(r.get("label") or r.get("heading") or "").strip()]
+                    + [str(v).strip() for v in (r.get("values") or [])]
+                    for r in rows_raw[:5]
+                ]
+            else:
+                t_headers = t_headers or ["항목", "핵심 내용"]
+                t_rows = [
+                    [
+                        str(r.get("label") or r.get("heading") or "").strip(),
+                        str(r.get("detail") or "").strip(),
+                    ]
+                    for r in rows_raw[:5]
+                    if r.get("label") or r.get("detail")
+                ]
+        if not t_rows and isinstance(fb.get("table_rows"), list) and fb["table_rows"]:
+            t_rows = [list(r) for r in fb["table_rows"][:5] if isinstance(r, (list, tuple))]
+            t_headers = t_headers or [str(h) for h in (fb.get("table_headers") or [])]
+        if not t_rows and (bullets or note_sents):
+            src = bullets or note_sents
+            t_headers = t_headers or ["구분", "핵심 내용"]
+            t_rows = [[f"항목 {i + 1}", txt] for i, txt in enumerate(src[:4])]
+        if t_rows:
+            max_cols = max(len(r) for r in t_rows)
+            if not t_headers:
+                t_headers = ["항목"] + [f"기준 {i + 1}" for i in range(max(1, max_cols - 1))]
+            s["table_headers"] = t_headers
+            s["table_rows"] = t_rows
+
+    elif layout in ("contrast_duet", "two_column"):
+        left_b = [str(x).strip() for x in (s.get("left_bullets") or s.get("left") or []) if str(x).strip()]
+        right_b = [str(x).strip() for x in (s.get("right_bullets") or s.get("right") or []) if str(x).strip()]
+        if not left_b and not right_b:
+            pool: list[str] = []
+            if rows_raw:
+                pool = [
+                    f"{str(r.get('label') or '').strip()}: {str(r.get('detail') or '').strip()}".strip(": ")
+                    for r in rows_raw
+                    if r.get("label") or r.get("detail")
+                ]
+            elif bullets:
+                pool = list(bullets)
+            elif note_sents:
+                pool = list(note_sents)
+            elif isinstance(fb.get("left_bullets"), list) or isinstance(fb.get("right_bullets"), list):
+                left_b = [str(x).strip() for x in (fb.get("left_bullets") or []) if str(x).strip()]
+                right_b = [str(x).strip() for x in (fb.get("right_bullets") or []) if str(x).strip()]
+            if not left_b and not right_b and pool:
+                mid = max(1, (len(pool) + 1) // 2)
+                left_b = pool[:mid]
+                right_b = pool[mid:] or list(pool[:1])
+        s["left_bullets"] = left_b[:4]
+        s["right_bullets"] = right_b[:4]
+        if not str(s.get("left_title") or "").strip():
+            s["left_title"] = str(fb.get("left_title") or "핵심 원칙")
+        if not str(s.get("right_title") or "").strip():
+            s["right_title"] = str(fb.get("right_title") or "현장 점검")
+
+    elif layout == "visual_bar_chart":
+        bars = [b for b in (s.get("bars") or []) if isinstance(b, dict)]
+        if not bars and isinstance(fb.get("bars"), list):
+            bars = [dict(b) for b in fb["bars"][:5] if isinstance(b, dict)]
+        if bars:
+            s["bars"] = bars
+        else:
+            s["layout"] = "asymmetric_split"
+            return _normalize_slide_fields(s, fb)
+
+    elif layout == "hero_metric":
+        mv = str(s.get("metric_value") or "").strip()
+        if not mv and fb.get("metric_value"):
+            mv = str(fb["metric_value"]).strip()
+            s["metric_value"] = mv
+            if not str(s.get("metric_label") or "").strip() and fb.get("metric_label"):
+                s["metric_label"] = str(fb["metric_label"]).strip()
+        if not mv:
+            s["layout"] = "asymmetric_split"
+            return _normalize_slide_fields(s, fb)
+        if not bullets:
+            derived = [
+                f"{str(r.get('label') or '').strip()}: {str(r.get('detail') or '').strip()}".strip(": ")
+                for r in rows_raw[:3]
+                if r.get("label") or r.get("detail")
+            ]
+            if not derived and str(s.get("lead") or "").strip():
+                derived = [str(s["lead"]).strip()]
+            if not derived:
+                derived = note_sents[:2]
+            if derived:
+                s["bullets"] = derived[:3]
+
+    elif layout == "pull_quote":
+        qt = str(s.get("quote") or "").strip()
+        if not qt:
+            qt = (bullets[0] if bullets else "") or str(s.get("lead") or "").strip() or (note_sents[0] if note_sents else "")
+            if qt:
+                s["quote"] = qt
+        if not str(s.get("attribution") or "").strip() and str(s.get("citation") or "").strip():
+            s["attribution"] = str(s["citation"]).strip()
+
+    elif layout == "asymmetric_split":
+        norm_rows = [
+            {"label": str(r.get("label") or r.get("heading") or f"핵심 {i + 1}").strip(), "detail": str(r.get("detail") or r.get("desc") or "").strip()}
+            for i, r in enumerate(rows_raw[:4])
+            if r.get("label") or r.get("detail") or r.get("heading")
+        ]
+        if len(norm_rows) < 2:
+            src = bullets or note_sents
+            for i, txt in enumerate(src[:4]):
+                if len(norm_rows) >= 3:
+                    break
+                if all(r["detail"] != txt for r in norm_rows):
+                    norm_rows.append({"label": f"핵심 {i + 1}", "detail": txt})
+        if not norm_rows and isinstance(fb.get("rows"), list):
+            norm_rows = [dict(r) for r in fb["rows"][:4] if isinstance(r, dict)]
+        s["rows"] = norm_rows
+        if not str(s.get("lead") or "").strip():
+            s["lead"] = str(fb.get("lead") or (bullets[0] if bullets else "") or (note_sents[0] if note_sents else "")).strip()
+
+    return s
+
+
+def _slide_has_body(sl: dict[str, Any]) -> bool:
+    """Return True if a slide has meaningful visual/text body content for its declared layout."""
+    layout = str(sl.get("layout") or "asymmetric_split")
+    if layout in ("cover", "section_breather"):
+        return bool(str(sl.get("title") or "").strip())
+    if layout == "closing_thesis":
+        return bool(str(sl.get("title") or "").strip()) and bool(sl.get("bullets"))
+    if layout == "hero_metric":
+        return bool(str(sl.get("metric_value") or "").strip())
+    if layout == "pull_quote":
+        return bool(str(sl.get("quote") or "").strip())
+    if layout == "visual_bar_chart":
+        return bool(sl.get("bars"))
+    if layout == "comparison_matrix":
+        return bool(sl.get("table_rows"))
+    if layout == "process_rail":
+        return bool(sl.get("steps"))
+    if layout in ("contrast_duet", "two_column"):
+        return bool(sl.get("left_bullets")) or bool(sl.get("right_bullets"))
+    return bool(sl.get("rows")) or bool(sl.get("bullets"))
+
+
 # ── 3. Objective 100-Point Anti-AI Presentation Quality Scorer ───────────────
 def score_deck_quality(payload: dict[str, Any]) -> dict[str, Any]:
     """Score a slide deck objectively on 10 weighted dimensions (10 pts each = 100)."""
@@ -491,7 +679,16 @@ def score_deck_quality(payload: dict[str, Any]) -> dict[str, Any]:
         "원문 근거 연결 (Grounding)": grounding,
         "발표자 노트 (Speaker Ready)": notes_score,
     }
-    overall = round(sum(dims.values()), 1)
+    # Blank-body slide penalty: a deck with empty content slides can never pass as Grade S
+    empty_body_slides = [
+        int(s.get("slide_no") or idx)
+        for idx, s in enumerate(slides, 1)
+        if str(s.get("layout") or "") not in ("cover", "section_breather") and not _slide_has_body(s)
+    ]
+    empty_penalty = len(empty_body_slides) * 15.0
+    deductions = [f"슬라이드 {sno}번 본문 누락 (-15.0점)" for sno in empty_body_slides]
+
+    overall = max(0.0, round(sum(dims.values()) - empty_penalty, 1))
     grade = "S" if overall >= 95 else ("A+" if overall >= 90 else ("A" if overall >= 85 else ("B" if overall >= 75 else "C")))
     return {
         "overall_score": overall,
@@ -501,6 +698,8 @@ def score_deck_quality(payload: dict[str, Any]) -> dict[str, Any]:
         "consecutive_dups": dups,
         "unique_layouts": uniq,
         "reference_count": len(TOP_50_PPT_REFERENCES),
+        "empty_body_slides": empty_body_slides,
+        "deductions": deductions,
     }
 
 
@@ -964,7 +1163,8 @@ def render_flagship_pptx(artifact: dict[str, Any]) -> bytes:
         slides = [{"layout": "cover", "title": artifact.get("title", "LEXIA"), "subtitle": "", "index_tag": ""}]
 
     total_sl = min(14, len(slides))
-    for idx, sd in enumerate(slides[:14], 1):
+    for idx, raw_sd in enumerate(slides[:14], 1):
+        sd = _normalize_slide_fields(raw_sd)
         sl = prs.slides.add_slide(blank)
         layout = str(sd.get("layout") or "asymmetric_split")
         fill = sl.background.fill
@@ -1166,13 +1366,18 @@ async def enhance_flagship_deck_with_ai(
 [검증 원문]
 {dossier}
 
-[출력 JSON]
+[출력 JSON — 모든 layout은 아래 지정된 키 이름을 정확히 사용하세요]
 {{
   "slides": [
     {{"layout": "cover", "index_tag": "분류명", "title": "제목", "subtitle": "부제", "colophon": "출처", "speaker_notes": "멘트"}},
     {{"layout": "hero_metric", "index_tag": "01 핵심 기준", "metric_value": "3분의 2", "metric_label": "의결 정족수", "title": "결론형 제목", "bullets": ["근거1", "근거2"], "cite_index": 1, "speaker_notes": "멘트"}},
     {{"layout": "asymmetric_split", "index_tag": "02 구조", "title": "결론형 제목", "lead": "핵심 선언", "rows": [{{"label": "항목", "detail": "요약"}}], "cite_index": 2, "speaker_notes": "멘트"}},
-    {{"layout": "pull_quote", "index_tag": "03 원문", "title": "결론형 제목", "quote": "원문 인용문", "cite_index": 3, "speaker_notes": "멘트"}},
+    {{"layout": "visual_bar_chart", "index_tag": "03 비중", "title": "결론형 제목", "bars": [{{"label": "항목명", "pct": 100, "display": "4건", "highlight": true}}], "takeaway": "핵심 시사점", "cite_index": 2, "speaker_notes": "멘트"}},
+    {{"layout": "pull_quote", "index_tag": "04 원문", "title": "결론형 제목", "quote": "원문 인용문", "cite_index": 3, "speaker_notes": "멘트"}},
+    {{"layout": "comparison_matrix", "index_tag": "05 비교", "title": "결론형 제목", "table_headers": ["구분", "기준", "소관", "근거"], "table_rows": [["항목1", "기한", "당회", "p.10"]], "cite_index": 4, "speaker_notes": "멘트"}},
+    {{"layout": "process_rail", "index_tag": "06 절차", "title": "결론형 제목", "steps": [{{"num": "01", "heading": "단계명", "detail": "요약 설명"}}], "cite_index": 5, "speaker_notes": "멘트"}},
+    {{"layout": "section_breather", "index_tag": "02", "title": "파트 전환 제목", "subtitle": "짧은 안내", "speaker_notes": "전환 멘트"}},
+    {{"layout": "contrast_duet", "index_tag": "07 대조", "title": "결론형 제목", "left_title": "원칙 기준", "left_bullets": ["내용1", "내용2"], "right_title": "현장 점검", "right_bullets": ["내용1", "내용2"], "cite_index": 6, "speaker_notes": "멘트"}},
     {{"layout": "closing_thesis", "index_tag": "마무리", "title": "기억에 남는 마지막 문장", "bullets": ["실행1", "실행2", "실행3"], "speaker_notes": "멘트"}}
   ]
 }}"""
@@ -1180,6 +1385,13 @@ async def enhance_flagship_deck_with_ai(
     raw_slides = obj.get("slides") if isinstance(obj, dict) else None
     if not isinstance(raw_slides, list) or len(raw_slides) < 3:
         return artifact
+
+    base_slides = [s for s in (base_payload.get("slides") or []) if isinstance(s, dict)]
+    base_by_layout: dict[str, dict[str, Any]] = {}
+    for bs in base_slides:
+        bl = str(bs.get("layout") or "")
+        if bl and bl not in base_by_layout:
+            base_by_layout[bl] = bs
 
     cleaned: list[dict[str, Any]] = []
     for si, rs in enumerate(raw_slides[:14]):
@@ -1207,6 +1419,8 @@ async def enhance_flagship_deck_with_ai(
         for list_key in ("rows", "steps", "bars", "table_headers", "table_rows", "left_bullets", "right_bullets"):
             if isinstance(rs.get(list_key), list):
                 entry[list_key] = rs[list_key][:6]
+        fb_sl = base_by_layout.get(layout) or (base_slides[si] if si < len(base_slides) else None)
+        entry = _normalize_slide_fields(entry, fb_sl)
         cleaned.append(entry)
 
     if len(cleaned) < 3:

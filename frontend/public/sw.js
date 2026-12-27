@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'church-search-shell-v4';
-const ASSET_CACHE = 'church-search-assets-v4';
+const SHELL_CACHE = 'church-search-shell-v5';
+const ASSET_CACHE = 'church-search-assets-v5';
 const FONT_CACHE = 'church-search-fonts-v1';
 const SHELL_URLS = [
   '/',

@@ -958,7 +958,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
               <div className="truncate font-serif text-[11.5px] font-bold leading-tight">
                 {String(sl.title || '')}
               </div>
-              <div className="flex items-center justify-between font-mono text-[11px] opacity-70">
+              <div className="flex items-center justify-between font-mono text-[11.5px] opacity-70">
                 <span>{String(si + 1).padStart(2, '0')}</span>
                 <span className="truncate pl-1">{layout.split('_')[0]}</span>
               </div>
@@ -967,14 +967,54 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
         }
 
         const bullets = Array.isArray(sl.bullets) ? sl.bullets : [];
-        const rows = Array.isArray(sl.rows) ? (sl.rows as Array<{ label?: string; detail?: string }>) : [];
-        const steps = Array.isArray(sl.steps) ? (sl.steps as Array<{ num?: string; heading?: string; detail?: string }>) : [];
+        const rawRows = Array.isArray(sl.rows) ? (sl.rows as Array<Record<string, unknown>>) : [];
+        const rows = rawRows.map((r) => ({
+          label: String(r.label || r.heading || ''),
+          detail: String(r.detail || r.desc || ''),
+          values: Array.isArray(r.values) ? r.values.map((v) => String(v)) : undefined,
+        }));
+        const rawSteps = Array.isArray(sl.steps) ? (sl.steps as Array<Record<string, unknown>>) : [];
+        const steps = rawSteps.map((st, idx) => ({
+          num: String(st.num || `0${idx + 1}`),
+          heading: String(st.heading || st.label || st.title || `단계 ${idx + 1}`),
+          detail: String(st.detail || st.desc || ''),
+        }));
         const bars = Array.isArray(sl.bars) ? (sl.bars as Array<{ label?: string; pct?: number; display?: string; highlight?: boolean }>) : [];
         const tHeaders = Array.isArray(sl.table_headers) ? (sl.table_headers as string[]) : [];
         const tRows = Array.isArray(sl.table_rows) ? (sl.table_rows as Array<string[]>) : [];
+        const noteSents = String(sl.speaker_notes || '')
+          .split(/(?<=[.?!다요])\s+/)
+          .map((x) => x.trim())
+          .filter((x) => x.length >= 6);
+        // On-the-fly normalization for already-saved AI-variant decks
+        let effHeaders = tHeaders;
+        let effRows = tRows;
+        if (effRows.length === 0 && rows.length > 0) {
+          if (rows.some((r) => r.values && r.values.length > 0)) {
+            const maxVals = Math.max(...rows.map((r) => r.values?.length || 0));
+            effHeaders = effHeaders.length > 0 ? effHeaders : ['구분', ...Array.from({ length: maxVals }, (_, i) => `유형 ${i + 1}`)];
+            effRows = rows.map((r) => [r.label, ...(r.values || [])]);
+          } else {
+            effHeaders = effHeaders.length > 0 ? effHeaders : ['항목', '핵심 내용'];
+            effRows = rows.map((r) => [r.label, r.detail]);
+          }
+        }
         const kpis = Array.isArray(sl.kpis) ? (sl.kpis as Array<{ value?: string; label?: string }>) : [];
-        const leftBullets = Array.isArray(sl.left_bullets) ? sl.left_bullets : [];
-        const rightBullets = Array.isArray(sl.right_bullets) ? sl.right_bullets : [];
+        let leftBullets = Array.isArray(sl.left_bullets) ? sl.left_bullets.map((x) => String(x)).filter(Boolean) : [];
+        let rightBullets = Array.isArray(sl.right_bullets) ? sl.right_bullets.map((x) => String(x)).filter(Boolean) : [];
+        if (leftBullets.length === 0 && rightBullets.length === 0) {
+          const pool =
+            rows.length > 0
+              ? rows.map((r) => (r.detail ? `${r.label}: ${r.detail}` : r.label)).filter(Boolean)
+              : bullets.length > 0
+                ? bullets.map((b) => String(b)).filter(Boolean)
+                : noteSents;
+          if (pool.length > 0) {
+            const mid = Math.max(1, Math.ceil(pool.length / 2));
+            leftBullets = pool.slice(0, mid);
+            rightBullets = pool.slice(mid).length > 0 ? pool.slice(mid) : pool.slice(0, 1);
+          }
+        }
 
         return (
           <div
@@ -1119,10 +1159,10 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                     </div>
                   ) : layout === 'comparison_matrix' ? (
                     <div className="flex h-full items-center overflow-hidden">
-                      <table className={`w-full border-collapse ${large ? 'text-[13px]' : 'text-[11px]'}`}>
+                      <table className={`w-full border-collapse ${large ? 'text-[13px]' : 'text-[11.5px]'}`}>
                         <thead>
                           <tr style={{ backgroundColor: pal.accent, color: '#FFFFFF' }}>
-                            {tHeaders.slice(0, 4).map((h, hi) => (
+                            {effHeaders.slice(0, 4).map((h, hi) => (
                               <th key={hi} className={`${large ? 'px-3 py-2' : 'px-2 py-1'} text-left font-semibold`}>
                                 {String(h)}
                               </th>
@@ -1130,7 +1170,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                           </tr>
                         </thead>
                         <tbody>
-                          {tRows.slice(0, 4).map((rv, ri) => (
+                          {effRows.slice(0, 4).map((rv, ri) => (
                             <tr key={ri} style={{ backgroundColor: ri % 2 === 1 ? pal.card_bg : 'transparent', borderColor: ruleCol }} className="border-b">
                               {rv.slice(0, 4).map((val, ci) => (
                                 <td key={ci} style={{ color: pal.ink }} className={`${large ? 'px-3 py-2.5' : 'px-2 py-1'} ${ci === 0 ? 'font-semibold' : ''}`}>
@@ -1146,7 +1186,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                     <div className="flex h-full flex-col justify-center">
                       <div className={`grid gap-4 ${steps.length >= 4 ? 'grid-cols-4' : 'grid-cols-3'}`}>
                         {steps.slice(0, 4).map((st, sti) => (
-                          <div key={sti} className="space-y-2">
+                          <div key={sti} className="space-y-1.5">
                             <div style={{ color: pal.accent }} className={`font-serif font-bold leading-none ${large ? 'text-[38px]' : 'text-[20px]'}`}>
                               {String(st.num || `0${sti + 1}`)}
                             </div>
@@ -1154,12 +1194,15 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                               <span style={{ backgroundColor: pal.accent }} className="h-2.5 w-2.5 shrink-0 rounded-full" />
                               <span style={{ backgroundColor: pal.accent }} className="h-px flex-1 opacity-55" />
                             </div>
-                            <div style={{ color: pal.ink }} className={`font-bold leading-snug ${large ? 'text-[14.5px]' : 'text-[11.5px]'}`}>
+                            <div style={{ color: pal.ink }} className={`font-bold leading-snug ${large ? 'text-[14.5px]' : 'text-[12px]'}`}>
                               {String(st.heading || '')}
                             </div>
-                            {large && (
-                              <p style={{ color: pal.muted }} className="text-[12.5px] leading-relaxed line-clamp-3">
-                                {String(st.detail || '')}
+                            {Boolean(st.detail) && (
+                              <p
+                                style={{ color: pal.muted }}
+                                className={large ? 'text-[12.5px] leading-relaxed line-clamp-3' : 'text-[11.5px] leading-snug line-clamp-2'}
+                              >
+                                {String(st.detail)}
                               </p>
                             )}
                           </div>
@@ -1167,7 +1210,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                       </div>
                     </div>
                   ) : layout === 'contrast_duet' || layout === 'two_column' ? (
-                    <div className="grid h-full grid-cols-2 items-start gap-6">
+                    <div className="grid h-full grid-cols-2 items-center gap-6">
                       {[
                         { t: String(sl.left_title || '원칙 기준'), items: leftBullets },
                         { t: String(sl.right_title || '현장 점검'), items: rightBullets },
@@ -1202,16 +1245,18 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                     </div>
                   ) : (
                     /* asymmetric_split — razor hairline rows, ZERO boxed cards! */
-                    <div className="grid h-full grid-cols-12 items-start gap-6">
+                    <div className="grid h-full grid-cols-12 items-center gap-6">
                       <div className="col-span-4 pr-3">
                         <p style={{ color: pal.muted }} className={`font-serif leading-[1.6] ${large ? 'text-[17px]' : 'text-[12px] line-clamp-3'}`}>
-                          {String(sl.lead || bullets[0] || '')}
+                          {String(sl.lead || bullets[0] || noteSents[0] || '')}
                         </p>
                       </div>
                       <div style={{ borderColor: ruleCol }} className="col-span-8 divide-y border-l pl-6">
                         {(rows.length > 0
                           ? rows.slice(0, 3)
-                          : bullets.slice(0, 3).map((bt, bi) => ({ label: `핵심 ${bi + 1}`, detail: String(bt) }))
+                          : (bullets.length > 0 ? bullets : noteSents)
+                              .slice(0, 3)
+                              .map((bt, bi) => ({ label: `핵심 ${bi + 1}`, detail: String(bt) }))
                         ).map((row, ri) => (
                           <div key={ri} style={{ borderColor: ruleCol }} className={ri === 0 ? 'pb-3' : 'py-3'}>
                             <div style={{ color: pal.accent }} className={`font-bold ${large ? 'text-[14px]' : 'text-[11.5px]'}`}>

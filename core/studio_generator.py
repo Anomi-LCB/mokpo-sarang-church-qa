@@ -177,6 +177,39 @@ def _clean_snippet(raw: str, max_len: int = 240) -> str:
     return (cut or txt[:max_len]).rstrip(".,;:") + "…"
 
 
+_TOC_HEADING_RE = re.compile(r"(목\s*차|차\s*례|색\s*인|찾아보기|\bcontents\b|\bindex\b)", re.IGNORECASE)
+_TOC_SENTENCE_END_RE = re.compile(r"(다\.|한다|된다|있다|없다|이다|함\.|임\.|라\.)")
+
+
+def _is_toc_or_index_chunk(heading: str, content: str) -> bool:
+    """Detect Table-of-Contents / index / dot-leader OCR noise chunks so body clauses are preferred."""
+    h = (heading or "").strip()
+    c = (content or "").strip()
+    if h and _TOC_HEADING_RE.search(h):
+        return True
+    if not c:
+        return True
+    # Dot/bullet-leader TOC density with multiple page numbers
+    dot_leaders = c.count("•") + c.count("·") + c.count("…")
+    num_tokens = re.findall(r"\b\d{1,3}\b", c)
+    if dot_leaders >= 5 and len(num_tokens) >= 4:
+        return True
+    # Repeated OCR TOC "조" or bare "제 N" noise (not real "제32조" body text)
+    if len(re.findall(r"(?:^|\s)조(?=\s|$)", c)) >= 3:
+        return True
+    if len(re.findall(r"제\s*\d+(?!\s*[조항편장절])", c)) >= 4:
+        return True
+    # Page-number leader runs without any Korean declarative sentence ending
+    page_runs = re.findall(r"[•·.\s]\d{1,3}(?=\s*[•·.\n]|$)", c)
+    if len(page_runs) >= 6 and not _TOC_SENTENCE_END_RE.search(c):
+        return True
+    # Trailing dot-leader bullets at end of OCR lines without declarative sentence ending
+    trailing_dots = re.findall(r"[•…]\s*$", c, re.MULTILINE)
+    if len(trailing_dots) >= 2 and not _TOC_SENTENCE_END_RE.search(c):
+        return True
+    return False
+
+
 def _gather_grounded_corpus(
     db: Database,
     notebook_id: str,
@@ -227,6 +260,7 @@ def _gather_grounded_corpus(
     if len(chunks) < max_chunks:
         seen_keys = {(c["doc_id"], c["page_start"], c["heading"]) for c in chunks}
         per_doc_quota = max(2, min(8, (max_chunks - len(chunks)) // max(1, min(len(docs), 8)) + 1))
+        fetch_limit = max(24, per_doc_quota * 6)
         with db.connect() as conn:
             for d in docs[:12]:
                 if len(chunks) >= max_chunks:
@@ -241,32 +275,43 @@ def _gather_grounded_corpus(
                         page_start ASC
                     LIMIT ?
                     """,
-                    (notebook_id, d["id"], per_doc_quota * 2),
+                    (notebook_id, d["id"], fetch_limit),
                 ).fetchall()
                 added_for_doc = 0
+                toc_fallback: list[dict[str, Any]] = []
                 for r in rows:
                     if len(chunks) >= max_chunks or added_for_doc >= per_doc_quota:
                         break
-                    key = (str(r["doc_id"]), int(r["page_start"]), str(r["heading"] or "").strip())
+                    heading = str(r["heading"] or "").strip()
+                    key = (str(r["doc_id"]), int(r["page_start"]), heading)
                     if key in seen_keys:
                         continue
                     seen_keys.add(key)
-                    chunks.append(
-                        {
-                            "chunk_id": int(r["id"]),
-                            "doc_id": str(r["doc_id"]),
-                            "doc_title": str(d.get("title") or r["doc_id"]),
-                            "category": str(d.get("category") or "일반 자료"),
-                            "priority": int(d.get("priority") or 50),
-                            "page_start": int(r["page_start"]),
-                            "page_end": int(r["page_end"]),
-                            "heading": str(r["heading"] or "").strip(),
-                            "section_path": str(r["section_path"] or "").strip(),
-                            "content": _reflow_korean_text(str(r["content"] or "")),
-                            "chunk_type": str(r["chunk_type"] or "clause"),
-                        }
-                    )
+                    content_raw = str(r["content"] or "")
+                    content_reflowed = _reflow_korean_text(content_raw)
+                    item = {
+                        "chunk_id": int(r["id"]),
+                        "doc_id": str(r["doc_id"]),
+                        "doc_title": str(d.get("title") or r["doc_id"]),
+                        "category": str(d.get("category") or "일반 자료"),
+                        "priority": int(d.get("priority") or 50),
+                        "page_start": int(r["page_start"]),
+                        "page_end": int(r["page_end"]),
+                        "heading": heading,
+                        "section_path": str(r["section_path"] or "").strip(),
+                        "content": content_reflowed,
+                        "chunk_type": str(r["chunk_type"] or "clause"),
+                    }
+                    if _is_toc_or_index_chunk(heading, content_raw):
+                        toc_fallback.append(item)
+                        continue
+                    chunks.append(item)
                     added_for_doc += 1
+                if added_for_doc == 0 and toc_fallback:
+                    for item in toc_fallback[:per_doc_quota]:
+                        if len(chunks) >= max_chunks:
+                            break
+                        chunks.append(item)
 
     if not forms:
         all_forms = db.list_forms(notebook_id, doc_ids=allowed_ids, include_paths=False)

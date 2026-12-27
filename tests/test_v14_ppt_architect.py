@@ -14,12 +14,13 @@ from core.ppt_architect import (
     BANNED_AI_PHRASES,
     PPT_THEMES,
     TOP_50_PPT_REFERENCES,
+    _normalize_slide_fields,
     detect_deck_archetype,
     enhance_flagship_deck_with_ai,
     render_flagship_pptx,
     score_deck_quality,
 )
-from core.studio_generator import generate_studio_artifact
+from core.studio_generator import _is_toc_or_index_chunk, generate_studio_artifact
 
 
 def _seed_db(db_path: Path, category: str, title: str, clauses: list[tuple[str, str]]) -> Database:
@@ -156,3 +157,97 @@ def test_ai_art_director_enhancement_preserves_95_plus_and_clamps_cites(tmp_path
     assert out["mode"] == "ai:claude"
     assert out["payload"]["slides"][1]["doc_id"] == "doc_main"
     assert out["payload"]["quality_report"]["overall_score"] >= 95.0
+
+
+def test_toc_filter_distinguishes_toc_noise_from_real_clauses() -> None:
+    toc_sample = (
+        "제2조 장로직의 기원 • 장로의 권한 • 장로의 자격 • 장로의 직무 • 원로 장로 • "
+        "은퇴 장로 • 154 • 155 • 156 • 158 • 159"
+    )
+    toc_ocr_jo = "제6조 제 2 제 3 제 4 제 5 조 조 조 대회 권한과 직무 회집 보고"
+    real_clause = (
+        "제32조(장로의 자격) 장로는 만 40세 이상 된 입교인으로 무흠히 5년을 경과하고 "
+        "신앙이 돈독하며 가정과 교회에서 덕이 있는 자로 공동의회에서 3분의 2 이상 득표로 선출한다."
+    )
+    assert _is_toc_or_index_chunk("제2조", toc_sample) is True
+    assert _is_toc_or_index_chunk("제6조", toc_ocr_jo) is True
+    assert _is_toc_or_index_chunk("목차", real_clause) is True
+    assert _is_toc_or_index_chunk("제32조(장로의 자격)", real_clause) is False
+
+
+def test_normalize_slide_fields_repairs_ai_variants_and_exports_pptx() -> None:
+    pr = _normalize_slide_fields(
+        {
+            "slide_no": 4,
+            "layout": "process_rail",
+            "title": "치리는 당회의 조직에서 출발합니다",
+            "steps": [{"label": "치리회", "detail": "성질과 관할"}, {"title": "당회 조직", "desc": "조직과 성수"}],
+        }
+    )
+    assert pr["steps"][0]["heading"] == "치리회"
+    assert pr["steps"][0]["num"] == "01"
+    assert pr["steps"][1]["heading"] == "당회 조직"
+    assert pr["steps"][1]["detail"] == "조직과 성수"
+
+    cm = _normalize_slide_fields(
+        {
+            "slide_no": 6,
+            "layout": "comparison_matrix",
+            "title": "사직과 사면 구분",
+            "rows": [
+                {"label": "사면", "values": ["자유 사면", "권고 사면"]},
+                {"label": "사직", "values": ["자유 사직", "권고 사직"]},
+            ],
+        }
+    )
+    assert cm["table_headers"] == ["구분", "유형 1", "유형 2"]
+    assert cm["table_rows"] == [["사면", "자유 사면", "권고 사면"], ["사직", "자유 사직", "권고 사직"]]
+
+    cd = _normalize_slide_fields(
+        {
+            "slide_no": 7,
+            "layout": "contrast_duet",
+            "title": "교단 헌법과 교회 정관",
+            "speaker_notes": "정관 항목은 시행세칙과 연결됩니다. 두 문서의 상하 관계는 본문 조항으로 확인합니다.",
+        }
+    )
+    assert len(cd["left_bullets"]) >= 1
+    assert len(cd["right_bullets"]) >= 1
+
+    art = {
+        "title": "테스트 덱",
+        "payload": {
+            "theme_id": "swiss_vermilion",
+            "slides": [
+                {"slide_no": 1, "layout": "cover", "title": "테스트 표지", "subtitle": "부제"},
+                pr,
+                cm,
+                cd,
+            ],
+        },
+    }
+    pptx_bytes = render_flagship_pptx(art)
+    assert len(pptx_bytes) > 5000
+    prs = Presentation(io.BytesIO(pptx_bytes))
+    assert len(prs.slides) == 4
+    assert any(any(sh.has_table for sh in sl.shapes) for sl in prs.slides)
+
+
+def test_score_deck_quality_penalizes_blank_body_slides() -> None:
+    payload = {
+        "theme_id": "swiss_vermilion",
+        "theme_palette": PPT_THEMES["swiss_vermilion"],
+        "archetype_id": "governance_monograph",
+        "slides": [
+            {"slide_no": 1, "layout": "cover", "title": "제목", "speaker_notes": "충분히 긴 발표자 노트입니다."},
+            {"slide_no": 2, "layout": "hero_metric", "metric_value": "3분의 2", "title": "핵심 정족수", "bullets": ["근거1"], "citation": "헌법 p.10", "speaker_notes": "충분히 긴 발표자 노트입니다."},
+            {"slide_no": 3, "layout": "contrast_duet", "title": "빈 슬라이드 테스트", "citation": "헌법 p.12", "speaker_notes": "충분히 긴 발표자 노트입니다."},
+            {"slide_no": 4, "layout": "comparison_matrix", "title": "빈 비교표 테스트", "citation": "헌법 p.13", "speaker_notes": "충분히 긴 발표자 노트입니다."},
+            {"slide_no": 5, "layout": "closing_thesis", "title": "마무리 결론", "bullets": ["실행1"], "speaker_notes": "충분히 긴 발표자 노트입니다."},
+        ],
+    }
+    rep = score_deck_quality(payload)
+    assert rep["overall_score"] < 90.0
+    assert rep["grade"] != "S"
+    assert rep["empty_body_slides"] == [3, 4]
+    assert len(rep["deductions"]) == 2
