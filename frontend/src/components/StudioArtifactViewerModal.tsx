@@ -8,10 +8,14 @@ import {
   Download,
   Eye,
   Headphones,
+  Image as ImageIcon,
+  Maximize2,
+  Minimize2,
   Network,
   Pause,
   Play,
   Printer,
+  RefreshCw,
   RotateCw,
   ShieldCheck,
   SkipBack,
@@ -19,7 +23,8 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { triggerTicketDownload } from '../api';
+import { api, triggerTicketDownload } from '../api';
+import { AuthImg } from './ui/AuthImg';
 import type { StudioArtifactDetail, StudioArtifactType } from '../types';
 
 interface Props {
@@ -103,12 +108,13 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [liveArtifact, setLiveArtifact] = useState<StudioArtifactDetail>(artifact);
 
   // Audio Overview TTS player state
   const dialogue = useMemo<DialogueTurn[]>(() => {
-    const d = artifact.payload?.dialogue;
+    const d = liveArtifact.payload?.dialogue;
     return Array.isArray(d) ? (d as DialogueTurn[]) : [];
-  }, [artifact.payload]);
+  }, [liveArtifact.payload]);
   const [playing, setPlaying] = useState(false);
   const [activeTurnIdx, setActiveTurnIdx] = useState(0);
   const [speechRate, setSpeechRate] = useState(1.0);
@@ -132,16 +138,20 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     String(artifact.payload?.default_variant || 'A')
   );
 
-  // Slide Deck viewer state (focus vs grid + speaker notes + live theme override)
+  // Slide Deck viewer state (focus vs grid + speaker notes + live theme override + fullscreen)
   const [slideViewMode, setSlideViewMode] = useState<'focus' | 'grid'>('focus');
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [showSpeakerNotes, setShowSpeakerNotes] = useState(true);
   const [overrideThemeId, setOverrideThemeId] = useState<string>('');
+  const [isSlideFullscreen, setIsSlideFullscreen] = useState(false);
+  const [regenSlideNo, setRegenSlideNo] = useState<number | null>(null);
+  const [slideArtError, setSlideArtError] = useState<string>('');
 
   // Progressive FAQ open/closed state
   const [openFaqIds, setOpenFaqIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
+    setLiveArtifact(artifact);
     setBriefingVariantKey(String(artifact.payload?.default_variant || 'A'));
     setActiveCardIdx(0);
     setFlippedCardIds({});
@@ -150,21 +160,34 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     setOpenFaqIds({});
     setActiveSlideIdx(0);
     setOverrideThemeId('');
+    setIsSlideFullscreen(false);
+    setRegenSlideNo(null);
+    setSlideArtError('');
     setSelectedLeaf(null);
-  }, [artifact.id]);
+  }, [artifact]);
 
   useEffect(() => {
-    const slidesLen = Array.isArray(artifact.payload?.slides)
-      ? artifact.payload.slides.length
+    const slidesLen = Array.isArray(liveArtifact.payload?.slides)
+      ? liveArtifact.payload.slides.length
       : 0;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (isSlideFullscreen) {
+          setIsSlideFullscreen(false);
+          return;
+        }
         onClose();
         return;
       }
-      if (artifact.artifact_type === 'visual_deck' && slidesLen > 0) {
+      if (liveArtifact.artifact_type === 'visual_deck' && slidesLen > 0) {
+        const tag = (e.target as HTMLElement | null)?.tagName || '';
+        const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
         if (e.key === 'ArrowRight') setActiveSlideIdx((i) => Math.min(slidesLen - 1, i + 1));
         if (e.key === 'ArrowLeft') setActiveSlideIdx((i) => Math.max(0, i - 1));
+        if (!typing && (e.key === 'f' || e.key === 'F')) {
+          setSlideViewMode('focus');
+          setIsSlideFullscreen((v) => !v);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -174,7 +197,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
         window.speechSynthesis.cancel();
       }
     };
-  }, [onClose, artifact.artifact_type, artifact.payload]);
+  }, [onClose, isSlideFullscreen, liveArtifact.artifact_type, liveArtifact.payload]);
 
   const stopSpeech = () => {
     playingRef.current = false;
@@ -240,9 +263,26 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     );
   };
 
-  const p = artifact.payload || {};
-  const kind = String(p.kind || artifact.artifact_type);
-  const exportsList = TYPE_EXPORTS[artifact.artifact_type] || ['md', 'docx'];
+  const handleRegenSlideImage = async (slideNo: number, prompt?: string) => {
+    setRegenSlideNo(slideNo);
+    setSlideArtError('');
+    try {
+      const res = await api.regenerateStudioSlideImage(liveArtifact.id, {
+        slide_no: slideNo,
+        prompt,
+        use_ai: true,
+      });
+      if (res.artifact) setLiveArtifact(res.artifact);
+    } catch {
+      setSlideArtError('이미지 재생성에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setRegenSlideNo(null);
+    }
+  };
+
+  const p = liveArtifact.payload || {};
+  const kind = String(p.kind || liveArtifact.artifact_type);
+  const exportsList = TYPE_EXPORTS[liveArtifact.artifact_type] || ['md', 'docx'];
 
   const renderCitationButton = (docId: string, docTitle: string, pageStart: number, excerpt?: string) => (
     <button
@@ -935,6 +975,10 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
         ? (p.quality_report as { overall_score?: number; grade?: string })
         : null;
       const archetypeLabel = String(p.archetype_label || '');
+      const toolkitBadges =
+        p.visual_toolkit && typeof p.visual_toolkit === 'object' && Array.isArray((p.visual_toolkit as { badges?: string[] }).badges)
+          ? ((p.visual_toolkit as { badges?: string[] }).badges || [])
+          : [];
 
       const renderSlideCard = (sl: Record<string, unknown>, si: number, mode: 'stage' | 'grid' | 'thumb') => {
         const layout = String(sl.layout || (si === 0 ? 'cover' : 'asymmetric_split'));
@@ -1243,6 +1287,316 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                         </div>
                       ))}
                     </div>
+                  ) : layout === 'image_spotlight' ? (
+                    (() => {
+                      const imgUrl = String(sl.image_url || '');
+                      const slideNoNum = Number(sl.slide_no || si + 1);
+                      const isRegen = regenSlideNo === slideNoNum;
+                      return (
+                        <div className="grid h-full grid-cols-12 items-center gap-5">
+                          <div className="col-span-7 flex h-full flex-col justify-center">
+                            <div
+                              style={{ borderColor: ruleCol, backgroundColor: pal.card_bg }}
+                              className="relative aspect-[16/9] w-full overflow-hidden rounded-lg border"
+                            >
+                              {imgUrl ? (
+                                <AuthImg
+                                  src={imgUrl}
+                                  alt={String(sl.title || '슬라이드 비주얼')}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center gap-2 text-[12px]" style={{ color: pal.muted }}>
+                                  <ImageIcon className="h-4 w-4" />
+                                  <span>에디토리얼 비주얼 준비 중</span>
+                                </div>
+                              )}
+                              {large && (
+                                <button
+                                  type="button"
+                                  disabled={isRegen}
+                                  onClick={() => void handleRegenSlideImage(slideNoNum, String(sl.image_prompt || ''))}
+                                  title="AI 이미지 새로 생성 (Gemini Nano Banana)"
+                                  style={{ backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#FFFFFF' }}
+                                  className="lx-focus-ring absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold backdrop-blur-sm transition hover:opacity-95 disabled:opacity-55"
+                                >
+                                  <RefreshCw className={`h-3 w-3 ${isRegen ? 'animate-spin' : ''}`} />
+                                  <span>{isRegen ? '생성 중…' : 'AI 이미지 새로고침'}</span>
+                                </button>
+                              )}
+                            </div>
+                            {Boolean(sl.image_caption) && (
+                              <p style={{ color: pal.muted }} className="mt-1.5 truncate text-[11.5px]">
+                                {String(sl.image_caption)}
+                                {String(sl.image_engine || '').startsWith('gemini:') ? ' · AI 생성' : ''}
+                              </p>
+                            )}
+                          </div>
+                          <div className="col-span-5 space-y-3">
+                            <p style={{ color: pal.ink }} className={`font-serif font-bold leading-[1.42] ${large ? 'text-[17px]' : 'text-[12px] line-clamp-2'}`}>
+                              {String(sl.lead || bullets[0] || '')}
+                            </p>
+                            <div style={{ backgroundColor: pal.accent }} className="h-[1.5px] w-16" />
+                            <ul className="space-y-2">
+                              {bullets.slice(0, 3).map((bt, bi) => (
+                                <li
+                                  key={bi}
+                                  style={{ color: pal.ink, borderColor: ruleCol }}
+                                  className={`border-b pb-2 last:border-b-0 ${large ? 'text-[13px] leading-relaxed' : 'text-[11.5px] leading-snug line-clamp-1'}`}
+                                >
+                                  — {String(bt)}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : layout === 'donut_composition' ? (
+                    (() => {
+                      const segs = Array.isArray(sl.segments)
+                        ? (sl.segments as Array<{ label?: string; value?: number; pct?: number; display?: string }>)
+                        : [];
+                      const segColors = [pal.accent, pal.kicker, pal.muted, pal.bar_muted || pal.card_border, pal.rule];
+                      const r = 40;
+                      const circ = 2 * Math.PI * r;
+                      let acc = 0;
+                      return (
+                        <div className="grid h-full grid-cols-12 items-center gap-6">
+                          <div className="col-span-5 flex items-center justify-center">
+                            <svg viewBox="0 0 120 120" className={large ? 'h-[230px] w-[230px]' : 'h-[120px] w-[120px]'}>
+                              <circle cx="60" cy="60" r={r} fill="none" stroke={pal.bar_muted || pal.rule} strokeWidth="16" />
+                              {segs.slice(0, 5).map((sg, idxS) => {
+                                const pct = Math.max(4, Math.min(100, Number(sg.pct || 20)));
+                                const dash = (pct / 100) * circ;
+                                const offset = -acc;
+                                acc += dash;
+                                return (
+                                  <circle
+                                    key={idxS}
+                                    cx="60"
+                                    cy="60"
+                                    r={r}
+                                    fill="none"
+                                    stroke={segColors[idxS % segColors.length]}
+                                    strokeWidth="16"
+                                    strokeDasharray={`${dash} ${circ}`}
+                                    strokeDashoffset={offset}
+                                    transform="rotate(-90 60 60)"
+                                  />
+                                );
+                              })}
+                              <text x="60" y="57" textAnchor="middle" fill={pal.ink} fontSize={large ? '15' : '16'} fontWeight="700" fontFamily="serif">
+                                {String(sl.center_value || '')}
+                              </text>
+                              <text x="60" y="71" textAnchor="middle" fill={pal.muted} fontSize="11.5">
+                                {String(sl.center_label || '').slice(0, 8)}
+                              </text>
+                            </svg>
+                          </div>
+                          <div style={{ borderColor: ruleCol }} className="col-span-7 space-y-2.5 border-l pl-6">
+                            {segs.slice(0, 4).map((sg, idxS) => (
+                              <div key={idxS} className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span
+                                    style={{ backgroundColor: segColors[idxS % segColors.length] }}
+                                    className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                                  />
+                                  <span style={{ color: pal.ink }} className={`truncate ${idxS === 0 ? 'font-bold' : 'font-medium'} ${large ? 'text-[14px]' : 'text-[11.5px]'}`}>
+                                    {String(sg.label || '')}
+                                  </span>
+                                </div>
+                                <span style={{ color: idxS === 0 ? pal.accent : pal.muted }} className={`shrink-0 font-mono font-bold tabular-nums-safe ${large ? 'text-[13.5px]' : 'text-[11.5px]'}`}>
+                                  {Number(sg.pct || 0)}%
+                                </span>
+                              </div>
+                            ))}
+                            {Boolean(sl.takeaway) && (
+                              <p style={{ color: pal.accent, borderColor: ruleCol }} className={`border-t pt-2.5 font-semibold ${large ? 'text-[13px]' : 'text-[11.5px] line-clamp-1'}`}>
+                                {String(sl.takeaway)}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : layout === 'stat_trio' ? (
+                    (() => {
+                      const items = Array.isArray(sl.items)
+                        ? (sl.items as Array<{ value?: string; label?: string; pct?: number; source?: string }>)
+                        : [];
+                      const rr = 22;
+                      const cc = 2 * Math.PI * rr;
+                      return (
+                        <div className="grid h-full grid-cols-3 items-center gap-5">
+                          {items.slice(0, 3).map((it, ii) => {
+                            const pct = Math.max(15, Math.min(100, Number(it.pct || 75)));
+                            const col = ii === 0 ? pal.accent : ii === 1 ? pal.kicker : pal.muted;
+                            return (
+                              <div key={ii} style={{ borderColor: ruleCol }} className={ii > 0 ? 'border-l pl-5' : 'pl-1'}>
+                                <svg viewBox="0 0 56 56" className={large ? 'h-14 w-14' : 'h-9 w-9'}>
+                                  <circle cx="28" cy="28" r={rr} fill="none" stroke={pal.bar_muted || ruleCol} strokeWidth="5" />
+                                  <circle
+                                    cx="28"
+                                    cy="28"
+                                    r={rr}
+                                    fill="none"
+                                    stroke={col}
+                                    strokeWidth="5"
+                                    strokeDasharray={`${(pct / 100) * cc} ${cc}`}
+                                    strokeLinecap="round"
+                                    transform="rotate(-90 28 28)"
+                                  />
+                                  <text x="28" y="32" textAnchor="middle" fill={col} fontSize="11.5" fontWeight="700">
+                                    {pct}%
+                                  </text>
+                                </svg>
+                                <div style={{ color: ii === 0 ? pal.accent : pal.ink }} className={`mt-3 font-serif font-bold leading-none ${large ? 'text-[36px] sm:text-[42px]' : 'text-[20px]'}`}>
+                                  {String(it.value || '')}
+                                </div>
+                                <div style={{ backgroundColor: col }} className="my-2.5 h-[1.5px] w-14" />
+                                <div style={{ color: pal.ink }} className={`font-semibold leading-snug ${large ? 'text-[14px]' : 'text-[11.5px] line-clamp-1'}`}>
+                                  {String(it.label || '')}
+                                </div>
+                                {Boolean(it.source) && (
+                                  <div style={{ color: pal.muted }} className="mt-1 font-mono text-[11.5px]">
+                                    {String(it.source)}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()
+                  ) : layout === 'hierarchy_tree' ? (
+                    (() => {
+                      const branches = Array.isArray(sl.branches)
+                        ? (sl.branches as Array<{ title?: string; sub?: string; badge?: string }>)
+                        : [];
+                      const nBr = Math.max(1, Math.min(4, branches.length));
+                      const bw = 540 / nBr;
+                      return (
+                        <div className="flex h-full items-center justify-center">
+                          <svg viewBox="0 0 600 220" className="h-full w-full max-w-[780px]">
+                            <rect x="195" y="14" width="210" height="58" rx="10" fill={pal.accent} />
+                            <text x="300" y="39" textAnchor="middle" fill="#FFFFFF" fontSize="14" fontWeight="700">
+                              {String(sl.root || '핵심 체계').slice(0, 14)}
+                            </text>
+                            <text x="300" y="58" textAnchor="middle" fill="rgba(255,255,255,0.82)" fontSize="11.5">
+                              {String(sl.root_sub || '').slice(0, 18)}
+                            </text>
+                            <line x1="300" y1="72" x2="300" y2="104" stroke={pal.accent} strokeWidth="2" />
+                            {nBr > 1 && (
+                              <line
+                                x1={30 + bw / 2}
+                                y1="104"
+                                x2={30 + (nBr - 1) * bw + bw / 2}
+                                y2="104"
+                                stroke={pal.accent}
+                                strokeWidth="2"
+                              />
+                            )}
+                            {branches.slice(0, nBr).map((br, bi) => {
+                              const cx = 30 + bi * bw + bw / 2;
+                              const cw = Math.max(96, bw - 16);
+                              return (
+                                <g key={bi}>
+                                  <line x1={cx} y1="104" x2={cx} y2="128" stroke={pal.accent} strokeWidth="2" />
+                                  <rect x={cx - cw / 2} y="128" width={cw} height="76" rx="8" fill={pal.card_bg} stroke={ruleCol} strokeWidth="1.2" />
+                                  <rect x={cx - cw / 2} y="128" width={cw} height="4" rx="2" fill={bi === 0 ? pal.kicker : pal.accent} />
+                                  <text x={cx} y="156" textAnchor="middle" fill={pal.ink} fontSize="12.5" fontWeight="700">
+                                    {String(br.title || '').slice(0, 11)}
+                                  </text>
+                                  <text x={cx} y="176" textAnchor="middle" fill={pal.muted} fontSize="11.5">
+                                    {String(br.sub || '').slice(0, 12)}
+                                  </text>
+                                  {Boolean(br.badge) && (
+                                    <text x={cx} y="194" textAnchor="middle" fill={pal.accent} fontSize="11.5" fontWeight="600">
+                                      {String(br.badge)}
+                                    </text>
+                                  )}
+                                </g>
+                              );
+                            })}
+                          </svg>
+                        </div>
+                      );
+                    })()
+                  ) : layout === 'quadrant_matrix' ? (
+                    (() => {
+                      const quads = Array.isArray(sl.quadrants)
+                        ? (sl.quadrants as Array<{ pos?: string; title?: string; items?: string[]; focus?: boolean }>)
+                        : [];
+                      return (
+                        <div className="flex h-full flex-col justify-center gap-1.5">
+                          <div style={{ color: pal.muted }} className="text-[11.5px] font-semibold">
+                            {String(sl.y_axis || '↑ 규범 중요도')}
+                          </div>
+                          <div className="relative grid flex-1 grid-cols-2 grid-rows-2 gap-0 overflow-hidden rounded-lg border" style={{ borderColor: ruleCol }}>
+                            {quads.slice(0, 4).map((q, qi) => (
+                              <div
+                                key={qi}
+                                style={{
+                                  backgroundColor: q.focus ? pal.accent_soft : 'transparent',
+                                  borderColor: ruleCol,
+                                }}
+                                className={`flex flex-col justify-center px-4 py-2.5 ${qi % 2 === 0 ? 'border-r' : ''} ${qi < 2 ? 'border-b' : ''}`}
+                              >
+                                <div style={{ color: q.focus ? pal.accent : pal.ink }} className={`font-bold ${large ? 'text-[14.5px]' : 'text-[12px]'}`}>
+                                  {String(q.title || '')}
+                                </div>
+                                {(q.items || []).slice(0, 2).map((itQ, idxQ) => (
+                                  <div key={idxQ} style={{ color: pal.ink }} className={`mt-1 line-clamp-1 ${large ? 'text-[12.5px]' : 'text-[11.5px]'}`}>
+                                    — {String(itQ)}
+                                  </div>
+                                ))}
+                              </div>
+                            ))}
+                          </div>
+                          <div style={{ color: pal.muted }} className="text-right text-[11.5px] font-semibold">
+                            {String(sl.x_axis || '절차 복잡도 →')}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : layout === 'decision_flow' ? (
+                    <div className="flex h-full flex-col items-center justify-center gap-2">
+                      <svg viewBox="0 0 640 190" className="h-full w-full max-w-[780px]">
+                        <rect x="14" y="64" width="142" height="62" rx="10" fill={pal.card_bg} stroke={pal.accent} strokeWidth="2" />
+                        <text x="85" y="99" textAnchor="middle" fill={pal.ink} fontSize="13" fontWeight="700">
+                          {String(sl.start || '안건 접수').slice(0, 12)}
+                        </text>
+                        <line x1="156" y1="95" x2="205" y2="95" stroke={pal.accent} strokeWidth="2.2" />
+                        <polygon points="285,32 365,95 285,158 205,95" fill={pal.accent} />
+                        <text x="285" y="99" textAnchor="middle" fill="#FFFFFF" fontSize="12.5" fontWeight="700">
+                          {String(sl.gate || '요건 충족?').slice(0, 11)}
+                        </text>
+                        <line x1="365" y1="95" x2="405" y2="95" stroke={pal.accent} strokeWidth="2.2" />
+                        <line x1="405" y1="48" x2="405" y2="142" stroke={pal.accent} strokeWidth="2" />
+                        <line x1="405" y1="48" x2="452" y2="48" stroke={pal.accent} strokeWidth="2.2" />
+                        <line x1="405" y1="142" x2="452" y2="142" stroke={pal.kicker} strokeWidth="2.2" />
+                        <text x="428" y="38" textAnchor="middle" fill={pal.accent} fontSize="11.5" fontWeight="700">
+                          {String(sl.yes_label || '충족')}
+                        </text>
+                        <text x="428" y="160" textAnchor="middle" fill={pal.kicker} fontSize="11.5" fontWeight="700">
+                          {String(sl.no_label || '보완')}
+                        </text>
+                        <rect x="452" y="18" width="174" height="60" rx="10" fill={pal.accent_soft} stroke={pal.accent} strokeWidth="1.6" />
+                        <text x="539" y="53" textAnchor="middle" fill={pal.accent} fontSize="12.5" fontWeight="700">
+                          {String(sl.yes_outcome || '승인 · 시행').slice(0, 14)}
+                        </text>
+                        <rect x="452" y="112" width="174" height="60" rx="10" fill={pal.card_bg} stroke={pal.kicker} strokeWidth="1.6" />
+                        <text x="539" y="147" textAnchor="middle" fill={pal.ink} fontSize="12.5" fontWeight="600">
+                          {String(sl.no_outcome || '재검토').slice(0, 14)}
+                        </text>
+                      </svg>
+                      {Boolean(sl.detail) && large && (
+                        <p style={{ color: pal.muted }} className="line-clamp-1 text-[12.5px]">
+                          {String(sl.detail)}
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     /* asymmetric_split — razor hairline rows, ZERO boxed cards! */
                     <div className="grid h-full grid-cols-12 items-center gap-6">
@@ -1304,6 +1658,18 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                   품질 {qReport.overall_score.toFixed(1)}점 ({qReport.grade || 'S'})
                 </span>
               )}
+              {toolkitBadges.length > 0 && (
+                <span className="hidden items-center gap-1 md:inline-flex">
+                  {toolkitBadges.slice(0, 5).map((bd) => (
+                    <span
+                      key={bd}
+                      className="rounded-md border border-lx-border bg-lx-elevated px-1.5 py-0.5 text-[11.5px] font-medium text-lx-ink-2"
+                    >
+                      {bd}
+                    </span>
+                  ))}
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1" title="실시간 테마 미리보기 전환">
@@ -1355,8 +1721,68 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                   노트
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSlideViewMode('focus');
+                  setIsSlideFullscreen((v) => !v);
+                }}
+                title="전체화면 발표 모드 (단축키 F)"
+                className="lx-focus-ring inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink transition hover:bg-lx-hover"
+              >
+                {isSlideFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                <span>전체화면</span>
+              </button>
             </div>
           </div>
+          {slideArtError && (
+            <div className="rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-[12px] text-lx-danger-ink">
+              {slideArtError}
+            </div>
+          )}
+
+          {isSlideFullscreen && curSlide && (
+            <div
+              className="fixed inset-0 z-[95] flex flex-col items-center justify-center bg-black/95 p-4 sm:p-8"
+              onClick={() => setIsSlideFullscreen(false)}
+            >
+              <div className="w-full max-w-[1280px]" onClick={(e) => e.stopPropagation()}>
+                {renderSlideCard(curSlide, safeIdx, 'stage')}
+              </div>
+              <div
+                className="mt-4 flex items-center gap-3 rounded-full border border-white/15 bg-black/70 px-4 py-2 text-[12px] text-white"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  disabled={safeIdx <= 0}
+                  onClick={() => setActiveSlideIdx((i) => Math.max(0, i - 1))}
+                  className="lx-focus-ring rounded px-2 py-0.5 hover:bg-white/15 disabled:opacity-40"
+                >
+                  ← 이전
+                </button>
+                <span className="font-mono tabular-nums-safe">
+                  {safeIdx + 1} / {slides.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeIdx >= slides.length - 1}
+                  onClick={() => setActiveSlideIdx((i) => Math.min(slides.length - 1, i + 1))}
+                  className="lx-focus-ring rounded px-2 py-0.5 hover:bg-white/15 disabled:opacity-40"
+                >
+                  다음 →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSlideFullscreen(false)}
+                  className="lx-focus-ring inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-0.5 font-semibold hover:bg-white/25"
+                >
+                  <Minimize2 className="h-3 w-3" />
+                  닫기 (Esc)
+                </button>
+              </div>
+            </div>
+          )}
 
           {slideViewMode === 'focus' && curSlide ? (
             <div className="space-y-3">

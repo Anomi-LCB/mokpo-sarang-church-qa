@@ -11,10 +11,17 @@ from pydantic import BaseModel, Field
 
 from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
+from core.ppt_visual_tools import (
+    generate_slide_artwork_file,
+    get_studio_media_dir,
+    is_safe_media_filename,
+    summarize_visual_toolkit,
+)
 from core.studio_ai import (
     enhance_studio_artifact_with_ai,
     export_artifact_quiz_html,
     get_studio_customize_meta,
+    _persist_artifact_update,
 )
 from core.studio_generator import (
     STUDIO_ARTIFACT_TYPES,
@@ -72,6 +79,77 @@ class StudioBatchGenerateReq(BaseModel):
 class StudioUpdateReq(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     pinned: bool | None = None
+
+
+class StudioSlideImageReq(BaseModel):
+    slide_no: int = Field(..., ge=1, le=20)
+    prompt: str = Field(default="", max_length=600)
+    use_ai: bool = True
+
+
+@router.get("/api/studio/media/{filename}")
+async def api_get_studio_media(
+    filename: str,
+    _: AuthUser = Depends(require_user),
+) -> Response:
+    if not is_safe_media_filename(filename):
+        raise HTTPException(status_code=400, detail="유효하지 않은 미디어 파일명입니다.")
+    media_dir = get_studio_media_dir().resolve()
+    target = (media_dir / filename).resolve()
+    if not str(target).startswith(str(media_dir)) or not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="미디어 파일을 찾을 수 없습니다.")
+    return Response(
+        content=target.read_bytes(),
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
+@router.post("/api/studio/artifacts/{artifact_id}/slide-image")
+async def api_regenerate_studio_slide_image(
+    artifact_id: str,
+    body: StudioSlideImageReq,
+    request: Request,
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    art = await asyncio.to_thread(get_studio_artifact, db, artifact_id)
+    if not art or art.get("artifact_type") != "visual_deck":
+        raise HTTPException(status_code=404, detail="슬라이드 덱을 찾을 수 없습니다.")
+    payload = dict(art.get("payload") or {})
+    slides = list(payload.get("slides") or [])
+    target_sl = None
+    for idx, sl in enumerate(slides, 1):
+        if int(sl.get("slide_no") or idx) == body.slide_no:
+            target_sl = sl
+            break
+    if target_sl is None:
+        raise HTTPException(status_code=404, detail="해당 번호의 슬라이드를 찾을 수 없습니다.")
+    theme_id = str(payload.get("theme_id") or payload.get("selected_format") or "keynote_ivory")
+    arch_id = str(payload.get("archetype_id") or "governance_monograph")
+    res = await generate_slide_artwork_file(
+        db=db,
+        artifact_id=artifact_id,
+        slide_no=body.slide_no,
+        theme_id=theme_id,
+        archetype_id=arch_id,
+        title=str(target_sl.get("title") or art.get("title") or "LEXIA"),
+        context_text=str(target_sl.get("lead") or target_sl.get("image_caption") or ""),
+        use_ai=body.use_ai,
+        custom_prompt=body.prompt or str(target_sl.get("image_prompt") or ""),
+    )
+    target_sl.update(res)
+    payload["slides"] = slides
+    payload["visual_toolkit"] = summarize_visual_toolkit(slides)
+    updated = _persist_artifact_update(
+        db,
+        art,
+        payload,
+        str(art.get("markdown_text") or ""),
+        str(art.get("mode") or "offline_instant"),
+        float(art.get("generation_ms") or 0.0),
+    )
+    return {"ok": True, "artifact": updated}
 
 
 @router.get("/api/studio/types")

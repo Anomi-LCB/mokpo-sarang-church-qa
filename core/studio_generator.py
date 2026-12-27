@@ -1365,6 +1365,14 @@ def generate_studio_artifact(
     art_id = f"art_{uuid.uuid4().hex[:12]}"
     ts = now_iso()
 
+    if artifact_type == "visual_deck":
+        try:
+            from core.ppt_visual_tools import ensure_deck_artwork_files_sync
+
+            payload = ensure_deck_artwork_files_sync(art_id, payload)
+        except Exception:
+            pass
+
     record = {
         "id": art_id,
         "notebook_id": notebook_id,

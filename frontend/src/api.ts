@@ -1932,4 +1932,12 @@ export const api = {
     reqJson<{ ok: boolean }>(`/api/studio/artifacts/${encodeURIComponent(artifactId)}`, {
       method: 'DELETE',
     }),
+  regenerateStudioSlideImage: (
+    artifactId: string,
+    body: { slide_no: number; prompt?: string; use_ai?: boolean }
+  ) =>
+    reqJson<{ ok: boolean; artifact: StudioArtifactDetail }>(
+      `/api/studio/artifacts/${encodeURIComponent(artifactId)}/slide-image`,
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
 };

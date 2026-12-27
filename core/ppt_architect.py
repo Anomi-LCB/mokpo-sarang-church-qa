@@ -20,11 +20,23 @@ Enforces strict Anti-AI rules:
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import re
 import time
 from collections import Counter
 from typing import Any
+
+from core.ppt_visual_tools import (
+    build_slide_art_prompt,
+    extract_autonomous_visual_specs,
+    generate_qr_png_bytes,
+    generate_slide_artwork_file,
+    get_studio_media_dir,
+    is_safe_media_filename,
+    render_editorial_fallback_png,
+    summarize_visual_toolkit,
+)
 
 from core.llm import run_ai_json_task
 
@@ -228,6 +240,12 @@ VALID_FLAGSHIP_LAYOUTS = (
     "contrast_duet",
     "section_breather",
     "closing_thesis",
+    "image_spotlight",
+    "donut_composition",
+    "stat_trio",
+    "hierarchy_tree",
+    "quadrant_matrix",
+    "decision_flow",
 )
 
 BANNED_AI_PHRASES = (
@@ -571,6 +589,129 @@ def _normalize_slide_fields(
         if not str(s.get("lead") or "").strip():
             s["lead"] = str(fb.get("lead") or (bullets[0] if bullets else "") or (note_sents[0] if note_sents else "")).strip()
 
+    elif layout == "image_spotlight":
+        if not bullets:
+            derived = [
+                str(r.get("detail") or r.get("label") or "").strip()
+                for r in rows_raw[:3]
+                if r.get("detail") or r.get("label")
+            ] or note_sents[:3] or list(fb.get("bullets") or [])
+            s["bullets"] = [str(x).strip() for x in derived[:3] if str(x).strip()]
+        if not str(s.get("lead") or "").strip():
+            s["lead"] = str(fb.get("lead") or (s["bullets"][0] if s.get("bullets") else "") or s.get("title") or "").strip()
+        if not str(s.get("image_caption") or "").strip():
+            s["image_caption"] = str(fb.get("image_caption") or "에디토리얼 시각 요약").strip()
+        if not str(s.get("image_prompt") or "").strip():
+            s["image_prompt"] = str(fb.get("image_prompt") or "").strip()
+        for ik in ("image_url", "image_file", "image_engine"):
+            if not s.get(ik) and fb.get(ik):
+                s[ik] = fb[ik]
+
+    elif layout == "donut_composition":
+        raw_segs = s.get("segments") or []
+        norm_segs: list[dict[str, Any]] = []
+        for sg in raw_segs[:5]:
+            if isinstance(sg, dict) and (sg.get("label") or sg.get("name")):
+                val = sg.get("value")
+                try:
+                    num_val = int(float(val)) if val is not None else max(1, int(float(sg.get("pct") or 25)))
+                except (TypeError, ValueError):
+                    num_val = 25
+                norm_segs.append({
+                    "label": str(sg.get("label") or sg.get("name")).strip(),
+                    "value": max(1, num_val),
+                    "pct": int(sg.get("pct") or 0),
+                    "display": str(sg.get("display") or f"{max(1, num_val)}").strip(),
+                })
+        if not norm_segs and isinstance(fb.get("segments"), list):
+            norm_segs = [dict(x) for x in fb["segments"][:5] if isinstance(x, dict)]
+        if norm_segs:
+            tot = max(1, sum(int(x.get("value") or 1) for x in norm_segs))
+            for x in norm_segs:
+                if not x.get("pct"):
+                    x["pct"] = max(5, round((int(x.get("value") or 1) / tot) * 100))
+            s["segments"] = norm_segs
+            s["center_value"] = str(s.get("center_value") or fb.get("center_value") or f"{tot}").strip()
+            s["center_label"] = str(s.get("center_label") or fb.get("center_label") or "핵심 구성").strip()
+            if not str(s.get("takeaway") or "").strip():
+                s["takeaway"] = str(fb.get("takeaway") or f"'{norm_segs[0]['label']}' 비중이 {norm_segs[0]['pct']}%입니다.").strip()
+        else:
+            s["layout"] = "asymmetric_split"
+            return _normalize_slide_fields(s, fb)
+
+    elif layout == "stat_trio":
+        raw_items = s.get("items") or s.get("stats") or s.get("kpis") or []
+        norm_items: list[dict[str, Any]] = []
+        for idx, it in enumerate(raw_items[:3]):
+            if isinstance(it, dict):
+                val = str(it.get("value") or it.get("metric") or "").strip()
+                lbl = str(it.get("label") or it.get("title") or f"지표 {idx + 1}").strip()
+                if val:
+                    try:
+                        pct = max(15, min(100, int(it.get("pct") or [88, 72, 60][idx])))
+                    except (TypeError, ValueError):
+                        pct = [88, 72, 60][idx]
+                    norm_items.append({"value": val, "label": lbl, "pct": pct, "source": str(it.get("source") or "").strip()})
+        if len(norm_items) < 2 and isinstance(fb.get("items"), list):
+            norm_items = [dict(x) for x in fb["items"][:3] if isinstance(x, dict)]
+        if norm_items:
+            s["items"] = norm_items[:3]
+        else:
+            s["layout"] = "asymmetric_split"
+            return _normalize_slide_fields(s, fb)
+
+    elif layout == "hierarchy_tree":
+        raw_br = s.get("branches") or s.get("nodes") or s.get("children") or []
+        norm_br: list[dict[str, str]] = []
+        for idx, br in enumerate(raw_br[:4]):
+            if isinstance(br, dict):
+                t = str(br.get("title") or br.get("label") or br.get("heading") or f"항목 {idx + 1}").strip()
+                norm_br.append({
+                    "title": t,
+                    "sub": str(br.get("sub") or br.get("detail") or "").strip(),
+                    "badge": str(br.get("badge") or "").strip(),
+                })
+            elif str(br).strip():
+                norm_br.append({"title": _clean_line(str(br), 18), "sub": "", "badge": ""})
+        if not norm_br and rows_raw:
+            norm_br = [
+                {"title": str(r.get("label") or "").strip(), "sub": str(r.get("detail") or "").strip(), "badge": ""}
+                for r in rows_raw[:4] if r.get("label")
+            ]
+        if not norm_br and isinstance(fb.get("branches"), list):
+            norm_br = [dict(x) for x in fb["branches"][:4] if isinstance(x, dict)]
+        s["root"] = str(s.get("root") or fb.get("root") or s.get("title") or "핵심 체계").strip()
+        s["root_sub"] = str(s.get("root_sub") or fb.get("root_sub") or "").strip()
+        s["branches"] = norm_br
+
+    elif layout == "quadrant_matrix":
+        raw_q = s.get("quadrants") or []
+        pos_order = ("tl", "tr", "bl", "br")
+        norm_q: list[dict[str, Any]] = []
+        for idx, q in enumerate(raw_q[:4]):
+            if isinstance(q, dict):
+                items_q = q.get("items") or ([q["detail"]] if q.get("detail") else [])
+                norm_q.append({
+                    "pos": str(q.get("pos") or pos_order[idx]).strip(),
+                    "title": str(q.get("title") or q.get("label") or f"영역 {idx + 1}").strip(),
+                    "items": [str(x).strip() for x in items_q[:2] if str(x).strip()],
+                    "focus": bool(q.get("focus", idx == 0)),
+                })
+        if len(norm_q) < 4 and isinstance(fb.get("quadrants"), list):
+            norm_q = [dict(x) for x in fb["quadrants"][:4] if isinstance(x, dict)]
+        s["quadrants"] = norm_q
+        s["x_axis"] = str(s.get("x_axis") or fb.get("x_axis") or "절차 복잡도  →").strip()
+        s["y_axis"] = str(s.get("y_axis") or fb.get("y_axis") or "↑  규범 중요도").strip()
+
+    elif layout == "decision_flow":
+        s["start"] = str(s.get("start") or fb.get("start") or "안건 · 신청 접수").strip()
+        s["gate"] = str(s.get("gate") or fb.get("gate") or "원문 요건 충족?").strip()
+        s["yes_label"] = str(s.get("yes_label") or fb.get("yes_label") or "충족").strip()
+        s["yes_outcome"] = str(s.get("yes_outcome") or fb.get("yes_outcome") or "승인 · 시행").strip()
+        s["no_label"] = str(s.get("no_label") or fb.get("no_label") or "보완").strip()
+        s["no_outcome"] = str(s.get("no_outcome") or fb.get("no_outcome") or "단서 조항 재검토").strip()
+        s["detail"] = str(s.get("detail") or fb.get("detail") or (note_sents[0] if note_sents else "")).strip()
+
     return s
 
 
@@ -593,6 +734,18 @@ def _slide_has_body(sl: dict[str, Any]) -> bool:
         return bool(sl.get("steps"))
     if layout in ("contrast_duet", "two_column"):
         return bool(sl.get("left_bullets")) or bool(sl.get("right_bullets"))
+    if layout == "image_spotlight":
+        return bool(str(sl.get("lead") or "").strip() or sl.get("bullets") or sl.get("image_url"))
+    if layout == "donut_composition":
+        return bool(sl.get("segments"))
+    if layout == "stat_trio":
+        return bool(sl.get("items"))
+    if layout == "hierarchy_tree":
+        return bool(str(sl.get("root") or "").strip()) and bool(sl.get("branches"))
+    if layout == "quadrant_matrix":
+        return len(sl.get("quadrants") or []) >= 2
+    if layout == "decision_flow":
+        return bool(str(sl.get("start") or "").strip()) and bool(str(sl.get("gate") or "").strip())
     return bool(sl.get("rows")) or bool(sl.get("bullets"))
 
 
@@ -646,8 +799,20 @@ def score_deck_quality(payload: dict[str, Any]) -> dict[str, Any]:
     banned_hits = sum(1 for ph in BANNED_AI_PHRASES if ph in hay)
     ai_purity = max(0.0, round(10.0 - banned_hits * 2.5, 1))
 
-    # 6. Data & Visual Expression (real chart/metric/matrix/quote/timeline mix)
-    visual_types = {"hero_metric", "visual_bar_chart", "comparison_matrix", "process_rail", "pull_quote"}
+    # 6. Data & Visual Expression (real chart/metric/matrix/quote/timeline/image/diagram mix)
+    visual_types = {
+        "hero_metric",
+        "visual_bar_chart",
+        "comparison_matrix",
+        "process_rail",
+        "pull_quote",
+        "image_spotlight",
+        "donut_composition",
+        "stat_trio",
+        "hierarchy_tree",
+        "quadrant_matrix",
+        "decision_flow",
+    }
     vis_count = sum(1 for lt in layouts if lt in visual_types)
     visual_expr = min(10.0, round((vis_count / max(2, min(4, n - 2))) * 10.0, 1))
 
@@ -738,6 +903,7 @@ def build_flagship_deck(
     all_orgs = list(dict.fromkeys(og for ch in use_chunks for og in _BODY_ORG_RE.findall(ch.get("content") or "")))[:5]
     bars = _build_distribution_bars(use_chunks)
     pq = _pick_pull_quote(use_chunks, topic)
+    vspecs = extract_autonomous_visual_specs(use_chunks, docs, forms, all_metrics, all_orgs, archetype, subject)
 
     c0 = use_chunks[0] if use_chunks else None
     c1 = use_chunks[1] if len(use_chunks) > 1 else c0
@@ -745,6 +911,231 @@ def build_flagship_deck(
     c3 = use_chunks[3] if len(use_chunks) > 3 else c2
     c4 = use_chunks[4] if len(use_chunks) > 4 else c3
     c5 = use_chunks[5] if len(use_chunks) > 5 else c4
+
+    # Build reusable rich visual slide builders
+    def _mk_matrix_slide(tag: str) -> dict[str, Any]:
+        matrix_rows = []
+        for ch in use_chunks[:4]:
+            dls = list(dict.fromkeys(_DEADLINE_RE.findall(ch.get("content") or "")))
+            orgs = list(dict.fromkeys(_BODY_ORG_RE.findall(ch.get("content") or "")))
+            matrix_rows.append(
+                [
+                    _clean_line(ch.get("heading") or ch.get("doc_title") or "조항", 16),
+                    _clean_line(", ".join(dls[:2]) if dls else "원문 기준", 16),
+                    _clean_line(", ".join(orgs[:2]) if orgs else str(ch.get("category") or "소관"), 14),
+                    f"p.{ch.get('page_start', 1)}",
+                ]
+            )
+        return {
+            "layout": "comparison_matrix",
+            "index_tag": tag,
+            "title": "핵심 조항별 기준 · 소관 · 원문 쪽수 요약",
+            "table_headers": ["조항 · 항목", "핵심 기준·기한", "소관 · 기관", "근거"],
+            "table_rows": matrix_rows,
+            "bullets": [],
+            "citation": _make_colophon(c3, nb_name),
+            "doc_id": (c3 or {}).get("doc_id", ""),
+            "page_start": (c3 or {}).get("page_start", 1),
+            "speaker_notes": "각 조항의 핵심 기준과 소관 기관을 한 표에서 즉시 대조할 수 있습니다.",
+        }
+
+    def _mk_bar_slide(tag: str) -> dict[str, Any]:
+        return {
+            "layout": "visual_bar_chart",
+            "index_tag": tag,
+            "title": f"'{bars[0]['label'] if bars else subject}' 영역에 핵심 근거가 집중됩니다",
+            "bars": bars,
+            "takeaway": f"총 {len(citations)}건의 검증 조항 중 상위 1개 영역({bars[0]['display']})을 우선 검토하세요." if bars else "",
+            "bullets": [f"{b['label']} · {b['display']}" for b in bars[:3]],
+            "citation": _make_colophon(c2, nb_name),
+            "doc_id": (c2 or {}).get("doc_id", ""),
+            "page_start": (c2 or {}).get("page_start", 1),
+            "speaker_notes": "편집 가능한 가로 막대 차트로 논의 우선순위를 명확히 보여줍니다.",
+        }
+
+    def _mk_donut_slide(tag: str) -> dict[str, Any]:
+        ds = vspecs["donut_composition"]
+        return {
+            "layout": "donut_composition",
+            "index_tag": tag,
+            "title": "근거 문서와 핵심 영역의 구성 비율",
+            "segments": ds["segments"],
+            "center_value": ds["center_value"],
+            "center_label": ds["center_label"],
+            "takeaway": ds["takeaway"],
+            "bullets": [f"{sg['label']} ({sg['pct']}%)" for sg in ds["segments"][:3]],
+            "citation": _make_colophon(c2, nb_name),
+            "doc_id": (c2 or {}).get("doc_id", ""),
+            "page_start": (c2 or {}).get("page_start", 1),
+            "speaker_notes": "전체 근거 가운데 어떤 영역이 가장 큰 비중을 차지하는지 원형 차트로 짚습니다.",
+        }
+
+    def _mk_stat_trio_slide(tag: str) -> dict[str, Any]:
+        items = vspecs["stat_trio"]
+        return {
+            "layout": "stat_trio",
+            "index_tag": tag,
+            "title": "한눈에 잡히는 3대 핵심 수치와 기준",
+            "items": items,
+            "bullets": [f"{it['label']}: {it['value']}" for it in items],
+            "citation": _make_colophon(c0, nb_name),
+            "doc_id": (c0 or {}).get("doc_id", ""),
+            "page_start": (c0 or {}).get("page_start", 1),
+            "speaker_notes": "핵심 지표 세 가지를 나란히 배치해 청중이 3초 안에 전체 규모를 파악하도록 합니다.",
+        }
+
+    def _mk_image_slide(tag: str) -> dict[str, Any]:
+        im = vspecs["image_spotlight"]
+        spot_ch = im["chunk"] or c1
+        return {
+            "layout": "image_spotlight",
+            "index_tag": tag,
+            "title": im["title"],
+            "lead": im["lead"],
+            "image_caption": im["image_caption"],
+            "image_prompt": build_slide_art_prompt(theme_id, archetype["id"], im["title"], (spot_ch or {}).get("content") or ""),
+            "bullets": im["bullets"],
+            "citation": _make_colophon(spot_ch, nb_name),
+            "doc_id": (spot_ch or {}).get("doc_id", ""),
+            "page_start": (spot_ch or {}).get("page_start", 1),
+            "speaker_notes": "분위기를 환기하는 에디토리얼 비주얼과 핵심 원문 요약 3줄을 함께 보여줍니다.",
+        }
+
+    def _mk_hierarchy_slide(tag: str) -> dict[str, Any]:
+        ht = vspecs["hierarchy_tree"]
+        return {
+            "layout": "hierarchy_tree",
+            "index_tag": tag,
+            "title": "상위 근거에서 하위 실행으로 이어지는 위계도",
+            "root": ht["root"],
+            "root_sub": ht["root_sub"],
+            "branches": ht["branches"],
+            "bullets": [f"{b['title']} ({b['badge']})" for b in ht["branches"][:3]],
+            "citation": _make_colophon(c1, nb_name),
+            "doc_id": (c1 or {}).get("doc_id", ""),
+            "page_start": (c1 or {}).get("page_start", 1),
+            "speaker_notes": "최상위 주체와 하위 규정·부서 간의 관계를 구조도로 설명합니다.",
+        }
+
+    def _mk_quadrant_slide(tag: str) -> dict[str, Any]:
+        qm = vspecs["quadrant_matrix"]
+        return {
+            "layout": "quadrant_matrix",
+            "index_tag": tag,
+            "title": "중요도와 절차 복잡도로 본 실행 우선순위",
+            "x_axis": qm["x_axis"],
+            "y_axis": qm["y_axis"],
+            "quadrants": qm["quadrants"],
+            "bullets": [q["title"] for q in qm["quadrants"][:4]],
+            "citation": _make_colophon(c4, nb_name),
+            "doc_id": (c4 or {}).get("doc_id", ""),
+            "page_start": (c4 or {}).get("page_start", 1),
+            "speaker_notes": "좌상단 강조 영역의 기준부터 먼저 점검하고 나머지 영역을 순차적으로 확인합니다.",
+        }
+
+    def _mk_decision_slide(tag: str) -> dict[str, Any]:
+        df = vspecs["decision_flow"]
+        return {
+            "layout": "decision_flow",
+            "index_tag": tag,
+            "title": "요건 충족 여부에 따른 실무 판단 흐름도",
+            "start": df["start"],
+            "gate": df["gate"],
+            "yes_label": df["yes_label"],
+            "yes_outcome": df["yes_outcome"],
+            "no_label": df["no_label"],
+            "no_outcome": df["no_outcome"],
+            "detail": df["detail"],
+            "bullets": [df["start"], df["yes_outcome"], df["no_outcome"]],
+            "citation": _make_colophon(c1, nb_name),
+            "doc_id": (c1 or {}).get("doc_id", ""),
+            "page_start": (c1 or {}).get("page_start", 1),
+            "speaker_notes": "실무자가 현장에서 예·아니오 분기를 따라 즉시 판단할 수 있는 의사결정 흐름도입니다.",
+        }
+
+    def _mk_process_slide(tag: str) -> dict[str, Any]:
+        rail_steps = [
+            {
+                "num": f"0{i + 1}",
+                "heading": _clean_line(ch.get("heading") or f"단계 {i + 1}", 16),
+                "detail": _clean_line((_split_sentences(ch.get("content") or "", 1, 46) or [ch.get("doc_title", "")])[0], 46),
+            }
+            for i, ch in enumerate(use_chunks[:4])
+        ]
+        return {
+            "layout": "process_rail",
+            "index_tag": tag,
+            "title": "사전 검토부터 확정까지 이어지는 실행 순서",
+            "steps": rail_steps,
+            "bullets": [f"{st['num']} {st['heading']}" for st in rail_steps],
+            "citation": _make_colophon(c4, nb_name),
+            "doc_id": (c4 or {}).get("doc_id", ""),
+            "page_start": (c4 or {}).get("page_start", 1),
+            "speaker_notes": "시간 순서대로 각 단계에서 확인해야 할 사항을 간결히 안내합니다.",
+        }
+
+    def _mk_quote_slide(tag: str) -> dict[str, Any]:
+        if pq:
+            return {
+                "layout": "pull_quote",
+                "index_tag": tag,
+                "title": "기준의 본질을 압축한 원문 인용",
+                "quote": pq["quote"],
+                "attribution": _make_colophon(pq["chunk"], nb_name),
+                "bullets": [],
+                "citation": _make_colophon(pq["chunk"], nb_name),
+                "doc_id": pq["chunk"].get("doc_id", ""),
+                "page_start": pq["chunk"].get("page_start", 1),
+                "speaker_notes": "숨을 고르는 슬라이드입니다. 인용구로 청중의 집중을 다시 모읍니다.",
+            }
+        return {
+            "layout": "section_breather",
+            "index_tag": "02",
+            "title": "이제 실무 기준과 비교표를 확인합니다",
+            "subtitle": f"관련 의결 기관: {', '.join(all_orgs[:3])}" if all_orgs else f"{subject} 실무 적용",
+            "bullets": [],
+            "citation": _make_colophon(c2, nb_name),
+            "speaker_notes": "후반부 실무 비교 파트로 전환하는 챕터 간지입니다.",
+        }
+
+    def _mk_split_slide(tag: str) -> dict[str, Any]:
+        split_rows = [
+            {
+                "label": _clean_line(ch.get("heading") or f"기준 {i + 1}", 18),
+                "detail": _clean_line((_split_sentences(ch.get("content") or "", 1, 58) or [""])[0], 58),
+            }
+            for i, ch in enumerate(use_chunks[:3])
+        ]
+        return {
+            "layout": "asymmetric_split",
+            "index_tag": tag,
+            "title": _extract_action_title((c1 or {}).get("heading") or "", (c1 or {}).get("content") or "", "전체를 떠받치는 3가지 핵심 축"),
+            "lead": f"선택된 {len(docs)}권의 상위·하위 문서를 관통하는 핵심 원칙입니다.",
+            "rows": split_rows,
+            "bullets": [f"{r['label']} — {r['detail']}" for r in split_rows],
+            "citation": _make_colophon(c1, nb_name),
+            "doc_id": (c1 or {}).get("doc_id", ""),
+            "page_start": (c1 or {}).get("page_start", 1),
+            "speaker_notes": "좌측에서 전체 원칙을 선언하고 우측 3줄을 위에서 아래로 짚어 설명합니다.",
+        }
+
+    def _mk_contrast_slide(tag: str) -> dict[str, Any]:
+        left_pts = _split_sentences((c3 or {}).get("content") or "", limit=3, max_len=56)
+        right_pts = _split_sentences((c5 or c4 or {}).get("content") or "", limit=3, max_len=56)
+        return {
+            "layout": "contrast_duet",
+            "index_tag": tag,
+            "title": "원칙 기준과 현장 예외 상황을 나란히 봅니다",
+            "left_title": "원칙 · 기본 기준",
+            "left_bullets": left_pts or ["상위 법규 조항 우선 적용"],
+            "right_title": "예외 · 현장 점검",
+            "right_bullets": right_pts or ["단서 조항 및 기한 재확인"],
+            "bullets": (left_pts[:2] + right_pts[:2])[:4],
+            "citation": _make_colophon(c5, nb_name),
+            "doc_id": (c5 or {}).get("doc_id", ""),
+            "page_start": (c5 or {}).get("page_start", 1),
+            "speaker_notes": "좌우 대조 레이아웃으로 실무에서 헷갈리는 예외를 명확히 구분합니다.",
+        }
 
     subtitle_line = (
         f"{len(docs)}권 원문 검증 · {archetype['label']}"
@@ -771,267 +1162,72 @@ def build_flagship_deck(
         }
     ]
 
-    # Slide 2: Giant Hero Metric (Focal point)
-    hero_val = all_metrics[0] if all_metrics else f"{len(citations)}건"
-    hero_label = "핵심 기준 · 정족수 · 기한" if all_metrics else "원문 검증 핵심 근거"
-    hero_title = _extract_action_title(
-        (c0 or {}).get("heading") or "",
-        (c0 or {}).get("content") or "",
-        f"{subject}의 중심 기준은 {hero_val}입니다",
-    )
-    hero_bullets = _split_sentences((c0 or {}).get("content") or "", limit=2, max_len=66)
-    slides.append(
-        {
-            "slide_no": 2,
-            "layout": "hero_metric",
-            "index_tag": "01  핵심 기준",
-            "metric_value": hero_val,
-            "metric_label": hero_label,
-            "title": hero_title,
-            "bullets": hero_bullets or [f"선택 자료 {len(docs)}권에서 추출한 대표 기준"],
-            "citation": _make_colophon(c0, nb_name),
-            "doc_id": (c0 or {}).get("doc_id", ""),
-            "page_start": (c0 or {}).get("page_start", 1),
-            "speaker_notes": f"가장 먼저 기억해야 할 단일 기준은 '{hero_val}'입니다. 청중이 전체 발표의 닻을 내릴 수 있도록 짧게 짚고 넘어갑니다.",
-        }
-    )
-
+    # Autonomous archetype-tailored multi-modal slide blueprints
+    arch_id = archetype["id"]
     if scale == "short":
-        # 5-slide tight keynote arc: Cover -> Hero Metric -> Process Rail -> Pull Quote/Contrast -> Closing Thesis
-        proc_items = [
-            {
-                "num": f"0{i + 1}",
-                "heading": _clean_line(ch.get("heading") or f"핵심 {i + 1}", 16),
-                "detail": _clean_line((_split_sentences(ch.get("content") or "", 1, 44) or [ch.get("doc_title", "")])[0], 44),
-            }
-            for i, ch in enumerate(use_chunks[:3])
-        ]
-        slides.append(
-            {
-                "slide_no": 3,
-                "layout": "process_rail",
-                "index_tag": "02  핵심 흐름",
-                "title": "반드시 따라야 할 3단계 핵심 구조",
-                "steps": proc_items,
-                "bullets": [f"{p['heading']}: {p['detail']}" for p in proc_items],
-                "citation": _make_colophon(c1, nb_name),
-                "doc_id": (c1 or {}).get("doc_id", ""),
-                "page_start": (c1 or {}).get("page_start", 1),
-                "speaker_notes": "세 단계가 어떤 순서로 맞물려 돌아가는지 한눈에 설명합니다.",
-            }
-        )
-        if pq:
-            slides.append(
-                {
-                    "slide_no": 4,
-                    "layout": "pull_quote",
-                    "index_tag": "03  원문 통찰",
-                    "title": "원문이 말하는 결정적 한 문장",
-                    "quote": pq["quote"],
-                    "attribution": _make_colophon(pq["chunk"], nb_name),
-                    "bullets": [],
-                    "citation": _make_colophon(pq["chunk"], nb_name),
-                    "doc_id": pq["chunk"].get("doc_id", ""),
-                    "page_start": pq["chunk"].get("page_start", 1),
-                    "speaker_notes": "잠시 침묵을 두고 인용 문장을 천천히 읽어 주면 전달력이 크게 살아납니다.",
-                }
-            )
+        # 5 slides total (Cover + 3 multi-modal + Closing)
+        if arch_id == "sacred_literary":
+            slides.extend([_mk_image_slide("01  핵심 장면"), _mk_quote_slide("02  원문 문장"), _mk_process_slide("03  묵상 흐름")])
+        elif arch_id == "data_executive":
+            slides.extend([_mk_stat_trio_slide("01  핵심 지표"), _mk_bar_slide("02  근거 비중"), _mk_image_slide("03  핵심 인사이트")])
+        elif arch_id == "seminar_workshop":
+            slides.extend([_mk_image_slide("01  주제 열기"), _mk_process_slide("02  실천 단계"), _mk_donut_slide("03  학습 구성")])
         else:
-            slides.append(
-                {
-                    "slide_no": 4,
-                    "layout": "visual_bar_chart",
-                    "index_tag": "03  근거 분포",
-                    "title": "주요 근거와 조항이 집중된 영역",
-                    "bars": bars,
-                    "bullets": [f"{b['label']} ({b['display']})" for b in bars[:3]],
-                    "citation": _make_colophon(c2, nb_name),
-                    "doc_id": (c2 or {}).get("doc_id", ""),
-                    "page_start": (c2 or {}).get("page_start", 1),
-                    "speaker_notes": "가장 비중이 높은 항목을 중심으로 질의응답 시간을 배분합니다.",
-                }
-            )
+            slides.extend([_mk_image_slide("01  핵심 개관"), _mk_decision_slide("02  판단 흐름"), _mk_stat_trio_slide("03  핵심 수치")])
+    elif scale == "medium":
+        # 8 slides total (Cover + 6 rich multi-modal incl. image + table + chart + diagram + Closing)
+        if arch_id == "sacred_literary":
+            slides.extend([
+                _mk_image_slide("01  핵심 장면"),
+                _mk_quote_slide("02  원문 문장"),
+                _mk_hierarchy_slide("03  말씀 구조"),
+                _mk_donut_slide("04  본문 비중"),
+                _mk_matrix_slide("05  핵심 정리표"),
+                _mk_process_slide("06  삶의 적용"),
+            ])
+        elif arch_id == "data_executive":
+            slides.extend([
+                _mk_stat_trio_slide("01  핵심 지표"),
+                _mk_bar_slide("02  비중 비교"),
+                _mk_donut_slide("03  구성 비율"),
+                _mk_image_slide("04  핵심 메시지"),
+                _mk_matrix_slide("05  데이터 대조표"),
+                _mk_quadrant_slide("06  우선순위"),
+            ])
+        elif arch_id == "seminar_workshop":
+            slides.extend([
+                _mk_image_slide("01  주제 열기"),
+                _mk_stat_trio_slide("02  핵심 요약"),
+                _mk_process_slide("03  진행 단계"),
+                _mk_quadrant_slide("04  적용 매트릭스"),
+                _mk_matrix_slide("05  안내 기준표"),
+                _mk_donut_slide("06  구성 비율"),
+            ])
+        else:
+            # governance_monograph default
+            slides.extend([
+                _mk_stat_trio_slide("01  핵심 기준"),
+                _mk_hierarchy_slide("02  규범 위계도"),
+                _mk_image_slide("03  핵심 조항"),
+                _mk_bar_slide("04  근거 분포"),
+                _mk_matrix_slide("05  조항 대조표"),
+                _mk_decision_slide("06  판단 흐름도"),
+            ])
     else:
-        # Medium (8 slides) & Long (11 slides) full editorial arc
-        # Slide 3: Asymmetric Split (38/62 hairline rows — NO boxes!)
-        split_rows = [
-            {
-                "label": _clean_line(ch.get("heading") or f"기준 {i + 1}", 18),
-                "detail": _clean_line((_split_sentences(ch.get("content") or "", 1, 58) or [""])[0], 58),
-            }
-            for i, ch in enumerate(use_chunks[:3])
-        ]
-        slides.append(
-            {
-                "slide_no": 3,
-                "layout": "asymmetric_split",
-                "index_tag": "02  핵심 구조",
-                "title": _extract_action_title((c1 or {}).get("heading") or "", (c1 or {}).get("content") or "", "전체를 떠받치는 3가지 핵심 축"),
-                "lead": f"선택된 {len(docs)}권의 상위·하위 문서를 관통하는 핵심 원칙입니다.",
-                "rows": split_rows,
-                "bullets": [f"{r['label']} — {r['detail']}" for r in split_rows],
-                "citation": _make_colophon(c1, nb_name),
-                "doc_id": (c1 or {}).get("doc_id", ""),
-                "page_start": (c1 or {}).get("page_start", 1),
-                "speaker_notes": "좌측에서 전체 원칙을 선언하고 우측 3줄을 위에서 아래로 짚어 설명합니다.",
-            }
-        )
+        # 11 slides total (full flagship showcase combining ALL visual modalities!)
+        slides.extend([
+            _mk_stat_trio_slide("01  핵심 지표"),
+            _mk_image_slide("02  핵심 장면"),
+            _mk_hierarchy_slide("03  규범 위계도"),
+            _mk_bar_slide("04  근거 비중"),
+            _mk_donut_slide("05  구성 비율"),
+            _mk_quote_slide("06  원문 문장"),
+            _mk_matrix_slide("07  기준 대조표"),
+            _mk_decision_slide("08  판단 흐름도"),
+            _mk_quadrant_slide("09  우선순위"),
+        ])
 
-        # Slide 4: Proportional Bar Chart (FT/Economist data clarity)
-        slides.append(
-            {
-                "slide_no": 4,
-                "layout": "visual_bar_chart",
-                "index_tag": "03  근거 비중",
-                "title": f"'{bars[0]['label'] if bars else subject}' 영역에 핵심 근거가 집중됩니다",
-                "bars": bars,
-                "takeaway": f"총 {len(citations)}건의 검증 조항 중 상위 1개 영역({bars[0]['display']})을 우선 검토하세요." if bars else "",
-                "bullets": [f"{b['label']} · {b['display']}" for b in bars[:3]],
-                "citation": _make_colophon(c2, nb_name),
-                "doc_id": (c2 or {}).get("doc_id", ""),
-                "page_start": (c2 or {}).get("page_start", 1),
-                "speaker_notes": "강조색 막대 하나에만 시선을 집중시켜 논의 우선순위를 명확히 합니다.",
-            }
-        )
-
-        # Slide 5: Pull Quote (Kinfolk serene breather!)
-        if pq:
-            slides.append(
-                {
-                    "slide_no": 5,
-                    "layout": "pull_quote",
-                    "index_tag": "04  원문 문장",
-                    "title": "기준의 본질을 압축한 원문 인용",
-                    "quote": pq["quote"],
-                    "attribution": _make_colophon(pq["chunk"], nb_name),
-                    "bullets": [],
-                    "citation": _make_colophon(pq["chunk"], nb_name),
-                    "doc_id": pq["chunk"].get("doc_id", ""),
-                    "page_start": pq["chunk"].get("page_start", 1),
-                    "speaker_notes": "숨을 고르는 슬라이드입니다. 인용구로 청중의 집중을 다시 모읍니다.",
-                }
-            )
-        else:
-            slides.append(
-                {
-                    "slide_no": 5,
-                    "layout": "section_breather",
-                    "index_tag": "02",
-                    "title": "이제 실무 기준과 비교표를 확인합니다",
-                    "subtitle": f"관련 의결 기관: {', '.join(all_orgs[:3])}" if all_orgs else f"{subject} 실무 적용",
-                    "bullets": [],
-                    "citation": _make_colophon(c2, nb_name),
-                    "speaker_notes": "후반부 실무 비교 파트로 전환하는 챕터 간지입니다.",
-                }
-            )
-
-        # Slide 6: Native Comparison Matrix Table
-        matrix_rows = []
-        for ch in use_chunks[:4]:
-            dls = list(dict.fromkeys(_DEADLINE_RE.findall(ch.get("content") or "")))
-            orgs = list(dict.fromkeys(_BODY_ORG_RE.findall(ch.get("content") or "")))
-            matrix_rows.append(
-                [
-                    _clean_line(ch.get("heading") or ch.get("doc_title") or "조항", 16),
-                    _clean_line(", ".join(dls[:2]) if dls else "원문 기준", 16),
-                    _clean_line(", ".join(orgs[:2]) if orgs else str(ch.get("category") or "소관"), 14),
-                    f"p.{ch.get('page_start', 1)}",
-                ]
-            )
-        slides.append(
-            {
-                "slide_no": 6,
-                "layout": "comparison_matrix",
-                "index_tag": "05  기준 대조",
-                "title": "핵심 조항별 기준 · 소관 · 원문 쪽수 요약",
-                "table_headers": ["조항 · 항목", "핵심 기준·기한", "소관 · 기관", "근거"],
-                "table_rows": matrix_rows,
-                "bullets": [],
-                "citation": _make_colophon(c3, nb_name),
-                "doc_id": (c3 or {}).get("doc_id", ""),
-                "page_start": (c3 or {}).get("page_start", 1),
-                "speaker_notes": "각 조항의 핵심 기준과 소관 기관을 한 표에서 즉시 대조할 수 있습니다.",
-            }
-        )
-
-        # Slide 7: Process Rail (Architectural horizontal timeline)
-        rail_steps = [
-            {
-                "num": f"0{i + 1}",
-                "heading": _clean_line(ch.get("heading") or f"단계 {i + 1}", 16),
-                "detail": _clean_line((_split_sentences(ch.get("content") or "", 1, 46) or [ch.get("doc_title", "")])[0], 46),
-            }
-            for i, ch in enumerate(use_chunks[:4])
-        ]
-        slides.append(
-            {
-                "slide_no": 7,
-                "layout": "process_rail",
-                "index_tag": "06  진행 흐름",
-                "title": "사전 검토부터 확정까지 이어지는 실행 순서",
-                "steps": rail_steps,
-                "bullets": [f"{st['num']} {st['heading']}" for st in rail_steps],
-                "citation": _make_colophon(c4, nb_name),
-                "doc_id": (c4 or {}).get("doc_id", ""),
-                "page_start": (c4 or {}).get("page_start", 1),
-                "speaker_notes": "시간 순서대로 각 단계에서 확인해야 할 사항을 간결히 안내합니다.",
-            }
-        )
-
-        if scale == "long":
-            # Extra 3 slides for full 11-slide deep deck
-            slides.append(
-                {
-                    "slide_no": 8,
-                    "layout": "section_breather",
-                    "index_tag": "03",
-                    "title": "예외 규정과 현장 점검 포인트를 대조합니다",
-                    "subtitle": f"관련 서식 {len(forms[:4])}종 및 주의 조항 심층 확인",
-                    "bullets": [],
-                    "citation": _make_colophon(c5, nb_name),
-                    "speaker_notes": "심층 파트 전환 간지입니다. 여기서부터 쟁점과 예외를 다룹니다.",
-                }
-            )
-            left_pts = _split_sentences((c3 or {}).get("content") or "", limit=3, max_len=56)
-            right_pts = _split_sentences((c5 or c4 or {}).get("content") or "", limit=3, max_len=56)
-            slides.append(
-                {
-                    "slide_no": 9,
-                    "layout": "contrast_duet",
-                    "index_tag": "07  쟁점 대조",
-                    "title": "원칙 기준과 현장 예외 상황을 나란히 봅니다",
-                    "left_title": "원칙 · 기본 기준",
-                    "left_bullets": left_pts or ["상위 법규 조항 우선 적용"],
-                    "right_title": "예외 · 현장 점검",
-                    "right_bullets": right_pts or ["단서 조항 및 기한 재확인"],
-                    "bullets": (left_pts[:2] + right_pts[:2])[:4],
-                    "citation": _make_colophon(c5, nb_name),
-                    "doc_id": (c5 or {}).get("doc_id", ""),
-                    "page_start": (c5 or {}).get("page_start", 1),
-                    "speaker_notes": "좌우 대조 레이아웃으로 실무에서 헷갈리는 예외를 명확히 구분합니다.",
-                }
-            )
-            form_rows = [
-                {"label": _clean_line(f.get("title") or "서식", 22), "detail": f"{f.get('doc_title', '')} · p.{f.get('page_start', 1)}"}
-                for f in forms[:3]
-            ] or split_rows[:3]
-            slides.append(
-                {
-                    "slide_no": 10,
-                    "layout": "asymmetric_split",
-                    "index_tag": "08  연계 서식",
-                    "title": "함께 구비해야 할 공식 서식과 첨부 자료",
-                    "lead": "결재 및 시행 전에 누락 여부를 마지막으로 점검합니다.",
-                    "rows": form_rows,
-                    "bullets": [f"{r['label']} ({r['detail']})" for r in form_rows],
-                    "citation": _make_colophon(c4, nb_name),
-                    "doc_id": (c4 or {}).get("doc_id", ""),
-                    "page_start": (c4 or {}).get("page_start", 1),
-                    "speaker_notes": "실무 담당자가 발표 직후 바로 챙겨야 할 서식 목록입니다.",
-                }
-            )
-
-    # Final Slide: Closing Thesis (Full-bleed dark/accent resolution)
+    # Final Slide: Closing Thesis + QR verification badge
     closing_actions = [
         f"상위 근거 문서({docs[0].get('title', '원문') if docs else '원문'})의 핵심 기준 대조 확인",
         f"{', '.join(all_orgs[:2]) if all_orgs else '담당 위원회'} 검토 및 적용 범위 확정",
@@ -1044,6 +1240,7 @@ def build_flagship_deck(
             "index_tag": "마무리",
             "title": archetype["closing_title"],
             "bullets": closing_actions,
+            "qr_note": f"LEXIA · {nb_name}",
             "colophon": f"{nb_name}  ·  LEXIA 검증 덱",
             "citation": "",
             "speaker_notes": "한 문장 결론을 또렷하게 남기고, 아래 3가지 실행 항목에 대해 합의를 구하며 발표를 마칩니다.",
@@ -1051,6 +1248,7 @@ def build_flagship_deck(
     )
 
     slides = _ensure_no_consecutive_dups(slides)
+    visual_toolkit = summarize_visual_toolkit(slides)
 
     title = f"{topic} ({theme['label']}) 슬라이드 덱" if topic else f"{nb_name} ({theme['label']}) 브리핑 덱"
     payload: dict[str, Any] = {
@@ -1065,6 +1263,7 @@ def build_flagship_deck(
         "length": length,
         "slides": slides,
         "kpi_badges": all_metrics,
+        "visual_toolkit": visual_toolkit,
         "reference_lineage": [r["name"] for r in TOP_50_PPT_REFERENCES[:8]],
     }
     payload["quality_report"] = score_deck_quality(payload)
@@ -1093,9 +1292,11 @@ def _rgb_tuple(hx: str) -> tuple[int, int, int]:
 
 
 def render_flagship_pptx(artifact: dict[str, Any]) -> bytes:
-    """Render all 10 Anti-AI editorial layouts to crisp, editable 16:9 PowerPoint (.pptx)."""
+    """Render all 16 multi-modal layouts to editable 16:9 PowerPoint (.pptx) with native charts, images & QR."""
     from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
     from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.enum.text import PP_ALIGN
     from pptx.util import Inches, Pt
@@ -1188,11 +1389,19 @@ def render_flagship_pptx(artifact: dict[str, Any]) -> bytes:
                 _txt(sl, 0.95, 5.45, 9.5, 0.6, sd.get("subtitle") or "", 16, c_cover_sub, sans, False)
             else:
                 _txt(sl, 0.95, 1.0, 6.0, 0.4, sd.get("index_tag") or "마무리", 12.5, c_kicker, sans, True)
-                _txt(sl, 0.95, 1.85, 10.8, 1.9, sd.get("title") or "", 36, c_breather_ink, serif, True)
+                _txt(sl, 0.95, 1.85, 8.8, 1.9, sd.get("title") or "", 36, c_breather_ink, serif, True)
                 _hline(sl, 0.95, 4.15, 11.4, c_kicker, 1.0)
                 for bi, bt in enumerate((sd.get("bullets") or [])[:3]):
                     _txt(sl, 0.95, 4.48 + bi * 0.62, 0.6, 0.45, f"0{bi + 1}", 14, c_kicker, sans, True)
-                    _txt(sl, 1.65, 4.48 + bi * 0.62, 10.6, 0.5, bt, 16, c_breather_ink, sans, False)
+                    _txt(sl, 1.65, 4.48 + bi * 0.62, 8.4, 0.5, bt, 16, c_breather_ink, sans, False)
+                # Crisp QR verification badge in lower-right corner
+                qr_text = str(sd.get("qr_note") or sd.get("colophon") or artifact.get("title") or "LEXIA")
+                try:
+                    qr_bytes = generate_qr_png_bytes(qr_text, fg_hex=pal["cover_bg"], bg_hex="#FFFFFF")
+                    sl.shapes.add_picture(io.BytesIO(qr_bytes), Inches(10.75), Inches(4.55), width=Inches(1.55), height=Inches(1.55))
+                    _txt(sl, 10.55, 6.14, 1.95, 0.3, "원문 검증 QR", 10, c_cover_sub, sans, False, PP_ALIGN.CENTER)
+                except Exception:
+                    pass
             _txt(sl, 11.2, 6.62, 1.15, 0.35, f"{idx:02d} / {total_sl:02d}", 11, c_cover_sub, sans, False, PP_ALIGN.RIGHT)
         else:
             # Clean light/dark editorial canvas — ZERO floating accent bar above title!
@@ -1222,25 +1431,211 @@ def render_flagship_pptx(artifact: dict[str, Any]) -> bytes:
                 _txt(sl, 1.55, 5.5, 10.2, 0.45, str(sd.get("attribution") or sd.get("citation") or ""), 13, c_muted, sans, True, PP_ALIGN.CENTER)
             elif layout == "visual_bar_chart":
                 bars = list(sd.get("bars") or [])[:5]
-                y0 = 2.48
-                for bi, br in enumerate(bars):
-                    by = y0 + bi * 0.72
-                    _txt(sl, 0.9, by, 3.1, 0.45, str(br.get("label") or ""), 14, c_ink, sans, bool(br.get("highlight")))
-                    track_w = 6.9
-                    pct = max(8, min(100, int(br.get("pct") or 20)))
-                    fill_w = track_w * (pct / 100.0)
-                    tr = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(4.2), Inches(by + 0.08), Inches(track_w), Inches(0.28))
-                    tr.fill.solid()
-                    tr.fill.fore_color.rgb = c_bar_muted
-                    tr.line.fill.background()
-                    fg = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(4.2), Inches(by + 0.08), Inches(fill_w), Inches(0.28))
-                    fg.fill.solid()
-                    fg.fill.fore_color.rgb = c_accent if br.get("highlight") else c_muted
-                    fg.line.fill.background()
-                    _txt(sl, 11.3, by, 1.1, 0.45, str(br.get("display") or ""), 13.5, c_accent if br.get("highlight") else c_muted, sans, True, PP_ALIGN.RIGHT)
+                if bars:
+                    cd = CategoryChartData()
+                    cd.categories = [str(b.get("label") or f"항목 {bi + 1}")[:18] for bi, b in enumerate(bars)]
+                    vals: list[float] = []
+                    for b in bars:
+                        try:
+                            vals.append(float(b.get("value") if b.get("value") is not None else (b.get("pct") or 10)))
+                        except (TypeError, ValueError):
+                            vals.append(float(b.get("pct") or 10))
+                    cd.add_series("비중", vals)
+                    ch_shape = sl.shapes.add_chart(
+                        XL_CHART_TYPE.BAR_CLUSTERED, Inches(0.9), Inches(2.28), Inches(11.5), Inches(3.75), cd
+                    )
+                    chart = ch_shape.chart
+                    chart.has_title = False
+                    chart.has_legend = False
+                    plot = chart.plots[0]
+                    plot.has_data_labels = True
+                    plot.data_labels.font.name = sans
+                    plot.data_labels.font.size = Pt(11.5)
+                    plot.data_labels.font.color.rgb = c_ink
+                    series = plot.series[0]
+                    for bi, b in enumerate(bars):
+                        pt_obj = series.points[bi]
+                        pt_obj.format.fill.solid()
+                        pt_obj.format.fill.fore_color.rgb = c_accent if b.get("highlight") or bi == 0 else c_muted
+                    cat_axis = chart.category_axis
+                    cat_axis.tick_labels.font.name = sans
+                    cat_axis.tick_labels.font.size = Pt(12)
+                    cat_axis.tick_labels.font.color.rgb = c_ink
+                    val_axis = chart.value_axis
+                    val_axis.has_major_gridlines = True
+                    val_axis.tick_labels.font.size = Pt(10.5)
+                    val_axis.tick_labels.font.color.rgb = c_muted
                 if sd.get("takeaway"):
                     _hline(sl, 0.9, 6.12, 11.5, c_rule, 0.6)
                     _txt(sl, 0.9, 6.22, 11.5, 0.38, str(sd["takeaway"]), 12.5, c_accent, sans, True)
+            elif layout == "donut_composition":
+                segs = list(sd.get("segments") or [])[:5]
+                if segs:
+                    cd = CategoryChartData()
+                    cd.categories = [str(sg.get("label") or "")[:16] for sg in segs]
+                    cd.add_series("구성", [max(1, int(sg.get("value") or sg.get("pct") or 1)) for sg in segs])
+                    ch_shape = sl.shapes.add_chart(
+                        XL_CHART_TYPE.DOUGHNUT, Inches(0.9), Inches(2.25), Inches(5.6), Inches(4.15), cd
+                    )
+                    chart = ch_shape.chart
+                    chart.has_title = False
+                    chart.has_legend = True
+                    chart.legend.position = XL_LEGEND_POSITION.BOTTOM
+                    chart.legend.include_in_layout = False
+                    chart.legend.font.name = sans
+                    chart.legend.font.size = Pt(11)
+                    chart.legend.font.color.rgb = c_ink
+                    slice_colors = [c_accent, c_kicker, c_muted, c_bar_muted, c_rule]
+                    series = chart.plots[0].series[0]
+                    for si_c in range(len(segs)):
+                        pt_obj = series.points[si_c]
+                        pt_obj.format.fill.solid()
+                        pt_obj.format.fill.fore_color.rgb = slice_colors[si_c % len(slice_colors)]
+                # Right-side narrative legend & takeaway
+                _vline(sl, 6.85, 2.45, 3.6, c_rule, 0.9)
+                _txt(sl, 7.25, 2.45, 5.1, 0.85, str(sd.get("center_value") or ""), 44, c_accent, serif, True)
+                _txt(sl, 7.25, 3.3, 5.1, 0.38, str(sd.get("center_label") or "핵심 구성"), 13, c_muted, sans, True)
+                for si_l, sg in enumerate(segs[:4]):
+                    ly = 3.85 + si_l * 0.48
+                    sw = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(7.25), Inches(ly + 0.08), Inches(0.22), Inches(0.22))
+                    sw.fill.solid()
+                    sw.fill.fore_color.rgb = [c_accent, c_kicker, c_muted, c_bar_muted][si_l % 4]
+                    sw.line.fill.background()
+                    _txt(sl, 7.6, ly, 3.6, 0.36, str(sg.get("label") or ""), 13.5, c_ink, sans, si_l == 0)
+                    _txt(sl, 11.2, ly, 1.15, 0.36, f"{sg.get('pct', 0)}%", 13.5, c_accent if si_l == 0 else c_muted, sans, True, PP_ALIGN.RIGHT)
+                if sd.get("takeaway"):
+                    _hline(sl, 7.25, 5.82, 5.1, c_rule, 0.6)
+                    _txt(sl, 7.25, 5.92, 5.1, 0.5, str(sd["takeaway"]), 12, c_accent, sans, True)
+            elif layout == "image_spotlight":
+                # Left 55% embedded PNG artwork, right 45% editorial lead + hairline bullets
+                img_bytes: bytes | None = None
+                img_file = str(sd.get("image_file") or "")
+                if img_file and is_safe_media_filename(img_file):
+                    cand = get_studio_media_dir() / img_file
+                    if cand.exists():
+                        img_bytes = cand.read_bytes()
+                if not img_bytes:
+                    img_bytes = render_editorial_fallback_png(pal, str(sd.get("title") or "LEXIA"), str(sd.get("image_caption") or ""), seed_key=f"pptx:{idx}:{theme_id}")
+                sl.shapes.add_picture(io.BytesIO(img_bytes), Inches(0.9), Inches(2.35), width=Inches(6.55), height=Inches(3.68))
+                if sd.get("image_caption"):
+                    _txt(sl, 0.9, 6.12, 6.55, 0.35, str(sd["image_caption"]), 11, c_muted, sans, False)
+                _txt(sl, 7.85, 2.42, 4.55, 1.25, str(sd.get("lead") or ""), 17.5, c_ink, serif, True)
+                _hline(sl, 7.85, 3.72, 2.2, c_accent, 1.2)
+                for bi, bt in enumerate((sd.get("bullets") or [])[:3]):
+                    by = 3.98 + bi * 0.82
+                    _txt(sl, 7.85, by, 4.55, 0.68, f"—  {str(bt)}", 13.5, c_ink, sans, False)
+                    if bi < len((sd.get("bullets") or [])[:3]) - 1:
+                        _hline(sl, 7.85, by + 0.72, 4.55, c_rule, 0.5)
+            elif layout == "stat_trio":
+                items = list(sd.get("items") or [])[:3]
+                n_it = max(1, len(items))
+                col_w = 11.5 / n_it
+                for ii, it in enumerate(items):
+                    ix = 0.9 + ii * col_w
+                    if ii > 0:
+                        _vline(sl, ix - 0.18, 2.55, 3.45, c_rule, 0.9)
+                    ring = sl.shapes.add_shape(MSO_SHAPE.DONUT, Inches(ix + 0.1), Inches(2.58), Inches(0.76), Inches(0.76))
+                    ring.fill.solid()
+                    ring.fill.fore_color.rgb = c_accent if ii == 0 else (c_kicker if ii == 1 else c_muted)
+                    ring.line.fill.background()
+                    _txt(sl, ix + 0.1, 3.55, col_w - 0.45, 0.95, str(it.get("value") or ""), 44, c_accent if ii == 0 else c_ink, serif, True)
+                    _hline(sl, ix + 0.1, 4.58, col_w - 0.8, c_accent if ii == 0 else c_rule, 1.2)
+                    _txt(sl, ix + 0.1, 4.78, col_w - 0.45, 0.75, str(it.get("label") or ""), 15, c_ink, sans, True)
+                    if it.get("source"):
+                        _txt(sl, ix + 0.1, 5.55, col_w - 0.45, 0.35, str(it["source"]), 11.5, c_muted, sans, False)
+            elif layout == "hierarchy_tree":
+                branches = list(sd.get("branches") or [])[:4]
+                root_box = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(4.55), Inches(2.42), Inches(4.2), Inches(1.02))
+                root_box.fill.solid()
+                root_box.fill.fore_color.rgb = c_accent
+                root_box.line.fill.background()
+                _txt(sl, 4.7, 2.56, 3.9, 0.42, str(sd.get("root") or "핵심 체계"), 17, RGBColor(0xFF, 0xFF, 0xFF), sans, True, PP_ALIGN.CENTER)
+                _txt(sl, 4.7, 2.98, 3.9, 0.34, str(sd.get("root_sub") or ""), 11.5, RGBColor(0xE8, 0xEE, 0xF5), sans, False, PP_ALIGN.CENTER)
+                # Trunk + horizontal bus
+                _vline(sl, 6.65, 3.44, 0.48, c_accent, 1.5)
+                nb = max(1, len(branches))
+                gap = 0.28
+                bw = (11.5 - gap * (nb - 1)) / nb
+                if nb > 1:
+                    _hline(sl, 0.9 + bw / 2, 3.92, 11.5 - bw, c_accent, 1.5)
+                for bi, br in enumerate(branches):
+                    bx = 0.9 + bi * (bw + gap)
+                    _vline(sl, bx + bw / 2, 3.92, 0.44, c_accent, 1.5)
+                    card = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(bx), Inches(4.36), Inches(bw), Inches(1.68))
+                    card.fill.solid()
+                    card.fill.fore_color.rgb = c_card
+                    card.line.color.rgb = c_rule
+                    card.line.width = Pt(1.0)
+                    _hline(sl, bx, 4.36, bw, c_kicker if bi == 0 else c_accent, 3.0)
+                    _txt(sl, bx + 0.16, 4.56, bw - 0.32, 0.48, str(br.get("title") or ""), 14.5, c_ink, sans, True, PP_ALIGN.CENTER)
+                    _txt(sl, bx + 0.16, 5.06, bw - 0.32, 0.62, str(br.get("sub") or ""), 11.5, c_muted, sans, False, PP_ALIGN.CENTER)
+                    if br.get("badge"):
+                        _txt(sl, bx + 0.16, 5.64, bw - 0.32, 0.3, str(br["badge"]), 10.5, c_accent, sans, True, PP_ALIGN.CENTER)
+            elif layout == "quadrant_matrix":
+                quads = list(sd.get("quadrants") or [])[:4]
+                qx0, qy0, qw, qh = 1.45, 2.42, 10.65, 3.72
+                hw, hh = qw / 2, qh / 2
+                # Highlight focus quadrant subtly
+                for qi, q in enumerate(quads):
+                    cx_q = qi % 2
+                    ry_q = qi // 2
+                    fx = qx0 + cx_q * hw
+                    fy = qy0 + ry_q * hh
+                    if q.get("focus"):
+                        bg_q = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(fx), Inches(fy), Inches(hw), Inches(hh))
+                        bg_q.fill.solid()
+                        bg_q.fill.fore_color.rgb = _c("accent_soft")
+                        bg_q.line.fill.background()
+                    _txt(sl, fx + 0.25, fy + 0.18, hw - 0.5, 0.38, str(q.get("title") or ""), 14.5, c_accent if q.get("focus") else c_ink, sans, True)
+                    for ii_q, it_q in enumerate((q.get("items") or [])[:2]):
+                        _txt(sl, fx + 0.25, fy + 0.62 + ii_q * 0.45, hw - 0.5, 0.42, f"—  {str(it_q)}", 12, c_ink, sans, False)
+                # Crosshair axes
+                _hline(sl, qx0, qy0 + hh, qw, c_ink, 1.2)
+                _vline(sl, qx0 + hw, qy0, qh, c_ink, 1.2)
+                _txt(sl, 0.9, 6.2, 11.2, 0.34, str(sd.get("x_axis") or "절차 복잡도  →"), 11.5, c_muted, sans, True, PP_ALIGN.RIGHT)
+                _txt(sl, 0.9, 2.15, 3.0, 0.28, str(sd.get("y_axis") or "↑  규범 중요도"), 11.5, c_muted, sans, True)
+            elif layout == "decision_flow":
+                # Rounded-rect start -> Diamond decision gate -> Upper YES & Lower NO branches
+                st_box = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.95), Inches(3.25), Inches(2.65), Inches(1.2))
+                st_box.fill.solid()
+                st_box.fill.fore_color.rgb = c_card
+                st_box.line.color.rgb = c_accent
+                st_box.line.width = Pt(1.5)
+                _txt(sl, 1.1, 3.55, 2.35, 0.65, str(sd.get("start") or "안건 접수"), 14.5, c_ink, sans, True, PP_ALIGN.CENTER)
+
+                _hline(sl, 3.6, 3.85, 0.85, c_accent, 2.0)
+
+                dm = sl.shapes.add_shape(MSO_SHAPE.DIAMOND, Inches(4.45), Inches(2.9), Inches(2.8), Inches(1.9))
+                dm.fill.solid()
+                dm.fill.fore_color.rgb = c_accent
+                dm.line.fill.background()
+                _txt(sl, 4.82, 3.52, 2.06, 0.72, str(sd.get("gate") or "요건 충족?"), 14, RGBColor(0xFF, 0xFF, 0xFF), sans, True, PP_ALIGN.CENTER)
+
+                # Connectors to YES (top) and NO (bottom)
+                _hline(sl, 7.25, 3.85, 0.72, c_accent, 2.0)
+                _vline(sl, 7.97, 2.95, 1.9, c_accent, 1.8)
+                _hline(sl, 7.97, 2.95, 0.85, c_accent, 2.0)
+                _hline(sl, 7.97, 4.85, 0.85, c_kicker, 2.0)
+                _txt(sl, 7.95, 2.6, 0.9, 0.3, str(sd.get("yes_label") or "충족"), 11.5, c_accent, sans, True, PP_ALIGN.CENTER)
+                _txt(sl, 7.95, 4.94, 0.9, 0.3, str(sd.get("no_label") or "보완"), 11.5, c_kicker, sans, True, PP_ALIGN.CENTER)
+
+                yes_box = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(8.82), Inches(2.42), Inches(3.55), Inches(1.06))
+                yes_box.fill.solid()
+                yes_box.fill.fore_color.rgb = _c("accent_soft")
+                yes_box.line.color.rgb = c_accent
+                yes_box.line.width = Pt(1.2)
+                _txt(sl, 9.0, 2.7, 3.2, 0.55, str(sd.get("yes_outcome") or "승인 · 시행"), 14.5, c_accent, sans, True, PP_ALIGN.CENTER)
+
+                no_box = sl.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(8.82), Inches(4.32), Inches(3.55), Inches(1.06))
+                no_box.fill.solid()
+                no_box.fill.fore_color.rgb = c_card
+                no_box.line.color.rgb = c_kicker
+                no_box.line.width = Pt(1.2)
+                _txt(sl, 9.0, 4.6, 3.2, 0.55, str(sd.get("no_outcome") or "단서 조항 재검토"), 14, c_ink, sans, True, PP_ALIGN.CENTER)
+
+                if sd.get("detail"):
+                    _hline(sl, 0.95, 5.88, 11.45, c_rule, 0.6)
+                    _txt(sl, 0.95, 6.0, 11.45, 0.48, str(sd["detail"]), 12.5, c_muted, sans, False)
             elif layout == "comparison_matrix":
                 headers = list(sd.get("table_headers") or ["항목", "기준", "소관", "근거"])
                 rows = list(sd.get("table_rows") or [])[:5]
@@ -1361,7 +1756,10 @@ async def enhance_flagship_deck_with_ai(
 - 원문에 없는 숫자·날짜·조항 창작 금지 (cite_index는 제공된 번호만 사용)
 
 [문서 결] {arch_label} / [테마] {theme['label']} / [어조] {tone}
-[사용 가능 layout] cover, hero_metric, asymmetric_split, pull_quote, comparison_matrix, process_rail, visual_bar_chart, contrast_duet, section_breather, closing_thesis
+[자율 멀티모달 원칙]
+- 이미지(image_spotlight, 최대 2장), 네이티브 표(comparison_matrix), 편집 가능 차트(visual_bar_chart, donut_composition), 구조 도해(hierarchy_tree, quadrant_matrix, decision_flow, process_rail), 인포그래픽(stat_trio, hero_metric), 인용(pull_quote)을 내용에 맞게 자율 조합하세요.
+[사용 가능 layout 16종]
+cover, hero_metric, stat_trio, image_spotlight, asymmetric_split, pull_quote, comparison_matrix, process_rail, visual_bar_chart, donut_composition, hierarchy_tree, quadrant_matrix, decision_flow, contrast_duet, section_breather, closing_thesis
 
 [검증 원문]
 {dossier}
@@ -1370,15 +1768,20 @@ async def enhance_flagship_deck_with_ai(
 {{
   "slides": [
     {{"layout": "cover", "index_tag": "분류명", "title": "제목", "subtitle": "부제", "colophon": "출처", "speaker_notes": "멘트"}},
-    {{"layout": "hero_metric", "index_tag": "01 핵심 기준", "metric_value": "3분의 2", "metric_label": "의결 정족수", "title": "결론형 제목", "bullets": ["근거1", "근거2"], "cite_index": 1, "speaker_notes": "멘트"}},
-    {{"layout": "asymmetric_split", "index_tag": "02 구조", "title": "결론형 제목", "lead": "핵심 선언", "rows": [{{"label": "항목", "detail": "요약"}}], "cite_index": 2, "speaker_notes": "멘트"}},
-    {{"layout": "visual_bar_chart", "index_tag": "03 비중", "title": "결론형 제목", "bars": [{{"label": "항목명", "pct": 100, "display": "4건", "highlight": true}}], "takeaway": "핵심 시사점", "cite_index": 2, "speaker_notes": "멘트"}},
-    {{"layout": "pull_quote", "index_tag": "04 원문", "title": "결론형 제목", "quote": "원문 인용문", "cite_index": 3, "speaker_notes": "멘트"}},
-    {{"layout": "comparison_matrix", "index_tag": "05 비교", "title": "결론형 제목", "table_headers": ["구분", "기준", "소관", "근거"], "table_rows": [["항목1", "기한", "당회", "p.10"]], "cite_index": 4, "speaker_notes": "멘트"}},
-    {{"layout": "process_rail", "index_tag": "06 절차", "title": "결론형 제목", "steps": [{{"num": "01", "heading": "단계명", "detail": "요약 설명"}}], "cite_index": 5, "speaker_notes": "멘트"}},
-    {{"layout": "section_breather", "index_tag": "02", "title": "파트 전환 제목", "subtitle": "짧은 안내", "speaker_notes": "전환 멘트"}},
-    {{"layout": "contrast_duet", "index_tag": "07 대조", "title": "결론형 제목", "left_title": "원칙 기준", "left_bullets": ["내용1", "내용2"], "right_title": "현장 점검", "right_bullets": ["내용1", "내용2"], "cite_index": 6, "speaker_notes": "멘트"}},
-    {{"layout": "closing_thesis", "index_tag": "마무리", "title": "기억에 남는 마지막 문장", "bullets": ["실행1", "실행2", "실행3"], "speaker_notes": "멘트"}}
+    {{"layout": "stat_trio", "index_tag": "01 핵심 지표", "title": "결론형 제목", "items": [{{"value": "3분의 2", "label": "의결 정족수", "pct": 88, "source": "p.10"}}], "cite_index": 1, "speaker_notes": "멘트"}},
+    {{"layout": "image_spotlight", "index_tag": "02 핵심 장면", "title": "결론형 제목", "lead": "핵심 문장", "image_caption": "캡션", "image_prompt": "NO TEXT architectural editorial visual mood in English", "bullets": ["근거1", "근거2"], "cite_index": 2, "speaker_notes": "멘트"}},
+    {{"layout": "hero_metric", "index_tag": "03 핵심 기준", "metric_value": "3분의 2", "metric_label": "의결 정족수", "title": "결론형 제목", "bullets": ["근거1", "근거2"], "cite_index": 1, "speaker_notes": "멘트"}},
+    {{"layout": "asymmetric_split", "index_tag": "04 구조", "title": "결론형 제목", "lead": "핵심 선언", "rows": [{{"label": "항목", "detail": "요약"}}], "cite_index": 2, "speaker_notes": "멘트"}},
+    {{"layout": "visual_bar_chart", "index_tag": "05 비중", "title": "결론형 제목", "bars": [{{"label": "항목명", "value": 4, "pct": 100, "display": "4건", "highlight": true}}], "takeaway": "핵심 시사점", "cite_index": 2, "speaker_notes": "멘트"}},
+    {{"layout": "donut_composition", "index_tag": "06 비율", "title": "결론형 제목", "segments": [{{"label": "영역1", "value": 5, "pct": 50, "display": "5건"}}], "center_value": "10건", "center_label": "전체 근거", "takeaway": "핵심 요약", "cite_index": 2, "speaker_notes": "멘트"}},
+    {{"layout": "hierarchy_tree", "index_tag": "07 위계도", "title": "결론형 제목", "root": "상위 주체", "root_sub": "핵심 체계", "branches": [{{"title": "하위1", "sub": "설명", "badge": "p.10"}}], "cite_index": 3, "speaker_notes": "멘트"}},
+    {{"layout": "quadrant_matrix", "index_tag": "08 우선순위", "title": "결론형 제목", "x_axis": "복잡도 →", "y_axis": "↑ 중요도", "quadrants": [{{"pos": "tl", "title": "즉시 준수", "items": ["항목"], "focus": true}}, {{"pos": "tr", "title": "사전 심의", "items": ["항목"], "focus": false}}, {{"pos": "bl", "title": "상시 확인", "items": ["항목"], "focus": false}}, {{"pos": "br", "title": "예외 기록", "items": ["항목"], "focus": false}}], "cite_index": 4, "speaker_notes": "멘트"}},
+    {{"layout": "decision_flow", "index_tag": "09 판단 흐름", "title": "결론형 제목", "start": "안건 접수", "gate": "요건 충족?", "yes_label": "충족", "yes_outcome": "의결·시행", "no_label": "보완", "no_outcome": "재검토", "detail": "판단 근거", "cite_index": 4, "speaker_notes": "멘트"}},
+    {{"layout": "pull_quote", "index_tag": "10 원문", "title": "결론형 제목", "quote": "원문 인용문", "cite_index": 3, "speaker_notes": "멘트"}},
+    {{"layout": "comparison_matrix", "index_tag": "11 비교", "title": "결론형 제목", "table_headers": ["구분", "기준", "소관", "근거"], "table_rows": [["항목1", "기한", "당회", "p.10"]], "cite_index": 4, "speaker_notes": "멘트"}},
+    {{"layout": "process_rail", "index_tag": "12 절차", "title": "결론형 제목", "steps": [{{"num": "01", "heading": "단계명", "detail": "요약 설명"}}], "cite_index": 5, "speaker_notes": "멘트"}},
+    {{"layout": "contrast_duet", "index_tag": "13 대조", "title": "결론형 제목", "left_title": "원칙 기준", "left_bullets": ["내용1"], "right_title": "현장 점검", "right_bullets": ["내용1"], "cite_index": 6, "speaker_notes": "멘트"}},
+    {{"layout": "closing_thesis", "index_tag": "마무리", "title": "기억에 남는 마지막 문장", "bullets": ["실행1", "실행2", "실행3"], "qr_note": "LEXIA 검증", "speaker_notes": "멘트"}}
   ]
 }}"""
     obj, eng = await run_ai_json_task(db, prompt, timeout_sec=110)
@@ -1413,10 +1816,18 @@ async def enhance_flagship_deck_with_ai(
             "doc_id": cite["doc_id"],
             "page_start": cite["page_start"],
         }
-        for opt_key in ("metric_value", "metric_label", "lead", "quote", "attribution", "takeaway", "colophon", "left_title", "right_title"):
+        for opt_key in (
+            "metric_value", "metric_label", "lead", "quote", "attribution", "takeaway",
+            "colophon", "left_title", "right_title", "image_caption", "image_prompt",
+            "center_value", "center_label", "root", "root_sub", "x_axis", "y_axis",
+            "start", "gate", "yes_label", "yes_outcome", "no_label", "no_outcome", "detail", "qr_note",
+        ):
             if rs.get(opt_key):
-                entry[opt_key] = str(rs[opt_key]).strip()[:160]
-        for list_key in ("rows", "steps", "bars", "table_headers", "table_rows", "left_bullets", "right_bullets"):
+                entry[opt_key] = str(rs[opt_key]).strip()[:260]
+        for list_key in (
+            "rows", "steps", "bars", "table_headers", "table_rows", "left_bullets", "right_bullets",
+            "segments", "items", "branches", "quadrants",
+        ):
             if isinstance(rs.get(list_key), list):
                 entry[list_key] = rs[list_key][:6]
         fb_sl = base_by_layout.get(layout) or (base_slides[si] if si < len(base_slides) else None)
@@ -1427,6 +1838,32 @@ async def enhance_flagship_deck_with_ai(
         return artifact
 
     cleaned = _ensure_no_consecutive_dups(cleaned)
+    arch_id = str(base_payload.get("archetype_id") or "governance_monograph")
+
+    # Autonomously generate bespoke editorial artwork in parallel for up to 2 image_spotlight slides
+    img_targets = [sl for sl in cleaned if sl.get("layout") == "image_spotlight"][:2]
+    if img_targets:
+        art_results = await asyncio.gather(
+            *[
+                generate_slide_artwork_file(
+                    db=db,
+                    artifact_id=str(artifact.get("id") or "deck"),
+                    slide_no=int(sl.get("slide_no") or 1),
+                    theme_id=theme_id,
+                    archetype_id=arch_id,
+                    title=str(sl.get("title") or artifact["title"]),
+                    context_text=str(sl.get("lead") or ""),
+                    use_ai=True,
+                    custom_prompt=str(sl.get("image_prompt") or ""),
+                )
+                for sl in img_targets
+            ],
+            return_exceptions=True,
+        )
+        for sl, res in zip(img_targets, art_results):
+            if isinstance(res, dict):
+                sl.update(res)
+
     base_payload.update(
         {
             "slides": cleaned,
@@ -1436,6 +1873,7 @@ async def enhance_flagship_deck_with_ai(
             "format_label": theme["label"],
             "tone": tone,
             "length": length,
+            "visual_toolkit": summarize_visual_toolkit(cleaned),
         }
     )
     base_payload["quality_report"] = score_deck_quality(base_payload)

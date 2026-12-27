@@ -251,3 +251,139 @@ def test_score_deck_quality_penalizes_blank_body_slides() -> None:
     assert rep["grade"] != "S"
     assert rep["empty_body_slides"] == [3, 4]
     assert len(rep["deductions"]) == 2
+
+
+def test_v15_multimodal_pptx_contains_images_native_charts_tables_and_qr(tmp_path: Path) -> None:
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+    from core.ppt_architect import VALID_FLAGSHIP_LAYOUTS, _slide_has_body
+    from core.ppt_visual_tools import is_safe_media_filename, get_studio_media_dir
+
+    assert len(VALID_FLAGSHIP_LAYOUTS) == 16
+    for lt in ("image_spotlight", "donut_composition", "stat_trio", "hierarchy_tree", "quadrant_matrix", "decision_flow"):
+        assert lt in VALID_FLAGSHIP_LAYOUTS
+
+    clauses = [
+        ("제1조 목적", "본 세칙은 목포사랑의교회 행정 운영의 투명성과 공정성을 보장하기 위하여 제정하며 모든 부서는 이 기준을 따른다."),
+        ("제2조 당회 의결 정족수", "당회는 재적 과반수 출석과 출석 3분의 2 이상 찬성으로 중요 안건을 의결한다. 긴급 안건은 서면 결의를 할 수 있다."),
+        ("제3조 후보 추천 기한", "후보 추천은 공동의회 소집 30일 전까지 인사위원회에 제출해야 하며, 기한을 넘긴 추천은 접수가 불가하다."),
+        ("제4조 정기 보고 절차", "제직회는 매 분기 종료 후 14일 이내에 재정 결산 보고서를 제출하고 감사를 받아야 하며 누락 시 주의 조치가 따른다."),
+        ("제5조 감사 시행 기준", "감사는 연 2회 실시하며 회계 장부 및 영수증 원본을 대조 점검한다. 중대한 위반이 확인되면 당회에 즉시 보고한다."),
+        ("제6조 재정 집행 규정", "모든 예산 지출은 재정부 심의와 당회 결의를 거쳐야 하며 집행 후 7일 이내에 정산서를 제출한다."),
+    ]
+    db = _seed_db(tmp_path / "v15.db", "시행세칙", "사랑의교회 시행세칙", clauses)
+    art = generate_studio_artifact(
+        db, DEFAULT_NOTEBOOK_ID, "visual_deck",
+        options={"format_id": "executive_navy", "length": "상세"},
+    )
+    media_files = []
+    try:
+        slides = art["payload"]["slides"]
+        assert len(slides) == 11
+        for sl in slides:
+            assert _slide_has_body(sl), f"Slide {sl.get('slide_no')} ({sl.get('layout')}) has empty body!"
+            if sl.get("image_file"):
+                media_files.append(sl["image_file"])
+                assert is_safe_media_filename(sl["image_file"])
+                assert (get_studio_media_dir() / sl["image_file"]).exists()
+
+        tk = art["payload"]["visual_toolkit"]
+        assert tk["images"] >= 1
+        assert tk["charts"] >= 2
+        assert tk["tables"] >= 1
+        assert tk["diagrams"] >= 2
+        assert tk["qr"] >= 1
+
+        pptx_bytes = render_flagship_pptx(art)
+        prs = Presentation(io.BytesIO(pptx_bytes))
+        assert len(prs.slides) == 11
+
+        pic_count = 0
+        chart_types = set()
+        has_table = False
+        for sl in prs.slides:
+            for sh in sl.shapes:
+                if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                    pic_count += 1
+                if sh.has_chart:
+                    chart_types.add(sh.chart.chart_type)
+                if sh.has_table:
+                    has_table = True
+        # At least 1 image_spotlight artwork + 1 QR badge on closing_thesis
+        assert pic_count >= 2, f"Expected >=2 embedded pictures (artwork + QR), got {pic_count}"
+        assert XL_CHART_TYPE.BAR_CLUSTERED in chart_types
+        assert XL_CHART_TYPE.DOUGHNUT in chart_types
+        assert has_table
+    finally:
+        for mf in media_files:
+            p = get_studio_media_dir() / mf
+            if p.exists():
+                p.unlink()
+
+
+def test_v15_all_four_archetypes_select_distinct_toolkits_and_score_s(tmp_path: Path) -> None:
+    from core.ppt_visual_tools import get_studio_media_dir
+
+    cases = [
+        ("gov", "시행세칙", "행정 규정", "당회와 공동의회 의결 정족수 및 헌법 정관 규정을 확인한다. 30일 전 제출해야 한다.", "governance_monograph"),
+        ("sacred", "강의교재", "요한계시록 강해", "요한계시록은 신랑 예수님이 신부에게 보내신 사랑의 말씀이며 믿음으로 이긴다. 은혜로 승리한다.", "sacred_literary"),
+        ("data", "재정보고", "2026 재정 결산", "연간 예산 결산 및 재정 감사 수입 지출 통계 비율을 보고한다. 전년 대비 12% 증가했다.", "data_executive"),
+        ("sem", "훈련교재", "교사 워크숍", "주일학교 교사 훈련과 소그룹 셀 나눔 실천 워크숍을 4주간 수료한다. 실습을 진행한다.", "seminar_workshop"),
+    ]
+    media_files = []
+    layout_sets = []
+    try:
+        for idx, (slug, cat, title, body, expected_arch) in enumerate(cases):
+            clauses = [(f"제{i}장 항목 {i}", f"{body} 세부 사항 {i}번 기준을 14일 이내에 검토한다.") for i in range(1, 6)]
+            db = _seed_db(tmp_path / f"{slug}.db", cat, title, clauses)
+            art = generate_studio_artifact(
+                db, DEFAULT_NOTEBOOK_ID, "visual_deck",
+                topic=title,
+                options={"length": "기본값"},
+            )
+            assert art["payload"]["archetype_id"] == expected_arch
+            assert art["payload"]["quality_report"]["overall_score"] >= 95.0
+            for sl in art["payload"]["slides"]:
+                if sl.get("image_file"):
+                    media_files.append(sl["image_file"])
+            layout_sets.append(tuple(s["layout"] for s in art["payload"]["slides"]))
+        assert len(set(layout_sets)) >= 3
+    finally:
+        for mf in media_files:
+            p = get_studio_media_dir() / mf
+            if p.exists():
+                p.unlink()
+
+
+def test_v15_media_route_blocks_traversal_and_serves_png(tmp_path: Path) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from core.ppt_visual_tools import is_safe_media_filename, get_studio_media_dir, render_editorial_fallback_png
+    from server.auth import AuthUser, require_user
+    from server.studio_routes import router as studio_router
+
+    assert is_safe_media_filename("art_123_s2_abcd1234.png") is True
+    assert is_safe_media_filename("../secret.png") is False
+    assert is_safe_media_filename("..\\secret.png") is False
+    assert is_safe_media_filename("evil.exe") is False
+    assert is_safe_media_filename("sub/file.png") is False
+
+    fname = "test_probe_v15_guard.png"
+    target = get_studio_media_dir() / fname
+    target.write_bytes(render_editorial_fallback_png(PPT_THEMES["keynote_ivory"], "Test", "Guard"))
+    try:
+        app = FastAPI()
+        app.include_router(studio_router)
+        app.dependency_overrides[require_user] = lambda: AuthUser(role="admin", label="tester")
+        client = TestClient(app)
+
+        ok_res = client.get(f"/api/studio/media/{fname}")
+        assert ok_res.status_code == 200
+        assert ok_res.headers["content-type"] == "image/png"
+        assert ok_res.content.startswith(b"\x89PNG")
+
+        bad_res = client.get("/api/studio/media/..%2Fsecret.png")
+        assert bad_res.status_code in (400, 404)
+    finally:
+        if target.exists():
+            target.unlink()

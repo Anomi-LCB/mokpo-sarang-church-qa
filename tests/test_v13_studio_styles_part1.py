@@ -100,9 +100,11 @@ def test_visual_deck_three_distinct_themes_and_pptx_colors(seeded_db: Database) 
     # Length actually changes slide count
     assert len(ivory["payload"]["slides"]) < len(navy["payload"]["slides"]) < len(dark["payload"]["slides"])
 
-    # Layout variety exists across our v14 anti-AI editorial layouts
+    # Layout variety exists across our v15 multi-modal editorial layouts
     layouts = {s["layout"] for s in navy["payload"]["slides"]}
-    assert {"cover", "hero_metric", "comparison_matrix", "closing_thesis"}.issubset(layouts)
+    assert {"cover", "comparison_matrix", "closing_thesis"}.issubset(layouts)
+    assert layouts & {"hero_metric", "stat_trio"}
+    assert "image_spotlight" in layouts
 
     # PPTX renders distinct background colors per theme & includes speaker notes
     pptx_ivory = export_artifact_pptx(ivory)
