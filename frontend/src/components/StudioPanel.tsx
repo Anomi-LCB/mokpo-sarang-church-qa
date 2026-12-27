@@ -249,14 +249,14 @@ export const StudioPanel: React.FC<Props> = memo(({
             hint="위 카드를 누르면 원문 검증 기반으로 1초 내 즉시 생성됩니다."
           />
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             {items.map((it) => {
               const ItemIcon = CARD_ICON_MAP[it.artifact_type] || FileBarChart2;
               const typeLabel = CARD_LABEL_MAP[it.artifact_type] || it.artifact_type;
               return (
               <div
                 key={it.id}
-                className="group rounded-xl border border-transparent px-2.5 py-2 transition hover:border-lx-border hover:bg-lx-elevated"
+                className="group rounded-xl border border-transparent px-2 py-2 transition hover:border-lx-border hover:bg-lx-elevated"
               >
                 <div className="flex items-center justify-between gap-2">
                   <button
@@ -273,12 +273,14 @@ export const StudioPanel: React.FC<Props> = memo(({
                     </span>
                     <span className="min-w-0 flex-1">
                       <p className="truncate text-[12px] font-semibold text-lx-ink">{it.title}</p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-lx-muted tabular-nums-safe">
-                        <span className="text-lx-accent">{typeLabel}</span>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-lx-muted">
+                        <span className="font-medium text-lx-accent">{typeLabel}</span>
                         <span>·</span>
-                        <span>검증 {it.grounding_score.toFixed(0)}%</span>
+                        <span>
+                          검증 <span className="font-mono tabular-nums-safe">{it.grounding_score.toFixed(0)}%</span>
+                        </span>
                         <span>·</span>
-                        <span>{Math.round(it.generation_ms)}ms</span>
+                        <span className="font-mono tabular-nums-safe">{Math.round(it.generation_ms)}ms</span>
                       </div>
                     </span>
                   </button>

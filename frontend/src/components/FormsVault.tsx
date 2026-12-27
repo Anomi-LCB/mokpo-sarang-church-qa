@@ -28,7 +28,7 @@ const FormRow = memo<{
 }>(({ form: f, isActive, onToggleActive, onCloseActive, onOpenViewer, onOpenAutofill }) => (
   <div
     data-form-card={f.id}
-    className={`cv-auto relative transition-colors ${isActive ? 'z-20 py-1.5' : 'py-1'}`}
+    className={`cv-auto relative transition-colors ${isActive ? 'z-20 py-0.5' : ''}`}
   >
     {/* Clean Resting Form Card (expands inline drawer without duplicate title) */}
     <div
@@ -52,29 +52,43 @@ const FormRow = memo<{
             onToggleActive(f.id);
           }
         }}
-        className="flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2.5 lx-focus-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--lx-focus-ring)] rounded-xl"
+        className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl px-2 py-2 lx-focus-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--lx-focus-ring)]"
       >
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <div className={`mt-0.5 shrink-0 ${isActive ? 'text-lx-accent' : 'text-lx-muted group-hover:text-lx-accent'}`}>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition ${
+              isActive
+                ? 'border-lx-accent-border bg-lx-accent-soft text-lx-accent'
+                : f.form_type === 'table'
+                  ? 'border-lx-border bg-lx-elevated text-lx-ink-2 group-hover:border-lx-border-strong group-hover:text-lx-ink'
+                  : 'border-lx-border bg-lx-elevated text-lx-accent group-hover:border-lx-accent-border group-hover:bg-lx-accent-soft/60'
+            }`}
+          >
             {f.form_type === 'table' ? (
-              <Table className="h-3.5 w-3.5" strokeWidth={1.8} />
+              <Table className="h-4 w-4" strokeWidth={1.75} />
             ) : (
-              <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />
+              <FileText className="h-4 w-4" strokeWidth={1.75} />
             )}
-          </div>
+          </span>
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-[12.5px] font-medium text-lx-ink">{f.title}</h3>
-            <p className="mt-0.5 truncate font-mono text-[11.5px] text-lx-muted">
-              {f.doc_title} · p.{f.page_start}
+            <h3 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-lx-ink">{f.title}</h3>
+            <p className="mt-0.5 truncate text-[11.5px] text-lx-muted">
+              {f.doc_title}
             </p>
           </div>
         </div>
 
-        <ChevronRight
-          className={`h-3.5 w-3.5 shrink-0 text-lx-faint transition-transform ${
-            isActive ? 'rotate-90 text-lx-accent' : 'group-hover:translate-x-0.5 group-hover:text-lx-accent'
-          }`}
-        />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="font-mono text-[11.5px] text-lx-faint tabular-nums-safe">
+            p.{f.page_start}
+          </span>
+          <ChevronRight
+            className={`h-3.5 w-3.5 shrink-0 text-lx-faint transition-transform ${
+              isActive ? 'rotate-90 text-lx-accent' : 'group-hover:translate-x-0.5 group-hover:text-lx-accent'
+            }`}
+          />
+        </div>
       </div>
 
       {/* Inline expanded 5-action drawer (single title, no redundant frosted overlay) */}
@@ -254,7 +268,7 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
       </div>
 
       {/* Calm hairline list with inline expandable drawer */}
-      <div className="flex-1 space-y-1 overflow-y-auto px-2 py-2">
+      <div className="flex-1 space-y-0.5 overflow-y-auto px-2 py-1.5">
         {filtered.length === 0 ? (
           <LxEmptyState
             compact
