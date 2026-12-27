@@ -93,7 +93,15 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   const [leftOpen, setLeftOpen] = useState(true);
   const [leftTab, setLeftTab] = useState<'lectures' | 'toc'>('toc');
   const [rightOpen, setRightOpen] = useState(false); // Variant C right panel: collapsed by default!
-  const [splitPercent, setSplitPercent] = useState(46);
+  const [splitPercent, setSplitPercent] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('lexia_lecture_split_pct'));
+      if (Number.isFinite(saved) && saved >= 24 && saved <= 76) return Math.round(saved);
+    } catch {
+      // ignore
+    }
+    return 46;
+  });
   const effectiveLeftOpen = sidebarOpen !== undefined ? sidebarOpen : leftOpen;
   const effectiveRightOpen = rightDrawerOpen !== undefined ? rightDrawerOpen : rightOpen;
   const handleToggleRight = () => {
@@ -533,15 +541,20 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     }
   };
 
-  // Draggable 50:50 split divider
+  // Draggable split divider (persisted)
   const startSplitDrag = (e: React.MouseEvent) => {
     e.preventDefault();
     const container = splitContainerRef.current;
     if (!container) return;
     const onMove = (ev: MouseEvent) => {
       const rect = container.getBoundingClientRect();
-      const pct = Math.min(70, Math.max(28, ((ev.clientX - rect.left) / rect.width) * 100));
-      setSplitPercent(Math.round(pct));
+      const pct = Math.round(Math.min(76, Math.max(24, ((ev.clientX - rect.left) / rect.width) * 100)));
+      setSplitPercent(pct);
+      try {
+        localStorage.setItem('lexia_lecture_split_pct', String(pct));
+      } catch {
+        // ignore
+      }
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
@@ -942,9 +955,11 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             <div ref={splitContainerRef} className="flex min-w-0 flex-1 overflow-hidden">
               {/* Left: Source Reader */}
               <div
-                style={{ width: activePlan ? `${splitPercent}%` : '50%' }}
+                style={{ '--split-w': `${activePlan ? splitPercent : 50}%` } as React.CSSProperties}
                 className={`h-full min-w-0 shrink overflow-hidden ${
-                  activePlan && mobilePane !== 'source' ? 'hidden lg:block' : 'w-full lg:w-auto'
+                  activePlan && mobilePane !== 'source'
+                    ? 'hidden lg:block lg:w-[var(--split-w)]'
+                    : 'w-full lg:w-[var(--split-w)]'
                 }`}
               >
                 <SourceReaderPane
@@ -965,13 +980,28 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 />
               </div>
 
-              {/* 1px Hairline Draggable Splitter inside 9px hit zone */}
+              {/* Visible Draggable Splitter with tactile grip */}
               <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="좌우 폭 조절"
                 onMouseDown={startSplitDrag}
-                title="좌우 폭 드래그 조절"
-                className="group relative hidden w-[9px] shrink-0 cursor-col-resize items-center justify-center bg-transparent lg:flex"
+                onDoubleClick={() => {
+                  setSplitPercent(48);
+                  try {
+                    localStorage.setItem('lexia_lecture_split_pct', '48');
+                  } catch {
+                    // ignore
+                  }
+                }}
+                title="좌우 폭 드래그 조절 (더블클릭 초기화)"
+                className="group relative hidden w-[11px] shrink-0 cursor-col-resize items-center justify-center bg-transparent lg:flex"
               >
                 <span className="h-full w-px bg-lx-border transition group-hover:w-[2px] group-hover:bg-lx-accent" />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute h-10 w-1 rounded-full bg-lx-border-strong transition-all group-hover:h-14 group-hover:bg-lx-accent"
+                />
               </div>
 
               {/* Right: Editable Block Canvas OR First-Run Guide */}
