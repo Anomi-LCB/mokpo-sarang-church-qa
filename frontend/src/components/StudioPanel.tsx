@@ -53,6 +53,9 @@ const STUDIO_CARDS: Array<{
 ];
 
 const CARD_LABEL_MAP = Object.fromEntries(STUDIO_CARDS.map((c) => [c.type, c.label]));
+const CARD_ICON_MAP = Object.fromEntries(
+  STUDIO_CARDS.map((c) => [c.type, c.icon])
+) as Record<string, React.ComponentType<{ className?: string; strokeWidth?: number }>>;
 
 export const StudioPanel: React.FC<Props> = memo(({
   notebookId,
@@ -247,25 +250,37 @@ export const StudioPanel: React.FC<Props> = memo(({
           />
         ) : (
           <div className="space-y-1">
-            {items.map((it) => (
+            {items.map((it) => {
+              const ItemIcon = CARD_ICON_MAP[it.artifact_type] || FileBarChart2;
+              const typeLabel = CARD_LABEL_MAP[it.artifact_type] || it.artifact_type;
+              return (
               <div
                 key={it.id}
                 className="group rounded-xl border border-transparent px-2.5 py-2 transition hover:border-lx-border hover:bg-lx-elevated"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => void handleOpenItem(it.id)}
-                    className="min-w-0 flex-1 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
-                    <p className="truncate text-[12px] font-semibold text-lx-ink">{it.title}</p>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-lx-muted tabular-nums-safe">
-                      <span className="text-lx-accent">{CARD_LABEL_MAP[it.artifact_type] || it.artifact_type}</span>
-                      <span>·</span>
-                      <span>검증 {it.grounding_score.toFixed(0)}%</span>
-                      <span>·</span>
-                      <span>{Math.round(it.generation_ms)}ms</span>
-                    </div>
+                    <span
+                      title={typeLabel}
+                      aria-hidden="true"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-lx-border bg-lx-elevated text-lx-accent transition group-hover:border-lx-accent-border group-hover:bg-lx-accent-soft/60"
+                    >
+                      <ItemIcon className="h-4 w-4" strokeWidth={1.75} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <p className="truncate text-[12px] font-semibold text-lx-ink">{it.title}</p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-lx-muted tabular-nums-safe">
+                        <span className="text-lx-accent">{typeLabel}</span>
+                        <span>·</span>
+                        <span>검증 {it.grounding_score.toFixed(0)}%</span>
+                        <span>·</span>
+                        <span>{Math.round(it.generation_ms)}ms</span>
+                      </div>
+                    </span>
                   </button>
 
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -300,7 +315,8 @@ export const StudioPanel: React.FC<Props> = memo(({
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
