@@ -97,6 +97,8 @@ interface Props {
   groups?: CollabGroup[];
   refreshTick?: number;
   initialBoardId?: string;
+  sidebarOpen?: boolean;
+  onCloseMobileSidebar?: () => void;
   onOpenGroups?: () => void;
   onQaDocumentsUpdated: () => void;
 }
@@ -111,6 +113,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   groups = [],
   refreshTick = 0,
   initialBoardId = '',
+  sidebarOpen = true,
+  onCloseMobileSidebar,
   onOpenGroups,
   onQaDocumentsUpdated,
 }) => {
@@ -1359,10 +1363,18 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   ]);
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden bg-white">
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-lx-canvas">
+      {sidebarOpen && onCloseMobileSidebar && (
+        <div
+          aria-hidden="true"
+          onClick={onCloseMobileSidebar}
+          className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] lg:hidden"
+        />
+      )}
       {/* Left Rail: Boards List & Global Cross-Memory */}
-      <aside className="flex w-[250px] shrink-0 flex-col border-r border-black/[0.07] bg-lx-subtle max-md:hidden xl:w-[276px]">
-        <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-3">
+      {sidebarOpen && (
+      <aside className="fixed inset-y-0 left-0 z-40 flex h-full w-[264px] max-w-[85vw] shrink-0 flex-col border-r border-lx-border bg-lx-rail shadow-xl lg:static lg:z-auto lg:w-[264px] xl:w-[280px] lg:shadow-none">
+        <div className="flex items-center justify-between gap-2 border-b border-lx-border px-3.5 py-3">
           <div className="flex items-center gap-1.5">
             <FolderKanban className="h-4 w-4 text-lx-accent" />
             <span className="text-xs font-semibold text-lx-ink">행정 표준화 과제</span>
@@ -1394,7 +1406,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
         {/* Group Scope Filter Pills */}
         {(groups.length > 0 || onOpenGroups) && (
-          <div className="flex flex-wrap items-center gap-1 border-b border-black/[0.06] px-2.5 py-2">
+          <div className="flex flex-wrap items-center gap-1 border-b border-lx-border px-2.5 py-2">
             <button
               type="button"
               onClick={() => setGroupFilter('all')}
@@ -1494,11 +1506,12 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           </button>
         </div>
       </aside>
+      )}
 
       {/* Main Content Area */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-lx-surface">
         {/* Mobile board switcher bar — includes Cross-Memory & Settings access! */}
-        <div className="flex items-center justify-between gap-1.5 border-b border-black/[0.07] bg-lx-subtle px-3 py-2 md:hidden">
+        <div className="flex items-center justify-between gap-1.5 border-b border-lx-border bg-lx-rail px-3 py-2 lg:hidden">
           <select
             value={activeBoardId}
             onChange={(e) => void handleSelectBoard(e.target.value)}

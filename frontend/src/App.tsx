@@ -193,6 +193,23 @@ export function App() {
       return true;
     }
   });
+  const [showStdSidebar, setShowStdSidebar] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('church_search_show_std_sidebar') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [stdMobileRailOpen, setStdMobileRailOpen] = useState(false);
+  const [showLectureSidebar, setShowLectureSidebar] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('church_search_show_lecture_sidebar') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [lectureMobileRailOpen, setLectureMobileRailOpen] = useState(false);
+  const [showLectureRightDrawer, setShowLectureRightDrawer] = useState(false);
   const [showInspector, setShowInspector] = useState<boolean>(() => {
     try {
       return localStorage.getItem('church_search_show_inspector') !== '0';
@@ -241,7 +258,11 @@ export function App() {
     const mq = window.matchMedia('(min-width: 1024px)');
     const sync = () => {
       setIsDesktopLg(mq.matches);
-      if (mq.matches) setMobileDrawer('none');
+      if (mq.matches) {
+        setMobileDrawer('none');
+        setStdMobileRailOpen(false);
+        setLectureMobileRailOpen(false);
+      }
     };
     sync();
     mq.addEventListener?.('change', sync);
@@ -249,13 +270,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (mobileDrawer === 'none') return;
+    if (mobileDrawer === 'none' && !stdMobileRailOpen && !lectureMobileRailOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileDrawer('none');
+      if (e.key === 'Escape') {
+        setMobileDrawer('none');
+        setStdMobileRailOpen(false);
+        setLectureMobileRailOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mobileDrawer]);
+  }, [mobileDrawer, stdMobileRailOpen, lectureMobileRailOpen]);
 
   const sidebarVisible = isDesktopLg
     ? showSidebar
@@ -347,6 +372,42 @@ export function App() {
       const next = !prev;
       try {
         localStorage.setItem('church_search_show_sidebar', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const toggleActiveLeftRail = () => {
+    if (workspace === 'qa') {
+      toggleSidebar();
+      return;
+    }
+    if (workspace === 'std') {
+      if (!isDesktopLg) {
+        setStdMobileRailOpen((v) => !v);
+        return;
+      }
+      setShowStdSidebar((prev) => {
+        const next = !prev;
+        try {
+          localStorage.setItem('church_search_show_std_sidebar', next ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      return;
+    }
+    if (!isDesktopLg) {
+      setLectureMobileRailOpen((v) => !v);
+      return;
+    }
+    setShowLectureSidebar((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('church_search_show_lecture_sidebar', next ? '1' : '0');
       } catch {
         // ignore
       }
@@ -1414,6 +1475,28 @@ export function App() {
   const activeNotebook = notebooks.find((n) => n.id === activeNbId) || null;
   const activeSession = sessions.find((s) => s.id === sessionId) || null;
   const showIosInstallBanner = isIOS() && !isStandalonePWA() && !dismissIosBanner;
+  const activeLeftRailOpen =
+    workspace === 'qa'
+      ? sidebarVisible
+      : workspace === 'std'
+        ? isDesktopLg
+          ? showStdSidebar
+          : stdMobileRailOpen
+        : isDesktopLg
+          ? showLectureSidebar
+          : lectureMobileRailOpen;
+  const leftRailTip =
+    workspace === 'qa'
+      ? activeLeftRailOpen
+        ? '왼쪽 자료 패널 접기'
+        : '왼쪽 자료 패널 열기'
+      : workspace === 'std'
+        ? activeLeftRailOpen
+          ? '왼쪽 과제 목록 접기'
+          : '왼쪽 과제 목록 열기'
+        : activeLeftRailOpen
+          ? '왼쪽 목차·강의 패널 접기'
+          : '왼쪽 목차·강의 패널 열기';
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-lx-canvas">
@@ -1422,23 +1505,18 @@ export function App() {
       <header className="safe-top safe-x relative z-50 flex min-h-[48px] shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-canvas px-2.5 py-1 sm:px-4">
         {/* Left: Sidebar Toggle + L-Folio Brand + Sole Workspace Switcher (NO overflow-x-auto so tooltips never clip!) */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
-          {workspace === 'qa' && (
-            <ToolbarTip
-              label={sidebarVisible ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
-              align="left"
+          <ToolbarTip label={leftRailTip} align="left">
+            <button
+              type="button"
+              onClick={toggleActiveLeftRail}
+              aria-label={leftRailTip}
+              className={`inline-flex rounded-md p-1.5 transition ${
+                activeLeftRailOpen ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
+              }`}
             >
-              <button
-                type="button"
-                onClick={toggleSidebar}
-                aria-label={sidebarVisible ? '왼쪽 자료 패널 접기' : '왼쪽 자료 패널 열기'}
-                className={`inline-flex rounded-md p-1.5 transition ${
-                  sidebarVisible ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
-                }`}
-              >
-                {sidebarVisible ? <PanelLeftClose className="h-[18px] w-[18px]" /> : <PanelLeft className="h-[18px] w-[18px]" />}
-              </button>
-            </ToolbarTip>
-          )}
+              {activeLeftRailOpen ? <PanelLeftClose className="h-[18px] w-[18px]" /> : <PanelLeft className="h-[18px] w-[18px]" />}
+            </button>
+          </ToolbarTip>
 
           <ToolbarTip
             label="LEXIA 정보"
@@ -1463,26 +1541,27 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => switchWorkspace('qa')}
-                  className={`chip-nowrap rounded-[6px] px-2.5 py-1 text-[12px] transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'qa'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
                       : 'font-medium text-lx-muted hover:text-lx-ink'
                   }`}
                 >
-                  행정 Q&amp;A
+                  <MessageSquareText className="hidden h-3.5 w-3.5 sm:inline" />
+                  <span>행정 Q&amp;A</span>
                 </button>
               </ToolbarTip>
               <ToolbarTip label="자료 수집 · 투표 · PDF 편찬" align="left">
                 <button
                   type="button"
                   onClick={() => switchWorkspace('std')}
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'std'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
                       : 'font-medium text-lx-muted hover:text-lx-ink'
                   }`}
                 >
-                  <FolderKanban className="hidden h-3 w-3 sm:inline" />
+                  <FolderKanban className="hidden h-3.5 w-3.5 sm:inline" />
                   <span>표준화실</span>
                 </button>
               </ToolbarTip>
@@ -1490,7 +1569,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => switchWorkspace('lecture')}
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
                     workspace === 'lecture'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
                       : 'font-medium text-lx-muted hover:text-lx-ink'
@@ -1764,6 +1843,23 @@ export function App() {
               </button>
             </ToolbarTip>
           )}
+          {workspace === 'lecture' && (
+            <ToolbarTip
+              label={showLectureRightDrawer ? '오른쪽 교차검색·AI 패널 접기' : '오른쪽 교차검색·AI 패널 열기'}
+              align="right"
+            >
+              <button
+                type="button"
+                onClick={() => setShowLectureRightDrawer((v) => !v)}
+                aria-label={showLectureRightDrawer ? '오른쪽 교차검색·AI 패널 접기' : '오른쪽 교차검색·AI 패널 열기'}
+                className={`inline-flex rounded-md p-1.5 transition ${
+                  showLectureRightDrawer ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
+                }`}
+              >
+                {showLectureRightDrawer ? <PanelRightClose className="h-[18px] w-[18px]" /> : <PanelRight className="h-[18px] w-[18px]" />}
+              </button>
+            </ToolbarTip>
+          )}
         </div>
       </header>
 
@@ -1829,6 +1925,8 @@ export function App() {
             groups={groups}
             refreshTick={stdRefreshTick}
             initialBoardId={stdInitialBoardId}
+            sidebarOpen={isDesktopLg ? showStdSidebar : stdMobileRailOpen}
+            onCloseMobileSidebar={() => setStdMobileRailOpen(false)}
             onOpenGroups={() => setShowGroupsModal(true)}
             onQaDocumentsUpdated={() => void loadNotebooks(activeNbId, false)}
           />
@@ -1848,6 +1946,10 @@ export function App() {
             auth={auth}
             groups={groups}
             refreshTick={lectureRefreshTick}
+            sidebarOpen={isDesktopLg ? showLectureSidebar : lectureMobileRailOpen}
+            onCloseMobileSidebar={() => setLectureMobileRailOpen(false)}
+            rightDrawerOpen={showLectureRightDrawer}
+            onToggleRightDrawer={() => setShowLectureRightDrawer((v) => !v)}
             onOpenViewer={(docId, pageNo, highlightText) =>
               setViewerTarget({ docId, pageNo, highlightText })
             }

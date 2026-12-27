@@ -104,17 +104,17 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
   const boundSet = new Set(boundDocs.map((d) => d.doc_id));
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 flex h-full w-[264px] max-w-[85vw] shrink-0 flex-col border-r border-lx-border bg-lx-rail shadow-xl lg:static lg:z-auto lg:w-[252px] lg:shadow-none">
+    <aside className="fixed inset-y-0 left-0 z-40 flex h-full w-[264px] max-w-[85vw] shrink-0 flex-col border-r border-lx-border bg-lx-rail shadow-xl lg:static lg:z-auto lg:w-[264px] xl:w-[280px] lg:shadow-none">
       {/* Segmented Rail Switch */}
-      <div className="shrink-0 border-b border-lx-border p-2.5 dark:border-white/10">
-        <div className="flex rounded-[7px] border border-lx-border bg-lx-pill p-0.5 dark:border-white/10 bg-lx-rail">
+      <div className="shrink-0 border-b border-lx-border p-2.5">
+        <div className="flex rounded-[7px] border border-lx-border bg-lx-pill p-0.5">
           <button
             type="button"
             onClick={() => onTabChange('lectures')}
             className={`flex-1 rounded-[5px] py-1 text-[12px] font-semibold transition ${
               tab === 'lectures'
-                ? 'bg-white text-lx-ink shadow-sm bg-lx-subtle text-lx-ink'
-                : 'text-lx-muted hover:text-lx-ink text-lx-muted'
+                ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                : 'text-lx-muted hover:text-lx-ink'
             }`}
           >
             내 강의
@@ -124,8 +124,8 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
             onClick={() => onTabChange('toc')}
             className={`flex-1 rounded-[5px] py-1 text-[12px] font-semibold transition ${
               tab === 'toc'
-                ? 'bg-white text-lx-ink shadow-sm bg-lx-subtle text-lx-ink'
-                : 'text-lx-muted hover:text-lx-ink text-lx-muted'
+                ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                : 'text-lx-muted hover:text-lx-ink'
             }`}
           >
             교재 · 목차

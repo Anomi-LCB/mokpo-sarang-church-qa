@@ -59,6 +59,10 @@ export interface LectureStudioV2Props {
   auth: AuthState;
   groups: CollabGroup[];
   refreshTick: number;
+  sidebarOpen?: boolean;
+  onCloseMobileSidebar?: () => void;
+  rightDrawerOpen?: boolean;
+  onToggleRightDrawer?: () => void;
   onOpenViewer?: (docId: string, pageNo: number, highlightText?: string) => void;
   onUploadBookFile?: (file: File) => Promise<void>;
 }
@@ -68,6 +72,10 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   auth,
   groups,
   refreshTick,
+  sidebarOpen,
+  onCloseMobileSidebar,
+  rightDrawerOpen,
+  onToggleRightDrawer,
   onOpenViewer,
   onUploadBookFile,
 }) => {
@@ -80,11 +88,24 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   const [activePlan, setActivePlan] = useState<LecturePlan | null>(null);
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
 
-  // A+C Hybrid Layout Toggles
+  // A+C Hybrid Layout Toggles (controlled by unified App shell when props provided)
   const [leftOpen, setLeftOpen] = useState(true);
   const [leftTab, setLeftTab] = useState<'lectures' | 'toc'>('toc');
   const [rightOpen, setRightOpen] = useState(false); // Variant C right panel: collapsed by default!
   const [splitPercent, setSplitPercent] = useState(46);
+  const effectiveLeftOpen = sidebarOpen !== undefined ? sidebarOpen : leftOpen;
+  const effectiveRightOpen = rightDrawerOpen !== undefined ? rightDrawerOpen : rightOpen;
+  const handleToggleRight = () => {
+    if (onToggleRightDrawer) onToggleRightDrawer();
+    else setRightOpen((v) => !v);
+  };
+  const handleCloseRight = () => {
+    if (onToggleRightDrawer) {
+      if (effectiveRightOpen) onToggleRightDrawer();
+    } else {
+      setRightOpen(false);
+    }
+  };
 
   // Active Source Reader State
   const [activeBookId, setActiveBookId] = useState('');
@@ -572,285 +593,299 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   }, [exportOpen]);
 
   return (
-    <div className="relative flex min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden bg-lx-subtle text-lx-ink bg-lx-subtle text-lx-ink">
-      {/* Slim Studio Bar */}
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-white px-3 py-1.5 dark:border-white/10 bg-lx-subtle">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => setLeftOpen((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-medium transition ${
-              leftOpen
-                ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
-                : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
-            }`}
-            title="내 강의 / 교재·목차 레일 토글"
-          >
-            <PanelLeft className="h-3.5 w-3.5" />
-            목차·강의
-          </button>
+    <div className="relative flex min-h-0 w-full max-w-full flex-1 overflow-hidden bg-lx-canvas text-lx-ink">
+      {effectiveLeftOpen && onCloseMobileSidebar && (
+        <div
+          aria-hidden="true"
+          onClick={onCloseMobileSidebar}
+          className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] lg:hidden"
+        />
+      )}
+      <LectureLeftRail
+        open={effectiveLeftOpen}
+        tab={leftTab}
+        onTabChange={setLeftTab}
+        courses={courses}
+        plans={plans}
+        ownerId={auth.owner_id || ''}
+        activePlanId={activePlan?.id || null}
+        activeCourseId={activeCourseId}
+        onSelectPlan={(id) => void openPlan(id)}
+        onSelectCourse={(cid) => setActiveCourseId(cid)}
+        onOpenNewLecture={() => setCreateModalKind('lecture')}
+        onOpenNewSeries={() => setCreateModalKind('series')}
+        onForkPlan={async (id) => {
+          const res = await api.lectureForkPlan(id);
+          await loadWorkspace();
+          await openPlan(res.plan.id);
+          toast('내 작업실로 안전하게 복제했습니다 (원작자 메모 제외됨).');
+        }}
+        onDeletePlan={async (id) => {
+          await api.lectureDeletePlan(id);
+          if (activePlan?.id === id) setActivePlan(null);
+          await loadWorkspace();
+          toast('강의안을 삭제했습니다.');
+        }}
+        onForkCourse={async (cid) => {
+          const res = await api.lectureForkCourse(cid);
+          await loadWorkspace();
+          setActiveCourseId(res.course.id);
+          toast('시리즈를 내 작업실로 복제했습니다.');
+        }}
+        onDeleteCourse={async (cid) => {
+          await api.lectureDeleteCourse(cid);
+          if (activeCourseId === cid) setActiveCourseId(null);
+          await loadWorkspace();
+        }}
+        folders={folders}
+        selectedFolderId={selectedFolderId}
+        onSelectFolderId={setSelectedFolderId}
+        books={filteredBooks}
+        totalBookCount={allBooks.length}
+        boundDocs={boundDocs}
+        activeBookId={activeBookId}
+        onSelectBook={(did) => {
+          setActiveBookId(did);
+          setSourcePage(1);
+        }}
+        onToggleBindBook={toggleBindBook}
+        blueprint={blueprint}
+        activePage={sourcePage}
+        onJumpToChapter={(pg, did) => {
+          setActiveBookId(did);
+          setSourcePage(pg);
+          setPulsedExcerpt('');
+        }}
+        onOpenTocEditor={() => setShowTocModal(true)}
+        onOpenBlueprint={() => setShowBlueprintModal(true)}
+        onUploadBookFile={
+          onUploadBookFile
+            ? async (file) => {
+                toast(`${file.name} 업로드 · 색인 중...`);
+                await onUploadBookFile(file);
+                await loadWorkspace();
+                toast(`${file.name} 교재가 추가되었습니다.`);
+              }
+            : undefined
+        }
+      />
 
-          {activePlan && !activeCourse && (
-            <>
-              <select
-                value={activePlan.lecture_mode}
-                onChange={async (e) => {
-                  const res = await api.lectureUpdatePlan(activePlan.id, { lecture_mode: e.target.value });
-                  setActivePlan(res.plan);
-                }}
-                className="h-7 rounded-[6px] border border-lx-border bg-white px-2 text-[11.5px] lx-focus-ring dark:border-white/12 bg-lx-surface"
-              >
-                {(meta?.lecture_modes || []).map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-
-              <div className="flex rounded-[6px] border border-lx-border bg-lx-subtle p-0.5 dark:border-white/12 bg-lx-rail">
-                {(meta?.density_modes || []).map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      if (d.id !== activePlan.density) setDensityConfirm(d.id);
-                    }}
-                    className={`rounded-[4px] px-2 py-0.5 text-[11.5px] font-medium whitespace-nowrap ${
-                      activePlan.density === d.id
-                        ? 'bg-white text-lx-ink shadow-sm bg-lx-subtle text-lx-ink'
-                        : 'text-lx-muted hover:text-lx-ink'
-                    }`}
-                  >
-                    {d.label.replace('형', '')}
-                  </button>
-                ))}
-              </div>
-
-              <span className="inline-flex items-center gap-1.5 px-1.5 text-[11.5px] text-lx-muted">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    saveState === 'saving'
-                      ? 'animate-pulse bg-lx-accent'
-                      : saveState === 'dirty'
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-500'
-                  }`}
-                  aria-hidden="true"
-                />
-                {saveState === 'saving' ? '저장 중…' : saveState === 'dirty' ? '수정됨' : '저장됨'}
-              </span>
-
-              <select
-                value={activePlan.group_id ? `group:${activePlan.group_id}` : activePlan.is_shared ? 'team' : 'private'}
-                onChange={async (e) => {
-                  const v = e.target.value;
-                  const patch =
-                    v === 'private'
-                      ? { is_shared: false, group_id: '' }
-                      : v === 'team'
-                        ? { is_shared: true, group_id: '' }
-                        : { is_shared: false, group_id: v.slice(6) };
-                  const res = await api.lectureUpdatePlan(activePlan.id, patch);
-                  setActivePlan(res.plan);
-                  setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
-                  toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
-                }}
-                title="공유 범위 변경"
-                className="h-7 rounded-[6px] border border-lx-border bg-white px-2 text-[11.5px] font-medium lx-focus-ring dark:border-white/12 bg-lx-surface"
-              >
-                <option value="private">비공개 (나만)</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={`group:${g.id}`}>
-                    그룹: {g.name}
-                  </option>
-                ))}
-                <option value="team">팀 전체 공유</option>
-              </select>
-            </>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          {activePlan && !activeCourse && (
-            <>
-              <button type="button" onClick={handleUndo} className="rounded p-1.5 text-lx-muted hover:bg-lx-hover dark:hover:bg-white/6" title="실행 취소 (Ctrl+Z)">
-                <Undo2 className="h-3.5 w-3.5" />
-              </button>
-              <button type="button" onClick={handleRedo} className="rounded p-1.5 text-lx-muted hover:bg-lx-hover dark:hover:bg-white/6" title="다시 실행 (Ctrl+Shift+Z)">
-                <Redo2 className="h-3.5 w-3.5" />
-              </button>
-              <button type="button" onClick={() => void flushAutosave().then(() => setShowSnapshots(true))} className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border px-2 text-[11.5px] font-medium hover:bg-lx-hover dark:border-white/12" title="버전 스냅샷">
-                <History className="h-3.5 w-3.5" /> 버전
-              </button>
+      {/* Right Main Column: optional context toolbar + body (aligned with Q&A / Standardization shell) */}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-lx-subtle">
+        {/* Slim Studio Bar — scoped inside main column and only shown when editing a plan (or uncontrolled) */}
+        {((activePlan && !activeCourse) || sidebarOpen === undefined) && (
+        <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border bg-lx-canvas px-3 py-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {sidebarOpen === undefined && (
               <button
                 type="button"
-                onClick={() => {
-                  setVisualInitialTab('image');
-                  setShowVisualStudio(true);
-                }}
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--lx-accent-border)] bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
-                title="이미지·카드뉴스·포스터·인포그래픽 제작실 열기"
-              >
-                <ImageIcon className="h-3.5 w-3.5" /> 비주얼 · 이미지
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowPolicyTranspiler(true)}
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-accent-border bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
-                title="행정규정·정관을 직분자 교육 강의안·교재로 자동 변환"
-              >
-                <ArrowRightLeft className="h-3.5 w-3.5" /> 규정→강의
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowTriPillar(true)}
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border px-2 text-[11.5px] font-medium hover:bg-lx-hover dark:border-white/12"
-                title="교재 · 성경 66권 · 교회 법규/결의록 삼각 증거 그래프"
-              >
-                <Network className="h-3.5 w-3.5 text-lx-accent" /> 삼각 증거
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowLectern(true)}
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border px-2 text-[11.5px] font-medium hover:bg-lx-hover dark:border-white/12"
-              >
-                <Mic className="h-3.5 w-3.5" /> 강단 뷰
-              </button>
-
-              <button
-                type="button"
-                disabled={checkingQuality}
-                onClick={async () => {
-                  setCheckingQuality(true);
-                  try {
-                    const rep = await api.evaluateQuality('lecture', {
-                      plan: { ...activePlan, blocks: draftBlocks, title: draftTitle },
-                    });
-                    setQualityModal(rep);
-                  } catch (e) {
-                    toast(e instanceof Error ? e.message : '품질 점검에 실패했습니다.');
-                  } finally {
-                    setCheckingQuality(false);
-                  }
-                }}
-                title="54항목 전문가 품질 점검 실행"
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-50 dark:border-white/12 text-lx-ink dark:hover:bg-white/6"
-              >
-                <ShieldCheck className="h-3.5 w-3.5 text-lx-accent" />
-                <span>품질 점검</span>
-                {typeof activePlan.quality_report?.overall_score === 'number' && (
-                  <span className="tabular-nums-safe rounded bg-lx-accent-soft px-1 text-[11.5px] font-semibold text-lx-accent bg-lx-accent-soft text-lx-accent">
-                    {activePlan.quality_report.overall_score.toFixed(0)}
-                  </span>
-                )}
-              </button>
-
-              {/* Variant C Right Toggle Drawer */}
-              <button
-                type="button"
-                onClick={() => setRightOpen((v) => !v)}
-                className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-semibold transition ${
-                  rightOpen
+                onClick={() => setLeftOpen((v) => !v)}
+                className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-medium transition ${
+                  leftOpen
                     ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
                     : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
                 }`}
+                title="내 강의 / 교재·목차 레일 토글"
               >
-                <PanelRight className="h-3.5 w-3.5" />
-                교차검색 · AI
+                <PanelLeft className="h-3.5 w-3.5" />
+                목차·강의
               </button>
+            )}
 
-              {/* Export Dropdown (rendered via fixed positioning so it can never be clipped) */}
-              <div className="relative">
+            {activePlan && !activeCourse && (
+              <>
+                <select
+                  value={activePlan.lecture_mode}
+                  onChange={async (e) => {
+                    const res = await api.lectureUpdatePlan(activePlan.id, { lecture_mode: e.target.value });
+                    setActivePlan(res.plan);
+                  }}
+                  className="lx-focus-ring h-7 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] text-lx-ink"
+                >
+                  {(meta?.lecture_modes || []).map((m) => (
+                    <option key={m.id} value={m.id}>{m.label}</option>
+                  ))}
+                </select>
+
+                <div className="flex rounded-[6px] border border-lx-border bg-lx-rail p-0.5">
+                  {(meta?.density_modes || []).map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        if (d.id !== activePlan.density) setDensityConfirm(d.id);
+                      }}
+                      className={`whitespace-nowrap rounded-[4px] px-2 py-0.5 text-[11.5px] font-medium ${
+                        activePlan.density === d.id
+                          ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)]'
+                          : 'text-lx-muted hover:text-lx-ink'
+                      }`}
+                    >
+                      {d.label.replace('형', '')}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="inline-flex items-center gap-1.5 px-1.5 text-[11.5px] text-lx-muted">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      saveState === 'saving'
+                        ? 'animate-pulse bg-lx-accent'
+                        : saveState === 'dirty'
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  {saveState === 'saving' ? '저장 중…' : saveState === 'dirty' ? '수정됨' : '저장됨'}
+                </span>
+
+                <select
+                  value={activePlan.group_id ? `group:${activePlan.group_id}` : activePlan.is_shared ? 'team' : 'private'}
+                  onChange={async (e) => {
+                    const v = e.target.value;
+                    const patch =
+                      v === 'private'
+                        ? { is_shared: false, group_id: '' }
+                        : v === 'team'
+                          ? { is_shared: true, group_id: '' }
+                          : { is_shared: false, group_id: v.slice(6) };
+                    const res = await api.lectureUpdatePlan(activePlan.id, patch);
+                    setActivePlan(res.plan);
+                    setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
+                    toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
+                  }}
+                  title="공유 범위 변경"
+                  className="lx-focus-ring h-7 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink"
+                >
+                  <option value="private">비공개 (나만)</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={`group:${g.id}`}>
+                      그룹: {g.name}
+                    </option>
+                  ))}
+                  <option value="team">팀 전체 공유</option>
+                </select>
+              </>
+            )}
+          </div>
+
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {activePlan && !activeCourse && (
+              <>
+                <button type="button" onClick={handleUndo} className="rounded p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink" title="실행 취소 (Ctrl+Z)">
+                  <Undo2 className="h-3.5 w-3.5" />
+                </button>
+                <button type="button" onClick={handleRedo} className="rounded p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink" title="다시 실행 (Ctrl+Shift+Z)">
+                  <Redo2 className="h-3.5 w-3.5" />
+                </button>
+                <button type="button" onClick={() => void flushAutosave().then(() => setShowSnapshots(true))} className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover" title="버전 스냅샷">
+                  <History className="h-3.5 w-3.5" /> 버전
+                </button>
                 <button
-                  ref={exportBtnRef}
-                  data-export-trigger
                   type="button"
                   onClick={() => {
-                    const rect = exportBtnRef.current?.getBoundingClientRect();
-                    if (rect) {
-                      setExportAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
-                    }
-                    setExportOpen((v) => !v);
+                    setVisualInitialTab('image');
+                    setShowVisualStudio(true);
                   }}
-                  className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-lx-ink px-2.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90 bg-lx-ink "
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--lx-accent-border)] bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
+                  title="이미지·카드뉴스·포스터·인포그래픽 제작실 열기"
                 >
-                  내보내기 <ChevronDown className="h-3.5 w-3.5" />
+                  <ImageIcon className="h-3.5 w-3.5" /> 비주얼 · 이미지
                 </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
 
-      {/* Main A+C Hybrid Body */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <LectureLeftRail
-          open={leftOpen}
-          tab={leftTab}
-          onTabChange={setLeftTab}
-          courses={courses}
-          plans={plans}
-          ownerId={auth.owner_id || ''}
-          activePlanId={activePlan?.id || null}
-          activeCourseId={activeCourseId}
-          onSelectPlan={(id) => void openPlan(id)}
-          onSelectCourse={(cid) => setActiveCourseId(cid)}
-          onOpenNewLecture={() => setCreateModalKind('lecture')}
-          onOpenNewSeries={() => setCreateModalKind('series')}
-          onForkPlan={async (id) => {
-            const res = await api.lectureForkPlan(id);
-            await loadWorkspace();
-            await openPlan(res.plan.id);
-            toast('내 작업실로 안전하게 복제했습니다 (원작자 메모 제외됨).');
-          }}
-          onDeletePlan={async (id) => {
-            await api.lectureDeletePlan(id);
-            if (activePlan?.id === id) setActivePlan(null);
-            await loadWorkspace();
-            toast('강의안을 삭제했습니다.');
-          }}
-          onForkCourse={async (cid) => {
-            const res = await api.lectureForkCourse(cid);
-            await loadWorkspace();
-            setActiveCourseId(res.course.id);
-            toast('시리즈를 내 작업실로 복제했습니다.');
-          }}
-          onDeleteCourse={async (cid) => {
-            await api.lectureDeleteCourse(cid);
-            if (activeCourseId === cid) setActiveCourseId(null);
-            await loadWorkspace();
-          }}
-          folders={folders}
-          selectedFolderId={selectedFolderId}
-          onSelectFolderId={setSelectedFolderId}
-          books={filteredBooks}
-          totalBookCount={allBooks.length}
-          boundDocs={boundDocs}
-          activeBookId={activeBookId}
-          onSelectBook={(did) => {
-            setActiveBookId(did);
-            setSourcePage(1);
-          }}
-          onToggleBindBook={toggleBindBook}
-          blueprint={blueprint}
-          activePage={sourcePage}
-          onJumpToChapter={(pg, did) => {
-            setActiveBookId(did);
-            setSourcePage(pg);
-            setPulsedExcerpt('');
-          }}
-          onOpenTocEditor={() => setShowTocModal(true)}
-          onOpenBlueprint={() => setShowBlueprintModal(true)}
-          onUploadBookFile={
-            onUploadBookFile
-              ? async (file) => {
-                  toast(`${file.name} 업로드 · 색인 중...`);
-                  await onUploadBookFile(file);
-                  await loadWorkspace();
-                  toast(`${file.name} 교재가 추가되었습니다.`);
-                }
-              : undefined
-          }
-        />
+                <button
+                  type="button"
+                  onClick={() => setShowPolicyTranspiler(true)}
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-accent-border bg-lx-accent-soft px-2.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
+                  title="행정규정·정관을 직분자 교육 강의안·교재로 자동 변환"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" /> 규정→강의
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTriPillar(true)}
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover"
+                  title="교재 · 성경 66권 · 교회 법규/결의록 삼각 증거 그래프"
+                >
+                  <Network className="h-3.5 w-3.5 text-lx-accent" /> 삼각 증거
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLectern(true)}
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover"
+                >
+                  <Mic className="h-3.5 w-3.5" /> 강단 뷰
+                </button>
+
+                <button
+                  type="button"
+                  disabled={checkingQuality}
+                  onClick={async () => {
+                    setCheckingQuality(true);
+                    try {
+                      const rep = await api.evaluateQuality('lecture', {
+                        plan: { ...activePlan, blocks: draftBlocks, title: draftTitle },
+                      });
+                      setQualityModal(rep);
+                    } catch (e) {
+                      toast(e instanceof Error ? e.message : '품질 점검에 실패했습니다.');
+                    } finally {
+                      setCheckingQuality(false);
+                    }
+                  }}
+                  title="54항목 전문가 품질 점검 실행"
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-lx-accent" />
+                  <span>품질 점검</span>
+                  {typeof activePlan.quality_report?.overall_score === 'number' && (
+                    <span className="tabular-nums-safe rounded bg-lx-accent-soft px-1 text-[11.5px] font-semibold text-lx-accent">
+                      {activePlan.quality_report.overall_score.toFixed(0)}
+                    </span>
+                  )}
+                </button>
+
+                {/* Variant C Right Toggle Drawer */}
+                <button
+                  type="button"
+                  onClick={handleToggleRight}
+                  className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-semibold transition ${
+                    effectiveRightOpen
+                      ? 'border-[var(--lx-accent-border)] bg-lx-accent-soft text-lx-accent'
+                      : 'border-lx-border bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
+                  }`}
+                >
+                  <PanelRight className="h-3.5 w-3.5" />
+                  교차검색 · AI
+                </button>
+
+                {/* Export Dropdown (rendered via fixed positioning so it can never be clipped) */}
+                <div className="relative">
+                  <button
+                    ref={exportBtnRef}
+                    data-export-trigger
+                    type="button"
+                    onClick={() => {
+                      const rect = exportBtnRef.current?.getBoundingClientRect();
+                      if (rect) {
+                        setExportAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+                      }
+                      setExportOpen((v) => !v);
+                    }}
+                    className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-lx-ink px-2.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
+                  >
+                    내보내기 <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+        )}
+
+        {/* Main A+C Hybrid Body */}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
 
         {activeCourse ? (
           <SeriesCurriculumView
@@ -1112,8 +1147,8 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         {/* Right Toggleable Drawer: Cross-Search & AI Co-Author */}
         {activePlan && !activeCourse && (
           <CrossSearchAiDrawer
-            open={rightOpen}
-            onClose={() => setRightOpen(false)}
+            open={effectiveRightOpen}
+            onClose={handleCloseRight}
             boundDocs={boundDocs}
             focusedBlock={focusedBlock}
             onTriggerBlockAi={(bid, act, inst) => void handleTriggerBlockAi(bid, act, inst)}
@@ -1126,6 +1161,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             }}
           />
         )}
+        </div>
       </div>
 
       {/* Density Safe-Transform Confirm Bar */}
