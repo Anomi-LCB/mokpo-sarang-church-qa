@@ -247,7 +247,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(artifact.markdown_text || artifact.title);
+      await navigator.clipboard.writeText(liveArtifact.markdown_text || liveArtifact.title);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -256,9 +256,9 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   };
 
   const handleExport = (fmt: 'md' | 'docx' | 'xlsx' | 'pptx' | 'svg' | 'html') => {
-    const safeTitle = artifact.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+    const safeTitle = liveArtifact.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
     void triggerTicketDownload(
-      `/api/studio/artifacts/${encodeURIComponent(artifact.id)}/export/${fmt}`,
+      `/api/studio/artifacts/${encodeURIComponent(liveArtifact.id)}/export/${fmt}`,
       `${safeTitle}.${fmt}`
     );
   };

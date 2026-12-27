@@ -529,10 +529,16 @@ html.dark .form-glass-overlay {
 }
 
 /* ==========================================================================
-   Legacy Dark Mode Compatibility Bridge (100% guarded against [data-paper="a4"])
+   4-Theme Compatibility Bridge (100% guarded against [data-paper="a4"])
    ========================================================================== */
-html.dark :is(.bg-white, .bg-white\/95, .bg-white\/98, .bg-white\/90, .bg-white\/80, .bg-white\/60):not([data-paper="a4"], [data-paper="a4"] *) {
+:is(html.dark, html[data-theme="parchment"], html[data-theme="high-contrast"]) :is(.bg-white, .bg-white\/95, .bg-white\/98, .bg-white\/90, .bg-white\/80, .bg-white\/60):not([data-paper="a4"], [data-paper="a4"] *) {
   background-color: var(--lx-surface);
+}
+html[data-theme="parchment"] :is(.border-black\/\[0\.06\], .border-black\/\[0\.08\], .border-black\/\[0\.1\], .border-black\/\[0\.12\], .border-black\/\[0\.14\]):not([data-paper="a4"], [data-paper="a4"] *) {
+  border-color: var(--lx-border);
+}
+html[data-theme="high-contrast"] :is(.border-black\/\[0\.06\], .border-black\/\[0\.08\], .border-black\/\[0\.1\], .border-black\/\[0\.12\], .border-black\/\[0\.14\]):not([data-paper="a4"], [data-paper="a4"] *) {
+  border-color: var(--lx-border-strong);
 }
 
 html.dark :is(

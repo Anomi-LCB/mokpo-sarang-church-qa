@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 from urllib.parse import quote
 
@@ -127,6 +128,7 @@ async def api_regenerate_studio_slide_image(
         raise HTTPException(status_code=404, detail="해당 번호의 슬라이드를 찾을 수 없습니다.")
     theme_id = str(payload.get("theme_id") or payload.get("selected_format") or "keynote_ivory")
     arch_id = str(payload.get("archetype_id") or "governance_monograph")
+    t_art0 = time.perf_counter()
     res = await generate_slide_artwork_file(
         db=db,
         artifact_id=artifact_id,
@@ -138,6 +140,7 @@ async def api_regenerate_studio_slide_image(
         use_ai=body.use_ai,
         custom_prompt=body.prompt or str(target_sl.get("image_prompt") or ""),
     )
+    elapsed_ms = (time.perf_counter() - t_art0) * 1000.0
     target_sl.update(res)
     payload["slides"] = slides
     payload["visual_toolkit"] = summarize_visual_toolkit(slides)
@@ -147,7 +150,7 @@ async def api_regenerate_studio_slide_image(
         payload,
         str(art.get("markdown_text") or ""),
         str(art.get("mode") or "offline_instant"),
-        float(art.get("generation_ms") or 0.0),
+        elapsed_ms,
     )
     return {"ok": True, "artifact": updated}
 

@@ -231,25 +231,29 @@ class NeuralSearchEngine:
 
         return np.vstack(all_vecs) if all_vecs else np.zeros((0, EMBED_DIM), dtype=np.float32)
 
-    def rerank(self, query: str, passages: list[str]) -> list[float] | None:
-        """Score (query, passage) pairs via local ONNX Cross-Encoder; returns sigmoid scores [0..1]."""
+    def rerank(self, query: str, passages: list[str], batch_size: int = 8) -> list[float] | None:
+        """Score (query, passage) pairs via local ONNX Cross-Encoder in bounded sub-batches [0..1]."""
         if not passages or not self._ensure_rerank_loaded():
             return None
         try:
             pairs = [(query[:240], (p or "")[:1800]) for p in passages]
-            with self._rerank_tok_lock:
-                encs = self._rerank_tok.encode_batch(pairs)
-            ids = np.array([e.ids for e in encs], dtype=np.int64)
-            mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
             input_names = {inp.name for inp in self._rerank_sess.get_inputs()}
-            feeds: dict[str, Any] = {"input_ids": ids, "attention_mask": mask}
-            if "token_type_ids" in input_names:
-                feeds["token_type_ids"] = np.array([e.type_ids for e in encs], dtype=np.int64)
-            logits = self._rerank_sess.run(None, feeds)[0]
-            logits_1d = logits[:, 0] if logits.ndim == 2 else logits.reshape(-1)
-            # Sigmoid calibration
-            probs = 1.0 / (1.0 + np.exp(-np.clip(logits_1d.astype(np.float32), -20.0, 20.0)))
-            return [float(x) for x in probs]
+            all_probs: list[float] = []
+            step = max(1, int(batch_size or 8))
+            for i in range(0, len(pairs), step):
+                chunk_pairs = pairs[i : i + step]
+                with self._rerank_tok_lock:
+                    encs = self._rerank_tok.encode_batch(chunk_pairs)
+                ids = np.array([e.ids for e in encs], dtype=np.int64)
+                mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
+                feeds: dict[str, Any] = {"input_ids": ids, "attention_mask": mask}
+                if "token_type_ids" in input_names:
+                    feeds["token_type_ids"] = np.array([e.type_ids for e in encs], dtype=np.int64)
+                logits = self._rerank_sess.run(None, feeds)[0]
+                logits_1d = logits[:, 0] if logits.ndim == 2 else logits.reshape(-1)
+                probs = 1.0 / (1.0 + np.exp(-np.clip(logits_1d.astype(np.float32), -20.0, 20.0)))
+                all_probs.extend(float(x) for x in probs)
+            return all_probs
         except Exception:
             return None
 

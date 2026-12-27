@@ -337,7 +337,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
         {/* Inline hover actions on desktop, always visible on touch/mobile (< lg) */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`shrink-0 items-center gap-0.5 ${menuOpen ? 'flex' : 'flex lg:hidden lg:group-hover:flex'}`}
+          className={`flex shrink-0 items-center gap-0.5 transition-opacity ${menuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-100 lg:opacity-0 lg:pointer-events-none lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto'}`}
         >
           <button
             type="button"
@@ -508,7 +508,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               </div>
 
               {canModify && (
-                <div className="flex shrink-0 items-center gap-1 lg:hidden lg:group-hover:flex">
+                <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity lg:opacity-0 lg:pointer-events-none lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto">
                   <button
                     type="button"
                     onClick={(e) => {

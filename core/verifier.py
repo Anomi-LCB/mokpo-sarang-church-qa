@@ -7,7 +7,7 @@ from core.keycite import build_claim_ledger
 from core.retriever import RetrievalResult
 
 _CITE_ARTICLE_RE = re.compile(r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
-_CITE_PAGE_RE = re.compile(r"(?:p\.?|P\.?|쪽)\s*(\d{1,3})")
+_CITE_PAGE_RE = re.compile(r"(?:p\.?|P\.?|쪽)\s*(\d{1,4})")
 
 # Deterministic factual quantity extractor (ages, durations, quorums, percentages, KRW amounts)
 _FACT_QTY_RE = re.compile(
@@ -26,35 +26,173 @@ _KOR_FRACTION_ALIASES: dict[str, list[str]] = {
 }
 
 
-def detect_hierarchy_notes(retrieval: RetrievalResult) -> list[str]:
+_CONFLICT_TOPIC_WORDS = (
+    "장로", "집사", "권사", "목사", "전도사", "유급직원", "직원", "당회", "제직회", "공동의회",
+    "선거", "임직", "정년", "은퇴", "임기", "휴직", "복직", "징계", "감사", "예산", "재정",
+    "청원", "청빙", "추천", "소집", "결의", "의결", "정족수", "후보", "교사", "셀지기",
+)
+
+_CONSTRAINT_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    ("age", "연령", re.compile(r"(?:만\s*)?(\d{2})\s*세")),
+    ("quorum", "정족수", re.compile(r"(\d+\s*분의\s*\d+|과반수)")),
+    ("term", "임기·기간", re.compile(r"(\d{1,2})\s*년")),
+    ("deadline", "기한", re.compile(r"(\d{1,3})\s*일(?:\s*(?:이내|전))?")),
+)
+
+
+def _rank_doc_tier(title: str, priority: int, hierarchy: list[dict[str, Any]] | None = None) -> tuple[int, str]:
+    """Resolve effective authority priority and tier label dynamically from hierarchy_json + doc metadata."""
+    t_norm = re.sub(r"\s+", "", (title or "").lower())
+    best_p = int(priority or 50)
+    tier_label = ""
+    if hierarchy:
+        for h in hierarchy:
+            if not isinstance(h, dict):
+                continue
+            hk = re.sub(r"\s+", "", str(h.get("key") or h.get("title") or "").lower())
+            if hk and hk in t_norm:
+                hp = int(h.get("priority") or 0)
+                if hp >= best_p:
+                    best_p = hp
+                    tier_label = str(h.get("label") or h.get("key") or "").strip()
+    if not tier_label:
+        if "헌법" in title and "해설" not in title:
+            best_p = max(best_p, 100)
+            tier_label = "상위 헌법"
+        elif "정관" in title:
+            best_p = max(best_p, 85)
+            tier_label = "개교회 정관"
+        elif "시행세칙" in title or "세칙" in title:
+            best_p = max(best_p, 65)
+            tier_label = "시행세칙"
+        else:
+            tier_label = "참고·일반 규정"
+    return best_p, tier_label
+
+
+def resolve_hierarchy_conflicts(
+    retrieval: RetrievalResult,
+    hierarchy: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Detect concrete cross-tier numeric/quorum/deadline conflicts across retrieved documents."""
+    if not retrieval.chunks:
+        return []
+    extracted: list[dict[str, Any]] = []
+    for ch in retrieval.chunks:
+        title = str(ch.get("doc_title") or "")
+        prio = int(ch.get("doc_priority") or ch.get("priority") or 50)
+        eff_p, tier_label = _rank_doc_tier(title, prio, hierarchy)
+        body = str(ch.get("parent_content") or ch.get("content") or "")
+        if not body:
+            continue
+        topics = {tw for tw in _CONFLICT_TOPIC_WORDS if tw in body or tw in str(ch.get("heading") or "")}
+        if not topics:
+            continue
+        for c_kind, c_label, pat in _CONSTRAINT_PATTERNS:
+            for m in pat.finditer(body):
+                raw_val = re.sub(r"\s+", "", m.group(0))
+                norm_val = re.sub(r"\s+", "", m.group(1))
+                # Skip calendar years
+                if c_kind == "term" and re.match(r"^(19|20)\d{2}년$", raw_val):
+                    continue
+                extracted.append(
+                    {
+                        "doc_id": str(ch.get("doc_id") or ""),
+                        "doc_title": title,
+                        "page_start": int(ch.get("page_start") or 1),
+                        "heading": str(ch.get("heading") or ""),
+                        "priority": eff_p,
+                        "tier_label": tier_label,
+                        "kind": c_kind,
+                        "kind_label": c_label,
+                        "raw_value": raw_val,
+                        "norm_value": norm_val,
+                        "topics": topics,
+                    }
+                )
+
+    conflicts: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str, str, str]] = set()
+    for i in range(len(extracted)):
+        a = extracted[i]
+        for j in range(i + 1, len(extracted)):
+            b = extracted[j]
+            if a["doc_id"] == b["doc_id"] or a["kind"] != b["kind"]:
+                continue
+            if a["norm_value"] == b["norm_value"]:
+                continue
+            shared = sorted(a["topics"] & b["topics"])
+            if not shared:
+                continue
+            high, low = (a, b) if a["priority"] >= b["priority"] else (b, a)
+            if high["priority"] == low["priority"]:
+                continue
+            dedup_key = (high["doc_id"], low["doc_id"], high["kind"], f"{high['norm_value']}:{low['norm_value']}")
+            if dedup_key in seen_pairs:
+                continue
+            seen_pairs.add(dedup_key)
+            topic_str = ", ".join(shared[:2])
+            conflicts.append(
+                {
+                    "topic": f"{topic_str} ({high['kind_label']})",
+                    "kind": high["kind"],
+                    "higher_doc": high["doc_title"],
+                    "higher_doc_id": high["doc_id"],
+                    "higher_page": high["page_start"],
+                    "higher_tier": high["tier_label"],
+                    "higher_value": high["raw_value"],
+                    "lower_doc": low["doc_title"],
+                    "lower_doc_id": low["doc_id"],
+                    "lower_page": low["page_start"],
+                    "lower_tier": low["tier_label"],
+                    "lower_value": low["raw_value"],
+                    "prevailing_rule": f"{high['doc_title']} p.{high['page_start']} ({high['raw_value']})",
+                    "summary": (
+                        f"{topic_str} {high['kind_label']} 기준 차이: "
+                        f"[{high['doc_title']} p.{high['page_start']}] {high['raw_value']} "
+                        f"vs [{low['doc_title']} p.{low['page_start']}] {low['raw_value']} "
+                        f"→ 상위 [{high['tier_label']}] 기준 우선 적용"
+                    ),
+                }
+            )
+            if len(conflicts) >= 5:
+                return conflicts
+    return conflicts
+
+
+def detect_hierarchy_notes(
+    retrieval: RetrievalResult,
+    hierarchy: list[dict[str, Any]] | None = None,
+) -> list[str]:
     """
-    Detect when retrieved evidence spans multiple church-law authority tiers
-    (총회헌법 > 목포사랑의교회 정관 > 2025년 사랑의교회 시행세칙 > 총회헌법해설서)
-    so both the AI prompt and UI clearly preserve hierarchy precedence.
+    Detect when retrieved evidence spans multiple authority tiers dynamically using
+    notebook hierarchy_json + document priorities, surfacing concrete value conflicts first.
     """
     if not retrieval.chunks:
         return []
-    titles = list(dict.fromkeys(c.get("doc_title", "") for c in retrieval.chunks))
-    if len(titles) < 2:
+    docs_seen: dict[str, tuple[int, str]] = {}
+    for ch in retrieval.chunks:
+        t = str(ch.get("doc_title") or "")
+        if not t or t in docs_seen:
+            continue
+        eff_p, label = _rank_doc_tier(t, int(ch.get("doc_priority") or ch.get("priority") or 50), hierarchy)
+        docs_seen[t] = (eff_p, label)
+    if len(docs_seen) < 2:
         return []
 
-    has_const = any("헌법" in t and "해설" not in t for t in titles)
-    has_bylaw = any("정관" in t for t in titles)
-    has_rule = any("시행세칙" in t for t in titles)
+    conflicts = resolve_hierarchy_conflicts(retrieval, hierarchy)
+    if conflicts:
+        return [c["summary"] for c in conflicts[:3]]
 
-    notes: list[str] = []
-    if has_bylaw and has_rule:
-        bylaw_title = next((t for t in titles if "정관" in t), "개교회 정관")
-        notes.append(
-            f"개교회 최고 자치법규인 [{bylaw_title}]과 세부 규정인 [시행세칙]이 함께 검색되었습니다. "
-            "두 규정의 기준(임기·정족수·절차)이 다를 경우 정관 규정이 최우선 적용됩니다."
-        )
-    if has_const and (has_bylaw or has_rule):
-        notes.append(
-            "교단 최상위 [대한예수교장로회 총회헌법]과 개교회 규정이 함께 검색되었습니다. "
-            "교단 헌법 원칙과 개교회 위임·세부 규정의 위계 차이를 구분하여 안내하세요."
-        )
-    return notes
+    ranked = sorted(docs_seen.items(), key=lambda kv: (-kv[1][0], kv[0]))
+    if ranked[0][1][0] - ranked[-1][1][0] >= 10:
+        high_t, (_, high_lbl) = ranked[0]
+        low_t, (_, low_lbl) = ranked[-1]
+        return [
+            f"상위 [{high_lbl}: {high_t}]과 하위 [{low_lbl}: {low_t}] 문서가 함께 검색되었습니다. "
+            f"기준이 상충할 경우 [{high_t}] 조항을 우선 적용하여 안내하세요."
+        ]
+    return []
 
 
 def _number_exists_in_corpus(raw_qty: str, corpus_nospace: str) -> bool:
@@ -268,24 +406,52 @@ def verify_citations(
                     if pg_n not in doc_valid_pages.get(matched_dkey, set()) and f"-{pg_n}-" not in d_corp:
                         unverified_refs.append(pair_label)
 
-    # 3. Verify concrete factual quantities (ages, durations, quorums, money, %)
+    # 3. Verify concrete factual quantities PER CLAIM (blocks cross-doc Franken-numbers!)
     verified_numbers: list[str] = []
     unverified_numbers: list[str] = []
     seen_qty: set[str] = set()
-    for m in _FACT_QTY_RE.finditer(check_text):
-        q_raw = re.sub(r"\s+", " ", m.group(1)).strip()
-        if q_raw in seen_qty:
+    claim_chunks = [
+        {
+            "doc_id": ch.get("doc_id"),
+            "doc_title": str(ch.get("doc_title") or ""),
+            "nospace": re.sub(r"\s+", "", str(ch.get("parent_content") or ch.get("content") or "")),
+            "tokens": set(re.findall(r"[가-힣]{2,}", f"{ch.get('heading', '')} {ch.get('parent_content') or ch.get('content') or ''}")),
+        }
+        for ch in retrieval.chunks
+    ]
+    for sent in re.split(r"(?<=[.?!다요])\s+|\n+", check_text):
+        sent_s = sent.strip()
+        if not sent_s:
             continue
-        # Skip document year numbers like "2025년", "2000년", "2012년"
-        if re.match(r"^(19|20)\d{2}\s*년$", q_raw):
-            continue
-        seen_qty.add(q_raw)
-        if _number_exists_in_corpus(q_raw, corpus_nospace):
-            verified_numbers.append(q_raw)
+        sent_toks = set(re.findall(r"[가-힣]{2,}", sent_s)) - {"기준", "규정", "경우", "내용", "문서", "조항", "이상", "이하", "이내"}
+        # Identify chunk(s) most relevant to this specific claim sentence
+        scored_sc = sorted(
+            (
+                (len(sent_toks & cc["tokens"]) + (3 if cc["doc_title"] and cc["doc_title"][:4] in sent_s else 0), cc["nospace"])
+                for cc in claim_chunks
+            ),
+            key=lambda x: -x[0],
+        )
+        # If the sentence clearly targets specific chunk(s), scope verification strictly to them
+        if scored_sc and scored_sc[0][0] >= 2:
+            top_score = scored_sc[0][0]
+            scoped_ns = " ".join(ns for sc, ns in scored_sc[:3] if sc >= max(2, top_score - 1))
         else:
-            unverified_numbers.append(q_raw)
+            scoped_ns = corpus_nospace
 
-    # 4. Build Claim-to-Span Ledger & check negation polarity
+        for m in _FACT_QTY_RE.finditer(sent_s):
+            q_raw = re.sub(r"\s+", " ", m.group(1)).strip()
+            if q_raw in seen_qty:
+                continue
+            if re.match(r"^(19|20)\d{2}\s*년$", q_raw):
+                continue
+            seen_qty.add(q_raw)
+            if _number_exists_in_corpus(q_raw, scoped_ns):
+                verified_numbers.append(q_raw)
+            else:
+                unverified_numbers.append(q_raw)
+
+    # 4. Build Claim-to-Span Ledger & check negation polarity + hierarchy conflicts
     claim_ledger = build_claim_ledger(
         check_text,
         retrieval,
@@ -293,6 +459,7 @@ def verify_citations(
         page_offsets=offsets,
     )
     polarity_conflicts = [c["claim"] for c in claim_ledger if not c.get("polarity_ok", True)]
+    hierarchy_conflicts = resolve_hierarchy_conflicts(retrieval)
     hierarchy_notes = detect_hierarchy_notes(retrieval)
 
     if not checked_refs and not verified_numbers:
@@ -310,6 +477,7 @@ def verify_citations(
             "checked_refs": [],
             "unverified_numbers": unverified_numbers[:6],
             "hierarchy_notes": hierarchy_notes,
+            "hierarchy_conflicts": hierarchy_conflicts,
             "polarity_conflicts": polarity_conflicts[:4],
             "claim_ledger": claim_ledger,
             "summary": (
@@ -347,6 +515,7 @@ def verify_citations(
         "checked_refs": checked_refs[:12],
         "unverified_numbers": unverified_numbers[:6],
         "hierarchy_notes": hierarchy_notes,
+        "hierarchy_conflicts": hierarchy_conflicts,
         "polarity_conflicts": polarity_conflicts[:4],
         "claim_ledger": claim_ledger,
         "summary": summary,

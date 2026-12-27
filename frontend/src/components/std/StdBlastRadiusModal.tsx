@@ -144,12 +144,16 @@ export const StdBlastRadiusModal: React.FC<Props> = ({
                     <span>5-튜플 규범 논리 검증 경고 ({report.deontic_warnings.length}건)</span>
                   </div>
                   <ul className="space-y-1.5 text-xs text-lx-ink">
-                    {report.deontic_warnings.map((w, idx) => (
-                      <li key={idx} className="rounded-lg bg-lx-elevated/80 px-3 py-2">
-                        {w.clause && <span className="mr-1.5 font-mono font-semibold text-lx-accent">[{w.clause}]</span>}
-                        <span>{w.message}</span>
-                      </li>
-                    ))}
+                    {report.deontic_warnings.map((w, idx) => {
+                      const rec = w as unknown as Record<string, string>;
+                      const label = rec.clause_label || rec.clause || '';
+                      return (
+                        <li key={idx} className="rounded-lg bg-lx-elevated/80 px-3 py-2">
+                          {label && <span className="mr-1.5 font-mono font-semibold text-lx-accent">[{label}]</span>}
+                          <span>{w.message}</span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
               )}
@@ -166,15 +170,20 @@ export const StdBlastRadiusModal: React.FC<Props> = ({
                   <p className="text-xs text-lx-muted">직접 역참조되는 외부 조문이 감지되지 않았습니다.</p>
                 ) : (
                   <div className="divide-y divide-lx-border">
-                    {report.confirmed_refs.map((ref, idx) => (
-                      <div key={idx} className="py-2 text-xs">
-                        <div className="flex items-center justify-between gap-2 font-semibold text-lx-ink">
-                          <span>{ref.doc_title} {ref.clause ? `· ${ref.clause}` : ''}</span>
-                          {ref.page && <span className="font-mono text-[11.5px] text-lx-accent">p.{ref.page}</span>}
+                    {report.confirmed_refs.map((ref, idx) => {
+                      const rec = ref as unknown as Record<string, string | number>;
+                      const clauseLabel = String(rec.heading || rec.ref_target || rec.clause || '');
+                      const snippetText = String(rec.excerpt || rec.snippet || '');
+                      return (
+                        <div key={idx} className="py-2 text-xs">
+                          <div className="flex items-center justify-between gap-2 font-semibold text-lx-ink">
+                            <span>{ref.doc_title} {clauseLabel ? `· ${clauseLabel}` : ''}</span>
+                            {ref.page && <span className="font-mono text-[11.5px] text-lx-accent">p.{ref.page}</span>}
+                          </div>
+                          {snippetText && <p className="mt-1 text-[11.5px] text-lx-muted">{snippetText}</p>}
                         </div>
-                        {ref.snippet && <p className="mt-1 text-[11.5px] text-lx-muted">{ref.snippet}</p>}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -189,15 +198,19 @@ export const StdBlastRadiusModal: React.FC<Props> = ({
                   <p className="text-xs text-lx-muted">의미적으로 충돌 가능성이 있는 연관 조문이 없습니다.</p>
                 ) : (
                   <div className="divide-y divide-lx-border">
-                    {report.semantic_suspects.map((s, idx) => (
-                      <div key={idx} className="py-2 text-xs">
-                        <div className="flex items-center justify-between gap-2 font-semibold text-lx-ink-2">
-                          <span>{s.doc_title}</span>
-                          {s.page && <span className="font-mono text-[11.5px] text-lx-muted">p.{s.page}</span>}
+                    {report.semantic_suspects.map((s, idx) => {
+                      const rec = s as unknown as Record<string, string | number>;
+                      const snippetText = String(rec.excerpt || rec.snippet || '');
+                      return (
+                        <div key={idx} className="py-2 text-xs">
+                          <div className="flex items-center justify-between gap-2 font-semibold text-lx-ink-2">
+                            <span>{s.doc_title}</span>
+                            {s.page && <span className="font-mono text-[11.5px] text-lx-muted">p.{s.page}</span>}
+                          </div>
+                          {snippetText && <p className="mt-1 text-[11.5px] text-lx-muted">{snippetText}</p>}
                         </div>
-                        {s.snippet && <p className="mt-1 text-[11.5px] text-lx-muted">{s.snippet}</p>}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>

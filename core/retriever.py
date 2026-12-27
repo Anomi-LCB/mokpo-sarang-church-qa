@@ -314,7 +314,7 @@ def _lexical_candidates_for_subquery(
             + (3.6 if clause_hit else 0.0)
             + bg_cov * 1.65
             + table_bonus
-            + (hier_prio / 100.0) * 0.25
+            + (hier_prio / 100.0) * 1.15
         )
         # Penalize noisy Table of Contents dot-leaders
         if len(_TOC_LEADER_RE.findall(text_full)) >= 2 or text_full.count("···") >= 2 or text_full.count("...") >= 3:
@@ -520,6 +520,103 @@ def _expand_parent_and_adjacent_context(db: Database, selected: list[dict[str, A
 
             expanded.append(item)
     return expanded
+
+
+def build_qa_synthesis_matrix(
+    chunks: list[dict[str, Any]],
+    hierarchy: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Build a compact Hebbia-style multi-document comparison matrix when evidence spans >= 2 documents."""
+    if not chunks:
+        return None
+    by_doc: dict[str, list[dict[str, Any]]] = {}
+    for ch in chunks:
+        did = str(ch.get("doc_id") or "")
+        if not did:
+            continue
+        by_doc.setdefault(did, []).append(ch)
+    if len(by_doc) < 2:
+        return None
+
+    def _doc_rank(doc_id: str, doc_chunks: list[dict[str, Any]]) -> tuple[int, str]:
+        title = str(doc_chunks[0].get("doc_title") or doc_id)
+        prio = int(doc_chunks[0].get("doc_priority") or doc_chunks[0].get("priority") or 50)
+        if hierarchy:
+            tn = _WS_RE.sub("", title.lower())
+            for h in hierarchy:
+                hk = _WS_RE.sub("", str(h.get("key") or h.get("title") or "").lower())
+                if hk and hk in tn:
+                    prio = max(prio, int(h.get("priority") or 0))
+        return (-prio, title)
+
+    ordered = sorted(by_doc.items(), key=lambda kv: _doc_rank(kv[0], kv[1]))[:4]
+    re_age = re.compile(r"(만\s*\d+\s*세(?:\s*(?:이상|이하|미만))?|\d+\s*세\s*(?:이상|이하|미만))")
+    re_term = re.compile(r"(\d+\s*(?:년|개월|주일|주|일)\s*(?:이내|전|이상|이하|간|마다)?)")
+    re_quorum = re.compile(r"(\d+\s*분의\s*\d+|재적\s*과반수|출석\s*과반수|과반수|\d+\s*%)")
+    re_org = re.compile(r"(공동의회|당회|제직회|노회|총회|인사위원회|재정부|교육위원회|위원회)")
+
+    axes = [
+        ("age", "핵심 기준·연령", re_age),
+        ("term", "기한·임기", re_term),
+        ("quorum", "정족수·의결", re_quorum),
+        ("org", "소관 기관", re_org),
+    ]
+    rows: list[dict[str, Any]] = []
+    for axis_key, axis_label, pat in axes:
+        cells: list[dict[str, Any]] = []
+        distinct_vals: set[str] = set()
+        for did, d_chunks in ordered:
+            joined = " ".join(str(c.get("parent_content") or c.get("content") or "") for c in d_chunks)
+            hits = list(dict.fromkeys(_WS_RE.sub(" ", m.strip()) for m in pat.findall(joined)))[:3]
+            val_text = ", ".join(hits) if hits else "—"
+            if hits:
+                distinct_vals.add(re.sub(r"\s+", "", hits[0]))
+            cells.append(
+                {
+                    "doc_id": did,
+                    "value": val_text,
+                    "page_start": int(d_chunks[0].get("page_start") or 1),
+                }
+            )
+        rows.append(
+            {
+                "axis": axis_label,
+                "key": axis_key,
+                "has_diff": len(distinct_vals) >= 2 and axis_key in ("age", "term", "quorum"),
+                "cells": cells,
+            }
+        )
+
+    rows.append(
+        {
+            "axis": "근거 쪽수",
+            "key": "pages",
+            "has_diff": False,
+            "cells": [
+                {
+                    "doc_id": did,
+                    "value": ", ".join(
+                        f"p.{p}" for p in sorted({int(c.get("page_start") or 1) for c in d_chunks})[:4]
+                    ),
+                    "page_start": int(d_chunks[0].get("page_start") or 1),
+                }
+                for did, d_chunks in ordered
+            ],
+        }
+    )
+
+    return {
+        "documents": [
+            {
+                "doc_id": did,
+                "doc_title": str(d_chunks[0].get("doc_title") or did),
+                "category": str(d_chunks[0].get("doc_category") or ""),
+                "priority": int(d_chunks[0].get("doc_priority") or 50),
+            }
+            for did, d_chunks in ordered
+        ],
+        "rows": rows,
+    }
 
 
 def format_instant_search_answer(query: str, retrieval: RetrievalResult) -> str:
@@ -796,17 +893,26 @@ def retrieve(
 
         ranked_pool.sort(key=lambda x: x["score"], reverse=True)
 
-        # Step 6: Optional local ONNX Cross-Encoder Reranking over top-16 candidates
+        # Step 6: Optional local ONNX Cross-Encoder Reranking over top-16 candidates (calibrated [0..1] fusion)
         used_reranker = False
         if neural_engine.is_rerank_installed() and len(ranked_pool) >= 2:
             top_n = ranked_pool[:16]
-            passages = [f"{c.get('context_header') or ''} {c.get('heading') or ''}\n{c['content']}" for c in top_n]
+            passages = [
+                f"{c.get('context_header') or ''} {c.get('heading') or ''}\n{str(c.get('parent_content') or c['content'])[:1800]}"
+                for c in top_n
+            ]
             rerank_probs = neural_engine.rerank(effective_query, passages)
             if rerank_probs and len(rerank_probs) == len(top_n):
                 used_reranker = True
+                h_vals = [float(x["score"]) for x in top_n]
+                h_min, h_max = min(h_vals), max(h_vals)
+                h_span = max(1e-6, h_max - h_min)
+                scale_ref = max(h_max, 1.0)
                 for item, prob in zip(top_n, rerank_probs):
-                    item["rerank_prob"] = round(prob, 4)
-                    item["score"] = round(item["score"] * 0.55 + prob * 6.5, 4)
+                    h_norm = (float(item["score"]) - h_min) / h_span if h_max > h_min else 1.0
+                    fused = 0.40 * h_norm + 0.60 * float(prob)
+                    item["rerank_prob"] = round(float(prob), 4)
+                    item["score"] = round(fused * scale_ref, 4)
                 ranked_pool[:16] = sorted(top_n, key=lambda x: x["score"], reverse=True)
 
         # Select diverse top-K (deduplicating multiple child chunks of the same parent article!)

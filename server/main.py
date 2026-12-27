@@ -54,8 +54,10 @@ from core.ingest import SUPPORTED_EXTENSIONS, ingest_file, reindex_notebook_v4, 
 from core.korean_nlp import is_kiwi_available
 from core.neural_engine import neural_engine
 from core.report import export_qa_report_docx
-from core.retriever import format_instant_search_answer, retrieve
-from core.verifier import build_double_verify_prompt, verify_citations
+from core.retriever import build_qa_synthesis_matrix, format_instant_search_answer, retrieve
+from core.verifier import build_double_verify_prompt, resolve_hierarchy_conflicts, verify_citations
+from server.middleware import register_platform_middleware
+from server.routers.health import router as health_router
 from server.auth import (
     COOKIE_NAME,
     DEVICE_COOKIE_NAME,
@@ -373,9 +375,10 @@ def create_app(
         app.state.ollama = OllamaManager()
         app.state.jobs = OrderedDict()
         app.state.offline_bundle_cache = OrderedDict()
-        app.state.answer_cache = TwoLayerAnswerCache()
+        app.state.answer_cache = TwoLayerAnswerCache(db_path=db.db_path)
         app.state.perf_latencies = deque(maxlen=500)
         app.state.perf_req_count = 0
+        app.state.route_metrics = {}
         # Pre-warm Kiwi Korean tokenizer in background so first instant search skips ~1.4s cold start
         import threading
         from core.korean_nlp import get_kiwi
@@ -428,27 +431,6 @@ def create_app(
         ],
     )
 
-    class _SafeGZipMiddleware:
-        """Pure ASGI GZip wrapper that compresses JSON/text responses while never buffering SSE streams."""
-
-        _SSE_PATHS = ("/api/chat/stream", "/api/events/stream")
-
-        def __init__(self, asgi_app: Any, minimum_size: int = 1536) -> None:
-            self.app = asgi_app
-            self.gzip = GZipMiddleware(asgi_app, minimum_size=minimum_size, compresslevel=4)
-
-        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-            if scope.get("type") == "http":
-                path = scope.get("path") or ""
-                if path in self._SSE_PATHS or path.endswith(("/compile/stream", "/compile/draft-stream")):
-                    await self.app(scope, receive, send)
-                    return
-                await self.gzip(scope, receive, send)
-                return
-            await self.app(scope, receive, send)
-
-    app.add_middleware(_SafeGZipMiddleware, minimum_size=1536)
-
     def _is_same_origin_url(source_url: str, request: Request) -> bool:
         try:
             parsed = urlparse(source_url)
@@ -466,100 +448,8 @@ def create_app(
             return src_port is None or exp_port is None or src_port == exp_port
         return src_host == exp_host and (src_port == exp_port or (src_port is None and exp_port in (80, 443, None)))
 
-    @app.middleware("http")
-    async def security_and_perf_middleware(request: Request, call_next):
-        t0 = time.perf_counter()
-
-        # Origin / Referer CSRF protection on cookie-authenticated mutations
-        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-            has_cookie = bool(request.cookies.get(COOKIE_NAME))
-            has_bearer = (request.headers.get("authorization") or "").lower().startswith("bearer ")
-            if has_cookie and not has_bearer:
-                origin = (request.headers.get("origin") or "").strip()
-                referer = (request.headers.get("referer") or "").strip()
-                sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
-                if not origin and not referer:
-                    if sec_fetch == "cross-site":
-                        return JSONResponse(
-                            status_code=403,
-                            content={"detail": "교차 출처(Cross-Site) 요청이 보안 정책에 의해 차단되었습니다."},
-                        )
-                else:
-                    src = origin or referer
-                    if not _is_same_origin_url(src, request):
-                        return JSONResponse(
-                            status_code=403,
-                            content={"detail": "요청 Origin/Referer 불일치로 보안 정책에 의해 차단되었습니다."},
-                        )
-
-        response = await call_next(request)
-        dur_ms = (time.perf_counter() - t0) * 1000.0
-        lat_q = getattr(request.app.state, "perf_latencies", None)
-        if lat_q is not None:
-            lat_q.append(dur_ms)
-            request.app.state.perf_req_count = int(getattr(request.app.state, "perf_req_count", 0)) + 1
-
-        response.headers["Server-Timing"] = f"app;dur={dur_ms:.1f}"
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:; "
-            "frame-ancestors 'self'",
-        )
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-        if getattr(request.state, "wipe_offline", False):
-            response.headers["X-Lexia-Wipe-Offline"] = "1"
-        path = request.url.path
-        if path.startswith("/assets/"):
-            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
-        return response
-
-    # ---- Health & Internal Perf Stats ----
-    @app.get("/api/health")
-    def health(request: Request) -> dict[str, Any]:
-        db: Database = request.app.state.db
-        q: QueryQueueManager = request.app.state.queue
-        return {
-            "status": "ok",
-            "app": APP_NAME,
-            "version": APP_VERSION,
-            "engine_tier": "v12.0",
-            "notebooks": len(db.list_notebooks()),
-            "queue": q.status(),
-        }
-
-    @app.get("/api/internal/perf-stats")
-    def internal_perf_stats(request: Request) -> dict[str, Any]:
-        auth: PinAuthManager = request.app.state.auth
-        user = auth.get_user_from_request(request)
-        if not _is_direct_loopback(request) and not (user and user.role == "admin"):
-            raise HTTPException(status_code=403, detail="로컬 장치 또는 관리자만 성능 통계를 조회할 수 있습니다.")
-        db: Database = request.app.state.db
-        q: QueryQueueManager = request.app.state.queue
-        cache: TwoLayerAnswerCache = request.app.state.answer_cache
-        lats = sorted(getattr(request.app.state, "perf_latencies", []) or [])
-        n = len(lats)
-        p50 = round(lats[int(n * 0.50)], 2) if n else 0.0
-        p95 = round(lats[min(n - 1, int(n * 0.95))], 2) if n else 0.0
-        c_stats = cache.stats()
-        total_c = c_stats["hits"] + c_stats["misses"]
-        return {
-            "ok": True,
-            "request_count": int(getattr(request.app.state, "perf_req_count", 0)),
-            "sample_size": n,
-            "p50_ms": p50,
-            "p95_ms": p95,
-            "cache": {
-                **c_stats,
-                "hit_rate": round(c_stats["hits"] / total_c, 3) if total_c > 0 else 0.0,
-            },
-            "active_db_conns": shared_pool.active_connection_count(db.db_path),
-            "queue": q.status(),
-            "corpus_seq": db.get_corpus_seq(DEFAULT_NOTEBOOK_ID),
-        }
+    register_platform_middleware(app, _is_same_origin_url)
+    app.include_router(health_router)
 
     # ---- Native Desktop Window Activation & Worker Lifecycle (loopback only) ----
     @app.post("/api/internal/show-window")
@@ -1077,11 +967,17 @@ def create_app(
                 all_docs: list[dict[str, Any]] = []
                 total_files = len(saved_paths)
                 for idx, (path, name) in enumerate(saved_paths):
+                    if job_state.get("cancel_requested"):
+                        job_state["status"] = "cancelled"
+                        job_state["message"] = f"취소됨 ({len(all_docs)}개 문서 완료)"
+                        return
                     base_pct = int((idx / total_files) * 100)
                     job_state["progress"] = base_pct
                     job_state["message"] = f"[{idx + 1}/{total_files}] {name} 파싱 및 색인 중..."
 
                     def _cb(done: int, total: int, msg: str) -> None:
+                        if job_state.get("cancel_requested"):
+                            raise RuntimeError("사용자 요청으로 색인이 취소되었습니다.")
                         inner_pct = int((done / max(1, total)) * (100 / total_files))
                         job_state["progress"] = min(99, base_pct + inner_pct)
                         job_state["message"] = f"[{idx + 1}/{total_files}] {name}: {msg}"
@@ -1132,17 +1028,23 @@ def create_app(
         return {"job_id": job_id, "status": "running"}
 
     @app.get("/api/jobs/{job_id}")
-    def get_job(job_id: str, request: Request, _: AuthUser = Depends(require_user)) -> dict[str, Any]:
+    def get_job(job_id: str, request: Request, user: AuthUser = Depends(require_user)) -> dict[str, Any]:
         job = request.app.state.jobs.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+        owner = str(job.get("owner_label") or "")
+        if owner and user.role != "admin" and owner != user.label:
+            raise HTTPException(status_code=403, detail="해당 작업에 접근 권한이 없습니다.")
         return job
 
     @app.post("/api/jobs/{job_id}/cancel")
-    def cancel_job(job_id: str, request: Request, _: AuthUser = Depends(require_user)) -> dict[str, Any]:
+    def cancel_job(job_id: str, request: Request, user: AuthUser = Depends(require_user)) -> dict[str, Any]:
         job = request.app.state.jobs.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+        owner = str(job.get("owner_label") or "")
+        if owner and user.role != "admin" and owner != user.label:
+            raise HTTPException(status_code=403, detail="해당 작업을 취소할 권한이 없습니다.")
         if job.get("status") == "running":
             job["cancel_requested"] = True
             job["message"] = "취소 요청 처리 중..."
@@ -1246,6 +1148,8 @@ def create_app(
         def _worker() -> None:
             try:
                 def _cb(done: int, total: int, msg: str) -> None:
+                    if job_state.get("cancel_requested"):
+                        raise RuntimeError("사용자 요청으로 업데이트가 취소되었습니다.")
                     job_state["progress"] = min(98, max(8, int((done / max(1, total)) * 95)))
                     job_state["message"] = f"{orig_name}: {msg}"
 
@@ -1325,7 +1229,7 @@ def create_app(
         doc = db.get_document(doc_id)
         if not doc:
             raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
-        pdf_path = Path(doc["stored_path"])
+        pdf_path = Path(resolve_stored_path(str(doc.get("stored_path") or ""), doc.get("notebook_id")))
         if pdf_path.suffix.lower() != ".pdf" or not pdf_path.exists():
             raise HTTPException(status_code=400, detail="PDF 문서만 페이지 이미지 미리보기를 지원합니다.")
         png = render_pdf_page_png(pdf_path, page_no=page_no, dpi=min(240, max(90, dpi)))
@@ -2132,6 +2036,13 @@ def create_app(
                     for f in retrieval.forms
                 ]
 
+                try:
+                    _nb_hier = json.loads((nb.get("hierarchy_json") or "[]") if isinstance(nb, dict) else "[]")
+                except Exception:
+                    _nb_hier = []
+                _hier_conflicts = resolve_hierarchy_conflicts(retrieval, _nb_hier)
+                _synth_matrix = build_qa_synthesis_matrix(retrieval.chunks, _nb_hier)
+
                 def _emit_evidence(cites: list[dict[str, Any]], frms: list[dict[str, Any]]) -> str:
                     return _sse(
                         "evidence",
@@ -2140,6 +2051,8 @@ def create_app(
                             "confidence": retrieval.confidence,
                             "citations": cites,
                             "forms": frms,
+                            "hierarchy_conflicts": _hier_conflicts,
+                            "synthesis_matrix": _synth_matrix,
                             "searched_docs": retrieval.searched_doc_titles,
                             "engine": {
                                 "elapsed_ms": retrieval.elapsed_ms,
@@ -2215,25 +2128,38 @@ def create_app(
                 rules_hash = hashlib.sha1((nb.get("system_rules") or "").encode("utf-8")).hexdigest()[:12]
                 query_vec = None
                 if not retrieval.followup_rewritten:
-                    if neural_engine.is_embed_installed():
-                        try:
-                            qv = await asyncio.to_thread(neural_engine.encode_texts, [body.query], True)
-                            if qv.shape[0] > 0:
-                                query_vec = qv[0]
-                        except Exception:
-                            query_vec = None
-                    cached_ans = answer_cache.get(
+                    # Check Layer-1 exact cache (<1ms) BEFORE running ONNX embedding encoding
+                    cached_ans = answer_cache.get_exact(
                         body.notebook_id,
                         corpus_fp,
                         body.doc_ids,
                         body.mode,
                         body.double_verify,
                         retrieval.effective_query,
-                        query_vec=query_vec,
                         provider=provider_id,
                         model=cli_model or "",
                         rules_hash=rules_hash,
                     )
+                    if cached_ans is None:
+                        if neural_engine.is_embed_installed():
+                            try:
+                                qv = await asyncio.to_thread(neural_engine.encode_texts, [body.query], True)
+                                if qv.shape[0] > 0:
+                                    query_vec = qv[0]
+                            except Exception:
+                                query_vec = None
+                        cached_ans = answer_cache.get(
+                            body.notebook_id,
+                            corpus_fp,
+                            body.doc_ids,
+                            body.mode,
+                            body.double_verify,
+                            retrieval.effective_query,
+                            query_vec=query_vec,
+                            provider=provider_id,
+                            model=cli_model or "",
+                            rules_hash=rules_hash,
+                        )
                     if cached_ans:
                         c_text = str(cached_ans["text"])
                         c_ver = dict(cached_ans.get("verification") or {})
@@ -3053,6 +2979,8 @@ def create_app(
         def _worker() -> None:
             try:
                 def _cb(pct: int, msg: str) -> None:
+                    if job_state.get("cancel_requested"):
+                        raise RuntimeError("사용자 요청으로 재색인이 취소되었습니다.")
                     job_state["progress"] = min(99, max(2, pct))
                     job_state["message"] = msg
 

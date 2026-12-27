@@ -97,6 +97,24 @@ export const CommandPaletteModal: React.FC<Props> = ({
     };
   }, [query, notebookId]);
 
+  const quickActions = useMemo<Array<{ id: CommandQuickAction; label: string; icon: React.ComponentType<{ className?: string }> }>>(() => {
+    const all: Array<{ id: CommandQuickAction; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+      { id: 'new_chat', label: '새 대화', icon: SquarePen },
+      { id: 'library', label: '전체 자료', icon: Library },
+      { id: 'groups', label: '그룹', icon: Users },
+      { id: 'std', label: '표준화실', icon: FolderKanban },
+      { id: 'lecture', label: '강의 준비실', icon: GraduationCap },
+      { id: 'admin_os', label: '행정 관리', icon: Shield },
+      isDark
+        ? { id: 'toggle_dark', label: '라이트', icon: Sun }
+        : { id: 'toggle_dark', label: '다크', icon: Moon },
+      { id: 'settings', label: '설정', icon: Settings },
+    ];
+    const q = query.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((a) => a.label.toLowerCase().includes(q));
+  }, [isDark, query]);
+
   const flatItems = useMemo<FlatItem[]>(() => {
     if (!res) return [];
     const out: FlatItem[] = [];
@@ -159,10 +177,10 @@ export const CommandPaletteModal: React.FC<Props> = ({
     >
       <div
         data-modal="command-palette"
-        className="modal-enter flex max-h-[min(74dvh,560px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-black/[0.1] bg-white shadow-2xl"
+        className="modal-enter flex max-h-[min(74dvh,560px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-lx-border-strong bg-lx-elevated text-lx-ink shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center gap-2.5 border-b border-black/[0.08] px-4 py-3">
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-lx-border px-4 py-3">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lx-accent-soft text-lx-accent">
             <Search className="h-3.5 w-3.5" />
           </div>
@@ -188,36 +206,25 @@ export const CommandPaletteModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Quick Actions Bar — clean wrapped strip (zero right-edge clipping) */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-lx-border bg-lx-rail px-4 py-2">
-          {(
-            [
-              { id: 'new_chat', label: '새 대화', icon: SquarePen },
-              { id: 'library', label: '전체 자료', icon: Library },
-              { id: 'groups', label: '그룹', icon: Users },
-              { id: 'std', label: '표준화실', icon: FolderKanban },
-              { id: 'lecture', label: '강의 준비실', icon: GraduationCap },
-              {id: 'admin_os', label: '행정 관리', icon: Shield},
-              isDark
-                ? {id: 'toggle_dark', label: '라이트', icon: Sun}
-                : {id: 'toggle_dark', label: '다크', icon: Moon},
-              { id: 'settings', label: '설정', icon: Settings },
-            ] as Array<{ id: CommandQuickAction; label: string; icon: React.ComponentType<{ className?: string }> }>
-          ).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                onClose();
-                onQuickAction(id);
-              }}
-              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink transition hover:border-lx-accent-border hover:bg-lx-hover"
-            >
-              <Icon className="h-3 w-3 text-lx-accent" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
+        {/* Quick Actions Bar — searchable & keyboard-linked */}
+        {quickActions.length > 0 && (
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-lx-border bg-lx-rail px-4 py-2">
+            {quickActions.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onQuickAction(id);
+                }}
+                className="lx-focus-ring chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink transition hover:border-lx-accent-border hover:bg-lx-hover"
+              >
+                <Icon className="h-3 w-3 text-lx-accent" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Results */}
         <div className="settings-scroll flex-1 space-y-4 overflow-y-auto p-4">

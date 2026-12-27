@@ -108,13 +108,21 @@ async def run_ai_json_task(
     from server.cli_providers import load_ai_config, stream_cli_with_failover
 
     cfg = load_ai_config(db)
+    # Strictly avoid leaking CLI model aliases (e.g. Claude aliases) into API mode providers
+    if cfg.connection_mode == "api":
+        primary_id = f"api:{cfg.api_provider or 'anthropic'}"
+        resolved_model = (cfg.api_model or "").strip() or None
+    else:
+        primary_id = (cfg.cli_provider or "claude").strip()
+        resolved_model = (cfg.cli_model or "").strip() or None
+
     chunks: list[str] = []
     engine_used = "offline"
     try:
         async for engine_label, chunk in stream_cli_with_failover(
-            primary_id=cfg.cli_provider or "claude",
+            primary_id=primary_id,
             prompt=prompt,
-            model=cfg.cli_model or None,
+            model=resolved_model,
             failover_enabled=cfg.failover_enabled,
             timeout_sec=timeout_sec,
             ai_config=cfg,
@@ -141,9 +149,9 @@ async def run_ai_json_task(
         repair_chunks: list[str] = []
         try:
             async for eng2, chunk in stream_cli_with_failover(
-                primary_id=cfg.cli_provider or "claude",
+                primary_id=primary_id,
                 prompt=repair_prompt,
-                model=cfg.cli_model or None,
+                model=resolved_model,
                 failover_enabled=cfg.failover_enabled,
                 timeout_sec=45,
                 ai_config=cfg,

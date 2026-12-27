@@ -293,6 +293,33 @@ export interface Citation {
   full_excerpt_len?: number;
 }
 
+export interface HierarchyConflictItem {
+  topic: string;
+  kind: string;
+  higher_doc: string;
+  higher_doc_id: string;
+  higher_page: number;
+  higher_tier: string;
+  higher_value: string;
+  lower_doc: string;
+  lower_doc_id: string;
+  lower_page: number;
+  lower_tier: string;
+  lower_value: string;
+  prevailing_rule: string;
+  summary: string;
+}
+
+export interface QaSynthesisMatrix {
+  documents: Array<{ doc_id: string; doc_title: string; category: string; priority: number }>;
+  rows: Array<{
+    axis: string;
+    key: string;
+    has_diff: boolean;
+    cells: Array<{ doc_id: string; value: string; page_start: number }>;
+  }>;
+}
+
 export interface VerificationResult {
   status: 'verified' | 'partial' | 'unverified' | 'no_evidence';
   verified_count: number;
@@ -300,6 +327,7 @@ export interface VerificationResult {
   checked_refs?: string[];
   unverified_numbers?: string[];
   hierarchy_notes?: string[];
+  hierarchy_conflicts?: HierarchyConflictItem[];
   summary: string;
   double_verified?: boolean;
   cache_hit?: boolean;
@@ -387,6 +415,7 @@ export interface ChatMessage {
   citations: Citation[];
   forms: FormItem[];
   verification?: VerificationResult;
+  synthesis_matrix?: QaSynthesisMatrix | null;
   provider?: string;
   author_label?: string;
   author_owner_id?: string;

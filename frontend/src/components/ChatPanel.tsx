@@ -522,8 +522,77 @@ const MessageRow = memo<MessageRowProps>(({
           )}
 
           {!msg.streaming &&
+            msg.verification?.hierarchy_conflicts &&
+            msg.verification.hierarchy_conflicts.length > 0 && (
+              <div className="mt-3 space-y-1.5 rounded-xl border border-lx-warn-ink/30 bg-lx-warn-bg px-3.5 py-2.5 text-[12px] leading-relaxed text-lx-ink">
+                <div className="flex items-center gap-1.5 font-bold text-lx-warn-ink">
+                  <Scale className="h-3.5 w-3.5 shrink-0" />
+                  <span>위계 충돌 · 우선 적용 ({msg.verification.hierarchy_conflicts.length}건)</span>
+                </div>
+                <div className="space-y-1.5">
+                  {msg.verification.hierarchy_conflicts.map((cf, ci) => (
+                    <div
+                      key={ci}
+                      className="rounded-lg border border-lx-border bg-lx-elevated/85 px-2.5 py-1.5 text-[11.5px]"
+                    >
+                      <div className="font-semibold text-lx-ink">{cf.topic}</div>
+                      <div className="mt-0.5 text-lx-ink-2">
+                        상위 <span className="font-semibold text-lx-accent">{cf.higher_doc} p.{cf.higher_page} ({cf.higher_value})</span>
+                        {' '}vs 하위 <span className="text-lx-muted">{cf.lower_doc} p.{cf.lower_page} ({cf.lower_value})</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+          {!msg.streaming &&
+            msg.synthesis_matrix &&
+            msg.synthesis_matrix.documents.length >= 2 && (
+              <details className="mt-3 overflow-hidden rounded-xl border border-lx-border bg-lx-surface">
+                <summary className="cursor-pointer select-none bg-lx-rail px-3.5 py-2 text-[12px] font-semibold text-lx-ink hover:bg-lx-hover">
+                  다문서 비교표 ({msg.synthesis_matrix.documents.length}권)
+                </summary>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-[11.5px]">
+                    <thead>
+                      <tr className="border-b border-lx-border bg-lx-rail/60 text-left text-lx-ink-2">
+                        <th className="px-3 py-1.5 font-semibold">항목</th>
+                        {msg.synthesis_matrix.documents.map((doc) => (
+                          <th key={doc.doc_id} className="max-w-[160px] truncate px-3 py-1.5 font-semibold">
+                            {doc.doc_title}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-lx-border">
+                      {msg.synthesis_matrix.rows.map((row) => (
+                        <tr key={row.key} className={row.has_diff ? 'bg-lx-warn-bg/50' : ''}>
+                          <td className="px-3 py-1.5 font-semibold text-lx-ink">
+                            {row.axis}
+                            {row.has_diff && (
+                              <span className="ml-1 rounded bg-lx-warn-bg px-1 py-0.5 text-[11.5px] font-bold text-lx-warn-ink">
+                                차이
+                              </span>
+                            )}
+                          </td>
+                          {row.cells.map((cell) => (
+                            <td key={cell.doc_id} className="px-3 py-1.5 text-lx-ink-2">
+                              {cell.value}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
+
+          {!msg.streaming &&
             msg.verification?.hierarchy_notes &&
-            msg.verification.hierarchy_notes.length > 0 && (
+            msg.verification.hierarchy_notes.length > 0 &&
+            !(msg.verification.hierarchy_conflicts && msg.verification.hierarchy_conflicts.length > 0) && (
               <div className="mt-3 flex items-start gap-2 rounded-lg border border-lx-accent-border bg-lx-accent-soft px-3 py-2 text-[11.5px] leading-relaxed text-lx-ink-2">
                 <Scale className="mt-0.5 h-3.5 w-3.5 shrink-0 text-lx-accent" />
                 <div className="min-w-0 flex-1 space-y-0.5">

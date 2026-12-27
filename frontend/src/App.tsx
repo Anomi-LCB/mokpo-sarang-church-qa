@@ -32,6 +32,10 @@ import { FormsVault } from './components/FormsVault';
 import { StudioPanel } from './components/StudioPanel';
 import { LexiaAboutArtwork } from './components/LexiaAboutArtwork';
 import { LexiaLogo } from './components/LexiaLogo';
+import { EvidenceReaderPane, type EvidenceRefItem } from './components/EvidenceReaderPane';
+import { clearAuthImgCache } from './components/ui/AuthImg';
+import { ShortcutCheatsheetModal } from './components/ui/ShortcutCheatsheetModal';
+import { WorkspaceErrorBoundary } from './components/ui/WorkspaceErrorBoundary';
 import { PinGate } from './components/PinGate';
 import { SourcesPanel } from './components/SourcesPanel';
 import { LxLiveRegion, announceLive } from './components/ui/LxPrimitives';
@@ -144,7 +148,7 @@ const ToolbarTip: React.FC<{
       {children}
       <div
         role="tooltip"
-        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 hidden rounded-lg border border-black/[0.08] bg-lx-ink px-2.5 py-1 text-[11.5px] leading-snug font-medium text-lx-surface opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:visible group-has-[:focus-visible]/tip:opacity-100 lg:block dark:border-white/12 bg-lx-elevated text-lx-ink ${
+        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 hidden rounded-lg border border-black/[0.08] bg-lx-ink px-2.5 py-1 text-[11.5px] leading-snug font-medium text-lx-surface opacity-0 shadow-[0_6px_18px_rgba(0,0,0,0.18)] transition duration-120 group-hover/tip:visible group-hover/tip:opacity-100 group-has-[:focus-visible]/tip:visible group-has-[:focus-visible]/tip:opacity-100 lg:block dark:border-white/12 dark:bg-lx-elevated dark:text-lx-ink ${
           compact ? 'whitespace-nowrap' : 'max-w-[300px] whitespace-normal'
         } ${
           align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
@@ -239,7 +243,9 @@ export function App() {
     }
   });
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
-  const [inspectorTab, setInspectorTab] = useState<'studio' | 'forms'>('studio');
+  const [inspectorTab, setInspectorTab] = useState<'studio' | 'forms' | 'evidence'>('studio');
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [sideEvidence, setSideEvidence] = useState<{ citations: EvidenceRefItem[]; activeIdx: number } | null>(null);
   const [themeId, setThemeId] = useState<ThemeId>(() => loadThemeId());
   const [isDark, setIsDark] = useState<boolean>(() => resolveIsDark(loadThemeMode()));
   const [showStudioMenu, setShowStudioMenu] = useState(false);
@@ -572,13 +578,42 @@ export function App() {
     void loadChurchProfile();
   }, [loadChurchProfile]);
 
-  // Global Ctrl+K / Cmd+K Quick Command Palette
+  // Global Keyboard-First Shortcuts (Linear/Notion standard)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!auth?.authenticated) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName || '';
+      const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target?.isContentEditable);
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        if (!auth?.authenticated || isOfflineMode) return;
+        if (isOfflineMode) return;
         e.preventDefault();
         setShowCommandPalette((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b' && !e.shiftKey) {
+        e.preventDefault();
+        setShowSidebar((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault();
+        setShowInspector((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        setWorkspace('qa');
+        handleNewChat();
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === '1') {
+          e.preventDefault();
+          setWorkspace('qa');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          setWorkspace('std');
+        } else if (e.key === '3') {
+          e.preventDefault();
+          setWorkspace('lecture');
+        }
+      } else if (!isTyping && e.key === '?' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setShowShortcuts((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1250,6 +1285,7 @@ export function App() {
                 hasEvidence: payload.has_evidence,
                 citations: payload.citations || [],
                 forms: payload.forms || [],
+                synthesis_matrix: payload.synthesis_matrix || null,
                 engineMeta: mergedEngine,
               });
             } else if (evName === 'delta') {
@@ -1422,8 +1458,32 @@ export function App() {
   }, []);
   const onStableOpenViewer = useCallback((docId: string, pageNo: number, highlightText?: string) => {
     setMobileDrawer('none');
+    // On desktop widescreen (>= 1280px) inside Q&A, open live side-by-side EvidenceReaderPane
+    if (
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 1280 &&
+      !disableFormsPanel
+    ) {
+      const matched = documents.find((d) => d.id === docId);
+      const ref: EvidenceRefItem = {
+        doc_id: docId,
+        doc_title: matched?.title || docId,
+        page_start: pageNo,
+        excerpt: highlightText,
+      };
+      setSideEvidence((prev) => {
+        if (!prev) return { citations: [ref], activeIdx: 0 };
+        const existIdx = prev.citations.findIndex((c) => c.doc_id === docId && c.page_start === pageNo);
+        if (existIdx >= 0) return { citations: prev.citations, activeIdx: existIdx };
+        const next = [...prev.citations.slice(-11), ref];
+        return { citations: next, activeIdx: next.length - 1 };
+      });
+      setInspectorTab('evidence');
+      setShowInspector(true);
+      return;
+    }
     setViewerTarget({ docId, pageNo, highlightText });
-  }, []);
+  }, [disableFormsPanel, documents]);
   const onStableSelectSession = useCallback(
     (sid: string) => {
       chatAbortRef.current?.abort();
@@ -1814,6 +1874,7 @@ export function App() {
                   onClick={() => {
                     setShowStudioMenu(false);
                     setIsOfflineMode(false);
+                    clearAuthImgCache();
                     void api.logout().then(() => setAuth({ authenticated: false }));
                   }}
                   className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-danger-ink transition hover:bg-lx-danger-bg"
@@ -1917,6 +1978,7 @@ export function App() {
             </div>
           }
         >
+          <WorkspaceErrorBoundary label="표준화실" onReset={() => setWorkspace('qa')}>
           <StandardizationWorkspace
             isAdmin={isAdmin}
             currentOwnerId={auth.owner_id || ''}
@@ -1930,6 +1992,7 @@ export function App() {
             onOpenGroups={() => setShowGroupsModal(true)}
             onQaDocumentsUpdated={() => void loadNotebooks(activeNbId, false)}
           />
+          </WorkspaceErrorBoundary>
       </Suspense>
       ) : workspace === 'lecture' ? (
         <Suspense
@@ -1941,6 +2004,7 @@ export function App() {
             </div>
           }
         >
+          <WorkspaceErrorBoundary label="강의 준비실" onReset={() => setWorkspace('qa')}>
           <LectureWorkspace
             notebookId={activeNbId}
             auth={auth}
@@ -1969,6 +2033,7 @@ export function App() {
                 : undefined
             }
           />
+          </WorkspaceErrorBoundary>
       </Suspense>
       ) : (
         <>
@@ -2089,9 +2154,37 @@ export function App() {
               >
                 서식 · 표 ({forms.length})
               </button>
+              {sideEvidence && (
+                <button
+                  type="button"
+                  onClick={() => setInspectorTab('evidence')}
+                  className={`chip-nowrap border-b-2 px-2 pb-2 text-[12px] font-semibold transition ${
+                    inspectorTab === 'evidence'
+                      ? 'border-lx-accent text-lx-accent'
+                      : 'border-transparent text-lx-muted hover:text-lx-ink'
+                  }`}
+                >
+                  원문
+                </button>
+              )}
             </div>
             <div className="min-h-0 flex-1 overflow-hidden">
-              {inspectorTab === 'studio' ? (
+              {inspectorTab === 'evidence' && sideEvidence ? (
+                <EvidenceReaderPane
+                  citations={sideEvidence.citations}
+                  activeIdx={sideEvidence.activeIdx}
+                  onSelectIdx={(idx) =>
+                    setSideEvidence((prev) => (prev ? { ...prev, activeIdx: idx } : null))
+                  }
+                  onPopOut={(docId, pageNo, highlightText) =>
+                    setViewerTarget({ docId, pageNo, highlightText })
+                  }
+                  onClose={() => {
+                    setSideEvidence(null);
+                    setInspectorTab('studio');
+                  }}
+                />
+              ) : inspectorTab === 'studio' ? (
                 <StudioPanel
                   notebookId={activeNbId}
                   selectedDocIds={selectedDocIds}
@@ -2266,14 +2359,14 @@ export function App() {
               } else if (action === 'settings') {
                 setAdminModalTab(isAdmin ? 'cli' : 'profile');
               } else if (action === 'toggle_dark') {
-                const nextMode: ThemeMode = isDark ? 'light' : 'dark';
-                setThemeMode(nextMode);
-                setIsDark(applyThemeMode(nextMode));
+                handleThemeModeChange(isDark ? 'light' : 'dark');
               }
             }}
             onClose={() => setShowCommandPalette(false)}
           />
         )}
+
+        <ShortcutCheatsheetModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
         {autofillTarget && (
           <AutofillModal

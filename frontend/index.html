@@ -41,16 +41,24 @@
     <script>
       (function () {
         try {
-          var m = localStorage.getItem('church_search_theme_mode') || 'light';
-          var d = m === 'dark' || (m === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (d) {
-            document.documentElement.classList.add('dark');
-            document.documentElement.style.colorScheme = 'dark';
-            if (meta) meta.setAttribute('content', '#0a0d11');
-          } else if (meta) {
-            meta.setAttribute('content', '#eceeeb');
+          var tid = localStorage.getItem('church_search_theme_id');
+          if (tid !== 'ivory' && tid !== 'midnight' && tid !== 'parchment' && tid !== 'high-contrast') {
+            var m = localStorage.getItem('church_search_theme_mode') || 'light';
+            var d = m === 'dark' || (m === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            tid = d ? 'midnight' : 'ivory';
           }
+          var metaColors = {
+            ivory: '#eceeeb',
+            midnight: '#0a0d11',
+            parchment: '#f3ede0',
+            'high-contrast': '#ffffff',
+          };
+          var isDark = tid === 'midnight';
+          document.documentElement.setAttribute('data-theme', tid);
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', metaColors[tid] || '#eceeeb');
         } catch (e) {}
       })();
     </script>

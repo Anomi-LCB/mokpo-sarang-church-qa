@@ -2,7 +2,48 @@ import React, { useEffect, useState } from 'react';
 import { ImageOff, RefreshCw } from 'lucide-react';
 import { authHeaders } from '../../api';
 
+const MAX_BLOB_CACHE = 60;
 const blobUrlCache = new Map<string, string>();
+
+/** Revoke all cached blob URLs (call on logout to prevent memory retention). */
+export function clearAuthImgCache(): void {
+  for (const url of blobUrlCache.values()) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }
+  blobUrlCache.clear();
+}
+
+function setBlobCacheEntry(key: string, url: string): void {
+  if (blobUrlCache.has(key)) {
+    const prev = blobUrlCache.get(key);
+    if (prev && prev !== url) {
+      try {
+        URL.revokeObjectURL(prev);
+      } catch {
+        // ignore
+      }
+    }
+    blobUrlCache.delete(key);
+  }
+  blobUrlCache.set(key, url);
+  while (blobUrlCache.size > MAX_BLOB_CACHE) {
+    const oldestKey = blobUrlCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldestUrl = blobUrlCache.get(oldestKey);
+    blobUrlCache.delete(oldestKey);
+    if (oldestUrl) {
+      try {
+        URL.revokeObjectURL(oldestUrl);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
 
 interface AuthImgProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;
@@ -56,7 +97,7 @@ export const AuthImg: React.FC<AuthImgProps> = ({
           throw new Error('Invalid image response');
         }
         const objUrl = URL.createObjectURL(blob);
-        blobUrlCache.set(src, objUrl);
+        setBlobCacheEntry(src, objUrl);
         if (alive) {
           setResolved(objUrl);
           setFailed(false);
