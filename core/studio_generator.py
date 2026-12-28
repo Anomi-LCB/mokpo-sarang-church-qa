@@ -35,7 +35,7 @@ STUDIO_ARTIFACT_TYPES: list[dict[str, Any]] = [
         "short_label": "FAQ",
         "desc": "교역자·행정간사·교인이 자주 묻는 질문과 원문 답변",
         "badge": "서식 연계",
-        "exports": ["md", "docx", "xlsx"],
+        "exports": ["ics", "md", "docx", "xlsx"],
     },
     {
         "id": "study_guide",
@@ -51,7 +51,7 @@ STUDIO_ARTIFACT_TYPES: list[dict[str, Any]] = [
         "short_label": "타임라인",
         "desc": "기한·정족수·결재 단계별 절차 흐름과 실행 체크리스트",
         "badge": "기한 추출",
-        "exports": ["md", "docx", "xlsx"],
+        "exports": ["ics", "md", "docx", "xlsx"],
     },
     {
         "id": "matrix",
@@ -67,7 +67,7 @@ STUDIO_ARTIFACT_TYPES: list[dict[str, Any]] = [
         "short_label": "오디오",
         "desc": "2인 한국어 대담 대본 + 원문 동기화 실시간 음성 재생",
         "badge": "2인 팟캐스트",
-        "exports": ["md", "docx"],
+        "exports": ["wav", "md", "docx"],
     },
     {
         "id": "mindmap",
@@ -83,7 +83,7 @@ STUDIO_ARTIFACT_TYPES: list[dict[str, Any]] = [
         "short_label": "슬라이드",
         "desc": "편집 가능한 16:9 PPTX 슬라이드 덱과 핵심 수치 카드",
         "badge": "PPTX 생성",
-        "exports": ["pptx", "md", "docx"],
+        "exports": ["pptx", "pdf", "html", "docx", "md"],
     },
     {
         "id": "governance_brief",
@@ -91,7 +91,7 @@ STUDIO_ARTIFACT_TYPES: list[dict[str, Any]] = [
         "short_label": "당회 보고",
         "desc": "안건·상위 법규·정족수·서식·파급 리스크 공식 보고서",
         "badge": "LEXIA 전용",
-        "exports": ["docx", "md", "pptx"],
+        "exports": ["pdf", "docx", "pptx", "md"],
     },
 ]
 
@@ -987,42 +987,120 @@ def _build_study_guide(
     return title, payload, "\n".join(md_lines), citations
 
 
+def _target_count_by_length(length: str, short: int, default: int, long: int) -> int:
+    ln = str(length or "기본값").strip()
+    if ln == "간결":
+        return short
+    if ln == "상세":
+        return long
+    return default
+
+
+_PROCEDURE_PHASES: list[tuple[int, str, tuple[str, ...]]] = [
+    (1, "1. 발의·접수", ("발의", "청원", "신청", "접수", "제출", "추천", "지원")),
+    (2, "2. 검토·심사", ("검토", "심사", "자격", "감사", "조사", "확인", "사정")),
+    (3, "3. 공고·소집", ("공고", "소집", "통지", "예고", "게시", "안내")),
+    (4, "4. 심의·의결", ("심의", "의결", "투표", "결의", "가결", "인준", "선출", "당회", "공동의회", "제직회")),
+    (5, "5. 시행·보고", ("시행", "보고", "등재", "발령", "기록", "보관", "결과", "종료")),
+]
+_YEAR_RE = re.compile(r"(19|20)\d{2}\s*년")
+
+
+def _classify_procedure_phase(text: str) -> tuple[int, str]:
+    t = text or ""
+    best = (4, "4. 심의·의결")
+    best_hits = -1
+    for p_idx, p_label, kws in _PROCEDURE_PHASES:
+        hits = sum(1 for kw in kws if kw in t)
+        if hits > best_hits:
+            best_hits = hits
+            best = (p_idx, p_label)
+    return best if best_hits > 0 else (2, "2. 검토·심사")
+
+
 def _build_timeline(corpus: dict[str, Any], nb_name: str, opts: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    o = opts or {}
+    fmt_id = str(o.get("format_id") or "chronological")
+    tone = str(o.get("tone") or "정중한 공식체")
+    length = str(o.get("length") or "기본값")
+    limit = _target_count_by_length(length, 5, 9, 14)
+
     chunks = corpus["chunks"]
     topic = corpus["topic"]
     scored = []
     for ch in chunks:
         dls = list(dict.fromkeys(_DEADLINE_RE.findall(ch["content"])))
         orgs = list(dict.fromkeys(_BODY_ORG_RE.findall(ch["content"])))
+        years = [int(m.group(0).replace("년", "").strip()) for m in _YEAR_RE.finditer(ch["content"])]
+        p_idx, p_label = _classify_procedure_phase(f"{ch.get('heading', '')} {ch['content']}")
         sc = (
             len(dls) * 3
             + len(orgs) * 2
+            + (4 if fmt_id == "history" and years else 0)
             + (2 if any(k in ch["content"] for k in ("절차", "신청", "심의", "의결", "보고", "공고")) else 0)
         )
-        scored.append((sc, dls, orgs, ch))
-    scored.sort(key=lambda x: (-x[0], -x[3]["priority"], x[3]["page_start"]))
-    top = scored[:10]
-    citations = [_make_citation(ch, i + 1) for i, (_, _, _, ch) in enumerate(top)]
+        scored.append((sc, dls, orgs, years[0] if years else 9999, p_idx, p_label, ch))
+
+    if fmt_id == "history":
+        scored.sort(key=lambda x: (x[3] if x[3] != 9999 else 9999, -x[0], x[6]["page_start"]))
+    elif fmt_id == "procedure":
+        scored.sort(key=lambda x: (x[4], -x[0], x[6]["page_start"]))
+    else:
+        scored.sort(key=lambda x: (-x[0], -x[6]["priority"], x[6]["page_start"]))
+
+    top = scored[:limit]
+    citations = [_make_citation(ch, i + 1) for i, (_, _, _, _, _, _, ch) in enumerate(top)]
 
     steps: list[dict[str, Any]] = []
-    for idx, (_, dls, orgs, ch) in enumerate(top, 1):
+    phase_buckets: dict[str, list[int]] = {}
+    for idx, (_, dls, orgs, yr, p_idx, p_label, ch) in enumerate(top, 1):
+        if fmt_id == "history":
+            timing = f"{yr}년" if yr != 9999 else (dls[0] if dls else "연혁 기록")
+            phase_name = f"{yr}년" if yr != 9999 else "기타 이력"
+            eff_p_idx = yr if yr != 9999 else 9999
+        elif fmt_id == "procedure":
+            timing = dls[0] if dls else "절차 단계"
+            phase_name = p_label
+            eff_p_idx = p_idx
+        else:
+            timing = dls[0] if dls else "기한 확인"
+            phase_name = f"STEP {idx:02d}"
+            eff_p_idx = idx
+        heading_txt = ch["heading"] or ch["section_path"] or f"{ch['doc_title']} p.{ch['page_start']}"
+        actor_list = orgs[:2] or [ch["category"]]
         steps.append(
             {
+                "step": idx,
                 "step_no": idx,
-                "phase": f"STEP {idx:02d}",
-                "heading": ch["heading"] or ch["section_path"] or f"{ch['doc_title']} p.{ch['page_start']}",
-                "timing_badges": dls[:3] or ["절차 확인"],
-                "authority": orgs[:2] or [ch["category"]],
+                "phase": phase_name,
+                "phase_idx": eff_p_idx,
+                "timing": timing,
+                "actor": ", ".join(actor_list),
+                "action": heading_txt,
+                "heading": heading_txt,
+                "timing_badges": dls[:3] or [timing],
+                "authority": actor_list,
                 "detail": _clean_snippet(ch["content"], 200),
+                "checklist_item": f"[{timing}] {heading_txt} — {', '.join(actor_list)} 확인",
                 "doc_id": ch["doc_id"],
                 "doc_title": ch["doc_title"],
                 "page_start": ch["page_start"],
                 "cite_idx": idx,
             }
         )
+        phase_buckets.setdefault(phase_name, []).append(idx)
 
-    title = f"{topic} 절차 · 기한 타임라인" if topic else f"{nb_name} 절차 · 기한 타임라인"
-    payload = {"kind": "timeline", "steps": steps}
+    phases = [{"label": k, "step_nos": v} for k, v in phase_buckets.items()]
+    fmt_suffix = "의결 절차 흐름" if fmt_id == "procedure" else ("연혁 · 개정 이력" if fmt_id == "history" else "절차 · 기한 타임라인")
+    title = f"{topic} {fmt_suffix}" if topic else f"{nb_name} {fmt_suffix}"
+    payload = {
+        "kind": "timeline",
+        "selected_format": fmt_id,
+        "tone": tone,
+        "length": length,
+        "phases": phases,
+        "steps": steps,
+    }
     md_lines = [f"# {title}", ""]
     for st in steps:
         md_lines.append(
@@ -1035,11 +1113,23 @@ def _build_timeline(corpus: dict[str, Any], nb_name: str, opts: dict[str, Any] |
 
 
 def _build_matrix(corpus: dict[str, Any], nb_name: str, opts: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
-    chunks = corpus["chunks"][:15]
+    o = opts or {}
+    fmt_id = str(o.get("format_id") or "auto_compare")
+    tone = str(o.get("tone") or "정중한 공식체")
+    length = str(o.get("length") or "기본값")
+    limit = _target_count_by_length(length, 5, 9, 14)
+
+    chunks = corpus["chunks"][:limit]
     topic = corpus["topic"]
     citations = [_make_citation(c, i + 1) for i, c in enumerate(chunks)]
 
-    columns = ["구분 · 문서", "조항 · 절", "핵심 기준 · 기한", "의결 · 소관", "원문 요약", "쪽수"]
+    if fmt_id == "checklist":
+        columns = ["점검 항목", "근거 조항", "필수 요건 · 기한", "확인 주체", "점검 요약", "쪽수"]
+    elif fmt_id == "cross_doc":
+        columns = ["구분 · 문서", "조항 · 절", "핵심 기준 · 기한", "의결 · 소관", "교차 비교 요약", "쪽수"]
+    else:
+        columns = ["구분 · 문서", "조항 · 절", "핵심 기준 · 기한", "의결 · 소관", "원문 요약", "쪽수"]
+
     rows: list[dict[str, Any]] = []
     for idx, ch in enumerate(chunks, 1):
         dls = list(dict.fromkeys(_DEADLINE_RE.findall(ch["content"])))[:3]
@@ -1058,14 +1148,102 @@ def _build_matrix(corpus: dict[str, Any], nb_name: str, opts: dict[str, Any] | N
             }
         )
 
-    title = f"{topic} 규정 비교 매트릭스" if topic else f"{nb_name} 핵심 규정 비교표"
-    payload = {"kind": "matrix", "columns": columns, "rows": rows}
+    # Build true cross-document / cross-category pivot comparison schema
+    distinct_docs = list(dict.fromkeys(ch["doc_title"] for ch in chunks))[:3]
+    pivot_columns = ["비교 기준", *([d[:18] for d in distinct_docs] if len(distinct_docs) >= 2 else ["핵심 기준", "실무·서식 점검"])]
+    pivot_criteria: list[tuple[str, tuple[str, ...]]] = [
+        ("자격 · 연령", ("자격", "연령", "세 이상", "무흠", "세례", "경력")),
+        ("기한 · 임기", ("일 전", "이내", "개월", "년", "임기", "시한")),
+        ("정족수 · 의결", ("과반수", "3분의 2", "재적", "출석", "의결", "정족수")),
+        ("소관 · 권한", ("당회", "공동의회", "제직회", "노회", "총회", "위원회")),
+        ("절차 · 공고", ("절차", "공고", "소집", "신청", "청원", "보고")),
+        ("서식 · 증빙", ("서식", "신청서", "청원서", "보고서", "회의록", "날인")),
+        ("예외 · 단서", ("다만", "예외", "불구", "금지", "제한", "징계")),
+    ]
+    if length == "상세":
+        pivot_criteria.extend([
+            ("재정 · 예산", ("예산", "재정", "회계", "감사", "지출", "수입")),
+            ("인사 · 선출", ("임직", "선출", "청빙", "사임", "휴직", "복직")),
+        ])
+    elif length == "간결":
+        pivot_criteria = pivot_criteria[:5]
+
+    pivot_rows: list[dict[str, Any]] = []
+    for crit_label, kws in pivot_criteria:
+        cells: list[str] = []
+        primary_ch = chunks[0] if chunks else None
+        primary_idx = 1
+        if len(distinct_docs) >= 2:
+            for d_title in distinct_docs:
+                matched = [
+                    (i + 1, c)
+                    for i, c in enumerate(chunks)
+                    if c["doc_title"] == d_title and any(kw in c["content"] for kw in kws)
+                ]
+                if matched:
+                    mi, mc = matched[0]
+                    if primary_ch is None or primary_idx == 1:
+                        primary_ch, primary_idx = mc, mi
+                    dls_m = list(dict.fromkeys(_DEADLINE_RE.findall(mc["content"])))[:2]
+                    tag = f"({', '.join(dls_m)}) " if dls_m else ""
+                    cells.append(f"{tag}{_clean_snippet(mc['content'], 68)} [p.{mc['page_start']}]")
+                else:
+                    cells.append("해당 조항 없음")
+        else:
+            matched = [
+                (i + 1, c) for i, c in enumerate(chunks) if any(kw in c["content"] for kw in kws)
+            ]
+            if matched:
+                mi, mc = matched[0]
+                primary_ch, primary_idx = mc, mi
+                dls_m = list(dict.fromkeys(_DEADLINE_RE.findall(mc["content"])))[:2]
+                orgs_m = list(dict.fromkeys(_BODY_ORG_RE.findall(mc["content"])))[:2]
+                cells.append(_clean_snippet(mc["content"], 82))
+                cells.append(
+                    f"기한: {', '.join(dls_m) if dls_m else '원문 참조'} · 주체: {', '.join(orgs_m) if orgs_m else '담당 부서'} [p.{mc['page_start']}]"
+                )
+            else:
+                cells.extend(["직접 언급 없음", "상위 규정 확인 권장"])
+
+        non_empty = [re.sub(r"\[p\.\d+\]", "", c).strip() for c in cells if "없음" not in c]
+        has_diff = (len(set(non_empty)) >= 2) or (0 < len(non_empty) < len(cells))
+        if fmt_id == "checklist":
+            has_diff = True if any("없음" in c for c in cells) else has_diff
+        pivot_rows.append(
+            {
+                "criterion": crit_label,
+                "cells": cells,
+                "has_diff": has_diff,
+                "summary": "문서 간 기준 차이 · 확인 필요" if has_diff else "동일 또는 단일 기준 확인",
+                "doc_id": primary_ch["doc_id"] if primary_ch else "",
+                "doc_title": primary_ch["doc_title"] if primary_ch else "",
+                "page_start": primary_ch["page_start"] if primary_ch else 1,
+                "cite_idx": primary_idx,
+            }
+        )
+
+    fmt_label = "필수 준수 · 서식 대조표" if fmt_id == "checklist" else ("문서 간 교차 비교표" if fmt_id == "cross_doc" else "규정 비교 매트릭스")
+    title = f"{topic} {fmt_label}" if topic else f"{nb_name} 핵심 {fmt_label}"
+    payload = {
+        "kind": "matrix",
+        "selected_format": fmt_id,
+        "tone": tone,
+        "length": length,
+        "columns": columns,
+        "rows": rows,
+        "pivot_columns": pivot_columns,
+        "pivot_rows": pivot_rows,
+    }
     md_lines = [
         f"# {title}",
         "",
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join(["---"] * len(columns)) + " |",
+        "| " + " | ".join(pivot_columns) + " | 비고 |",
+        "| " + " | ".join(["---"] * (len(pivot_columns) + 1)) + " |",
     ]
+    for pr in pivot_rows:
+        p_cells = [pr["criterion"], *[c.replace("|", "/") for c in pr["cells"]], "차이" if pr["has_diff"] else "일치"]
+        md_lines.append("| " + " | ".join(p_cells) + " |")
+    md_lines.extend(["", "## 세부 조항 목록", "", "| " + " | ".join(columns) + " |", "| " + " | ".join(["---"] * len(columns)) + " |"])
     for r in rows:
         cells = [
             f"{r['doc_title']} ({r['category']})",
@@ -1080,18 +1258,37 @@ def _build_matrix(corpus: dict[str, Any], nb_name: str, opts: dict[str, Any] | N
 
 
 def _build_audio_overview(corpus: dict[str, Any], nb_name: str, opts: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
-    """2-Host Korean Podcast Dialogue with exact per-turn page citations for live Web Speech TTS sync."""
-    chunks = corpus["chunks"][:10]
+    """2-Host Korean Podcast Dialogue with exact per-turn page citations for Gemini TTS & Web Speech."""
+    o = opts or {}
+    fmt_id = str(o.get("format_id") or "deep_dive")
+    tone = str(o.get("tone") or "친근한 설명체")
+    length = str(o.get("length") or "기본값")
+    topic_pairs = _target_count_by_length(length, 2, 4, 6)
+
+    chunks = corpus["chunks"][: max(6, topic_pairs + 2)]
     topic = corpus["topic"]
     citations = [_make_citation(c, i + 1) for i, c in enumerate(chunks)]
     subject = topic or nb_name
 
+    if fmt_id == "summary":
+        open_a = f"안녕하세요, 3분 핵심 요약 브리핑입니다. '{subject}' 핵심 자료 {len(corpus['docs'])}권에서 꼭 기억할 결론만 빠르게 정리합니다."
+        open_b = "좋습니다. 길게 늘어놓지 않고 핵심 수치와 담당 기관 위주로 바로 짚어드리겠습니다."
+        host_a_name, host_b_name = "진행자 (요약)", "해설위원 (핵심)"
+    elif fmt_id == "immersive":
+        open_a = f"반갑습니다. 오늘은 '{subject}'에서 실무자들이 가장 자주 부딪히는 쟁점과 예외 규정을 Q&A 토론으로 파고들어 봅니다."
+        open_b = "네, 겉으로 보기엔 단순해도 예외 조항 하나를 놓치면 절차가 무효가 될 수 있죠. 까다로운 질문부터 가보겠습니다."
+        host_a_name, host_b_name = "진행자 (질문)", "해설위원 (쟁점)"
+    else:
+        open_a = f"안녕하세요, LEXIA 오디오 브리핑입니다. 오늘은 '{subject}' 핵심 자료 {len(corpus['docs'])}권에서 꼭 알아야 할 원문 근거를 심층 대담으로 짚어 드립니다."
+        open_b = "네, 현장 실무에서 자주 헷갈리는 기준과 절차를 상위 규정부터 차근차근 연결해 보겠습니다. 대사 옆 페이지 배지로 원문을 바로 확인하실 수 있습니다."
+        host_a_name, host_b_name = "진행자 A (안내)", "진행자 B (해설)"
+
     dialogue: list[dict[str, Any]] = [
         {
             "turn": 1,
-            "speaker": "진행자 A (안내)",
+            "speaker": host_a_name,
             "voice_role": "host_a",
-            "text": f"안녕하세요, LEXIA 오디오 브리핑입니다. 오늘은 '{subject}' 핵심 자료 {len(corpus['docs'])}권에서 꼭 알아야 할 원문 근거를 핵심만 짚어 드리겠습니다.",
+            "text": open_a,
             "doc_id": chunks[0]["doc_id"] if chunks else "",
             "doc_title": chunks[0]["doc_title"] if chunks else nb_name,
             "page_start": chunks[0]["page_start"] if chunks else 1,
@@ -1099,9 +1296,9 @@ def _build_audio_overview(corpus: dict[str, Any], nb_name: str, opts: dict[str, 
         },
         {
             "turn": 2,
-            "speaker": "진행자 B (해설)",
+            "speaker": host_b_name,
             "voice_role": "host_b",
-            "text": "네, 현장 실무에서 가장 자주 헷갈리는 기준과 절차를 상위 규정부터 차근차근 확인해 보겠습니다. 대사 옆 페이지 배지를 누르시면 바로 원본 문서를 함께 보실 수 있습니다.",
+            "text": open_b,
             "doc_id": chunks[0]["doc_id"] if chunks else "",
             "doc_title": chunks[0]["doc_title"] if chunks else nb_name,
             "page_start": chunks[0]["page_start"] if chunks else 1,
@@ -1110,21 +1307,34 @@ def _build_audio_overview(corpus: dict[str, Any], nb_name: str, opts: dict[str, 
     ]
 
     turn_no = 3
-    for idx, ch in enumerate(chunks[:6]):
+    for idx, ch in enumerate(chunks[:topic_pairs]):
         head = ch["heading"] or ch["section_path"] or f"{ch['page_start']}쪽 내용"
         dls = list(dict.fromkeys(_DEADLINE_RE.findall(ch["content"])))[:2]
         orgs = list(dict.fromkeys(_BODY_ORG_RE.findall(ch["content"])))[:2]
-        snippet = _clean_snippet(ch["content"], 175)
+        snippet = _clean_snippet(ch["content"], 120 if fmt_id == "summary" else 175)
+
+        if fmt_id == "immersive":
+            q_line = f"현장에서 자주 나오는 질문입니다. '{ch['doc_title']}' {ch['page_start']}쪽의 {head}, 여기서 실수하거나 예외가 생기는 지점은 무엇인가요?"
+            a_line = f"원문 기준을 정확히 보셔야 합니다. {snippet} " + (f"특히 {', '.join(orgs)} 절차를 거치지 않으면 누락 우려가 큽니다." if orgs else "단서 문구까지 함께 확인해야 안전합니다.")
+        elif fmt_id == "summary":
+            q_line = f"{idx + 1}번 포인트, {head} 핵심 한 줄은 무엇인가요?"
+            a_line = f"{snippet}" + (f" 기준은 {', '.join(dls)}입니다." if dls else "")
+        else:
+            q_line = (
+                f"{idx + 1}번째 핵심은 '{ch['doc_title']}' {ch['page_start']}쪽의 {head}입니다. "
+                + (f"특히 {', '.join(dls)} 기준이 중요한데, 실무에서 어떻게 적용되나요?" if dls else "핵심 내용을 정리해 주시죠.")
+            )
+            a_line = (
+                f"원문을 그대로 확인하면 다음과 같습니다. {snippet} "
+                + (f"실무 진행 시 {', '.join(orgs)} 의결 및 관련 서식을 함께 챙기시면 누락을 막을 수 있습니다." if orgs else "이 조항을 기준점으로 삼으시면 정확합니다.")
+            )
 
         dialogue.append(
             {
                 "turn": turn_no,
-                "speaker": "진행자 A (안내)",
+                "speaker": host_a_name,
                 "voice_role": "host_a",
-                "text": (
-                    f"{idx + 1}번째 핵심은 '{ch['doc_title']}' {ch['page_start']}쪽의 {head}입니다. "
-                    + (f"특히 {', '.join(dls)} 기준이 중요한데, 실무에서 어떻게 적용되나요?" if dls else "핵심 내용을 정리해 주시죠.")
-                ),
+                "text": q_line,
                 "doc_id": ch["doc_id"],
                 "doc_title": ch["doc_title"],
                 "page_start": ch["page_start"],
@@ -1135,12 +1345,9 @@ def _build_audio_overview(corpus: dict[str, Any], nb_name: str, opts: dict[str, 
         dialogue.append(
             {
                 "turn": turn_no,
-                "speaker": "진행자 B (해설)",
+                "speaker": host_b_name,
                 "voice_role": "host_b",
-                "text": (
-                    f"원문을 그대로 확인하면 다음과 같습니다. {snippet} "
-                    + (f"실무 진행 시 {', '.join(orgs)} 의결 및 관련 서식을 함께 챙기시면 누락을 막을 수 있습니다." if orgs else "이 조항을 기준점으로 삼으시면 정확합니다.")
-                ),
+                "text": a_line,
                 "doc_id": ch["doc_id"],
                 "doc_title": ch["doc_title"],
                 "page_start": ch["page_start"],
@@ -1152,9 +1359,9 @@ def _build_audio_overview(corpus: dict[str, Any], nb_name: str, opts: dict[str, 
     dialogue.append(
         {
             "turn": turn_no,
-            "speaker": "진행자 A (안내)",
+            "speaker": host_a_name,
             "voice_role": "host_a",
-            "text": f"오늘 '{subject}' 오디오 브리핑 핵심 정리를 마칩니다. 필요한 대사를 클릭해 원문 페이지로 이동하거나, Q&A 창에서 바로 심화 질문을 이어가실 수 있습니다.",
+            "text": f"오늘 '{subject}' 오디오 브리핑 핵심 정리를 마칩니다. 필요한 대사를 클릭해 원문 페이지로 이동하거나 AI 스튜디오 음성을 생성해 들어보세요.",
             "doc_id": chunks[0]["doc_id"] if chunks else "",
             "doc_title": chunks[0]["doc_title"] if chunks else nb_name,
             "page_start": chunks[0]["page_start"] if chunks else 1,
@@ -1166,9 +1373,17 @@ def _build_audio_overview(corpus: dict[str, Any], nb_name: str, opts: dict[str, 
     title = f"{topic} 오디오 브리핑 ({est_minutes}분)" if topic else f"{nb_name} 오디오 브리핑 ({est_minutes}분)"
     payload = {
         "kind": "audio_overview",
+        "selected_format": fmt_id,
+        "tone": tone,
+        "length": length,
         "estimated_minutes": est_minutes,
-        "hosts": ["진행자 A (안내)", "진행자 B (해설)"],
+        "hosts": [host_a_name, host_b_name],
         "dialogue": dialogue,
+        "audio_ready": False,
+        "audio_url": "",
+        "audio_filename": "",
+        "waveform_peaks": [],
+        "turn_timings": [],
     }
     md_lines = [f"# {title}", "", f"> 2인 한국어 대담 대본 · 예상 재생 시간 약 {est_minutes}분 · 전 대사 원문 페이지 동기화", ""]
     for t in dialogue:
@@ -1178,62 +1393,161 @@ def _build_audio_overview(corpus: dict[str, Any], nb_name: str, opts: dict[str, 
 
 
 def _build_mindmap(corpus: dict[str, Any], nb_name: str, opts: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
-    docs = corpus["docs"][:6]
+    o = opts or {}
+    fmt_id = str(o.get("format_id") or "drilldown")
+    tone = str(o.get("tone") or "간결한 핵심체")
+    length = str(o.get("length") or "기본값")
+    max_branches = _target_count_by_length(length, 4, 5, 7)
+    max_kids = _target_count_by_length(length, 3, 4, 6)
+
+    docs = corpus["docs"][:max_branches]
     chunks = corpus["chunks"]
     topic = corpus["topic"]
-
-    by_doc: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for ch in chunks:
-        by_doc[ch["doc_id"]].append(ch)
-
     citations: list[dict[str, Any]] = []
     branches: list[dict[str, Any]] = []
-    for d in docs:
-        d_chunks = by_doc.get(d["id"], [])[:4]
-        if not d_chunks:
-            continue
-        children = []
-        for ch in d_chunks:
-            citations.append(_make_citation(ch, len(citations) + 1))
-            label = (ch["heading"] or ch["section_path"] or f"p.{ch['page_start']} 핵심 조항")[:30]
-            children.append(
+
+    def _relation_tag(text: str) -> str:
+        if any(k in text for k in ("다만", "예외", "불구", "제한")):
+            return "예외"
+        if any(k in text for k in ("절차", "신청", "공고", "소집", "보고")):
+            return "절차"
+        if any(k in text for k in ("당회", "공동의회", "제직회", "위원회", "권한")):
+            return "권한"
+        return "근거"
+
+    def _sub_items(ch: dict[str, Any]) -> list[str]:
+        parts = [p.strip() for p in re.split(r"(?<=[.다함임요])\s+|\n+", ch.get("content") or "") if len(p.strip()) >= 10]
+        return [_clean_snippet(p, 72) for p in parts[:3]]
+
+    if fmt_id == "concept":
+        concept_groups = [
+            ("원리 · 근거", ("목적", "원리", "근거", "헌법", "정의", "총칙")),
+            ("기준 · 자격", ("자격", "연령", "세", "무흠", "정족수", "과반수")),
+            ("절차 · 기한", ("절차", "기한", "일 전", "이내", "공고", "소집", "신청")),
+            ("권한 · 의결", ("당회", "공동의회", "제직회", "노회", "총회", "위원회", "의결")),
+            ("예외 · 유의", ("다만", "예외", "금지", "징계", "해임", "사임", "유의")),
+        ][:max_branches]
+        for g_label, kws in concept_groups:
+            matched = [c for c in chunks if any(kw in c["content"] for kw in kws)][:max_kids]
+            if not matched:
+                continue
+            children = []
+            for ch in matched:
+                citations.append(_make_citation(ch, len(citations) + 1))
+                children.append(
+                    {
+                        "id": f"node_c_{ch['doc_id']}_{ch['page_start']}_{len(citations)}",
+                        "label": (ch["heading"] or ch["section_path"] or f"{ch['doc_title']} p.{ch['page_start']}")[:42],
+                        "relation_tag": _relation_tag(ch["content"]),
+                        "detail": _clean_snippet(ch["content"], 160),
+                        "sub_items": _sub_items(ch),
+                        "doc_id": ch["doc_id"],
+                        "doc_title": ch["doc_title"],
+                        "page_start": ch["page_start"],
+                        "cite_idx": len(citations),
+                    }
+                )
+            branches.append(
                 {
-                    "id": f"node_{ch['doc_id']}_{ch['page_start']}_{len(citations)}",
-                    "label": label,
-                    "detail": _clean_snippet(ch["content"], 120),
-                    "doc_id": ch["doc_id"],
-                    "doc_title": d["title"],
-                    "page_start": ch["page_start"],
-                    "cite_idx": len(citations),
+                    "id": f"branch_concept_{len(branches) + 1}",
+                    "label": g_label,
+                    "category": "개념 축",
+                    "doc_id": matched[0]["doc_id"],
+                    "page_count": len(matched),
+                    "children": children,
                 }
             )
-        branches.append(
-            {
-                "id": f"branch_{d['id']}",
-                "label": d["title"][:28],
-                "category": d.get("category") or "일반 자료",
-                "doc_id": d["id"],
-                "page_count": int(d.get("page_count") or 0),
-                "children": children,
-            }
-        )
+    elif fmt_id == "action_tree":
+        actors = ["당회", "공동의회", "제직회", "위원회", "노회", "총회"][:max_branches]
+        used_ids: set[str] = set()
+        for actor in actors:
+            matched = [c for c in chunks if actor in c["content"] and f"{c['doc_id']}_{c['page_start']}" not in used_ids][:max_kids]
+            if not matched:
+                continue
+            children = []
+            for ch in matched:
+                used_ids.add(f"{ch['doc_id']}_{ch['page_start']}")
+                citations.append(_make_citation(ch, len(citations) + 1))
+                children.append(
+                    {
+                        "id": f"node_a_{ch['doc_id']}_{ch['page_start']}_{len(citations)}",
+                        "label": (ch["heading"] or ch["section_path"] or f"{actor} 확인 사항")[:42],
+                        "relation_tag": "권한",
+                        "detail": _clean_snippet(ch["content"], 160),
+                        "sub_items": _sub_items(ch),
+                        "doc_id": ch["doc_id"],
+                        "doc_title": ch["doc_title"],
+                        "page_start": ch["page_start"],
+                        "cite_idx": len(citations),
+                    }
+                )
+            branches.append(
+                {
+                    "id": f"branch_actor_{len(branches) + 1}",
+                    "label": f"{actor} 실행",
+                    "category": "주체 기관",
+                    "doc_id": matched[0]["doc_id"],
+                    "page_count": len(matched),
+                    "children": children,
+                }
+            )
+
+    if not branches:
+        by_doc: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for ch in chunks:
+            by_doc[ch["doc_id"]].append(ch)
+        for d in docs:
+            d_chunks = by_doc.get(d["id"], [])[:max_kids]
+            if not d_chunks:
+                continue
+            children = []
+            for ch in d_chunks:
+                citations.append(_make_citation(ch, len(citations) + 1))
+                label = (ch["heading"] or ch["section_path"] or f"p.{ch['page_start']} 핵심 조항")[:42]
+                children.append(
+                    {
+                        "id": f"node_{ch['doc_id']}_{ch['page_start']}_{len(citations)}",
+                        "label": label,
+                        "relation_tag": _relation_tag(ch["content"]),
+                        "detail": _clean_snippet(ch["content"], 160),
+                        "sub_items": _sub_items(ch),
+                        "doc_id": ch["doc_id"],
+                        "doc_title": d["title"],
+                        "page_start": ch["page_start"],
+                        "cite_idx": len(citations),
+                    }
+                )
+            branches.append(
+                {
+                    "id": f"branch_{d['id']}",
+                    "label": d["title"][:40],
+                    "category": d.get("category") or "일반 자료",
+                    "doc_id": d["id"],
+                    "page_count": int(d.get("page_count") or 0),
+                    "children": children,
+                }
+            )
 
     root_label = topic or nb_name
-    title = f"{topic} 인터랙티브 마인드맵" if topic else f"{nb_name} 지식 마인드맵"
+    fmt_name = "개념 연결 맵" if fmt_id == "concept" else ("실행 트리" if fmt_id == "action_tree" else "인터랙티브 마인드맵")
+    title = f"{topic} {fmt_name}" if topic else f"{nb_name} 지식 {fmt_name}"
     payload = {
         "kind": "mindmap",
+        "selected_format": fmt_id,
+        "tone": tone,
+        "length": length,
         "root": {
             "id": "root",
-            "label": root_label[:26],
+            "label": root_label[:38],
             "doc_count": len(branches),
             "branches": branches,
         },
     }
-    md_lines = [f"# {title}", "", f"- **{root_label}** ({len(branches)}권)"]
+    md_lines = [f"# {title}", "", f"- **{root_label}** ({len(branches)}개 축)"]
     for br in branches:
         md_lines.append(f"  - **{br['label']}** ({br['category']})")
         for ch_node in br["children"]:
-            md_lines.append(f"    - {ch_node['label']} (`p.{ch_node['page_start']}`): {ch_node['detail']}")
+            md_lines.append(f"    - [{ch_node.get('relation_tag', '근거')}] {ch_node['label']} (`p.{ch_node['page_start']}`): {ch_node['detail']}")
     return title, payload, "\n".join(md_lines), citations
 
 
@@ -1247,15 +1561,21 @@ def _build_visual_deck(
 
 
 def _build_governance_brief(corpus: dict[str, Any], nb_name: str, opts: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
-    """LEXIA-Only Governance Executive Brief for 당회 / 제직회 / 공동의회."""
-    chunks = sorted(corpus["chunks"], key=lambda c: (-c["priority"], c["page_start"]))[:12]
+    """LEXIA-Only Presidential-Grade Governance Executive Brief for 당회 / 제직회 / 공동의회."""
+    o = opts or {}
+    fmt_id = str(o.get("format_id") or "presidential")
+    tone = str(o.get("tone") or "정중한 공식체")
+    length = str(o.get("length") or "기본값")
+    clause_limit = _target_count_by_length(length, 4, 6, 9)
+
+    chunks = sorted(corpus["chunks"], key=lambda c: (-c["priority"], c["page_start"]))[:14]
     forms = corpus["forms"]
     topic = corpus["topic"]
     citations = [_make_citation(c, i + 1) for i, c in enumerate(chunks)]
     subject = topic or f"{nb_name} 주요 규정 검토"
 
     quorums = list(dict.fromkeys(m for ch in chunks for m in _DEADLINE_RE.findall(ch["content"])))[:6]
-    bodies = list(dict.fromkeys(o for ch in chunks for o in _BODY_ORG_RE.findall(ch["content"])))[:5]
+    bodies = list(dict.fromkeys(o_b for ch in chunks for o_b in _BODY_ORG_RE.findall(ch["content"])))[:5]
     basis_clauses = [
         {
             "doc_id": ch["doc_id"],
@@ -1267,21 +1587,103 @@ def _build_governance_brief(corpus: dict[str, Any], nb_name: str, opts: dict[str
             "excerpt": _clean_snippet(ch["content"], 210),
             "cite_idx": idx + 1,
         }
-        for idx, ch in enumerate(chunks[:6])
+        for idx, ch in enumerate(chunks[:clause_limit])
     ]
+
+    prepared_date = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
+    doc_no = f"LEXIA-{prepared_date[:4]}-{uuid.uuid4().hex[:4].upper()}"
+    approval_slots = (
+        ["기안", "법규검토", "당회서기", "당회장"]
+        if fmt_id != "compliance"
+        else ["담당간사", "감사위원", "위원장", "당회장"]
+    )
+    decision_body_str = ", ".join(bodies[:2]) if bodies else "당회·제직회"
+    first_clause = basis_clauses[0]["heading"] if basis_clauses else "핵심 규정"
+    executive_box = {
+        "purpose": f"'{subject}' 안건에 대해 상위 법규(헌법·정관·세칙) 근거 {len(basis_clauses)}건을 교차 검토하여 적법한 의결 기준을 확정합니다.",
+        "key_decision": (
+            f"{decision_body_str} 심의·의결 시 {quorums[0] if quorums else '원문 기준'} 및 필수 서식 {len(forms[:4])}종 구비 여부 확정"
+        ),
+        "expected_impact": "절차적 하자·위계 충돌을 사전에 방지하고, 결의록 등재 및 후속 시행의 투명성을 확보합니다.",
+    }
+    executive_summary = (
+        f"본 보고서는 '{subject}'에 관하여 {basis_clauses[0]['doc_title'] if basis_clauses else nb_name} 등 "
+        f"{len(corpus['docs'])}개 원문을 위계순으로 점검한 결과입니다. "
+        f"핵심 정족수·기한 기준({', '.join(quorums[:3]) if quorums else '원문 조항 참조'})을 준수해 의결하면 절차상 쟁점이 해소됩니다."
+    )
+
+    options_comparison = [
+        {
+            "option": "A안 · 원안 의결 (권고)",
+            "summary": f"{first_clause} 원문 기준 그대로 절차·서식을 갖춰 즉시 심의",
+            "pros": "상위 법규 정합성 100%, 절차 지연 최소화",
+            "cons": f"사전 서식({len(forms[:4])}종) 및 공고 기한 엄수 필요",
+            "recommended": True,
+        },
+        {
+            "option": "B안 · 조건부 보완 의결",
+            "summary": "필수 첨부·단서 조항 확인 후 차기 회의에서 최종 확정",
+            "pros": "현장 이견·예외 사례를 충분히 수렴 가능",
+            "cons": "시행 일정이 최소 1회기 이상 순연됨",
+            "recommended": False,
+        },
+        {
+            "option": "C안 · 유보 및 재검토",
+            "summary": "상위 기관(노회 등) 질의 또는 법률 검토 완료 시까지 보류",
+            "pros": "복합 위계 충돌 가능성 원천 차단",
+            "cons": "행정 공백 및 관련 부서 일정 차질 우려",
+            "recommended": False,
+        },
+    ]
+
+    categories_seen = list(dict.fromkeys(str(bc["category"]) for bc in basis_clauses))
+    hierarchy_audit = {
+        "status": "정합 확인" if len(categories_seen) <= 2 else "교차 점검 완료",
+        "levels_checked": categories_seen or ["일반 자료"],
+        "note": (
+            f"검토된 {len(basis_clauses)}개 조항이 상위 위계 우선순위(우선도 {basis_clauses[0]['priority'] if basis_clauses else 50} 기준)에 따라 정렬되었습니다."
+        ),
+    }
+
+    resolution_draft = (
+        f"[의결 주문(안)] \"{subject}\" 건은 {basis_clauses[0]['doc_title'] if basis_clauses else nb_name} "
+        f"{first_clause}(p.{basis_clauses[0]['page_start'] if basis_clauses else 1})에 근거하여 "
+        f"A안(원안 의결)대로 가결하고, 후속 시행·공고 및 결의록 등재를 {decision_body_str} 서기에게 위임한다."
+    )
 
     checklist = [
-        "상위 법규(교단 헌법 → 개교회 정관 → 시행세칙) 위계 충돌 여부 확인 완료",
-        f"의결 기관({', '.join(bodies[:2]) if bodies else '당회/제직회'}) 소집 공고 및 정족수 기준 확인",
-        f"필수 첨부 서식({len(forms[:4])}종) 구비 및 서명·날인란 점검",
+        f"'{first_clause}' 상위 법규(교단 헌법 → 정관 → 세칙) 위계 충돌 여부 확인 완료",
+        f"의결 기관({decision_body_str}) 소집 공고 및 정족수 기준({quorums[0] if quorums else '과반수 확인'}) 검증",
+        (
+            f"필수 첨부 서식({', '.join(f['title'] for f in forms[:3])}) 구비 및 날인 점검"
+            if forms
+            else "첨부 서식·증빙 자료 누락 여부 점검"
+        ),
         "의결 후 회의록(결의록) 등재 및 관련 규정 개정 파급 영향 반영",
     ]
+    if fmt_id == "compliance":
+        checklist.append("소집 통지 일자 및 감사 기준(서명·첨부 영수증·회계 기준) 증빙 보관 확인")
 
-    title = f"[공식 보고서] {subject} 당회·제직회 안건 브리프"
+    fmt_title = (
+        "대안 검토 보고서" if fmt_id == "decision_memo"
+        else ("절차 준수 점검 보고" if fmt_id == "compliance" else "당회·제직회 안건 브리프")
+    )
+    title = f"[공식 보고서] {subject} {fmt_title}"
     payload = {
         "kind": "governance_brief",
+        "selected_format": fmt_id,
+        "tone": tone,
+        "length": length,
+        "doc_no": doc_no,
+        "report_date": prepared_date,
+        "prepared_at": prepared_date,
+        "approval_slots": approval_slots,
         "agenda_title": subject,
-        "prepared_at": datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d"),
+        "executive_box": executive_box,
+        "executive_summary": executive_summary,
+        "options_comparison": options_comparison,
+        "hierarchy_audit": hierarchy_audit,
+        "resolution_draft": resolution_draft,
         "decision_bodies": bodies or ["당회", "제직회"],
         "quorum_and_limits": quorums,
         "basis_clauses": basis_clauses,
@@ -1294,19 +1696,26 @@ def _build_governance_brief(corpus: dict[str, Any], nb_name: str, opts: dict[str
     md_lines = [
         f"# {title}",
         "",
-        f"- **작성일**: {payload['prepared_at']}",
+        f"- **문서번호**: {doc_no} · **작성일**: {prepared_date}",
         f"- **심의·의결 기관**: {', '.join(payload['decision_bodies'])}",
         f"- **핵심 정족수·기한 기준**: {', '.join(quorums) if quorums else '원문 조항 참조'}",
         "",
-        "## 1. 상위 법규 및 조항 근거 (위계순)",
+        "## 1. 핵심 요약",
+        executive_summary,
+        "",
+        "## 2. 상위 법규 및 조항 근거 (위계순)",
     ]
     for bc in basis_clauses:
         md_lines.append(f"- **[{bc['category']}] {bc['doc_title']} {bc['heading']} (p.{bc['page_start']})**: {bc['excerpt']}")
-    md_lines.extend(["", "## 2. 사전 점검 체크리스트"])
+    md_lines.extend(["", "## 3. 대안 비교 검토"])
+    for opt in options_comparison:
+        rec = " **(권고)**" if opt.get("recommended") else ""
+        md_lines.append(f"- **{opt['option']}**{rec}: {opt['summary']} (장점: {opt['pros']} / 유의: {opt['cons']})")
+    md_lines.extend(["", "## 4. 의결 주문(안)", f"> {resolution_draft}", "", "## 5. 사전 점검 체크리스트"])
     for ck in checklist:
         md_lines.append(f"- [ ] {ck}")
     if payload["required_forms"]:
-        md_lines.extend(["", "## 3. 관련 공식 서식"])
+        md_lines.extend(["", "## 6. 관련 공식 서식"])
         for rf in payload["required_forms"]:
             md_lines.append(f"- {rf['title']} ({rf['doc_title']} p.{rf['page_start']})")
     return title, payload, "\n".join(md_lines), citations
@@ -1597,6 +2006,52 @@ def export_artifact_xlsx(artifact: dict[str, Any]) -> bytes:
     body_font = Font(name="맑은 고딕", size=10, color="111827")
 
     if kind == "matrix":
+        ws.title = "비교 매트릭스"
+        diff_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+        pivot_cols = payload.get("pivot_columns") or []
+        pivot_rows = payload.get("pivot_rows") or []
+        if pivot_cols and pivot_rows:
+            p_headers = [*pivot_cols, "차이 여부", "비고"]
+            ws.append(p_headers)
+            for cell in ws[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            for pr in pivot_rows:
+                is_diff = bool(pr.get("has_diff"))
+                ws.append([pr.get("criterion", ""), *(pr.get("cells") or []), "차이" if is_diff else "일치", pr.get("summary", "")])
+                for cell in ws[ws.max_row]:
+                    cell.font = body_font
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+                    if is_diff:
+                        cell.fill = diff_fill
+            for col in ws.columns:
+                col_letter = col[0].column_letter
+                ws.column_dimensions[col_letter].width = 28
+            ws2 = wb.create_sheet("근거 원문 목록")
+            sub_headers = payload.get("columns") or ["문서", "조항", "핵심 기준", "소관", "요약", "쪽수"]
+            ws2.append(sub_headers)
+            for cell in ws2[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            for r in payload.get("rows", []):
+                ws2.append([
+                    f"{r['doc_title']} ({r['category']})",
+                    r["clause"],
+                    r["criteria"],
+                    r["authority"],
+                    r["summary"],
+                    f"p.{r['page_start']}",
+                ])
+                for cell in ws2[ws2.max_row]:
+                    cell.font = body_font
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+            for col in ws2.columns:
+                ws2.column_dimensions[col[0].column_letter].width = 24
+            buf = io.BytesIO()
+            wb.save(buf)
+            return buf.getvalue()
         headers = payload.get("columns") or ["문서", "조항", "핵심 기준", "소관", "요약", "쪽수"]
         rows = [
             [
@@ -1730,3 +2185,168 @@ def export_artifact_svg(artifact: dict[str, Any]) -> bytes:
 
     parts.append("</svg>")
     return "\n".join(parts).encode("utf-8")
+
+
+def _ics_escape(val: Any) -> str:
+    s = str(val or "").replace("\\", "\\\\").replace("\r\n", "\\n").replace("\n", "\\n")
+    return s.replace(";", "\\;").replace(",", "\\,")
+
+
+def export_artifact_ics(artifact: dict[str, Any]) -> bytes:
+    """Export timeline milestones as RFC 5545 iCalendar (.ics) events."""
+    from datetime import timedelta
+
+    payload = artifact.get("payload") or {}
+    steps = payload.get("steps") or []
+    base_date = datetime.now(timezone.utc).astimezone().date()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//LEXIA Studio//Timeline Exporter//KO",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        f"X-WR-CALNAME:{_ics_escape(artifact.get('title') or 'LEXIA 타임라인')}",
+    ]
+    for idx, st in enumerate(steps):
+        ev_date = base_date + timedelta(days=idx * 7)
+        end_date = ev_date + timedelta(days=1)
+        timing = str(st.get("timing") or ", ".join(st.get("timing_badges") or []) or "기한 확인")
+        heading = str(st.get("heading") or st.get("action") or f"단계 {idx + 1}")
+        actor = str(st.get("actor") or ", ".join(st.get("authority") or []))
+        doc_ref = f"{st.get('doc_title', '')} p.{st.get('page_start', 1)}"
+        desc = f"[{st.get('phase', '')}] {st.get('detail', '')}\n소관: {actor}\n근거: {doc_ref}"
+        uid = f"{artifact.get('id', 'art')}-step-{idx + 1}@lexia.local"
+        lines.extend([
+            "BEGIN:VEVENT",
+            f"UID:{uid}",
+            f"DTSTAMP:{stamp}",
+            f"DTSTART;VALUE=DATE:{ev_date.strftime('%Y%m%d')}",
+            f"DTEND;VALUE=DATE:{end_date.strftime('%Y%m%d')}",
+            f"SUMMARY:{_ics_escape(f'[{timing}] {heading}')}",
+            f"DESCRIPTION:{_ics_escape(desc)}",
+            "END:VEVENT",
+        ])
+    lines.append("END:VCALENDAR")
+    return ("\r\n".join(lines) + "\r\n").encode("utf-8")
+
+
+def export_governance_brief_pdf(artifact: dict[str, Any]) -> bytes:
+    """Render an authentic Korean A4 official brief PDF via headless Edge/Chrome."""
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    from core.std_publisher import _find_headless_browser
+
+    browser = _find_headless_browser()
+    if not browser:
+        raise RuntimeError("PDF 렌더링용 브라우저(Edge/Chrome)를 찾을 수 없습니다.")
+
+    payload = artifact.get("payload") or {}
+    title = html_escape(str(artifact.get("title") or "당회·제직회 보고서"))
+    doc_no = html_escape(str(payload.get("doc_no") or "LEXIA-BRIEF"))
+    report_date = html_escape(str(payload.get("report_date") or payload.get("prepared_at") or ""))
+    slots = payload.get("approval_slots") or ["기안", "검토", "당회서기", "당회장"]
+    exec_box = payload.get("executive_box") or {}
+    exec_summary = html_escape(str(payload.get("executive_summary") or ""))
+    options = payload.get("options_comparison") or []
+    clauses = payload.get("basis_clauses") or []
+    audit = payload.get("hierarchy_audit") or {}
+    resolution = html_escape(str(payload.get("resolution_draft") or ""))
+    checklist = payload.get("risk_checklist") or []
+    forms = payload.get("required_forms") or []
+
+    approval_ths = "".join(f"<th>{html_escape(str(s))}</th>" for s in slots)
+    approval_tds = "".join('<td style="height:46px;"></td>' for _ in slots)
+    options_rows = "".join(
+        f"<tr class=\"{'rec' if o.get('recommended') else ''}\">"
+        f"<td><strong>{html_escape(str(o.get('option', '')))}</strong>{' (권고)' if o.get('recommended') else ''}</td>"
+        f"<td>{html_escape(str(o.get('summary', '')))}</td>"
+        f"<td>{html_escape(str(o.get('pros', '')))}</td>"
+        f"<td>{html_escape(str(o.get('cons', '')))}</td></tr>"
+        for o in options
+    )
+    clause_rows = "".join(
+        f"<tr><td>{html_escape(str(c.get('category', '')))}</td>"
+        f"<td><strong>{html_escape(str(c.get('doc_title', '')))}</strong><br/>{html_escape(str(c.get('heading', '')))}</td>"
+        f"<td>{html_escape(str(c.get('excerpt', '')))}</td>"
+        f"<td style=\"text-align:center;\">p.{html_escape(str(c.get('page_start', 1)))}</td></tr>"
+        for c in clauses
+    )
+    check_lis = "".join(f"<li>&#9744; {html_escape(str(ck))}</li>" for ck in checklist)
+    forms_lis = "".join(
+        f"<li>{html_escape(str(f.get('title', '')))} ({html_escape(str(f.get('doc_title', '')))} p.{html_escape(str(f.get('page_start', 1)))})</li>"
+        for f in forms
+    )
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"/><title>{title}</title>
+<style>
+@page {{ size: A4 portrait; margin: 16mm 14mm; }}
+body {{ font-family: 'Malgun Gothic', 'Pretendard', sans-serif; color: #16181d; font-size: 10pt; line-height: 1.55; margin: 0; }}
+.head {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #163b5c; padding-bottom: 10px; margin-bottom: 14px; }}
+.kicker {{ font-size: 8.5pt; color: #163b5c; font-weight: 700; letter-spacing: 0.08em; }}
+h1 {{ font-size: 16pt; margin: 4px 0 6px; color: #111827; }}
+.meta {{ font-size: 8.5pt; color: #525866; }}
+table.approval {{ border-collapse: collapse; width: 250px; font-size: 8.5pt; }}
+table.approval th, table.approval td {{ border: 1px solid #374151; text-align: center; padding: 3px 6px; }}
+table.approval th {{ background: #f3f4f6; }}
+.box {{ background: #f4f6f9; border-left: 4px solid #163b5c; padding: 10px 14px; margin: 12px 0; }}
+.box p {{ margin: 4px 0; }}
+h2 {{ font-size: 11.5pt; color: #163b5c; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin: 16px 0 8px; }}
+table.grid {{ width: 100%; border-collapse: collapse; font-size: 9pt; margin-top: 6px; }}
+table.grid th, table.grid td {{ border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; }}
+table.grid th {{ background: #163b5c; color: #ffffff; text-align: left; }}
+table.grid tr.rec td {{ background: #eff6ff; }}
+.resolution {{ border: 1.5px solid #163b5c; background: #fbfcfd; padding: 10px 14px; font-weight: 600; }}
+ul {{ padding-left: 18px; margin: 4px 0; }}
+li {{ margin: 3px 0; }}
+</style></head><body>
+<div class="head">
+  <div>
+    <div class="kicker">LEXIA · OFFICIAL GOVERNANCE BRIEF</div>
+    <h1>{title}</h1>
+    <div class="meta">문서번호: {doc_no} &nbsp;|&nbsp; 작성일: {report_date} &nbsp;|&nbsp; 심의기관: {html_escape(', '.join(payload.get('decision_bodies') or []))}</div>
+  </div>
+  <table class="approval"><tr><th rowspan="2" style="width:24px;">결<br/>재</th>{approval_ths}</tr><tr>{approval_tds}</tr></table>
+</div>
+<div class="box">
+  <p><strong>1. 핵심 요약:</strong> {exec_summary}</p>
+  {f"<p><strong>· 목적:</strong> {html_escape(str(exec_box.get('purpose', '')))}</p>" if exec_box.get('purpose') else ''}
+  {f"<p><strong>· 의결 요지:</strong> {html_escape(str(exec_box.get('key_decision', '')))}</p>" if exec_box.get('key_decision') else ''}
+  {f"<p><strong>· 기대 효과:</strong> {html_escape(str(exec_box.get('expected_impact', '')))}</p>" if exec_box.get('expected_impact') else ''}
+</div>
+<h2>1. 대안 비교 검토</h2>
+<table class="grid"><thead><tr><th style="width:22%;">구분</th><th style="width:30%;">내용</th><th style="width:24%;">장점</th><th style="width:24%;">유의사항</th></tr></thead><tbody>{options_rows}</tbody></table>
+<h2>2. 상위 법규 근거 ({html_escape(str(audit.get('status') or '위계순 정렬'))})</h2>
+<table class="grid"><thead><tr><th style="width:14%;">분류</th><th style="width:28%;">문서 · 조항</th><th style="width:48%;">요지</th><th style="width:10%;">쪽수</th></tr></thead><tbody>{clause_rows}</tbody></table>
+<h2>3. 의결 주문(안)</h2>
+<div class="resolution">{resolution}</div>
+<h2>4. 사전 점검 체크리스트</h2>
+<ul>{check_lis}</ul>
+{f'<h2>5. 관련 공식 서식</h2><ul>{forms_lis}</ul>' if forms_lis else ''}
+</body></html>"""
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        html_path = tmp / "brief.html"
+        pdf_path = tmp / "brief.pdf"
+        profile_dir = tmp / "profile"
+        profile_dir.mkdir(exist_ok=True)
+        html_path.write_text(html_doc, encoding="utf-8")
+        cmd = [
+            browser,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            f"--user-data-dir={profile_dir}",
+            "--no-pdf-header-footer",
+            f"--print-to-pdf={pdf_path}",
+            html_path.as_uri(),
+        ]
+        subprocess.run(cmd, check=True, timeout=45, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not pdf_path.exists() or pdf_path.stat().st_size == 0:
+            raise RuntimeError("PDF 파일이 생성되지 않았습니다.")
+        return pdf_path.read_bytes()

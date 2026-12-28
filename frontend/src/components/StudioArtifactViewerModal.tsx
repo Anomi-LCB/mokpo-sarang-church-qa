@@ -3,28 +3,25 @@ import {
   ArrowUpRight,
   BookOpen,
   Check,
-  CheckCircle2,
   Copy,
   Download,
   Eye,
-  Headphones,
   Image as ImageIcon,
   Maximize2,
   Minimize2,
-  Network,
-  Pause,
-  Play,
   Printer,
   RefreshCw,
   RotateCw,
   ShieldCheck,
-  SkipBack,
-  SkipForward,
-  Square,
   X,
 } from 'lucide-react';
 import { api, triggerTicketDownload } from '../api';
 import { AuthImg } from './ui/AuthImg';
+import { AudioOverviewViewer } from './studio/AudioOverviewViewer';
+import { GovernanceBriefViewer } from './studio/GovernanceBriefViewer';
+import { MatrixViewer, TimelineViewer } from './studio/MatrixTimelineViewers';
+import { MindMapCanvas } from './studio/MindMapCanvas';
+import { SlideInlineEditorBar } from './studio/SlideInlineEditorBar';
 import type { StudioArtifactDetail, StudioArtifactType } from '../types';
 
 interface Props {
@@ -46,47 +43,19 @@ const TYPE_LABEL: Record<StudioArtifactType, string> = {
   governance_brief: '당회·제직회 보고서',
 };
 
-const TYPE_EXPORTS: Record<StudioArtifactType, Array<'md' | 'docx' | 'xlsx' | 'pptx' | 'svg' | 'html'>> = {
+type StudioExportFmt = 'md' | 'docx' | 'xlsx' | 'pptx' | 'svg' | 'html' | 'pdf' | 'ics' | 'wav';
+
+const TYPE_EXPORTS: Record<StudioArtifactType, StudioExportFmt[]> = {
   briefing: ['md', 'docx', 'pptx'],
   faq: ['md', 'docx', 'xlsx'],
   study_guide: ['html', 'md', 'docx', 'xlsx'],
-  timeline: ['md', 'docx', 'xlsx'],
+  timeline: ['ics', 'md', 'docx', 'xlsx'],
   matrix: ['xlsx', 'docx', 'md'],
-  audio_overview: ['md', 'docx'],
+  audio_overview: ['wav', 'md', 'docx'],
   mindmap: ['svg', 'md'],
-  visual_deck: ['pptx', 'docx', 'md'],
-  governance_brief: ['docx', 'pptx', 'md'],
+  visual_deck: ['pptx', 'pdf', 'html', 'docx', 'md'],
+  governance_brief: ['pdf', 'docx', 'pptx', 'md'],
 };
-
-interface DialogueTurn {
-  turn: number;
-  speaker: string;
-  voice_role: string;
-  text: string;
-  doc_id: string;
-  doc_title: string;
-  page_start: number;
-  cite_idx: number;
-}
-
-interface MindNodeLeaf {
-  id: string;
-  label: string;
-  detail: string;
-  doc_id: string;
-  doc_title: string;
-  page_start: number;
-  cite_idx: number;
-}
-
-interface MindBranch {
-  id: string;
-  label: string;
-  category: string;
-  doc_id: string;
-  page_count: number;
-  children: MindNodeLeaf[];
-}
 
 interface QuizItem {
   id: string;
@@ -110,21 +79,6 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   const [copied, setCopied] = useState(false);
   const [liveArtifact, setLiveArtifact] = useState<StudioArtifactDetail>(artifact);
 
-  // Audio Overview TTS player state
-  const dialogue = useMemo<DialogueTurn[]>(() => {
-    const d = liveArtifact.payload?.dialogue;
-    return Array.isArray(d) ? (d as DialogueTurn[]) : [];
-  }, [liveArtifact.payload]);
-  const [playing, setPlaying] = useState(false);
-  const [activeTurnIdx, setActiveTurnIdx] = useState(0);
-  const [speechRate, setSpeechRate] = useState(1.0);
-  const playingRef = useRef(false);
-  playingRef.current = playing;
-
-  // Mind Map state
-  const [selectedLeaf, setSelectedLeaf] = useState<MindNodeLeaf | null>(null);
-  const [mapZoom, setMapZoom] = useState(100);
-
   // Quiz state (3D flip news cards + multiple-choice mode)
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [quizTab, setQuizTab] = useState<'cards' | 'mc'>('cards');
@@ -138,7 +92,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     String(artifact.payload?.default_variant || 'A')
   );
 
-  // Slide Deck viewer state (focus vs grid + speaker notes + live theme override + fullscreen)
+  // Slide Deck viewer state (focus vs grid + speaker notes + live theme override + inline editor)
   const [slideViewMode, setSlideViewMode] = useState<'focus' | 'grid'>('focus');
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [showSpeakerNotes, setShowSpeakerNotes] = useState(true);
@@ -146,6 +100,10 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   const [isSlideFullscreen, setIsSlideFullscreen] = useState(false);
   const [regenSlideNo, setRegenSlideNo] = useState<number | null>(null);
   const [slideArtError, setSlideArtError] = useState<string>('');
+  const [slideEditing, setSlideEditing] = useState(false);
+  const [slideDirty, setSlideDirty] = useState(false);
+  const [slideSaving, setSlideSaving] = useState(false);
+  const [slideSavedMsg, setSlideSavedMsg] = useState<string | null>(null);
 
   // Progressive FAQ open/closed state
   const [openFaqIds, setOpenFaqIds] = useState<Record<string, boolean>>({});
@@ -163,7 +121,9 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     setIsSlideFullscreen(false);
     setRegenSlideNo(null);
     setSlideArtError('');
-    setSelectedLeaf(null);
+    setSlideEditing(false);
+    setSlideDirty(false);
+    setSlideSavedMsg(null);
   }, [artifact]);
 
   useEffect(() => {
@@ -199,50 +159,34 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     };
   }, [onClose, isSlideFullscreen, liveArtifact.artifact_type, liveArtifact.payload]);
 
-  const stopSpeech = () => {
-    playingRef.current = false;
-    setPlaying(false);
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-  };
-
-  const speakTurn = (idx: number) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (idx < 0 || idx >= dialogue.length) {
-      stopSpeech();
-      return;
-    }
-    const turn = dialogue[idx];
-    window.speechSynthesis.cancel();
-    setActiveTurnIdx(idx);
-    setPlaying(true);
-    playingRef.current = true;
-
-    const utt = new SpeechSynthesisUtterance(turn.text);
-    utt.lang = 'ko-KR';
-    utt.rate = speechRate;
-    utt.pitch = turn.voice_role === 'host_a' ? 1.04 : 0.92;
-    const voices = window.speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith('ko'));
-    if (voices.length >= 2) {
-      utt.voice = turn.voice_role === 'host_a' ? voices[0] : voices[1];
-    } else if (voices.length === 1) {
-      utt.voice = voices[0];
-    }
-    utt.onend = () => {
-      if (!playingRef.current) return;
-      if (idx + 1 < dialogue.length) {
-        speakTurn(idx + 1);
-      } else {
-        setPlaying(false);
-        playingRef.current = false;
+  const handleSaveSlides = async (
+    nextSlides?: Array<Record<string, unknown>>,
+    nextThemeId?: string
+  ) => {
+    const slidesToSave =
+      nextSlides ||
+      (Array.isArray(liveArtifact.payload?.slides)
+        ? (liveArtifact.payload.slides as Array<Record<string, unknown>>)
+        : []);
+    const effTheme = nextThemeId || overrideThemeId || undefined;
+    setSlideSaving(true);
+    setSlideArtError('');
+    try {
+      const res = await api.patchStudioPayload(liveArtifact.id, {
+        theme_id: effTheme,
+        slides: slidesToSave,
+      });
+      if (res.artifact) {
+        setLiveArtifact(res.artifact);
+        setSlideDirty(false);
+        setSlideSavedMsg('저장됨');
+        window.setTimeout(() => setSlideSavedMsg(null), 2000);
       }
-    };
-    utt.onerror = () => {
-      setPlaying(false);
-      playingRef.current = false;
-    };
-    window.speechSynthesis.speak(utt);
+    } catch (err) {
+      setSlideArtError(err instanceof Error ? err.message : '슬라이드 저장 실패');
+    } finally {
+      setSlideSaving(false);
+    }
   };
 
   const handleCopy = async () => {
@@ -255,7 +199,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     }
   };
 
-  const handleExport = (fmt: 'md' | 'docx' | 'xlsx' | 'pptx' | 'svg' | 'html') => {
+  const handleExport = (fmt: StudioExportFmt) => {
     const safeTitle = liveArtifact.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
     void triggerTicketDownload(
       `/api/studio/artifacts/${encodeURIComponent(liveArtifact.id)}/export/${fmt}`,
@@ -298,272 +242,18 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
 
   const renderBody = () => {
     if (kind === 'audio_overview') {
-      const canTts = typeof window !== 'undefined' && 'speechSynthesis' in window;
       return (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-lx-border bg-lx-rail p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-lx-accent text-lx-accent-ink">
-                  <Headphones className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-[13px] font-semibold text-lx-ink">2인 한국어 원문 동기화 오디오 브리핑</p>
-                  <p className="text-[11.5px] text-lx-muted">
-                    {canTts
-                      ? `대사 ${dialogue.length}턴 · 약 ${Number(p.estimated_minutes || 2)}분 · 클릭한 대사부터 즉시 재생`
-                      : '브라우저가 음성 합성을 지원하지 않아 대본·원문 연동 모드로 표시됩니다.'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[0.85, 1.0, 1.2, 1.4].map((rt) => (
-                  <button
-                    key={rt}
-                    type="button"
-                    onClick={() => setSpeechRate(rt)}
-                    className={`chip-nowrap rounded-md px-2 py-1 font-mono text-[11.5px] font-semibold transition ${
-                      speechRate === rt
-                        ? 'bg-lx-ink text-lx-surface'
-                        : 'border border-lx-border bg-lx-elevated text-lx-muted hover:text-lx-ink'
-                    }`}
-                  >
-                    {rt}×
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={!canTts || activeTurnIdx <= 0}
-                onClick={() => speakTurn(Math.max(0, activeTurnIdx - 1))}
-                aria-label="이전 대사"
-                className="rounded-lg border border-lx-border bg-lx-elevated p-2 text-lx-ink transition hover:bg-lx-hover disabled:opacity-40"
-              >
-                <SkipBack className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                disabled={!canTts || dialogue.length === 0}
-                onClick={() => (playing ? stopSpeech() : speakTurn(activeTurnIdx))}
-                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-4 py-2 text-[12px] font-semibold text-lx-accent-ink transition hover:opacity-90 disabled:opacity-40"
-              >
-                {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                <span>{playing ? '일시정지' : '바로 재생'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={!canTts || activeTurnIdx >= dialogue.length - 1}
-                onClick={() => speakTurn(Math.min(dialogue.length - 1, activeTurnIdx + 1))}
-                aria-label="다음 대사"
-                className="rounded-lg border border-lx-border bg-lx-elevated p-2 text-lx-ink transition hover:bg-lx-hover disabled:opacity-40"
-              >
-                <SkipForward className="h-4 w-4" />
-              </button>
-              {playing && (
-                <button
-                  type="button"
-                  onClick={stopSpeech}
-                  aria-label="정지"
-                  className="rounded-lg border border-lx-border bg-lx-elevated p-2 text-lx-danger-ink transition hover:bg-lx-danger-bg"
-                >
-                  <Square className="h-4 w-4 fill-current" />
-                </button>
-              )}
-              <span className="ml-auto font-mono text-[11.5px] text-lx-muted tabular-nums-safe">
-                {activeTurnIdx + 1} / {dialogue.length}
-              </span>
-            </div>
-          </div>
-
-          <div className="divide-y divide-lx-border rounded-xl border border-lx-border bg-lx-surface">
-            {dialogue.map((t, idx) => {
-              const isAct = idx === activeTurnIdx;
-              const isHostA = t.voice_role === 'host_a';
-              return (
-                <div
-                  key={t.turn}
-                  className={`flex flex-col gap-2 px-4 py-3.5 transition ${
-                    isAct ? 'border-l-2 border-l-lx-accent bg-lx-accent-soft/50' : 'hover:bg-lx-hover'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => speakTurn(idx)}
-                      className="inline-flex items-center gap-2 text-left"
-                    >
-                      <span
-                        className={`chip-nowrap rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${
-                          isHostA
-                            ? 'bg-lx-accent-soft text-lx-accent'
-                            : 'bg-lx-scripture-bg text-lx-scripture-ink'
-                        }`}
-                      >
-                        {t.speaker}
-                      </span>
-                      <span className="font-mono text-[11.5px] text-lx-muted">#{t.turn}</span>
-                    </button>
-                    {t.doc_id && renderCitationButton(t.doc_id, t.doc_title, t.page_start, t.text)}
-                  </div>
-                  <p className="text-[13.5px] leading-[1.72] text-lx-ink-2">{t.text}</p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <AudioOverviewViewer
+          artifact={liveArtifact}
+          onArtifactUpdate={setLiveArtifact}
+          onOpenViewer={onOpenViewer}
+          onDownloadWav={() => handleExport('wav')}
+        />
       );
     }
 
     if (kind === 'mindmap') {
-      const root = (p.root as { label?: string; branches?: MindBranch[] }) || { label: artifact.title, branches: [] };
-      const branches = root.branches || [];
-      const totalLeaves = branches.reduce((acc, b) => acc + Math.max(1, (b.children || []).length), 0);
-      const width = 1040;
-      const height = Math.max(380, totalLeaves * 52 + 80);
-      const rootX = 28;
-      const rootY = height / 2;
-      let curY = 44;
-
-      return (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lx-border bg-lx-rail px-3.5 py-2">
-            <div className="flex items-center gap-2 text-[12px] font-medium text-lx-ink-2">
-              <Network className="h-4 w-4 text-lx-accent" />
-              <span>노드를 클릭하면 조항 요약 · 원문 이동 · 후속 질문 버튼이 열립니다.</span>
-            </div>
-            <div className="flex items-center gap-1">
-              {[75, 100, 125].map((z) => (
-                <button
-                  key={z}
-                  type="button"
-                  onClick={() => setMapZoom(z)}
-                  className={`rounded-md px-2 py-0.5 font-mono text-[11.5px] font-semibold ${
-                    mapZoom === z ? 'bg-lx-ink text-lx-surface' : 'bg-lx-elevated text-lx-muted'
-                  }`}
-                >
-                  {z}%
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="overflow-auto rounded-xl border border-lx-border bg-lx-surface p-3">
-            <svg
-              viewBox={`0 0 ${width} ${height}`}
-              style={{ width: `${mapZoom}%`, minWidth: '720px' }}
-              className="h-auto"
-              role="img"
-              aria-label="LEXIA 인터랙티브 마인드맵"
-            >
-              <rect x={rootX} y={rootY - 24} width={196} height={48} rx={10} fill="var(--lx-accent)" />
-              <text
-                x={rootX + 98}
-                y={rootY + 5}
-                textAnchor="middle"
-                fontSize="13"
-                fontWeight="700"
-                fill="var(--lx-accent-ink)"
-              >
-                {String(root.label || 'LEXIA').slice(0, 16)}
-              </text>
-
-              {branches.map((br) => {
-                const kids = br.children || [];
-                const span = Math.max(1, kids.length) * 48;
-                const brY = curY + span / 2;
-                const brX = 290;
-                const startY = curY;
-                curY += span + 10;
-                return (
-                  <g key={br.id}>
-                    <path
-                      d={`M ${rootX + 196} ${rootY} C ${rootX + 245} ${rootY}, ${brX - 45} ${brY}, ${brX} ${brY}`}
-                      fill="none"
-                      stroke="var(--lx-scripture-rule)"
-                      strokeOpacity="0.55"
-                      strokeWidth="1.8"
-                    />
-                    <rect
-                      x={brX}
-                      y={brY - 19}
-                      width={235}
-                      height={38}
-                      rx={8}
-                      fill="var(--lx-rail)"
-                      stroke="var(--lx-accent-border)"
-                      strokeWidth="1.2"
-                    />
-                    <text x={brX + 12} y={brY + 5} fontSize="12" fontWeight="700" fill="var(--lx-ink-primary)">
-                      {br.label.slice(0, 18)}
-                    </text>
-
-                    {kids.map((kid, ki) => {
-                      const ky = startY + ki * 48 + 20;
-                      const kx = 595;
-                      const isSel = selectedLeaf?.id === kid.id;
-                      return (
-                        <g
-                          key={kid.id}
-                          className="cursor-pointer"
-                          onClick={() => setSelectedLeaf(kid)}
-                        >
-                          <path
-                            d={`M ${brX + 235} ${brY} C ${brX + 275} ${brY}, ${kx - 35} ${ky}, ${kx} ${ky}`}
-                            fill="none"
-                            stroke="var(--lx-accent)"
-                            strokeOpacity={isSel ? '0.9' : '0.32'}
-                            strokeWidth={isSel ? '2' : '1.4'}
-                          />
-                          <rect
-                            x={kx}
-                            y={ky - 16}
-                            width={415}
-                            height={32}
-                            rx={7}
-                            fill={isSel ? 'var(--lx-accent-soft)' : 'var(--lx-surface-elevated)'}
-                            stroke={isSel ? 'var(--lx-accent)' : 'var(--lx-border-strong)'}
-                            strokeWidth={isSel ? '1.6' : '1'}
-                          />
-                          <text x={kx + 12} y={ky + 4} fontSize="11.5" fontWeight={isSel ? '700' : '500'} fill="var(--lx-ink-primary)">
-                            {`${kid.label.slice(0, 26)} (p.${kid.page_start})`}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-
-          {selectedLeaf && (
-            <div className="lx-tray-enter rounded-xl border border-lx-accent-border bg-lx-rail p-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-semibold text-lx-ink">{selectedLeaf.label}</p>
-                  <p className="mt-1 text-[12.5px] leading-relaxed text-lx-ink-2">{selectedLeaf.detail}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {renderCitationButton(selectedLeaf.doc_id, selectedLeaf.doc_title, selectedLeaf.page_start, selectedLeaf.detail)}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAskInChat(`${selectedLeaf.doc_title} ${selectedLeaf.label} 규정을 실무 절차 중심으로 자세히 설명해줘`);
-                      onClose();
-                    }}
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink hover:opacity-90"
-                  >
-                    <span>Q&A 질문</span>
-                    <ArrowUpRight className="h-3 w-3" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      );
+      return <MindMapCanvas artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
     }
 
     if (kind === 'study_guide') {
@@ -882,40 +572,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     }
 
     if (kind === 'matrix') {
-      const cols = Array.isArray(p.columns) ? (p.columns as string[]) : [];
-      const rows = Array.isArray(p.rows) ? (p.rows as Array<Record<string, unknown>>) : [];
-      return (
-        <div className="overflow-x-auto rounded-xl border border-lx-border bg-lx-surface">
-          <table className="w-full border-collapse text-[12px]">
-            <thead>
-              <tr className="bg-lx-rail text-left text-lx-ink">
-                {cols.map((c) => (
-                  <th key={c} className="border-b border-lx-border px-3 py-2.5 font-semibold">
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-lx-border">
-              {rows.map((r, ri) => (
-                <tr key={ri} className="align-top hover:bg-lx-hover">
-                  <td className="px-3 py-2.5 font-semibold text-lx-ink">
-                    {String(r.doc_title || '')}
-                    <div className="text-[11.5px] font-normal text-lx-muted">{String(r.category || '')}</div>
-                  </td>
-                  <td className="px-3 py-2.5 text-lx-ink-2">{String(r.clause || '')}</td>
-                  <td className="px-3 py-2.5 font-medium text-lx-accent">{String(r.criteria || '')}</td>
-                  <td className="px-3 py-2.5 text-lx-ink-2">{String(r.authority || '')}</td>
-                  <td className="max-w-[280px] px-3 py-2.5 leading-relaxed text-lx-ink-2">{String(r.summary || '')}</td>
-                  <td className="px-3 py-2.5">
-                    {renderCitationButton(String(r.doc_id || ''), '', Number(r.page_start || 1), String(r.summary || ''))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
+      return <MatrixViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
     }
 
     if (kind === 'visual_deck') {
@@ -1681,7 +1338,10 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
                       type="button"
                       title={tm.label}
                       aria-label={`${tm.label} 테마 미리보기`}
-                      onClick={() => setOverrideThemeId(tm.id)}
+                      onClick={() => {
+                        setOverrideThemeId(tm.id);
+                        setSlideDirty(true);
+                      }}
                       style={{ backgroundColor: tm.cover_bg, borderColor: active ? 'var(--lx-accent)' : 'rgba(128,128,128,0.35)' }}
                       className={`h-5 w-5 rounded-full border-2 transition ${active ? 'scale-110 ring-2 ring-lx-accent/30' : 'opacity-80 hover:opacity-100'}`}
                     />
@@ -1786,6 +1446,79 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
 
           {slideViewMode === 'focus' && curSlide ? (
             <div className="space-y-3">
+              <SlideInlineEditorBar
+                editing={slideEditing}
+                onToggleEdit={() => setSlideEditing((v) => !v)}
+                slideIndex={safeIdx}
+                slideCount={slides.length}
+                slide={curSlide}
+                saving={slideSaving}
+                dirty={slideDirty}
+                savedMsg={slideSavedMsg}
+                onUpdateSlide={(patch) => {
+                  const next = slides.map((s, i) => (i === safeIdx ? { ...s, ...patch } : s));
+                  setLiveArtifact((prev) => ({
+                    ...prev,
+                    payload: { ...(prev.payload || {}), slides: next },
+                  }));
+                  setSlideDirty(true);
+                }}
+                onMoveSlide={(dir) => {
+                  const target = safeIdx + dir;
+                  if (target < 0 || target >= slides.length) return;
+                  const next = [...slides];
+                  const [moved] = next.splice(safeIdx, 1);
+                  next.splice(target, 0, moved);
+                  setLiveArtifact((prev) => ({
+                    ...prev,
+                    payload: { ...(prev.payload || {}), slides: next },
+                  }));
+                  setActiveSlideIdx(target);
+                  setSlideDirty(true);
+                }}
+                onDuplicateSlide={() => {
+                  const clone = { ...curSlide, title: `${String(curSlide.title || '')} (사본)` };
+                  const next = [...slides];
+                  next.splice(safeIdx + 1, 0, clone);
+                  setLiveArtifact((prev) => ({
+                    ...prev,
+                    payload: { ...(prev.payload || {}), slides: next },
+                  }));
+                  setActiveSlideIdx(safeIdx + 1);
+                  setSlideDirty(true);
+                }}
+                onAddSlide={() => {
+                  const blank: Record<string, unknown> = {
+                    slide_no: slides.length + 1,
+                    layout: 'asymmetric_split',
+                    index_tag: `${String(slides.length + 1).padStart(2, '0')} 추가`,
+                    title: '새 슬라이드 제목',
+                    lead: '핵심 메시지를 한 문장으로 정리하세요.',
+                    bullets: ['핵심 요점 1', '핵심 요점 2'],
+                    speaker_notes: '',
+                  };
+                  const next = [...slides];
+                  next.splice(safeIdx + 1, 0, blank);
+                  setLiveArtifact((prev) => ({
+                    ...prev,
+                    payload: { ...(prev.payload || {}), slides: next },
+                  }));
+                  setActiveSlideIdx(safeIdx + 1);
+                  setSlideEditing(true);
+                  setSlideDirty(true);
+                }}
+                onDeleteSlide={() => {
+                  if (slides.length <= 1) return;
+                  const next = slides.filter((_, i) => i !== safeIdx);
+                  setLiveArtifact((prev) => ({
+                    ...prev,
+                    payload: { ...(prev.payload || {}), slides: next },
+                  }));
+                  setActiveSlideIdx(Math.max(0, Math.min(safeIdx, next.length - 1)));
+                  setSlideDirty(true);
+                }}
+                onSave={() => void handleSaveSlides()}
+              />
               {renderSlideCard(curSlide, safeIdx, 'stage')}
 
               {/* Interactive Filmstrip Thumbnails */}
@@ -1829,29 +1562,12 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     }
 
     if (kind === 'timeline') {
-      const steps = Array.isArray(p.steps) ? (p.steps as Array<Record<string, unknown>>) : [];
       return (
-        <div className="space-y-3 border-l-2 border-lx-accent-border pl-4">
-          {steps.map((st, si) => (
-            <div key={si} className="rounded-xl border border-lx-border bg-lx-surface p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[11.5px] font-bold text-lx-accent">{String(st.phase || '')}</span>
-                  <span className="text-[13.5px] font-semibold text-lx-ink">{String(st.heading || '')}</span>
-                </div>
-                {renderCitationButton(String(st.doc_id || ''), String(st.doc_title || ''), Number(st.page_start || 1))}
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {(Array.isArray(st.timing_badges) ? st.timing_badges : []).map((tb, ti) => (
-                  <span key={ti} className="rounded-md bg-lx-scripture-bg px-2 py-0.5 font-mono text-[11.5px] font-semibold text-lx-scripture-ink">
-                    {String(tb)}
-                  </span>
-                ))}
-              </div>
-              <p className="mt-2 text-[13px] leading-relaxed text-lx-ink-2">{String(st.detail || '')}</p>
-            </div>
-          ))}
-        </div>
+        <TimelineViewer
+          artifact={liveArtifact}
+          onOpenViewer={onOpenViewer}
+          onDownloadIcs={() => handleExport('ics')}
+        />
       );
     }
 
@@ -1948,54 +1664,12 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
     }
 
     if (kind === 'governance_brief') {
-      const basis = Array.isArray(p.basis_clauses) ? (p.basis_clauses as Array<Record<string, unknown>>) : [];
-      const checklist = Array.isArray(p.risk_checklist) ? (p.risk_checklist as string[]) : [];
-      const quorums = Array.isArray(p.quorum_and_limits) ? (p.quorum_and_limits as string[]) : [];
-      const bodies = Array.isArray(p.decision_bodies) ? (p.decision_bodies as string[]) : [];
       return (
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-xl border border-lx-border bg-lx-rail p-3.5">
-              <p className="text-[11.5px] font-semibold text-lx-muted">심의 · 의결 기관</p>
-              <p className="mt-1 text-[13.5px] font-bold text-lx-ink">{bodies.join(' · ')}</p>
-            </div>
-            <div className="rounded-xl border border-lx-border bg-lx-rail p-3.5">
-              <p className="text-[11.5px] font-semibold text-lx-muted">핵심 정족수 · 기한 기준</p>
-              <p className="mt-1 font-mono text-[12.5px] font-semibold text-lx-accent">
-                {quorums.join(' · ') || '원문 조항 참조'}
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <h4 className="font-serif text-[16px] font-bold text-lx-ink">상위 법규 근거 (위계순)</h4>
-            <div className="divide-y divide-lx-border rounded-xl border border-lx-border bg-lx-surface">
-              {basis.map((bc, bi) => (
-                <div key={bi} className="space-y-1.5 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[13px] font-semibold text-lx-ink">
-                      [{String(bc.category || '')}] {String(bc.heading || '')}
-                    </span>
-                    {renderCitationButton(String(bc.doc_id || ''), String(bc.doc_title || ''), Number(bc.page_start || 1))}
-                  </div>
-                  <p className="text-[12.5px] leading-relaxed text-lx-ink-2">{String(bc.excerpt || '')}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-lx-border bg-lx-scripture-bg p-4">
-            <h4 className="text-[13px] font-bold text-lx-scripture-ink">사전 점검 체크리스트</h4>
-            <ul className="mt-2 space-y-1.5 text-[12.5px] text-lx-ink-2">
-              {checklist.map((ck, ci) => (
-                <li key={ci} className="flex items-start gap-2">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-lx-scripture-rule" />
-                  <span>{ck}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+        <GovernanceBriefViewer
+          artifact={liveArtifact}
+          onOpenViewer={onOpenViewer}
+          onDownloadPdf={() => handleExport('pdf')}
+        />
       );
     }
 

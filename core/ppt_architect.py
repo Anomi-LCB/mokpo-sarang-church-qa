@@ -1893,3 +1893,489 @@ cover, hero_metric, stat_trio, image_spotlight, asymmetric_split, pull_quote, co
 
     ms = (time.perf_counter() - t0) * 1000
     return _persist_artifact_update(db, artifact, base_payload, "\n".join(md_lines), f"ai:{eng}", ms)
+
+
+def apply_deck_payload_edits(
+    artifact: dict[str, Any],
+    patch: dict[str, Any],
+) -> tuple[dict[str, Any], str]:
+    """Apply live inline slide edits, reordering, and persistent theme switches to a visual_deck."""
+    payload = dict(artifact.get("payload") or {})
+    theme_id = str(patch.get("theme_id") or payload.get("theme_id") or payload.get("selected_format") or "keynote_ivory")
+    if theme_id not in PPT_THEMES:
+        theme_id = str(payload.get("theme_id") or "keynote_ivory")
+    theme = PPT_THEMES[theme_id]
+
+    raw_slides = patch.get("slides")
+    base_slides = [dict(s) for s in (payload.get("slides") or []) if isinstance(s, dict)]
+    if isinstance(raw_slides, list) and len(raw_slides) >= 1:
+        updated_slides: list[dict[str, Any]] = []
+        for idx, rs in enumerate(raw_slides[:20], 1):
+            if not isinstance(rs, dict):
+                continue
+            s_copy = dict(rs)
+            layout = str(s_copy.get("layout") or "asymmetric_split")
+            if layout not in VALID_FLAGSHIP_LAYOUTS:
+                layout = "asymmetric_split"
+            s_copy["layout"] = layout
+            s_copy["slide_no"] = idx
+            if isinstance(s_copy.get("bullets"), list):
+                s_copy["bullets"] = [str(b).strip()[:160] for b in s_copy["bullets"][:6] if str(b).strip()]
+            s_copy["title"] = str(s_copy.get("title") or artifact.get("title") or f"슬라이드 {idx}").strip()[:120]
+            if "lead" in s_copy and s_copy["lead"] is not None:
+                s_copy["lead"] = str(s_copy["lead"]).strip()[:300]
+            if "speaker_notes" in s_copy and s_copy["speaker_notes"] is not None:
+                s_copy["speaker_notes"] = str(s_copy["speaker_notes"]).strip()[:600]
+            updated_slides.append(_normalize_slide_fields(s_copy, base_slides[idx - 1] if idx - 1 < len(base_slides) else None))
+        slides = updated_slides or base_slides
+    else:
+        slides = base_slides
+
+    for idx, sl in enumerate(slides, 1):
+        sl["slide_no"] = idx
+
+    payload["slides"] = slides
+    payload["slide_count"] = len(slides)
+    payload["theme_id"] = theme_id
+    payload["selected_format"] = theme_id
+    payload["format_label"] = theme["label"]
+    payload["theme_palette"] = theme
+    payload["visual_toolkit"] = summarize_visual_toolkit(slides)
+    payload["quality_report"] = score_deck_quality(payload)
+
+    deck_title = str(patch.get("title") or artifact.get("title") or "LEXIA 발표 자료").strip()[:120]
+    md_lines = [
+        f"# {deck_title}",
+        f"> 테마: {theme['label']} · {len(slides)}장 · 품질 점수: {payload['quality_report']['overall_score']}/100",
+        "",
+    ]
+    for sl in slides:
+        md_lines.append(f"## {sl['slide_no']}. {sl.get('title', '')}")
+        if sl.get("lead"):
+            md_lines.append(f"> {sl['lead']}")
+        for b in sl.get("bullets") or []:
+            md_lines.append(f"- {b}")
+        if sl.get("citation"):
+            md_lines.append(f"  - 출처: {sl['citation']}")
+        md_lines.append("")
+    return payload, "\n".join(md_lines)
+
+
+def _inline_slide_image_data_uri(slide: dict[str, Any]) -> str:
+    import base64
+
+    fname = str(slide.get("image_filename") or "").strip()
+    if not fname:
+        raw_url = str(slide.get("image_url") or "")
+        if "/" in raw_url:
+            fname = raw_url.rsplit("/", 1)[-1].split("?", 1)[0]
+    if not is_safe_media_filename(fname):
+        return ""
+    path = (get_studio_media_dir() / fname).resolve()
+    if not path.exists() or not path.is_file():
+        return ""
+    try:
+        return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+    except Exception:
+        return ""
+
+
+def _render_slide_body_html(sl: dict[str, Any], pal: dict[str, str]) -> str:
+    import html as _html
+
+    def e(x: Any) -> str:
+        return _html.escape(str(x or ""), quote=True)
+
+    layout = str(sl.get("layout") or "asymmetric_split")
+    accent = pal.get("accent", "#163B5C")
+    rule = pal.get("rule", "#D2CDC2")
+    muted = pal.get("muted", "#5C6470")
+
+    if layout == "cover":
+        return f"""
+        <div class="cover-wrap">
+          <div class="eyebrow">{e(sl.get('index_tag') or pal.get('label', 'LEXIA'))}</div>
+          <h1 class="cover-title">{e(sl.get('title'))}</h1>
+          {f'<p class="cover-sub">{e(sl.get("subtitle"))}</p>' if sl.get("subtitle") else ''}
+          {f'<div class="cover-colo">{e(sl.get("colophon"))}</div>' if sl.get("colophon") else ''}
+        </div>"""
+
+    if layout == "section_breather":
+        return f"""
+        <div class="breather-wrap">
+          <div class="eyebrow" style="opacity:.75;">{e(sl.get('index_tag') or '')}</div>
+          <h1 class="breather-title">{e(sl.get('title'))}</h1>
+          {f'<p class="breather-sub">{e(sl.get("subtitle") or sl.get("lead"))}</p>' if (sl.get("subtitle") or sl.get("lead")) else ''}
+        </div>"""
+
+    if layout == "image_spotlight":
+        uri = _inline_slide_image_data_uri(sl)
+        img_html = (
+            f'<img src="{uri}" alt="{e(sl.get("title"))}" class="spot-img" />'
+            if uri
+            else f'<div class="spot-ph">{e(sl.get("image_caption") or "LEXIA VISUAL")}</div>'
+        )
+        bullets = "".join(f"<li>{e(b)}</li>" for b in (sl.get("bullets") or [])[:4])
+        return f"""
+        <div class="two-col">
+          <div>{img_html}<div class="cap">{e(sl.get('image_caption') or '')}</div></div>
+          <div>
+            {f'<p class="lead">{e(sl.get("lead"))}</p>' if sl.get("lead") else ''}
+            <ul class="clean-list">{bullets}</ul>
+          </div>
+        </div>"""
+
+    if layout == "comparison_matrix":
+        hdrs = sl.get("table_headers") or ["구분", "기준", "소관", "근거"]
+        rows = sl.get("table_rows") or []
+        ths = "".join(f"<th>{e(h)}</th>" for h in hdrs)
+        trs = "".join(
+            "<tr>" + "".join(f"<td>{e(c)}</td>" for c in (r if isinstance(r, list) else [])) + "</tr>"
+            for r in rows[:6]
+        )
+        return f'<table class="sl-table"><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>'
+
+    if layout == "visual_bar_chart":
+        bars = sl.get("bars") or []
+        b_html = "".join(
+            f'<div class="bar-row"><div class="bar-lbl">{e(b.get("label"))}</div>'
+            f'<div class="bar-track"><div class="bar-fill" style="width:{max(6, min(100, int(b.get("pct") or 50)))}%;background:{accent if b.get("highlight") else muted};"></div></div>'
+            f'<div class="bar-val">{e(b.get("display") or b.get("value"))}</div></div>'
+            for b in bars[:6]
+        )
+        take = f'<p class="takeaway">{e(sl.get("takeaway"))}</p>' if sl.get("takeaway") else ""
+        return f'<div class="bars">{b_html}</div>{take}'
+
+    if layout == "stat_trio":
+        items = (sl.get("items") or [])[:3]
+        cards = "".join(
+            f'<div class="stat-cell"><div class="stat-v" style="color:{accent};">{e(it.get("value"))}</div>'
+            f'<div class="stat-l">{e(it.get("label"))}</div>'
+            f'<div class="stat-s">{e(it.get("source"))}</div></div>'
+            for it in items
+        )
+        return f'<div class="stat-trio">{cards}</div>'
+
+    if layout == "hero_metric":
+        bullets = "".join(f"<li>{e(b)}</li>" for b in (sl.get("bullets") or [])[:4])
+        return f"""
+        <div class="two-col">
+          <div class="hero-box">
+            <div class="hero-val" style="color:{accent};">{e(sl.get('metric_value'))}</div>
+            <div class="hero-lbl">{e(sl.get('metric_label'))}</div>
+          </div>
+          <ul class="clean-list">{bullets}</ul>
+        </div>"""
+
+    if layout == "pull_quote":
+        return f"""
+        <blockquote class="pquote" style="border-left-color:{accent};">
+          “{e(sl.get('quote') or sl.get('lead') or sl.get('title'))}”
+          {f'<footer>— {e(sl.get("attribution") or sl.get("citation"))}</footer>' if (sl.get("attribution") or sl.get("citation")) else ''}
+        </blockquote>"""
+
+    if layout == "process_rail":
+        steps = (sl.get("steps") or [])[:4]
+        s_html = "".join(
+            f'<div class="proc-step"><div class="proc-num" style="color:{accent};">{e(st.get("num") or f"0{i+1}")}</div>'
+            f'<div class="proc-h">{e(st.get("heading"))}</div><div class="proc-d">{e(st.get("detail"))}</div></div>'
+            for i, st in enumerate(steps)
+        )
+        return f'<div class="proc-rail">{s_html}</div>'
+
+    if layout == "contrast_duet":
+        lb = "".join(f"<li>{e(b)}</li>" for b in (sl.get("left_bullets") or [])[:4])
+        rb = "".join(f"<li>{e(b)}</li>" for b in (sl.get("right_bullets") or [])[:4])
+        return f"""
+        <div class="two-col">
+          <div class="duet-col"><h3>{e(sl.get('left_title') or '원칙 기준')}</h3><ul class="clean-list">{lb}</ul></div>
+          <div class="duet-col" style="border-left:1px solid {rule};padding-left:28px;"><h3 style="color:{accent};">{e(sl.get('right_title') or '현장 점검')}</h3><ul class="clean-list">{rb}</ul></div>
+        </div>"""
+
+    if layout == "hierarchy_tree":
+        brs = "".join(
+            f'<div class="tree-br"><strong>{e(b.get("title"))}</strong><span>{e(b.get("sub"))}</span><em>{e(b.get("badge"))}</em></div>'
+            for b in (sl.get("branches") or [])[:4]
+        )
+        return f"""
+        <div class="tree-wrap">
+          <div class="tree-root" style="background:{accent};color:#fff;"><strong>{e(sl.get('root'))}</strong><span>{e(sl.get('root_sub'))}</span></div>
+          <div class="tree-row">{brs}</div>
+        </div>"""
+
+    if layout == "quadrant_matrix":
+        qs = "".join(
+            f'<div class="quad-cell {"focus" if q.get("focus") else ""}"><strong>{e(q.get("title"))}</strong>'
+            + "".join(f"<div>· {e(it)}</div>" for it in (q.get("items") or [])[:2])
+            + "</div>"
+            for q in (sl.get("quadrants") or [])[:4]
+        )
+        return f'<div class="quad-grid">{qs}</div><div class="quad-axes">{e(sl.get("y_axis"))} &nbsp; / &nbsp; {e(sl.get("x_axis"))}</div>'
+
+    if layout == "decision_flow":
+        return f"""
+        <div class="flow-wrap">
+          <div class="flow-box">{e(sl.get('start'))}</div>
+          <div class="flow-arrow">→</div>
+          <div class="flow-gate" style="border-color:{accent};color:{accent};">{e(sl.get('gate'))}</div>
+          <div class="flow-branches">
+            <div class="flow-yes"><strong>{e(sl.get('yes_label') or '충족')}</strong><span>{e(sl.get('yes_outcome'))}</span></div>
+            <div class="flow-no"><strong>{e(sl.get('no_label') or '보완')}</strong><span>{e(sl.get('no_outcome'))}</span></div>
+          </div>
+        </div>
+        {f'<p class="takeaway">{e(sl.get("detail"))}</p>' if sl.get("detail") else ''}"""
+
+    if layout == "donut_composition":
+        segs = sl.get("segments") or []
+        legend = "".join(
+            f'<div class="bar-row"><div class="bar-lbl">{e(sg.get("label"))}</div>'
+            f'<div class="bar-track"><div class="bar-fill" style="width:{max(6, min(100, int(sg.get("pct") or 25)))}%;background:{accent};"></div></div>'
+            f'<div class="bar-val">{e(sg.get("display") or sg.get("value"))}</div></div>'
+            for sg in segs[:4]
+        )
+        return f"""
+        <div class="two-col">
+          <div class="hero-box"><div class="hero-val" style="color:{accent};">{e(sl.get('center_value'))}</div><div class="hero-lbl">{e(sl.get('center_label'))}</div></div>
+          <div class="bars">{legend}</div>
+        </div>
+        {f'<p class="takeaway">{e(sl.get("takeaway"))}</p>' if sl.get("takeaway") else ''}"""
+
+    # Default asymmetric_split & closing_thesis
+    rows = sl.get("rows") or []
+    bullets = sl.get("bullets") or []
+    if rows:
+        r_html = "".join(
+            f'<div class="split-row"><strong>{e(r.get("label"))}</strong><span>{e(r.get("detail"))}</span></div>'
+            for r in rows[:4]
+        )
+        return f'<div class="two-col"><p class="lead">{e(sl.get("lead"))}</p><div>{r_html}</div></div>'
+    b_html = "".join(f"<li>{e(b)}</li>" for b in bullets[:5])
+    if sl.get("lead"):
+        return f'<div class="two-col"><p class="lead">{e(sl.get("lead"))}</p><ul class="clean-list">{b_html}</ul></div>'
+    return f'<ul class="clean-list">{b_html}</ul>'
+
+
+def _build_deck_shared_css(pal: dict[str, str], print_mode: bool = False) -> str:
+    bg = pal.get("bg", "#F7F5F0")
+    cover_bg = pal.get("cover_bg", bg)
+    cover_ink = pal.get("cover_ink", pal.get("ink", "#14171F"))
+    breather_bg = pal.get("breather_bg", "#1B2A3D")
+    breather_ink = pal.get("breather_ink", "#F6F3EC")
+    ink = pal.get("ink", "#14171F")
+    muted = pal.get("muted", "#5C6470")
+    accent = pal.get("accent", "#163B5C")
+    rule = pal.get("rule", "#D2CDC2")
+    card_bg = pal.get("card_bg", "#FFFFFF")
+    extra_page = (
+        "@page { size: 1280px 720px; margin: 0; } body { margin: 0; background: #fff; } .slide { display: flex !important; page-break-after: always; break-after: page; }"
+        if print_mode
+        else "body { margin: 0; background: #111318; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; } .slide { display: none; box-shadow: 0 24px 64px rgba(0,0,0,.45); } .slide.active { display: flex; }"
+    )
+    return f"""
+* {{ box-sizing: border-box; }}
+body {{ font-family: 'Pretendard', 'Malgun Gothic', sans-serif; color: {ink}; }}
+{extra_page}
+.slide {{ width: 1280px; height: 720px; position: relative; flex-direction: column; justify-content: space-between; padding: 56px 76px 40px; background: {bg}; color: {ink}; overflow: hidden; }}
+.slide.is-cover {{ background: {cover_bg}; color: {cover_ink}; justify-content: center; }}
+.slide.is-breather {{ background: {breather_bg}; color: {breather_ink}; justify-content: center; }}
+.eyebrow {{ font-size: 13px; letter-spacing: 0.14em; font-weight: 700; color: {accent}; text-transform: uppercase; margin-bottom: 12px; }}
+.is-breather .eyebrow {{ color: {breather_ink}; }}
+.sl-title {{ font-size: 36px; line-height: 1.24; font-weight: 800; margin: 0 0 24px; letter-spacing: -0.02em; }}
+.cover-title {{ font-size: 56px; line-height: 1.16; font-weight: 800; margin: 0 0 20px; max-width: 980px; }}
+.cover-sub {{ font-size: 22px; line-height: 1.5; color: {muted}; max-width: 820px; margin: 0 0 36px; }}
+.cover-colo {{ font-size: 14px; color: {muted}; border-top: 1px solid {rule}; padding-top: 16px; max-width: 680px; }}
+.breather-title {{ font-size: 50px; line-height: 1.2; margin: 0 0 18px; }}
+.breather-sub {{ font-size: 22px; opacity: 0.85; margin: 0; max-width: 780px; }}
+.sl-body {{ flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }}
+.sl-foot {{ border-top: 1px solid {rule}; padding-top: 14px; display: flex; justify-content: space-between; font-size: 13px; color: {muted}; }}
+.is-cover .sl-foot, .is-breather .sl-foot {{ border-top-color: rgba(128,128,128,0.28); color: inherit; opacity: 0.72; }}
+.two-col {{ display: grid; grid-template-columns: 1fr 1fr; gap: 44px; align-items: center; }}
+.lead {{ font-size: 22px; line-height: 1.55; color: {muted}; margin: 0; }}
+.clean-list {{ list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 16px; font-size: 19px; line-height: 1.5; }}
+.clean-list li {{ padding-left: 18px; border-left: 3px solid {accent}; }}
+.split-row {{ padding: 14px 0; border-bottom: 1px solid {rule}; display: flex; flex-direction: column; gap: 4px; }}
+.split-row strong {{ font-size: 17px; color: {accent}; }}
+.split-row span {{ font-size: 16px; color: {ink}; line-height: 1.45; }}
+.spot-img {{ width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; border: 1px solid {rule}; }}
+.spot-ph {{ width: 100%; aspect-ratio: 16/9; border-radius: 10px; background: {card_bg}; border: 1px solid {rule}; display: flex; align-items: center; justify-content: center; color: {muted}; font-weight: 700; }}
+.cap {{ font-size: 13px; color: {muted}; margin-top: 8px; }}
+.sl-table {{ width: 100%; border-collapse: collapse; font-size: 16px; background: {card_bg}; }}
+.sl-table th {{ background: {accent}; color: #fff; padding: 12px 14px; text-align: left; font-weight: 700; }}
+.sl-table td {{ padding: 12px 14px; border-bottom: 1px solid {rule}; }}
+.bars {{ display: flex; flex-direction: column; gap: 16px; width: 100%; }}
+.bar-row {{ display: grid; grid-template-columns: 200px 1fr 90px; gap: 16px; align-items: center; font-size: 17px; }}
+.bar-track {{ height: 22px; background: rgba(128,128,128,0.14); border-radius: 6px; overflow: hidden; }}
+.bar-fill {{ height: 100%; border-radius: 6px; }}
+.bar-val {{ font-weight: 700; text-align: right; }}
+.stat-trio {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }}
+.stat-cell {{ background: {card_bg}; border: 1px solid {rule}; border-radius: 12px; padding: 32px 26px; }}
+.stat-v {{ font-size: 46px; font-weight: 800; line-height: 1.1; margin-bottom: 12px; }}
+.stat-l {{ font-size: 18px; font-weight: 700; margin-bottom: 6px; }}
+.stat-s {{ font-size: 13px; color: {muted}; }}
+.hero-box {{ display: flex; flex-direction: column; justify-content: center; }}
+.hero-val {{ font-size: 76px; font-weight: 800; line-height: 1.05; }}
+.hero-lbl {{ font-size: 20px; color: {muted}; margin-top: 10px; font-weight: 600; }}
+.pquote {{ font-size: 30px; line-height: 1.48; border-left: 5px solid {accent}; margin: 0; padding: 8px 0 8px 32px; font-weight: 600; }}
+.pquote footer {{ font-size: 16px; color: {muted}; margin-top: 18px; font-weight: 500; }}
+.proc-rail {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; }}
+.proc-step {{ border-top: 3px solid {accent}; padding-top: 16px; }}
+.proc-num {{ font-size: 38px; font-weight: 800; margin-bottom: 10px; }}
+.proc-h {{ font-size: 19px; font-weight: 700; margin-bottom: 8px; }}
+.proc-d {{ font-size: 15px; color: {muted}; line-height: 1.5; }}
+.tree-wrap {{ display: flex; flex-direction: column; gap: 28px; align-items: center; }}
+.tree-root {{ padding: 18px 38px; border-radius: 10px; text-align: center; display: flex; flex-direction: column; gap: 4px; }}
+.tree-row {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; width: 100%; }}
+.tree-br {{ background: {card_bg}; border: 1px solid {rule}; border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 6px; }}
+.tree-br span {{ font-size: 14px; color: {muted}; }}
+.tree-br em {{ font-size: 12px; color: {accent}; font-style: normal; font-weight: 700; }}
+.quad-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }}
+.quad-cell {{ background: {card_bg}; border: 1px solid {rule}; border-radius: 10px; padding: 22px; font-size: 15px; }}
+.quad-cell.focus {{ border: 2px solid {accent}; }}
+.quad-cell strong {{ display: block; font-size: 18px; color: {accent}; margin-bottom: 8px; }}
+.quad-axes {{ text-align: right; font-size: 13px; color: {muted}; margin-top: 8px; }}
+.flow-wrap {{ display: flex; align-items: center; justify-content: center; gap: 20px; }}
+.flow-box, .flow-gate {{ background: {card_bg}; border: 2px solid {rule}; border-radius: 12px; padding: 22px 26px; font-size: 18px; font-weight: 700; text-align: center; min-width: 210px; }}
+.flow-arrow {{ font-size: 28px; color: {muted}; }}
+.flow-branches {{ display: flex; flex-direction: column; gap: 14px; }}
+.flow-yes, .flow-no {{ background: {card_bg}; border: 1px solid {rule}; border-left: 4px solid {accent}; border-radius: 8px; padding: 14px 20px; display: flex; flex-direction: column; gap: 4px; min-width: 260px; }}
+.flow-no {{ border-left-color: {muted}; }}
+.takeaway {{ margin-top: 22px; font-size: 17px; color: {muted}; border-top: 1px solid {rule}; padding-top: 12px; }}
+"""
+
+
+def export_deck_html(artifact: dict[str, Any]) -> bytes:
+    """Export a zero-dependency interactive 16:9 HTML presentation deck with inline images."""
+    import html as _html
+
+    payload = artifact.get("payload") or {}
+    slides = list(payload.get("slides") or [])
+    theme_id = str(payload.get("theme_id") or payload.get("selected_format") or "keynote_ivory")
+    pal = payload.get("theme_palette") or PPT_THEMES.get(theme_id, PPT_THEMES["keynote_ivory"])
+    title_esc = _html.escape(str(artifact.get("title") or "LEXIA Presentation"), quote=True)
+    total = len(slides)
+
+    slide_divs: list[str] = []
+    notes_list: list[str] = []
+    for idx, sl in enumerate(slides, 1):
+        layout = str(sl.get("layout") or "asymmetric_split")
+        cls = "slide" + (" active" if idx == 1 else "") + (" is-cover" if layout == "cover" else "") + (" is-breather" if layout == "section_breather" else "")
+        head = "" if layout in ("cover", "section_breather") else f'<div><div class="eyebrow">{_html.escape(str(sl.get("index_tag") or ""))}</div><h2 class="sl-title">{_html.escape(str(sl.get("title") or ""))}</h2></div>'
+        body = _render_slide_body_html(sl, pal)
+        cite = _html.escape(str(sl.get("citation") or pal.get("label", "LEXIA")))
+        slide_divs.append(
+            f'<section class="{cls}" data-idx="{idx-1}">{head}<div class="sl-body">{body}</div>'
+            f'<div class="sl-foot"><span>{cite}</span><span>{idx:02d} / {total:02d}</span></div></section>'
+        )
+        notes_list.append(str(sl.get("speaker_notes") or ""))
+
+    import json as _json
+
+    notes_json = _json.dumps(notes_list, ensure_ascii=False).replace("</", "<\\/")
+    css = _build_deck_shared_css(pal, print_mode=False)
+    doc = f"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>{title_esc}</title>
+<style>
+{css}
+.hud {{ position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: rgba(18,22,28,.86); color: #f8fafc; padding: 8px 14px; border-radius: 999px; display: flex; gap: 10px; align-items: center; font-size: 13px; backdrop-filter: blur(8px); }}
+.hud button {{ background: transparent; border: 1px solid rgba(255,255,255,.25); color: #fff; border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 12px; }}
+.notes-drawer {{ position: fixed; top: 18px; right: 18px; width: 340px; max-height: 220px; overflow: auto; background: rgba(18,22,28,.92); color: #f1f5f9; border-radius: 12px; padding: 14px 16px; font-size: 13px; line-height: 1.55; display: none; }}
+.notes-drawer.open {{ display: block; }}
+</style></head><body>
+<div id="stage">{''.join(slide_divs)}</div>
+<div class="notes-drawer" id="notesBox"></div>
+<div class="hud">
+  <button id="prevBtn">← 이전</button>
+  <span id="counter">1 / {total}</span>
+  <button id="nextBtn">다음 →</button>
+  <button id="notesBtn">노트 (N)</button>
+  <button id="fsBtn">전체화면 (F)</button>
+</div>
+<script>
+const NOTES = {notes_json};
+const slides = Array.from(document.querySelectorAll('.slide'));
+let cur = 0;
+const counter = document.getElementById('counter');
+const notesBox = document.getElementById('notesBox');
+function show(i) {{
+  if (!slides.length) return;
+  cur = Math.max(0, Math.min(slides.length - 1, i));
+  slides.forEach((el, idx) => el.classList.toggle('active', idx === cur));
+  counter.textContent = (cur + 1) + ' / ' + slides.length;
+  notesBox.textContent = NOTES[cur] || '발표자 노트가 없습니다.';
+}}
+document.getElementById('prevBtn').onclick = () => show(cur - 1);
+document.getElementById('nextBtn').onclick = () => show(cur + 1);
+document.getElementById('notesBtn').onclick = () => notesBox.classList.toggle('open');
+document.getElementById('fsBtn').onclick = () => {{
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+  else document.exitFullscreen?.();
+}};
+window.addEventListener('keydown', (e) => {{
+  if (e.key === 'ArrowRight' || e.key === ' ') {{ e.preventDefault(); show(cur + 1); }}
+  else if (e.key === 'ArrowLeft') show(cur - 1);
+  else if (e.key.toLowerCase() === 'n') notesBox.classList.toggle('open');
+  else if (e.key.toLowerCase() === 'f') document.getElementById('fsBtn').click();
+}});
+show(0);
+</script></body></html>"""
+    return doc.encode("utf-8")
+
+
+def export_deck_pdf(artifact: dict[str, Any]) -> bytes:
+    """Render a crisp 16:9 landscape PDF deck via headless Edge/Chrome."""
+    import html as _html
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    from core.std_publisher import _find_headless_browser
+
+    browser = _find_headless_browser()
+    if not browser:
+        raise RuntimeError("PDF 렌더링용 브라우저(Edge/Chrome)를 찾을 수 없습니다.")
+
+    payload = artifact.get("payload") or {}
+    slides = list(payload.get("slides") or [])
+    theme_id = str(payload.get("theme_id") or payload.get("selected_format") or "keynote_ivory")
+    pal = payload.get("theme_palette") or PPT_THEMES.get(theme_id, PPT_THEMES["keynote_ivory"])
+    title_esc = _html.escape(str(artifact.get("title") or "LEXIA Presentation"), quote=True)
+    total = len(slides)
+
+    slide_divs: list[str] = []
+    for idx, sl in enumerate(slides, 1):
+        layout = str(sl.get("layout") or "asymmetric_split")
+        cls = "slide" + (" is-cover" if layout == "cover" else "") + (" is-breather" if layout == "section_breather" else "")
+        head = "" if layout in ("cover", "section_breather") else f'<div><div class="eyebrow">{_html.escape(str(sl.get("index_tag") or ""))}</div><h2 class="sl-title">{_html.escape(str(sl.get("title") or ""))}</h2></div>'
+        body = _render_slide_body_html(sl, pal)
+        cite = _html.escape(str(sl.get("citation") or pal.get("label", "LEXIA")))
+        slide_divs.append(
+            f'<section class="{cls}">{head}<div class="sl-body">{body}</div>'
+            f'<div class="sl-foot"><span>{cite}</span><span>{idx:02d} / {total:02d}</span></div></section>'
+        )
+
+    css = _build_deck_shared_css(pal, print_mode=True)
+    doc = f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/><title>{title_esc}</title><style>{css}</style></head><body>{"".join(slide_divs)}</body></html>'
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        html_path = tmp / "deck.html"
+        pdf_path = tmp / "deck.pdf"
+        profile_dir = tmp / "profile"
+        profile_dir.mkdir(exist_ok=True)
+        html_path.write_text(doc, encoding="utf-8")
+        cmd = [
+            browser,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            f"--user-data-dir={profile_dir}",
+            "--no-pdf-header-footer",
+            f"--print-to-pdf={pdf_path}",
+            html_path.as_uri(),
+        ]
+        subprocess.run(cmd, check=True, timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not pdf_path.exists() or pdf_path.stat().st_size == 0:
+            raise RuntimeError("PDF 파일이 생성되지 않았습니다.")
+        return pdf_path.read_bytes()

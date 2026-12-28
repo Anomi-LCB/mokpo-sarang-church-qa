@@ -12,12 +12,18 @@ from pydantic import BaseModel, Field
 
 from core.config import DEFAULT_NOTEBOOK_ID
 from core.database import Database
+from core.ppt_architect import (
+    apply_deck_payload_edits,
+    export_deck_html,
+    export_deck_pdf,
+)
 from core.ppt_visual_tools import (
     generate_slide_artwork_file,
     get_studio_media_dir,
     is_safe_media_filename,
     summarize_visual_toolkit,
 )
+from core.studio_audio import synthesize_podcast_audio
 from core.studio_ai import (
     enhance_studio_artifact_with_ai,
     export_artifact_quiz_html,
@@ -28,10 +34,12 @@ from core.studio_generator import (
     STUDIO_ARTIFACT_TYPES,
     delete_studio_artifact,
     export_artifact_docx,
+    export_artifact_ics,
     export_artifact_markdown,
     export_artifact_pptx,
     export_artifact_svg,
     export_artifact_xlsx,
+    export_governance_brief_pdf,
     generate_studio_artifact,
     get_studio_artifact,
     list_studio_artifacts,
@@ -88,6 +96,18 @@ class StudioSlideImageReq(BaseModel):
     use_ai: bool = True
 
 
+class StudioAudioSynthReq(BaseModel):
+    voice_a: str = Field(default="Kore", max_length=32)
+    voice_b: str = Field(default="Puck", max_length=32)
+
+
+class StudioPayloadPatchReq(BaseModel):
+    theme_id: str | None = Field(default=None, max_length=40)
+    title: str | None = Field(default=None, max_length=120)
+    slides: list[dict[str, Any]] | None = None
+    payload_patch: dict[str, Any] | None = None
+
+
 @router.get("/api/studio/media/{filename}")
 async def api_get_studio_media(
     filename: str,
@@ -99,11 +119,109 @@ async def api_get_studio_media(
     target = (media_dir / filename).resolve()
     if not str(target).startswith(str(media_dir)) or not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="미디어 파일을 찾을 수 없습니다.")
+    lower = filename.lower()
+    if lower.endswith(".wav"):
+        media_type = "audio/wav"
+    elif lower.endswith(".mp3"):
+        media_type = "audio/mpeg"
+    else:
+        media_type = "image/png"
     return Response(
         content=target.read_bytes(),
-        media_type="image/png",
-        headers={"Cache-Control": "private, max-age=86400"},
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "Accept-Ranges": "bytes",
+        },
     )
+
+
+@router.post("/api/studio/artifacts/{artifact_id}/audio")
+async def api_synthesize_studio_audio(
+    artifact_id: str,
+    body: StudioAudioSynthReq,
+    request: Request,
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    art = await asyncio.to_thread(get_studio_artifact, db, artifact_id)
+    if not art or art.get("artifact_type") != "audio_overview":
+        raise HTTPException(status_code=404, detail="오디오 브리핑 자료를 찾을 수 없습니다.")
+    payload = dict(art.get("payload") or {})
+    dialogue = list(payload.get("dialogue") or [])
+    if not dialogue:
+        raise HTTPException(status_code=400, detail="합성할 대담 대본이 없습니다.")
+    t0 = time.perf_counter()
+    aud_res = await synthesize_podcast_audio(
+        db=db,
+        artifact_id=artifact_id,
+        dialogue=dialogue,
+        voice_a=body.voice_a,
+        voice_b=body.voice_b,
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    if not aud_res.get("audio_ready"):
+        return {
+            "ok": False,
+            "audio_ready": False,
+            "error": aud_res.get("error") or "음성 합성에 실패했습니다.",
+            "fallback": aud_res.get("fallback") or "browser_speech",
+            "artifact": art,
+        }
+    payload.update(aud_res)
+    updated = _persist_artifact_update(
+        db,
+        art,
+        payload,
+        str(art.get("markdown_text") or ""),
+        str(art.get("mode") or "offline_instant"),
+        elapsed_ms,
+    )
+    return {"ok": True, "audio_ready": True, "error": None, "artifact": updated}
+
+
+@router.patch("/api/studio/artifacts/{artifact_id}/payload")
+async def api_patch_studio_payload(
+    artifact_id: str,
+    body: StudioPayloadPatchReq,
+    request: Request,
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    db: Database = request.app.state.db
+    art = await asyncio.to_thread(get_studio_artifact, db, artifact_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="스튜디오 자료를 찾을 수 없습니다.")
+    t0 = time.perf_counter()
+    if art.get("artifact_type") == "visual_deck":
+        new_payload, new_md = apply_deck_payload_edits(
+            art,
+            {
+                "theme_id": body.theme_id,
+                "title": body.title,
+                "slides": body.slides,
+            },
+        )
+    else:
+        new_payload = dict(art.get("payload") or {})
+        allowed_keys = {"selected_format", "tone", "length", "risk_checklist", "executive_summary", "resolution_draft"}
+        for k, v in (body.payload_patch or {}).items():
+            if k in allowed_keys:
+                new_payload[k] = v
+        new_md = str(art.get("markdown_text") or "")
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    if body.title and body.title.strip():
+        updated_meta = await asyncio.to_thread(update_studio_artifact, db, artifact_id, body.title.strip(), None)
+        if updated_meta:
+            art = updated_meta
+    updated = _persist_artifact_update(
+        db,
+        art,
+        new_payload,
+        new_md,
+        str(art.get("mode") or "offline_instant"),
+        elapsed_ms,
+    )
+    return {"ok": True, "artifact": updated}
 
 
 @router.post("/api/studio/artifacts/{artifact_id}/slide-image")
@@ -315,9 +433,40 @@ async def api_export_studio_artifact(
         media = "image/svg+xml; charset=utf-8"
         ext = "svg"
     elif fmt_l == "html":
-        data = export_artifact_quiz_html(art)
+        if art.get("artifact_type") == "visual_deck":
+            data = export_deck_html(art)
+        else:
+            data = export_artifact_quiz_html(art)
         media = "text/html; charset=utf-8"
         ext = "html"
+    elif fmt_l == "pdf":
+        try:
+            if art.get("artifact_type") == "visual_deck":
+                data = await asyncio.to_thread(export_deck_pdf, art)
+            elif art.get("artifact_type") == "governance_brief":
+                data = await asyncio.to_thread(export_governance_brief_pdf, art)
+            else:
+                raise HTTPException(status_code=400, detail="이 자료 유형은 PDF 내보내기를 지원하지 않습니다.")
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        media = "application/pdf"
+        ext = "pdf"
+    elif fmt_l == "ics":
+        data = export_artifact_ics(art)
+        media = "text/calendar; charset=utf-8"
+        ext = "ics"
+    elif fmt_l == "wav":
+        payload = art.get("payload") or {}
+        fname = str(payload.get("audio_filename") or "").strip()
+        if not fname or not is_safe_media_filename(fname) or not fname.lower().endswith(".wav"):
+            raise HTTPException(status_code=404, detail="먼저 스튜디오 오디오 음성을 생성해 주세요.")
+        media_dir = get_studio_media_dir().resolve()
+        target = (media_dir / fname).resolve()
+        if not str(target).startswith(str(media_dir)) or not target.exists():
+            raise HTTPException(status_code=404, detail="먼저 스튜디오 오디오 음성을 생성해 주세요.")
+        data = target.read_bytes()
+        media = "audio/wav"
+        ext = "wav"
     else:
         raise HTTPException(status_code=400, detail=f"지원하지 않는 내보내기 형식입니다: {fmt}")
 

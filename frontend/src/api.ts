@@ -1940,4 +1940,39 @@ export const api = {
       `/api/studio/artifacts/${encodeURIComponent(artifactId)}/slide-image`,
       { method: 'POST', body: JSON.stringify(body) }
     ),
+  synthesizeStudioAudio: (
+    artifactId: string,
+    body: { voice_a?: string; voice_b?: string } = {}
+  ) =>
+    reqJson<{
+      ok: boolean;
+      audio_ready: boolean;
+      error: string | null;
+      fallback?: string;
+      artifact: StudioArtifactDetail;
+    }>(`/api/studio/artifacts/${encodeURIComponent(artifactId)}/audio`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  patchStudioPayload: (
+    artifactId: string,
+    body: {
+      theme_id?: string;
+      title?: string;
+      slides?: Array<Record<string, unknown>>;
+      payload_patch?: Record<string, unknown>;
+    }
+  ) =>
+    reqJson<{ ok: boolean; artifact: StudioArtifactDetail }>(
+      `/api/studio/artifacts/${encodeURIComponent(artifactId)}/payload`,
+      { method: 'PATCH', body: JSON.stringify(body) }
+    ),
+  fetchStudioMediaBlobUrl: async (mediaUrl: string): Promise<string> => {
+    const res = await fetch(mediaUrl, { headers: authHeaders() });
+    if (!res.ok) {
+      throw new Error(`미디어 로드 실패 (${res.status})`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
 };

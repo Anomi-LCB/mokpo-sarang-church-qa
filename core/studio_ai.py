@@ -755,6 +755,394 @@ async def enhance_studio_artifact_with_ai(
                 ms = (time.perf_counter() - t0) * 1000
                 return _persist_artifact_update(db, artifact, payload, md, f"ai:{eng}", ms)
 
+    elif atype == "timeline":
+        target_steps = 5 if length == "간결" else (12 if length == "상세" else 8)
+        tl_guide = (
+            "1. 발의·접수 → 2. 검토·심사 → 3. 공고·소집 → 4. 심의·의결 → 5. 시행·보고 5단계로 묶어 작성하세요."
+            if format_id == "procedure"
+            else (
+                "연도·개정 시점순으로 주요 연혁을 정리하세요."
+                if format_id == "history"
+                else "기한·일수·시점 흐름에 따라 실행 순서로 정리하세요."
+            )
+        )
+        prompt = f"""당신은 법규·행정 절차 타임라인 설계자입니다.
+아래 검증된 원문만을 근거로 타임라인 {target_steps}단계를 순수 JSON으로 작성하세요.
+- 형식 지침: {tl_guide}
+- 어조: {tone} / 분량: {length} / 주제: {focus_prompt or artifact.get('title', '')}
+
+[검증 원문]
+{dossier}
+
+[출력 JSON]
+{{
+  "steps": [
+    {{
+      "phase": "1. 발의·접수",
+      "timing": "30일 전",
+      "actor": "당회",
+      "heading": "단계 핵심 제목",
+      "detail": "구체적 실행 설명 (2문장 이내)",
+      "checklist_item": "실행 확인 체크 항목",
+      "cite_index": 1
+    }}
+  ]
+}}"""
+        obj, eng = await run_ai_json_task(db, prompt, timeout_sec=90)
+        raw_steps = obj.get("steps") if isinstance(obj, dict) else None
+        if isinstance(raw_steps, list) and raw_steps:
+            steps: list[dict[str, Any]] = []
+            phase_buckets: dict[str, list[int]] = {}
+            for si, rs in enumerate(raw_steps[:14], 1):
+                if not isinstance(rs, dict) or not str(rs.get("heading") or "").strip():
+                    continue
+                cite = _safe_cite(citations, rs.get("cite_index"), si - 1)
+                phase_name = str(rs.get("phase") or f"STEP {si:02d}")[:24]
+                timing = str(rs.get("timing") or "기한 확인")[:24]
+                actor = str(rs.get("actor") or cite.get("category") or "담당 기관")[:28]
+                heading = str(rs.get("heading")).strip()[:60]
+                steps.append({
+                    "step": si,
+                    "step_no": si,
+                    "phase": phase_name,
+                    "phase_idx": si,
+                    "timing": timing,
+                    "actor": actor,
+                    "action": heading,
+                    "heading": heading,
+                    "timing_badges": [timing],
+                    "authority": [actor],
+                    "detail": str(rs.get("detail") or "").strip()[:240],
+                    "checklist_item": str(rs.get("checklist_item") or f"[{timing}] {heading}")[:120],
+                    "doc_id": cite["doc_id"],
+                    "doc_title": cite["doc_title"],
+                    "page_start": cite["page_start"],
+                    "cite_idx": cite["index"],
+                })
+                phase_buckets.setdefault(phase_name, []).append(si)
+            if steps:
+                payload = dict(artifact.get("payload") or {})
+                payload["steps"] = steps
+                payload["phases"] = [{"label": k, "step_nos": v} for k, v in phase_buckets.items()]
+                payload["selected_format"] = format_id or "chronological"
+                payload["tone"] = tone
+                payload["length"] = length
+                md_lines = [f"# {artifact['title']}", ""]
+                for st in steps:
+                    md_lines.append(f"### {st['phase']} · {st['heading']} (`{st['timing']}`)")
+                    md_lines.append(f"- 소관: {st['actor']} · 근거: **{st['doc_title']} p.{st['page_start']}**")
+                    md_lines.append(f"- {st['detail']}")
+                    md_lines.append("")
+                ms = (time.perf_counter() - t0) * 1000
+                return _persist_artifact_update(db, artifact, payload, "\n".join(md_lines), f"ai:{eng}", ms)
+
+    elif atype == "matrix":
+        row_target = 5 if length == "간결" else (10 if length == "상세" else 7)
+        mx_guide = (
+            "문서 간 동일 기준의 차이와 일치점을 피벗 표로 명확히 비교하세요."
+            if format_id == "cross_doc"
+            else (
+                "실무자가 빠뜨리기 쉬운 필수 준수 요건·서식 대조표로 구성하세요."
+                if format_id == "checklist"
+                else "핵심 쟁점별로 비교 열을 발굴해 깔끔한 비교표로 구성하세요."
+            )
+        )
+        prompt = f"""당신은 법규 비교표 분석가입니다.
+아래 검증된 원문만을 근거로 피벗 비교표 {row_target}행을 순수 JSON으로 작성하세요.
+- 형식 지침: {mx_guide}
+- 어조: {tone} / 분량: {length} / 주제: {focus_prompt or artifact.get('title', '')}
+
+[검증 원문]
+{dossier}
+
+[출력 JSON]
+{{
+  "pivot_columns": ["비교 기준", "문서/구분 A", "문서/구분 B"],
+  "pivot_rows": [
+    {{
+      "criterion": "자격 · 연령",
+      "cells": ["A측 기준 요약", "B측 기준 요약"],
+      "has_diff": true,
+      "summary": "핵심 차이 1줄",
+      "cite_index": 1
+    }}
+  ]
+}}"""
+        obj, eng = await run_ai_json_task(db, prompt, timeout_sec=90)
+        raw_cols = obj.get("pivot_columns") if isinstance(obj, dict) else None
+        raw_rows = obj.get("pivot_rows") if isinstance(obj, dict) else None
+        if isinstance(raw_cols, list) and len(raw_cols) >= 2 and isinstance(raw_rows, list) and raw_rows:
+            p_cols = [str(c).strip()[:28] for c in raw_cols[:5]]
+            p_rows: list[dict[str, Any]] = []
+            for ri, rr in enumerate(raw_rows[:12]):
+                if not isinstance(rr, dict) or not str(rr.get("criterion") or "").strip():
+                    continue
+                cite = _safe_cite(citations, rr.get("cite_index"), ri)
+                raw_cells = rr.get("cells") or []
+                cells = [str(x).strip()[:160] for x in raw_cells[: len(p_cols) - 1]]
+                while len(cells) < len(p_cols) - 1:
+                    cells.append("원문 확인")
+                p_rows.append({
+                    "criterion": str(rr.get("criterion")).strip()[:36],
+                    "cells": cells,
+                    "has_diff": bool(rr.get("has_diff")),
+                    "summary": str(rr.get("summary") or "").strip()[:120],
+                    "doc_id": cite["doc_id"],
+                    "doc_title": cite["doc_title"],
+                    "page_start": cite["page_start"],
+                    "cite_idx": cite["index"],
+                })
+            if p_rows:
+                payload = dict(artifact.get("payload") or {})
+                payload["pivot_columns"] = p_cols
+                payload["pivot_rows"] = p_rows
+                payload["selected_format"] = format_id or "auto_compare"
+                payload["tone"] = tone
+                payload["length"] = length
+                md_lines = [
+                    f"# {artifact['title']}",
+                    "",
+                    "| " + " | ".join(p_cols) + " | 비고 |",
+                    "| " + " | ".join(["---"] * (len(p_cols) + 1)) + " |",
+                ]
+                for pr in p_rows:
+                    md_lines.append("| " + " | ".join([pr["criterion"], *[c.replace("|", "/") for c in pr["cells"]], "차이" if pr["has_diff"] else "일치"]) + " |")
+                ms = (time.perf_counter() - t0) * 1000
+                return _persist_artifact_update(db, artifact, payload, "\n".join(md_lines), f"ai:{eng}", ms)
+
+    elif atype == "audio_overview":
+        turn_target = 6 if length == "간결" else (14 if length == "상세" else 10)
+        aud_guide = (
+            "핵심 결론을 빠르게 짚는 3분 요약 브리핑 대담으로 작성하세요."
+            if format_id == "summary"
+            else (
+                "실무자가 자주 오해하는 쟁점과 예외를 날카롭게 질문하고 명쾌히 풀어주는 토론형으로 작성하세요."
+                if format_id == "immersive"
+                else "구글 NotebookLM처럼 자연스럽고 생동감 넘치는 2인 심층 팟캐스트 대담으로 작성하세요."
+            )
+        )
+        prompt = f"""당신은 한국어 오디오 팟캐스트 대본 작가입니다.
+아래 검증된 원문만을 근거로 두 호스트('진행자'와 '해설위원')가 주고받는 자연스러운 구어체 대담 {turn_target}턴을 순수 JSON으로 작성하세요.
+- 형식 지침: {aud_guide}
+- 어조: {tone} / 분량: {length} / 주제: {focus_prompt or artifact.get('title', '')}
+- 한 턴은 듣기 편한 2~3문장으로 구성하고, 어려운 법률 용어는 쉬운 일상 말로 풀어 주세요.
+
+[검증 원문]
+{dossier}
+
+[출력 JSON]
+{{
+  "dialogue": [
+    {{"voice_role": "host_a", "speaker": "진행자", "text": "자연스러운 구어체 대사", "cite_index": 1}},
+    {{"voice_role": "host_b", "speaker": "해설위원", "text": "자연스러운 구어체 답변", "cite_index": 1}}
+  ]
+}}"""
+        obj, eng = await run_ai_json_task(db, prompt, timeout_sec=100)
+        raw_dlg = obj.get("dialogue") if isinstance(obj, dict) else None
+        if isinstance(raw_dlg, list) and len(raw_dlg) >= 3:
+            dialogue: list[dict[str, Any]] = []
+            for di, rd in enumerate(raw_dlg[:16], 1):
+                if not isinstance(rd, dict) or not str(rd.get("text") or "").strip():
+                    continue
+                cite = _safe_cite(citations, rd.get("cite_index"), di - 1)
+                vrole = "host_a" if str(rd.get("voice_role") or "") == "host_a" or (not rd.get("voice_role") and di % 2 == 1) else "host_b"
+                dialogue.append({
+                    "turn": di,
+                    "speaker": str(rd.get("speaker") or ("진행자" if vrole == "host_a" else "해설위원"))[:20],
+                    "voice_role": vrole,
+                    "text": str(rd.get("text")).strip()[:420],
+                    "doc_id": cite["doc_id"],
+                    "doc_title": cite["doc_title"],
+                    "page_start": cite["page_start"],
+                    "cite_idx": cite["index"],
+                })
+            if len(dialogue) >= 3:
+                payload = dict(artifact.get("payload") or {})
+                payload["dialogue"] = dialogue
+                payload["estimated_minutes"] = max(1, round(sum(len(t["text"]) for t in dialogue) / 360))
+                payload["selected_format"] = format_id or "deep_dive"
+                payload["tone"] = tone
+                payload["length"] = length
+                if opts.get("synthesize_audio"):
+                    try:
+                        from core.studio_audio import synthesize_podcast_audio
+
+                        aud_res = await synthesize_podcast_audio(db, artifact["id"], dialogue)
+                        payload.update(aud_res)
+                    except Exception:
+                        pass
+                md_lines = [f"# {artifact['title']}", "", f"> 2인 AI 팟캐스트 대본 · 약 {payload['estimated_minutes']}분", ""]
+                for t in dialogue:
+                    md_lines.append(f"**{t['speaker']}** (`{t['doc_title']} p.{t['page_start']}`): {t['text']}")
+                    md_lines.append("")
+                ms = (time.perf_counter() - t0) * 1000
+                return _persist_artifact_update(db, artifact, payload, "\n".join(md_lines), f"ai:{eng}", ms)
+
+    elif atype == "mindmap":
+        branch_target = 4 if length == "간결" else (6 if length == "상세" else 5)
+        mm_guide = (
+            "원리·기준·절차·권한·예외의 개념 축으로 연결 구조를 작성하세요."
+            if format_id == "concept"
+            else (
+                "당회·공동의회·제직회·위원회 등 실행 주체별 트리 구조로 분개하세요."
+                if format_id == "action_tree"
+                else "대주제→중주제→세부 조항 3~4단계 계층으로 분개해 전체 문서 구조를 쉽게 이해하게 하세요."
+            )
+        )
+        prompt = f"""당신은 지식 구조화(마인드맵) 설계자입니다.
+아래 검증된 원문만을 근거로 가지 {branch_target}개 내외의 다단계 마인드맵을 순수 JSON으로 작성하세요.
+- 형식 지침: {mm_guide}
+- 어조: {tone} / 분량: {length} / 주제: {focus_prompt or artifact.get('title', '')}
+
+[검증 원문]
+{dossier}
+
+[출력 JSON]
+{{
+  "root_label": "중심 주제",
+  "branches": [
+    {{
+      "label": "대주제",
+      "category": "분류 태그",
+      "children": [
+        {{
+          "label": "중주제 (완전한 제목)",
+          "relation_tag": "근거",
+          "detail": "핵심 설명 1~2문장",
+          "sub_items": ["세부 항목 1", "세부 항목 2"],
+          "cite_index": 1
+        }}
+      ]
+    }}
+  ]
+}}"""
+        obj, eng = await run_ai_json_task(db, prompt, timeout_sec=95)
+        raw_brs = obj.get("branches") if isinstance(obj, dict) else None
+        if isinstance(raw_brs, list) and raw_brs:
+            branches: list[dict[str, Any]] = []
+            for bi, rb in enumerate(raw_brs[:7], 1):
+                if not isinstance(rb, dict) or not str(rb.get("label") or "").strip():
+                    continue
+                kids: list[dict[str, Any]] = []
+                for ki, rc in enumerate((rb.get("children") or [])[:6], 1):
+                    if not isinstance(rc, dict) or not str(rc.get("label") or "").strip():
+                        continue
+                    cite = _safe_cite(citations, rc.get("cite_index"), bi + ki - 2)
+                    kids.append({
+                        "id": f"ai_node_{bi}_{ki}",
+                        "label": str(rc.get("label")).strip()[:44],
+                        "relation_tag": str(rc.get("relation_tag") or "근거")[:10],
+                        "detail": str(rc.get("detail") or "").strip()[:200],
+                        "sub_items": [str(x).strip()[:90] for x in (rc.get("sub_items") or [])[:4] if str(x).strip()],
+                        "doc_id": cite["doc_id"],
+                        "doc_title": cite["doc_title"],
+                        "page_start": cite["page_start"],
+                        "cite_idx": cite["index"],
+                    })
+                if kids:
+                    branches.append({
+                        "id": f"ai_branch_{bi}",
+                        "label": str(rb.get("label")).strip()[:40],
+                        "category": str(rb.get("category") or "주제")[:16],
+                        "doc_id": kids[0]["doc_id"],
+                        "page_count": len(kids),
+                        "children": kids,
+                    })
+            if branches:
+                payload = dict(artifact.get("payload") or {})
+                root_lbl = str(obj.get("root_label") or focus_prompt or artifact["title"])[:38]
+                payload["root"] = {"id": "root", "label": root_lbl, "doc_count": len(branches), "branches": branches}
+                payload["selected_format"] = format_id or "drilldown"
+                payload["tone"] = tone
+                payload["length"] = length
+                md_lines = [f"# {artifact['title']}", "", f"- **{root_lbl}**"]
+                for br in branches:
+                    md_lines.append(f"  - **{br['label']}** ({br['category']})")
+                    for kd in br["children"]:
+                        md_lines.append(f"    - [{kd['relation_tag']}] {kd['label']} (p.{kd['page_start']}): {kd['detail']}")
+                ms = (time.perf_counter() - t0) * 1000
+                return _persist_artifact_update(db, artifact, payload, "\n".join(md_lines), f"ai:{eng}", ms)
+
+    elif atype == "governance_brief":
+        gb_guide = (
+            "복수 대안(A/B/C안)의 장단점·법규 정합성·권고안을 선명하게 비교하는 의사결정 메모로 작성하세요."
+            if format_id == "decision_memo"
+            else (
+                "정족수·기한·사전 공고·서식 누락 점검에 집중한 규정 준수 보고서로 작성하세요."
+                if format_id == "compliance"
+                else "대통령실 국무회의 보고서처럼 어렵지 않고 간결하며 품격 있는 1페이지 결재 요약 문서로 작성하세요."
+            )
+        )
+        prompt = f"""당신은 최고 수준의 기관 행정 수석 비서관입니다.
+아래 검증된 원문만을 근거로 당회·제직회 공식 보고서를 순수 JSON으로 작성하세요.
+- 형식 지침: {gb_guide}
+- 어조: {tone} / 분량: {length} / 안건: {focus_prompt or artifact.get('title', '')}
+- 법률 용어는 누구나 10초 만에 이해할 수 있게 평이하고 정확한 한국어로 정리하세요.
+
+[검증 원문]
+{dossier}
+
+[출력 JSON]
+{{
+  "executive_summary": "전체 보고 3문장 요약",
+  "executive_box": {{
+    "purpose": "보고 목적 1문장",
+    "key_decision": "핵심 의결 사항 1문장",
+    "expected_impact": "기대 효과 1문장"
+  }},
+  "options_comparison": [
+    {{"option": "A안 · 원안 의결", "summary": "요지", "pros": "장점", "cons": "유의사항", "recommended": true}},
+    {{"option": "B안 · 조건부 보완", "summary": "요지", "pros": "장점", "cons": "유의사항", "recommended": false}}
+  ],
+  "resolution_draft": "[의결 주문(안)] ...",
+  "risk_checklist": ["점검 1", "점검 2", "점검 3", "점검 4"]
+}}"""
+        obj, eng = await run_ai_json_task(db, prompt, timeout_sec=100)
+        if isinstance(obj, dict) and str(obj.get("executive_summary") or "").strip():
+            payload = dict(artifact.get("payload") or {})
+            payload["executive_summary"] = str(obj.get("executive_summary")).strip()[:500]
+            if isinstance(obj.get("executive_box"), dict):
+                eb = obj["executive_box"]
+                payload["executive_box"] = {
+                    "purpose": str(eb.get("purpose") or "").strip()[:220],
+                    "key_decision": str(eb.get("key_decision") or "").strip()[:220],
+                    "expected_impact": str(eb.get("expected_impact") or "").strip()[:220],
+                }
+            if isinstance(obj.get("options_comparison"), list) and obj["options_comparison"]:
+                payload["options_comparison"] = [
+                    {
+                        "option": str(o.get("option") or f"대안 {i + 1}")[:40],
+                        "summary": str(o.get("summary") or "")[:160],
+                        "pros": str(o.get("pros") or "")[:120],
+                        "cons": str(o.get("cons") or "")[:120],
+                        "recommended": bool(o.get("recommended")),
+                    }
+                    for i, o in enumerate(obj["options_comparison"][:4])
+                    if isinstance(o, dict)
+                ]
+            if str(obj.get("resolution_draft") or "").strip():
+                payload["resolution_draft"] = str(obj.get("resolution_draft")).strip()[:400]
+            if isinstance(obj.get("risk_checklist"), list) and obj["risk_checklist"]:
+                payload["risk_checklist"] = [str(x).strip()[:160] for x in obj["risk_checklist"][:6] if str(x).strip()]
+            payload["selected_format"] = format_id or "presidential"
+            payload["tone"] = tone
+            payload["length"] = length
+            md_lines = [
+                f"# {artifact['title']}",
+                "",
+                "## 1. 핵심 요약",
+                payload["executive_summary"],
+                "",
+                "## 2. 대안 비교 검토",
+            ]
+            for opt in payload.get("options_comparison") or []:
+                md_lines.append(f"- **{opt['option']}**: {opt['summary']} (장점: {opt['pros']} / 유의: {opt['cons']})")
+            md_lines.extend(["", "## 3. 의결 주문(안)", f"> {payload.get('resolution_draft', '')}", "", "## 4. 사전 점검 체크리스트"])
+            for ck in payload.get("risk_checklist") or []:
+                md_lines.append(f"- [ ] {ck}")
+            ms = (time.perf_counter() - t0) * 1000
+            return _persist_artifact_update(db, artifact, payload, "\n".join(md_lines), f"ai:{eng}", ms)
+
     elif atype == "visual_deck":
         from core.ppt_architect import enhance_flagship_deck_with_ai
 

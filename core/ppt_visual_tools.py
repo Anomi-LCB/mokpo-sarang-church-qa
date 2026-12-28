@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from core.config import get_base_dir
 
-_FILENAME_SAFE_RE = re.compile(r"^[A-Za-z0-9_.-]+\.png$")
+_FILENAME_SAFE_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(?:png|wav|mp3)$")
 _DEADLINE_RE = re.compile(
     r"(\d+\s*(?:일|주|개월|년)\s*(?:이내|전|이상|이하|간|마다)?|만\s*\d+\s*세\s*(?:이상|이하|미만)?|"
     r"\d+분의\s*\d+\s*(?:이상)?|과반수|3분의\s*2|재적\s*과반수|출석\s*과반수)"
