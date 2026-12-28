@@ -71,6 +71,7 @@ import { ConfirmModal } from './ConfirmModal';
 import { QualityAuditModal } from './QualityAuditModal';
 import { StdConfigModal } from './StdConfigModal';
 import { StdDiffModal, StdManuscriptEditorModal } from './StdManuscriptEditorModal';
+import { SubmissionExplorerPane } from './std/SubmissionExplorerPane';
 import { StdProposalCompareModal } from './StdProposalCompareModal';
 import { StdBlastRadiusModal } from './std/StdBlastRadiusModal';
 import { StdCreateBoardModal } from './std/StdCreateBoardModal';
@@ -609,41 +610,68 @@ export const StandardizationWorkspace: React.FC<Props> = ({
         subFiles.some((f) => isZipFile(f.name) || Boolean(getQueuedRelPath(f)));
 
       if (useBulkEndpoint) {
+        const hasZip = subFiles.some((f) => isZipFile(f.name));
         const totalSelected = subFiles.length;
         const totalChunks = Math.max(1, Math.ceil(totalSelected / STD_UPLOAD_CHUNK_SIZE));
-        let lastRes: Awaited<ReturnType<typeof api.stdBulkSubmit>> | null = null;
+        let finalJobId = '';
         let totalQueued = 0;
         let totalSkipped = 0;
         const mergedSkipped: Array<{ path: string; reason: string }> = [];
 
-        for (let ci = 0; ci < totalChunks; ci++) {
-          const slice = subFiles.slice(ci * STD_UPLOAD_CHUNK_SIZE, (ci + 1) * STD_UPLOAD_CHUNK_SIZE);
-          setUploadProgressText(
-            totalChunks > 1
-              ? `대량 파일 배치 ${ci + 1}/${totalChunks} 전송 중 (${Math.min((ci + 1) * STD_UPLOAD_CHUNK_SIZE, totalSelected)}/${totalSelected}건)...`
-              : `대량 파일 ${totalSelected}건 전송 중...`
-          );
-          const fd = new FormData();
-          const relPaths: string[] = [];
-          for (const f of slice) {
-            fd.append('files', f);
-            relPaths.push(getQueuedRelPath(f) || f.name);
+        if (!hasZip && totalSelected > 1) {
+          // LV.14: Unified Single-Session Streaming Upload (1 job for up to 3,000 files!)
+          const sess = await api.stdCreateUploadSession(activeBoardId, {
+            total_expected: totalSelected,
+            use_ai: bulkAiMode === 'ai',
+            skip_duplicates: bulkSkipDuplicates,
+          });
+          for (let ci = 0; ci < totalChunks; ci++) {
+            const slice = subFiles.slice(ci * STD_UPLOAD_CHUNK_SIZE, (ci + 1) * STD_UPLOAD_CHUNK_SIZE);
+            setUploadProgressText(
+              `통합 세션 전송 ${ci + 1}/${totalChunks} (${Math.min((ci + 1) * STD_UPLOAD_CHUNK_SIZE, totalSelected)}/${totalSelected}건)...`
+            );
+            const relPaths = slice.map((f) => getQueuedRelPath(f) || f.name);
+            const chunkRes = await api.stdUploadSessionChunk(sess.session_id, slice, relPaths, ci);
+            totalQueued = chunkRes.total_staged;
+            totalSkipped += chunkRes.skipped_count;
           }
-          fd.append('relative_paths_json', JSON.stringify(relPaths));
-          fd.append('notes', subNotes.trim());
-          fd.append('ai_mode', bulkAiMode);
-          fd.append('skip_duplicates', bulkSkipDuplicates ? 'true' : 'false');
+          const committed = await api.stdCommitUploadSession(sess.session_id);
+          finalJobId = committed.job_id;
+          totalQueued = committed.total;
+          totalSkipped = committed.skipped_count;
+          for (const sk of committed.skipped_items || []) {
+            if (mergedSkipped.length < 50) mergedSkipped.push({ path: sk.name, reason: sk.reason });
+          }
+        } else {
+          for (let ci = 0; ci < totalChunks; ci++) {
+            const slice = subFiles.slice(ci * STD_UPLOAD_CHUNK_SIZE, (ci + 1) * STD_UPLOAD_CHUNK_SIZE);
+            setUploadProgressText(
+              totalChunks > 1
+                ? `대량 파일 배치 ${ci + 1}/${totalChunks} 전송 중 (${Math.min((ci + 1) * STD_UPLOAD_CHUNK_SIZE, totalSelected)}/${totalSelected}건)...`
+                : `대량 파일 ${totalSelected}건 전송 중...`
+            );
+            const fd = new FormData();
+            const relPaths: string[] = [];
+            for (const f of slice) {
+              fd.append('files', f);
+              relPaths.push(getQueuedRelPath(f) || f.name);
+            }
+            fd.append('relative_paths_json', JSON.stringify(relPaths));
+            fd.append('notes', subNotes.trim());
+            fd.append('ai_mode', bulkAiMode);
+            fd.append('skip_duplicates', bulkSkipDuplicates ? 'true' : 'false');
 
-          const res = await api.stdBulkSubmit(activeBoardId, fd);
-          lastRes = res;
-          totalQueued += res.queued;
-          totalSkipped += res.skipped_count;
-          if (mergedSkipped.length < 50 && res.skipped_items?.length) {
-            mergedSkipped.push(...res.skipped_items.slice(0, 50 - mergedSkipped.length));
+            const res = await api.stdBulkSubmit(activeBoardId, fd);
+            finalJobId = res.job_id;
+            totalQueued += res.queued;
+            totalSkipped += res.skipped_count;
+            if (mergedSkipped.length < 50 && res.skipped_items?.length) {
+              mergedSkipped.push(...res.skipped_items.slice(0, 50 - mergedSkipped.length));
+            }
           }
         }
 
-        if (!lastRes) return;
+        if (!finalJobId) return;
         setSubTitle('');
         setSubNotes('');
         setSubFiles([]);
@@ -652,7 +680,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
         if (folderRef.current) folderRef.current.value = '';
         setShowSkippedDetails(false);
         setBulkJob({
-          id: lastRes.job_id,
+          id: finalJobId,
           status: 'running',
           progress: 0,
           processed: 0,
@@ -665,11 +693,11 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           current_file: '',
           message:
             totalChunks > 1
-              ? `총 ${totalQueued}건 (${totalChunks}개 배치) 무손실 최적화 처리 시작...`
+              ? `총 ${totalQueued}건 통합 세션 병렬 처리 시작...`
               : `대량 자료 ${totalQueued}건 처리 시작 (제외/미지원 ${totalSkipped}건)...`,
           error: '',
         });
-        pollBulkJob(lastRes.job_id, activeBoardId);
+        pollBulkJob(finalJobId, activeBoardId);
         return;
       }
 
@@ -1107,7 +1135,25 @@ export const StandardizationWorkspace: React.FC<Props> = ({
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(_buildCompilePayload()),
       });
-      if (!res.ok || !res.body) throw new Error(`편찬 요청 오류 (${res.status})`);
+      if (!res.ok || !res.body) {
+        if (res.status === 409) {
+          const gateB64 = res.headers.get('X-Lexia-Gate-Detail');
+          if (gateB64) {
+            try {
+              const bin = Uint8Array.from(atob(gateB64), (c) => c.charCodeAt(0));
+              const decoded = JSON.parse(new TextDecoder().decode(bin)) as { code?: string; message?: string; current_voters?: number; quorum_target?: number; cluster_title?: string };
+              setSubTab('voting');
+              throw new Error(decoded.message || '정족수 미달 또는 투표 동률로 편찬이 보류되었습니다.');
+            } catch (parseErr) {
+              if (parseErr instanceof Error && parseErr.message) throw parseErr;
+            }
+          }
+          const errBody = await res.json().catch(() => null);
+          setSubTab('voting');
+          throw new Error(String(errBody?.detail || '정족수 미달 또는 투표 동률로 편찬이 보류되었습니다.'));
+        }
+        throw new Error(`편찬 요청 오류 (${res.status})`);
+      }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -1878,6 +1924,30 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           {pendingForCurrentBoard[0].submission_title}: {pendingForCurrentBoard[0].reason}
                         </p>
                       </div>
+                    )}
+
+                    {/* LV.14: FTS5 Server-Paginated Explorer for large boards (auto-shown >= 25 items) */}
+                    {detail.submissions.length >= 25 && (
+                      <SubmissionExplorerPane
+                        boardId={activeBoardId}
+                        refreshTick={detail.submissions.length}
+                        canManage={canManageBoard}
+                        onInspect={(subId) => {
+                          const target = detail.submissions.find((item) => item.id === subId);
+                          if (target) void handleToggleExpandSub(target);
+                        }}
+                        onAnalyzeSelected={(ids) => void handleBulkAnalyzeSelected(ids)}
+                        onDeleteSelected={(ids) => {
+                          setConfirmBulkDelete({
+                            ids,
+                            title: `선택한 자료 ${ids.length}건 삭제`,
+                            description: `${ids
+                              .slice(0, 3)
+                              .map((id) => detail.submissions.find((s) => s.id === id)?.title || id)
+                              .join(', ')}${ids.length > 3 ? ` 외 ${ids.length - 3}건` : ''} 자료를 삭제합니다.`,
+                          });
+                        }}
+                      />
                     )}
 
                     {/* Collapsible Bulk File / Folder / ZIP Drag & Drop Upload Composer */}
@@ -3687,6 +3757,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
       {/* 2-Stage Manuscript Draft Editor Modal */}
       {draftSession && (
         <StdManuscriptEditorModal
+          boardId={activeBoardId}
           versionLabel={draftSession.version_label}
           initialManuscript={draftSession.manuscript}
           lawAudit={draftSession.law_audit}

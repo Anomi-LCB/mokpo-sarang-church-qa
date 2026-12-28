@@ -338,21 +338,39 @@ def _build_cluster_corpus_map(submissions: list[dict[str, Any]]) -> list[dict[st
             key=lambda x: len((x.get("extracted_text") or "").strip()),
             reverse=True,
         )
+        # Preserve sibling deltas from files #5..N via MinHash/LSH family collapse (zero silent drop!)
+        delta_notes: list[str] = []
+        if len(ranked) > 4:
+            try:
+                from core.std_optimizer import collapse_near_duplicate_families
+
+                fam_res = collapse_near_duplicate_families(ranked)
+                for fam in fam_res.get("families", []):
+                    for d in fam.get("unique_deltas", []):
+                        if d not in delta_notes and len(delta_notes) < 20:
+                            delta_notes.append(d)
+            except Exception:
+                pass
         summaries = [
             f"- {x['title']} ({x.get('file_name') or '직접작성'}): {(x.get('ai_summary') or x.get('notes') or '')[:160]}"
-            for x in ranked[:12]
+            for x in ranked[:20]
         ]
+        if delta_notes:
+            summaries.append(f"- [추가 차이점 보존 {len(delta_notes)}건] " + " ; ".join(delta_notes[:8]))
         excerpts = [
             f"[{x['title']}]\n{((x.get('extracted_text') or x.get('notes') or '').strip())[:700]}"
-            for x in ranked[:4]
+            for x in ranked[:6]
             if (x.get("extracted_text") or x.get("notes") or "").strip()
         ]
+        if delta_notes:
+            excerpts.append("[클러스터 내 비대표 파일 핵심 수치·예외 차이점]\n" + "\n".join(f"- {d}" for d in delta_notes[:12]))
         clusters.append(
             {
                 "cluster_key": key,
                 "total_count": len(g["items"]),
                 "unique_count": len(g["unique_items"]),
                 "duplicate_count": g["duplicate_count"],
+                "sibling_deltas": delta_notes,
                 "titles": [str(x["title"]) for x in g["items"]],
                 "file_names": [str(x.get("file_name") or "직접작성") for x in g["items"]],
                 "tags": g["tags"],
@@ -365,14 +383,34 @@ def _build_cluster_corpus_map(submissions: list[dict[str, Any]]) -> list[dict[st
     return clusters
 
 
-def run_v4_law_conflict_audit(
+def _classify_normative_tier(doc_title: str = "", category: str = "", priority: int = 50) -> tuple[int, str]:
+    hay = f"{category} {doc_title}"
+    if priority >= 85 or "헌법" in hay:
+        return (1, "1등급 · 교단 헌법")
+    if priority >= 75 or "정관" in hay:
+        return (2, "2등급 · 개교회 정관")
+    if priority >= 65 or "세칙" in hay:
+        return (3, "3등급 · 시행세칙")
+    return (4, "4등급 · 부서 내규·초안")
+
+
+_QUORUM_NORM_RE = re.compile(r"(3분의\s*2|2/3|만장일치|전원\s*동의|재적\s*과반수|출석\s*과반수|과반수)")
+_AGE_NORM_RE = re.compile(r"만\s*(\d{2})\s*세\s*(이상|이하|미만)?")
+
+
+def validate_normative_hierarchy(
     db: Database,
     board: dict[str, Any],
     submissions: list[dict[str, Any]],
     vote_summary: list[dict[str, Any]],
     manuscript: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Cross-audit draft materials (and edited manuscript clauses) against superior church laws (총회헌법 > 정관 > 시행세칙)."""
+    """Explicit 4-tier normative hierarchy validator (헌법 > 정관 > 시행세칙 > 부서내규·초안).
+
+    Audits manuscript articles (when present) and draft corpus across 4 structured rule types:
+    quorum, deadline, age_qualification, and authority.
+    """
+    article_entries: list[tuple[str, str]] = []
     ms_texts: list[str] = []
     if isinstance(manuscript, dict):
         if manuscript.get("title"):
@@ -385,7 +423,16 @@ def run_v4_law_conflict_audit(
             ms_texts.append(str(ch.get("title") or ""))
             for art in ch.get("articles") or []:
                 if isinstance(art, dict):
-                    ms_texts.append(f"{art.get('number', '')} {art.get('title', '')} {art.get('body', '')}")
+                    art_ref = f"{art.get('number', '')} {art.get('title', '')}".strip()
+                    art_body = " ".join(
+                        [
+                            str(art.get("body") or ""),
+                            " ".join(str(p) for p in (art.get("points") or [])),
+                        ]
+                    ).strip()
+                    ms_texts.append(f"{art_ref} {art_body}")
+                    if art_body:
+                        article_entries.append((art_ref or "초안 조항", art_body))
 
     query_seed = (
         f"{board['title']} {board['category']} "
@@ -395,7 +442,10 @@ def run_v4_law_conflict_audit(
         + " "
         + " ".join(ms_texts[:8])
     ).strip()
-    law_retrieval = retrieve(db, DEFAULT_NOTEBOOK_ID, query_seed, None, 7)
+    law_retrieval = retrieve(db, DEFAULT_NOTEBOOK_ID, query_seed, None, 8)
+    if not law_retrieval.chunks:
+        focused_seed = f"{board['title']} {board['category']}".strip()
+        law_retrieval = retrieve(db, DEFAULT_NOTEBOOK_ID, focused_seed, None, 8)
 
     draft_blob = "\n".join(
         [board.get("title", ""), board.get("description", "")]
@@ -403,43 +453,95 @@ def run_v4_law_conflict_audit(
         + [(s.get("notes") or "") + "\n" + (s.get("extracted_text") or "")[:600] for s in submissions[:150]]
         + ms_texts
     )
+    if not article_entries and draft_blob.strip():
+        article_entries.append(("게시글 초안 종합", draft_blob[:4000]))
+
     draft_nums = {re.sub(r"\s+", "", m.group(0)) for m in _NUM_RULE_RE.finditer(draft_blob)}
+    draft_quorums = {re.sub(r"\s+", "", m.group(0)) for m in _QUORUM_NORM_RE.finditer(draft_blob)}
+    draft_ages = {int(m.group(1)) for m in _AGE_NORM_RE.finditer(draft_blob)}
     draft_auths = {t for t in _AUTH_TERMS if t in draft_blob}
 
     law_audit: list[dict[str, Any]] = []
-    for ch in law_retrieval.chunks[:6]:
+    for ch in law_retrieval.chunks[:8]:
         loc = f"p.{ch['page_start']}"
         sec = " / ".join(x for x in (ch.get("section_path", ""), ch.get("heading", "")) if x)
         law_text = ch.get("parent_content") or ch.get("content") or ""
+        tier_num, tier_label = _classify_normative_tier(
+            str(ch.get("doc_title") or ""),
+            str(ch.get("category") or ""),
+            int(ch.get("priority") or 50),
+        )
         law_nums = {re.sub(r"\s+", "", m.group(0)) for m in _NUM_RULE_RE.finditer(law_text)}
+        law_quorums = {re.sub(r"\s+", "", m.group(0)) for m in _QUORUM_NORM_RE.finditer(law_text)}
+        law_ages = {int(m.group(1)) for m in _AGE_NORM_RE.finditer(law_text)}
         law_auths = {t for t in _AUTH_TERMS if t in law_text}
 
+        # Find best matching draft article by lexical overlap
+        best_ref = article_entries[0][0] if article_entries else "초안"
+        best_ov = 0
+        for a_ref, a_body in article_entries:
+            ov = sum(1 for tok in (law_auths | law_nums) if tok in a_body)
+            if ov > best_ov:
+                best_ov = ov
+                best_ref = a_ref
+
         status = "정합 확인"
+        severity = "pass"
+        rule_type = "general"
+        higher_rule = ""
+        draft_rule = ""
+        remediation = ""
         reasons: list[str] = []
 
-        # Compare concrete numeric rules sharing same unit (e.g., 7일 vs 3일, 2/3 vs 과반수)
-        if law_nums and draft_nums:
+        # 1. Quorum conflict (highest severity!)
+        if law_quorums and draft_quorums:
+            norm_l = {"3분의2" if ("2/3" in x or "3분의2" in x) else x for x in law_quorums}
+            norm_d = {"3분의2" if ("2/3" in x or "3분의2" in x) else x for x in draft_quorums}
+            if not (norm_l & norm_d):
+                status = "충돌 주의"
+                severity = "critical"
+                rule_type = "quorum"
+                higher_rule = ", ".join(sorted(law_quorums)[:2])
+                draft_rule = ", ".join(sorted(draft_quorums)[:2])
+                remediation = f"상위 규범({tier_label})의 정족수 기준({higher_rule})에 맞춰 초안 조항을 조정하세요."
+                reasons.append(f"의결 정족수 차이 감지 — 상위 법규({higher_rule}) vs 초안({draft_rule})")
+
+        # 2. Age qualification conflict
+        if severity == "pass" and law_ages and draft_ages and not (law_ages & draft_ages):
+            status = "충돌 주의"
+            severity = "critical"
+            rule_type = "age_qualification"
+            higher_rule = f"만 {min(law_ages)}세"
+            draft_rule = f"만 {min(draft_ages)}세"
+            remediation = f"상위 법규 연령 요건({higher_rule})보다 완화되거나 상이하지 않도록 일치시키세요."
+            reasons.append(f"연령 자격 차이 감지 — 상위 법규({higher_rule}) vs 초안({draft_rule})")
+
+        # 3. Concrete deadline / numeric rule conflict
+        if severity == "pass" and law_nums and draft_nums:
             for unit in ("일", "개월", "년", "만원", "원", "%"):
                 l_u = {n for n in law_nums if n.endswith(unit)}
                 d_u = {n for n in draft_nums if n.endswith(unit)}
                 if l_u and d_u and not (l_u & d_u):
                     status = "충돌 주의"
-                    reasons.append(
-                        f"수치·기한 차이 감지 — 상위 법규({', '.join(sorted(l_u)[:2])}) vs 초안({', '.join(sorted(d_u)[:2])})"
-                    )
+                    severity = "warning"
+                    rule_type = "deadline" if unit in ("일", "개월", "년") else "numeric"
+                    higher_rule = ", ".join(sorted(l_u)[:2])
+                    draft_rule = ", ".join(sorted(d_u)[:2])
+                    remediation = f"'{unit}' 단위 기준({draft_rule})이 상위 법규({higher_rule})와 충돌하지 않는지 확인하세요."
+                    reasons.append(f"수치·기한 차이 감지 — 상위 법규({higher_rule}) vs 초안({draft_rule})")
                     break
-            quorum_l = {n for n in law_nums if n in ("2/3", "3분의2", "과반수", "만장일치")}
-            quorum_d = {n for n in draft_nums if n in ("2/3", "3분의2", "과반수", "만장일치")}
-            if quorum_l and quorum_d and not (quorum_l & quorum_d):
-                status = "충돌 주의"
-                reasons.append(f"의결 정족수 차이 감지 — 상위 법규({', '.join(quorum_l)}) vs 초안({', '.join(quorum_d)})")
 
-        # Check whether superior law requires higher authority (당회/제직회/공동의회/노회) not referenced in draft
+        # 4. Authority body omission check
         critical_auths = {"공동의회", "노회", "당회", "제직회", "당회장"}
         missing_auths = (law_auths & critical_auths) - draft_auths
-        if status == "정합 확인" and missing_auths and draft_blob.strip():
+        if severity == "pass" and missing_auths and draft_blob.strip():
             status = "보완 권고"
-            reasons.append(f"상위 조항의 의결·결재 주체({', '.join(sorted(missing_auths)[:2])}) 명시 권장")
+            severity = "info"
+            rule_type = "authority"
+            higher_rule = ", ".join(sorted(missing_auths)[:2])
+            draft_rule = ", ".join(sorted(draft_auths)[:2]) or "미명시"
+            remediation = f"상위 조항의 필수 의결·결재 주체({higher_rule})를 초안에 명시할 것을 권장합니다."
+            reasons.append(f"상위 조항의 의결·결재 주체({higher_rule}) 명시 권장")
 
         snippet = ch["content"][:140].replace("\n", " ").strip()
         note_head = " · ".join(reasons) + " | " if reasons else ""
@@ -448,9 +550,58 @@ def run_v4_law_conflict_audit(
                 "source": f"{ch['doc_title']} ({loc})",
                 "status": status,
                 "note": f"{note_head}[{sec or '관련 조항'}] {snippet}...",
+                "severity": severity,
+                "rule_type": rule_type,
+                "tier_num": tier_num,
+                "tier_higher": tier_label,
+                "tier_lower": "4등급 · 부서 내규·초안",
+                "article_ref": best_ref,
+                "higher_law_rule": higher_rule,
+                "draft_rule": draft_rule,
+                "remediation": remediation,
             }
         )
+    sev_order = {"critical": 0, "warning": 1, "info": 2, "pass": 3}
+    law_audit.sort(key=lambda x: (sev_order.get(x["severity"], 9), x["tier_num"]))
     return law_audit
+
+
+def run_v4_law_conflict_audit(
+    db: Database,
+    board: dict[str, Any],
+    submissions: list[dict[str, Any]],
+    vote_summary: list[dict[str, Any]],
+    manuscript: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Backwards-compatible entry point delegating to the Lv.14 4-tier normative validator."""
+    return validate_normative_hierarchy(db, board, submissions, vote_summary, manuscript=manuscript)
+
+
+def render_manuscript_preview_html(
+    db: Database,
+    board: dict[str, Any],
+    manuscript: dict[str, Any],
+    law_audit: list[dict[str, Any]],
+    version_label: str = "v1.0-preview",
+    approval_slots: list[str] | None = None,
+) -> str:
+    """Render an in-memory A4 HTML preview of the edited manuscript with zero disk writes."""
+    from core.church_profile import load_church_profile
+
+    cfg = load_std_config(db)
+    church_name = str(load_church_profile(db).get("church_name") or "교회").strip()
+    slots = approval_slots or ["기안", "검토", "서기", "당회장"]
+    return _render_publication_html(
+        board=board,
+        manuscript=manuscript,
+        law_audit=law_audit or [],
+        vote_summary=[],
+        version_label=version_label,
+        created_by=f"{church_name} 미리보기",
+        pdf_template=cfg.get("pdf_template"),
+        approval_preset={"name": "실시간 미리보기 결재선", "slots": slots},
+        image_attachments=[],
+    )
 
 
 def _resolve_pdf_template(pdf_template: dict[str, Any] | None) -> dict[str, Any]:
@@ -1898,6 +2049,27 @@ def _build_offline_manuscript(
             }
         )
 
+    # Zero-truncation rollup for clusters #41..N so no submitted classification is silently dropped
+    overflow_clusters = clusters[40:]
+    if overflow_clusters:
+        ov_total = sum(c["total_count"] for c in overflow_clusters)
+        ov_points = [
+            f"{c['cluster_key']} ({c['total_count']}건): {', '.join(c['titles'][:3])}"
+            + (f" 외 {len(c['titles']) - 3}건" if len(c["titles"]) > 3 else "")
+            for c in overflow_clusters[:30]
+        ]
+        if len(overflow_clusters) > 30:
+            ov_points.append(f"외 {len(overflow_clusters) - 30}개 추가 분류")
+        sub_articles.append(
+            {
+                "number": f"제{art_base + len(sub_articles)}조",
+                "title": "보조·기타 수합 분류 종합 요약",
+                "body": f"상위 40개 주요 주제 외 추가로 수합된 {len(overflow_clusters)}개 분류(총 {ov_total}건)의 핵심 목록을 누락 없이 반영한다.",
+                "points": ov_points,
+                "practical_tip": f"추가 수합 {len(overflow_clusters)}개 분류 · {ov_total}건 전수 포함",
+            }
+        )
+
     if adopted_articles:
         chapters.append(
             {
@@ -2105,6 +2277,12 @@ async def generate_committee_draft_stream(
             return base_digest + (f"대표 발췌 요약: {cl['excerpts_text'][:400]}" if cl["excerpts_text"] else "")
 
         mapped_digests = await asyncio.gather(*(_map_cluster(c) for c in clusters[:40]))
+        if len(clusters) > 40:
+            ov_lines = [
+                f"- {c['cluster_key']} ({c['total_count']}건): {', '.join(c['titles'][:2])}"
+                for c in clusters[40:]
+            ]
+            mapped_digests.append("[보조·기타 수합 분류 종합 요약 (누락 방지)]\n" + "\n".join(ov_lines[:40]))
         materials_text = "\n\n".join(mapped_digests)
     votes_text = "\n\n".join(
         f"[투표 채택안: {v['cluster_title']} — {v['adopted_label']} ({v['votes']}/{v['total_votes']}표)]\n{v['adopted_content'][:900]}"

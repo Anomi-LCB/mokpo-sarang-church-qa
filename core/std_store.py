@@ -277,6 +277,88 @@ class StandardizationStore:
             self._has_grp = bool(
                 conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collab_groups'").fetchone()
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS std_upload_sessions (
+                    id TEXT PRIMARY KEY,
+                    board_id TEXT NOT NULL,
+                    created_by TEXT NOT NULL DEFAULT '',
+                    use_ai INTEGER NOT NULL DEFAULT 0,
+                    skip_duplicates INTEGER NOT NULL DEFAULT 1,
+                    total_expected INTEGER NOT NULL DEFAULT 0,
+                    chunks_received INTEGER NOT NULL DEFAULT 0,
+                    staged_files_json TEXT NOT NULL DEFAULT '[]',
+                    skipped_items_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    job_id TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS std_submissions_fts USING fts5(
+                    submission_id UNINDEXED,
+                    board_id UNINDEXED,
+                    title,
+                    file_name,
+                    notes,
+                    ai_summary,
+                    ai_cluster_key,
+                    extracted_text,
+                    tokenize='unicode61'
+                )
+                """
+            )
+            fts_cnt = conn.execute("SELECT COUNT(*) FROM std_submissions_fts").fetchone()[0]
+            sub_cnt = conn.execute("SELECT COUNT(*) FROM std_submissions").fetchone()[0]
+            if fts_cnt == 0 and sub_cnt > 0:
+                conn.execute(
+                    """
+                    INSERT INTO std_submissions_fts(
+                        submission_id, board_id, title, file_name, notes,
+                        ai_summary, ai_cluster_key, extracted_text
+                    )
+                    SELECT id, board_id, title, file_name, notes,
+                           ai_summary, ai_cluster_key, SUBSTR(extracted_text, 1, 16000)
+                    FROM std_submissions
+                    """
+                )
+
+    @staticmethod
+    def _sync_submission_fts(conn: sqlite3.Connection, sub_id: str) -> None:
+        conn.execute("DELETE FROM std_submissions_fts WHERE submission_id = ?", (sub_id,))
+        row = conn.execute(
+            """
+            SELECT id, board_id, title, file_name, notes, ai_summary, ai_cluster_key, extracted_text
+            FROM std_submissions WHERE id = ?
+            """,
+            (sub_id,),
+        ).fetchone()
+        if row:
+            conn.execute(
+                """
+                INSERT INTO std_submissions_fts(
+                    submission_id, board_id, title, file_name, notes,
+                    ai_summary, ai_cluster_key, extracted_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row["id"],
+                    row["board_id"],
+                    row["title"] or "",
+                    row["file_name"] or "",
+                    row["notes"] or "",
+                    row["ai_summary"] or "",
+                    row["ai_cluster_key"] or "",
+                    (row["extracted_text"] or "")[:16000],
+                ),
+            )
+
+    @staticmethod
+    def _delete_submission_fts(conn: sqlite3.Connection, sub_id: str) -> None:
+        conn.execute("DELETE FROM std_submissions_fts WHERE submission_id = ?", (sub_id,))
 
     def close_pooled_connections(self) -> None:
         shared_pool.close_all(self.db_path)
@@ -439,6 +521,7 @@ class StandardizationStore:
 
     def delete_board(self, board_id: str) -> bool:
         with self.write_tx() as conn:
+            conn.execute("DELETE FROM std_submissions_fts WHERE board_id = ?", (board_id,))
             cur = conn.execute("DELETE FROM std_boards WHERE id = ?", (board_id,))
             deleted = cur.rowcount > 0
         if deleted:
@@ -508,6 +591,7 @@ class StandardizationStore:
                 ),
             )
             conn.execute("UPDATE std_boards SET updated_at = ? WHERE id = ?", (ts, board_id))
+            self._sync_submission_fts(conn, sid)
         return self.get_submission(sid)  # type: ignore[return-value]
 
     def _row_to_submission(self, row: sqlite3.Row, mask_author: bool = False) -> dict[str, Any]:
@@ -579,6 +663,7 @@ class StandardizationStore:
         vals.append(sub_id)
         with self.write_tx() as conn:
             conn.execute(f"UPDATE std_submissions SET {', '.join(sets)} WHERE id = ?", vals)
+            self._sync_submission_fts(conn, sub_id)
         return self.get_submission(sub_id)
 
     def get_submission(self, sub_id: str) -> dict[str, Any] | None:
@@ -637,6 +722,10 @@ class StandardizationStore:
                 [board_id, *clean_ids],
             )
             deleted = cur.rowcount
+            conn.execute(
+                f"DELETE FROM std_submissions_fts WHERE submission_id IN ({ph})",
+                clean_ids,
+            )
             for sp in candidate_paths:
                 still_ref = conn.execute(
                     "SELECT 1 FROM std_submissions WHERE stored_path = ? LIMIT 1",
@@ -675,6 +764,7 @@ class StandardizationStore:
                     sub_id,
                 ),
             )
+            self._sync_submission_fts(conn, sub_id)
 
     def move_submission_board(self, sub_id: str, target_board_id: str, origin_tag: str = "moved") -> dict[str, Any] | None:
         ts = _now_iso()
@@ -684,6 +774,7 @@ class StandardizationStore:
                 (target_board_id, origin_tag, ts, sub_id),
             )
             conn.execute("UPDATE std_boards SET updated_at = ? WHERE id = ?", (ts, target_board_id))
+            self._sync_submission_fts(conn, sub_id)
         return self.get_submission(sub_id)
 
     def set_submission_status(self, sub_id: str, status: str) -> None:
@@ -699,6 +790,8 @@ class StandardizationStore:
             row = conn.execute("SELECT stored_path FROM std_submissions WHERE id = ?", (sub_id,)).fetchone()
             cur = conn.execute("DELETE FROM std_submissions WHERE id = ?", (sub_id,))
             deleted = cur.rowcount > 0
+            if deleted:
+                self._delete_submission_fts(conn, sub_id)
             if deleted and row and row["stored_path"]:
                 still_ref = conn.execute(
                     "SELECT 1 FROM std_submissions WHERE stored_path = ? LIMIT 1",
@@ -1561,3 +1654,221 @@ class StandardizationStore:
                 (job_id,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # ---- LV.14: FTS5 Server-Paginated Submissions Search ----
+    def search_submissions_paginated(
+        self,
+        board_id: str,
+        query: str = "",
+        cluster: str = "",
+        status: str = "active",
+        page: int = 1,
+        page_size: int = 50,
+        sort: str = "newest",
+        mask_author: bool = False,
+    ) -> dict[str, Any]:
+        safe_page = max(1, int(page or 1))
+        safe_size = max(1, min(200, int(page_size or 50)))
+        offset = (safe_page - 1) * safe_size
+        order_map = {
+            "newest": "s.created_at DESC",
+            "oldest": "s.created_at ASC",
+            "title": "s.title ASC, s.created_at DESC",
+            "size": "s.char_len DESC, s.created_at DESC",
+        }
+        order_sql = order_map.get(sort, "s.created_at DESC")
+
+        where_parts = ["s.board_id = ?"]
+        params: list[Any] = [board_id]
+        if status and status != "all":
+            where_parts.append("s.status = ?")
+            params.append(status)
+        if cluster and cluster != "all":
+            where_parts.append("s.ai_cluster_key = ?")
+            params.append(cluster)
+
+        clean_q = (query or "").strip()
+        fts_tokens = re.findall(r"[가-힣A-Za-z0-9]+", clean_q)
+        fts_expr = " ".join(f'"{t}"' for t in fts_tokens[:8]) if fts_tokens else ""
+
+        lean_cols = (
+            "s.id, s.board_id, s.title, s.notes, s.author_label, s.owner_id, s.is_anonymous, "
+            "s.file_name, s.file_type, s.stored_path, "
+            "SUBSTR(s.extracted_text, 1, 240) AS extracted_text, "
+            "LENGTH(s.extracted_text) AS extracted_text_len, "
+            "s.char_len, s.ai_summary, s.ai_tags_json, s.ai_cluster_key, "
+            "s.source_origin, s.origin_submission_id, s.file_hash, s.file_size, s.meta_json, "
+            "s.status, s.created_at, s.updated_at"
+        )
+
+        with self.connect() as conn:
+            cluster_rows = conn.execute(
+                """
+                SELECT COALESCE(NULLIF(TRIM(ai_cluster_key), ''), '미분류') AS ckey, COUNT(*) AS cnt
+                FROM std_submissions
+                WHERE board_id = ? AND (? = 'all' OR status = ?)
+                GROUP BY ckey
+                ORDER BY cnt DESC, ckey ASC
+                LIMIT 60
+                """,
+                (board_id, status or "active", status or "active"),
+            ).fetchall()
+            clusters = [{"key": str(r["ckey"]), "count": int(r["cnt"])} for r in cluster_rows]
+
+            rows: list[sqlite3.Row] = []
+            total = 0
+            used_fts = False
+
+            if fts_expr:
+                try:
+                    fts_where = ["s.board_id = ?", "std_submissions_fts MATCH ?"]
+                    fts_params: list[Any] = [board_id, fts_expr]
+                    if status and status != "all":
+                        fts_where.append("s.status = ?")
+                        fts_params.append(status)
+                    if cluster and cluster != "all":
+                        fts_where.append("s.ai_cluster_key = ?")
+                        fts_params.append(cluster)
+                    w_sql = " AND ".join(fts_where)
+                    total = int(
+                        conn.execute(
+                            f"""
+                            SELECT COUNT(*)
+                            FROM std_submissions_fts
+                            JOIN std_submissions s ON s.id = std_submissions_fts.submission_id
+                            WHERE {w_sql}
+                            """,
+                            fts_params,
+                        ).fetchone()[0]
+                    )
+                    if total > 0:
+                        used_fts = True
+                        rows = conn.execute(
+                            f"""
+                            SELECT {lean_cols}
+                            FROM std_submissions_fts
+                            JOIN std_submissions s ON s.id = std_submissions_fts.submission_id
+                            WHERE {w_sql}
+                            ORDER BY {order_sql}
+                            LIMIT ? OFFSET ?
+                            """,
+                            [*fts_params, safe_size, offset],
+                        ).fetchall()
+                except sqlite3.OperationalError:
+                    used_fts = False
+
+            if not used_fts:
+                if clean_q:
+                    like_pat = f"%{clean_q}%"
+                    where_parts.append(
+                        "(s.title LIKE ? OR s.file_name LIKE ? OR s.notes LIKE ? "
+                        "OR s.ai_summary LIKE ? OR s.ai_cluster_key LIKE ? OR s.extracted_text LIKE ?)"
+                    )
+                    params.extend([like_pat] * 6)
+                w_sql = " AND ".join(where_parts)
+                total = int(
+                    conn.execute(f"SELECT COUNT(*) FROM std_submissions s WHERE {w_sql}", params).fetchone()[0]
+                )
+                rows = conn.execute(
+                    f"""
+                    SELECT {lean_cols}
+                    FROM std_submissions s
+                    WHERE {w_sql}
+                    ORDER BY {order_sql}
+                    LIMIT ? OFFSET ?
+                    """,
+                    [*params, safe_size, offset],
+                ).fetchall()
+
+        items = [self._row_to_submission(r, mask_author=mask_author) for r in rows]
+        for it in items:
+            it["extracted_text_preview"] = str(it.get("extracted_text") or "")[:240]
+            it.pop("extracted_text", None)
+
+        total_pages = max(1, (total + safe_size - 1) // safe_size)
+        return {
+            "items": items,
+            "total": total,
+            "page": min(safe_page, total_pages),
+            "page_size": safe_size,
+            "total_pages": total_pages,
+            "clusters": clusters,
+            "search_engine": "fts5" if used_fts else ("like" if clean_q else "index"),
+        }
+
+    # ---- LV.14: Unified Single-Session 3,000-File Upload Intake ----
+    def create_upload_session(
+        self,
+        board_id: str,
+        created_by: str = "",
+        use_ai: bool = False,
+        skip_duplicates: bool = True,
+        total_expected: int = 0,
+    ) -> dict[str, Any]:
+        sid = "stdups_" + uuid.uuid4().hex[:10]
+        ts = _now_iso()
+        with self.write_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO std_upload_sessions(
+                    id, board_id, created_by, use_ai, skip_duplicates,
+                    total_expected, chunks_received, staged_files_json,
+                    skipped_items_json, status, job_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, '[]', '[]', 'open', '', ?, ?)
+                """,
+                (sid, board_id, created_by[:60], int(bool(use_ai)), int(bool(skip_duplicates)), max(0, int(total_expected or 0)), ts, ts),
+            )
+        return self.get_upload_session(sid)  # type: ignore[return-value]
+
+    def get_upload_session(self, session_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM std_upload_sessions WHERE id = ?", (session_id,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["use_ai"] = bool(d.get("use_ai"))
+            d["skip_duplicates"] = bool(d.get("skip_duplicates"))
+            d["staged_files"] = json.loads(d.pop("staged_files_json", "[]") or "[]")
+            d["skipped_items"] = json.loads(d.pop("skipped_items_json", "[]") or "[]")
+            return d
+
+    def append_upload_session_chunk(
+        self,
+        session_id: str,
+        staged_add: list[dict[str, Any]],
+        skipped_add: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        ts = _now_iso()
+        with self.write_tx() as conn:
+            row = conn.execute(
+                "SELECT staged_files_json, skipped_items_json, chunks_received FROM std_upload_sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            if not row:
+                return None
+            staged = json.loads(row["staged_files_json"] or "[]")
+            skipped = json.loads(row["skipped_items_json"] or "[]")
+            staged.extend(staged_add)
+            skipped.extend(skipped_add)
+            conn.execute(
+                """
+                UPDATE std_upload_sessions
+                SET staged_files_json = ?, skipped_items_json = ?, chunks_received = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(staged, ensure_ascii=False),
+                    json.dumps(skipped[:300], ensure_ascii=False),
+                    int(row["chunks_received"] or 0) + 1,
+                    ts,
+                    session_id,
+                ),
+            )
+        return self.get_upload_session(session_id)
+
+    def finalize_upload_session(self, session_id: str, status: str = "committed", job_id: str = "") -> None:
+        with self.write_tx() as conn:
+            conn.execute(
+                "UPDATE std_upload_sessions SET status = ?, job_id = ?, updated_at = ? WHERE id = ?",
+                (status, job_id, _now_iso(), session_id),
+            )

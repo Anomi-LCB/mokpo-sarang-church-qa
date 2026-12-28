@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import mimetypes
@@ -50,9 +51,11 @@ from core.std_publisher import (
     build_manuscript_diff_report,
     generate_committee_draft_stream,
     register_publication_forms_to_vault,
+    render_manuscript_preview_html,
     run_v4_law_conflict_audit,
     stream_committee_compile,
     typeset_manuscript_to_publication,
+    validate_normative_hierarchy,
 )
 from core.std_store import (
     DuplicateDeviceVoteError,
@@ -279,9 +282,22 @@ def _enforce_compilation_quorum_and_tie_gate(
                     f"정족수 예외 편찬: {board['title']} ({unique_voters}/{quorum_target}명) 사유={override_reason or '관리자 승인'}",
                 )
             else:
+                msg = f"의결 정족수 미달로 편찬을 진행할 수 없습니다 (현재 고유 투표자 {unique_voters}명 / 필요 정족수 {quorum_target}명)."
+                gate_meta = base64.b64encode(
+                    json.dumps(
+                        {
+                            "code": "QUORUM_UNMET",
+                            "message": msg,
+                            "current_voters": unique_voters,
+                            "quorum_target": quorum_target,
+                        },
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                ).decode("ascii")
                 raise HTTPException(
                     status_code=409,
-                    detail=f"의결 정족수 미달로 편찬을 진행할 수 없습니다 (현재 고유 투표자 {unique_voters}명 / 필요 정족수 {quorum_target}명).",
+                    detail=msg,
+                    headers={"X-Lexia-Gate-Detail": gate_meta},
                 )
 
     proposals = store.list_proposals(board["id"])
@@ -292,9 +308,23 @@ def _enforce_compilation_quorum_and_tie_gate(
         counts = [int(o.get("vote_count") or 0) for o in opts]
         max_v = max(counts, default=0)
         if max_v > 0 and sum(1 for c in counts if c == max_v) > 1:
+            msg = f"투표 동률 발생: 안건 '{prop['cluster_title']}'에서 복수 후보안이 {max_v}표로 동률입니다. 재투표하거나 채택안을 확정한 뒤 편찬하세요."
+            gate_meta = base64.b64encode(
+                json.dumps(
+                    {
+                        "code": "VOTE_TIE",
+                        "message": msg,
+                        "proposal_id": prop.get("id", ""),
+                        "cluster_title": prop.get("cluster_title", ""),
+                        "tied_votes": max_v,
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+            ).decode("ascii")
             raise HTTPException(
                 status_code=409,
-                detail=f"투표 동률 발생: 안건 '{prop['cluster_title']}'에서 복수 후보안이 {max_v}표로 동률입니다. 재투표하거나 채택안을 확정한 뒤 편찬하세요.",
+                detail=msg,
+                headers={"X-Lexia-Gate-Detail": gate_meta},
             )
 
 
@@ -1256,8 +1286,46 @@ async def bulk_analyze_submissions_route(
     actor_label = user.label
 
     async def _run_analyze_worker() -> None:
-        sem = asyncio.Semaphore(3)
         try:
+            if body.use_ai:
+                from core.std_optimizer import analyze_submissions_batch_token_optimized
+
+                def _opt_progress(done_cnt: int, total_cnt: int, msg: str) -> None:
+                    job_state["processed"] = done_cnt
+                    job_state["progress"] = min(99, int((done_cnt / max(1, total_cnt)) * 100))
+                    job_state["message"] = msg
+
+                opt_stats = await analyze_submissions_batch_token_optimized(
+                    db=db,
+                    store=store,
+                    board=board,
+                    submissions=targets,
+                    batch_size=12,
+                    progress_cb=_opt_progress,
+                    cancel_check=lambda: bool(job_state.get("cancel_requested")),
+                )
+                job_state["optimization"] = opt_stats
+                if job_state.get("cancel_requested"):
+                    job_state["status"] = "cancelled"
+                    job_state["current_file"] = ""
+                    job_state["message"] = f"일괄 재분석 취소됨 ({job_state['processed']}건 처리)"
+                    _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
+                    return
+                job_state["succeeded"] = len(targets)
+                job_state["processed"] = len(targets)
+                job_state["progress"] = 100
+                job_state["status"] = "done"
+                job_state["current_file"] = ""
+                saved_pct = opt_stats.get("estimated_tokens_saved_pct", 0.0)
+                job_state["message"] = (
+                    f"최적화 AI 재분석 완료: {len(targets)}건 "
+                    f"(계열 {opt_stats.get('canonical_count', len(targets))}개 · 토큰 절감 약 {saved_pct:.0f}%)"
+                )
+                _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
+                return
+
+            sem = asyncio.Semaphore(4)
+
             async def _one(sub_item: dict[str, Any]) -> None:
                 if job_state.get("cancel_requested"):
                     return
@@ -1267,7 +1335,7 @@ async def bulk_analyze_submissions_route(
                     job_state["current_file"] = sub_item.get("file_name") or sub_item["title"]
                     try:
                         await analyze_submission_and_cross_routes(
-                            db=db, store=store, board=board, submission=sub_item, use_ai=body.use_ai
+                            db=db, store=store, board=board, submission=sub_item, use_ai=False
                         )
                         job_state["succeeded"] += 1
                     except Exception:
@@ -1298,6 +1366,336 @@ async def bulk_analyze_submissions_route(
 
     asyncio.create_task(_run_analyze_worker())
     return {"ok": True, "job_id": job_id, "total": len(targets)}
+
+
+# ---- LV.14: FTS5 Server-Paginated Search, Single-Session 3,000-File Upload & Live A4 Preview ----
+
+class UploadSessionCreateReq(BaseModel):
+    total_expected: int = Field(default=0, ge=0, le=MAX_STD_BULK_FILES)
+    use_ai: bool = False
+    skip_duplicates: bool = True
+
+
+class ManuscriptPreviewReq(BaseModel):
+    version_label: str = Field(default="v1.0-preview", max_length=40)
+    manuscript: dict[str, Any]
+    law_audit: list[dict[str, Any]] = Field(default_factory=list)
+    approval_preset_id: str = Field(default="", max_length=80)
+    custom_approval_slots: list[str] = Field(default_factory=list)
+    revalidate: bool = False
+
+
+@router.get("/boards/{board_id}/submissions")
+def search_board_submissions_paginated_route(
+    board_id: str,
+    request: Request,
+    q: str = Query(default="", max_length=200),
+    cluster: str = Query(default="", max_length=120),
+    status: str = Query(default="active", max_length=24),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    sort: str = Query(default="newest", max_length=20),
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    board = store.get_board(board_id)
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    _assert_board_access(board, db, user)
+    mask_anon = bool(board.get("submission_anonymous")) and user.role != "admin"
+    return store.search_submissions_paginated(
+        board_id=board_id,
+        query=q,
+        cluster=cluster,
+        status=status,
+        page=page,
+        page_size=page_size,
+        sort=sort,
+        mask_author=mask_anon,
+    )
+
+
+@router.post("/boards/{board_id}/upload-sessions")
+def create_upload_session_route(
+    board_id: str,
+    body: UploadSessionCreateReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    board = store.get_board(board_id)
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    _assert_board_access(board, db, user)
+    sess = store.create_upload_session(
+        board_id=board_id,
+        created_by=user.label,
+        use_ai=body.use_ai,
+        skip_duplicates=body.skip_duplicates,
+        total_expected=body.total_expected,
+    )
+    return {"ok": True, "session_id": sess["id"], "board_id": board_id, "status": "open"}
+
+
+@router.post("/upload-sessions/{session_id}/chunk")
+async def upload_session_chunk_route(
+    session_id: str,
+    request: Request,
+    files: list[UploadFile] = File(...),
+    rel_paths: list[str] = Form(default=[]),
+    chunk_index: int = Form(default=0),
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    sess = store.get_upload_session(session_id)
+    if not sess or sess.get("status") != "open":
+        raise HTTPException(status_code=404, detail="유효한 업로드 세션을 찾을 수 없습니다.")
+    board = store.get_board(sess["board_id"])
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    _assert_board_access(board, db, user)
+
+    already = len(sess.get("staged_files") or [])
+    if already >= MAX_STD_BULK_FILES:
+        raise HTTPException(status_code=400, detail=f"최대 업로드 한도({MAX_STD_BULK_FILES}건)에 도달했습니다.")
+
+    sess_dir = get_std_dir() / "sessions" / session_id
+    sess_dir.mkdir(parents=True, exist_ok=True)
+    staged_add: list[dict[str, Any]] = []
+    skipped_add: list[dict[str, str]] = []
+
+    for idx, up in enumerate(files):
+        raw_name = (up.filename or f"file_{idx}").strip()
+        rel_path = rel_paths[idx] if idx < len(rel_paths) else raw_name
+        if is_ignored_bulk_filename(raw_name):
+            skipped_add.append({"name": raw_name, "reason": "시스템 임시 파일 제외"})
+            continue
+        ext = Path(raw_name).suffix.lower()
+        if ext not in STD_ALLOWED_EXTENSIONS:
+            skipped_add.append({"name": raw_name, "reason": f"미지원 확장자({ext or '없음'})"})
+            continue
+        if already + len(staged_add) >= MAX_STD_BULK_FILES:
+            skipped_add.append({"name": raw_name, "reason": f"세션 한도 초과({MAX_STD_BULK_FILES}건)"})
+            continue
+        data = await up.read()
+        if not data:
+            skipped_add.append({"name": raw_name, "reason": "빈 파일"})
+            continue
+        if len(data) > MAX_STD_FILE_BYTES:
+            skipped_add.append({"name": raw_name, "reason": "파일 용량 초과"})
+            continue
+        safe_fname = f"{uuid.uuid4().hex[:10]}_{Path(raw_name).name}"
+        dest = sess_dir / safe_fname
+        dest.write_bytes(data)
+        rel_folder = str(Path(rel_path).parent).replace("\\", "/") if "/" in rel_path.replace("\\", "/") else ""
+        if rel_folder == ".":
+            rel_folder = ""
+        staged_add.append({
+            "temp_path": str(dest),
+            "orig_name": Path(raw_name).name,
+            "rel_folder": rel_folder,
+            "size": len(data),
+        })
+
+    updated = store.append_upload_session_chunk(session_id, staged_add, skipped_add)
+    return {
+        "ok": True,
+        "session_id": session_id,
+        "chunk_index": chunk_index,
+        "staged_count": len(staged_add),
+        "total_staged": len((updated or {}).get("staged_files") or []),
+        "skipped_count": len(skipped_add),
+    }
+
+
+@router.post("/upload-sessions/{session_id}/commit")
+async def commit_upload_session_route(
+    session_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    sess = store.get_upload_session(session_id)
+    if not sess or sess.get("status") != "open":
+        raise HTTPException(status_code=404, detail="커밋할 업로드 세션이 없습니다.")
+    board_id = sess["board_id"]
+    board = store.get_board(board_id)
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    _assert_board_access(board, db, user)
+
+    staged = list(sess.get("staged_files") or [])
+    skipped = list(sess.get("skipped_items") or [])
+    if not staged:
+        store.finalize_upload_session(session_id, status="empty", job_id="")
+        raise HTTPException(status_code=400, detail="처리할 유효 파일이 없습니다.")
+
+    job_id = "stdbulk_" + uuid.uuid4().hex[:10]
+    store.finalize_upload_session(session_id, status="committed", job_id=job_id)
+
+    use_ai = bool(sess.get("use_ai"))
+    skip_dups = bool(sess.get("skip_duplicates", True))
+    board_gid = board.get("group_id", "")
+    actor_label = user.label
+    actor_id = user.owner_id
+    mask_anon = bool(board.get("submission_anonymous")) and user.role != "admin"
+    job_state: dict[str, Any] = {
+        "id": job_id,
+        "kind": "std_bulk_upload",
+        "board_id": board_id,
+        "status": "running",
+        "progress": 0,
+        "processed": 0,
+        "total": len(staged),
+        "succeeded": 0,
+        "skipped_duplicates": 0,
+        "failed": 0,
+        "skipped_count": len(skipped),
+        "skipped_items": skipped[:100],
+        "current_file": "",
+        "message": f"단일 세션 {len(staged)}건 병렬 처리 시작...",
+        "error": "",
+    }
+    _put_app_job(request, job_id, job_state)
+
+    async def _run_session_worker() -> None:
+        uploads_dir = get_std_uploads_dir(board_id)
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        sess_dir = get_std_dir() / "sessions" / session_id
+        created_subs: list[dict[str, Any]] = []
+        seen_hashes: set[str] = set()
+
+        def _extract_one(it: dict[str, Any]) -> dict[str, Any]:
+            tp = Path(it["temp_path"])
+            raw = tp.read_bytes()
+            fh = hashlib.sha256(raw).hexdigest()
+            ext = Path(it["orig_name"]).suffix.lower()
+            text, ext_meta = extract_submission_file(tp)
+            return {**it, "file_hash": fh, "ext": ext, "text": text, "ext_meta": ext_meta, "raw_bytes": raw}
+
+        try:
+            loop = asyncio.get_running_loop()
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for start in range(0, len(staged), 24):
+                    if job_state.get("cancel_requested"):
+                        break
+                    batch = staged[start : start + 24]
+                    results = await asyncio.gather(
+                        *(loop.run_in_executor(pool, _extract_one, it) for it in batch),
+                        return_exceptions=True,
+                    )
+                    for it, res in zip(batch, results):
+                        job_state["current_file"] = it.get("orig_name", "")
+                        if isinstance(res, Exception):
+                            job_state["failed"] += 1
+                            job_state["processed"] += 1
+                            continue
+                        fh = res["file_hash"]
+                        if skip_dups and (fh in seen_hashes or store.find_duplicate_submission(board_id, fh)):
+                            job_state["skipped_duplicates"] += 1
+                            job_state["processed"] += 1
+                            continue
+                        seen_hashes.add(fh)
+                        saved_name = f"{uuid.uuid4().hex[:10]}_{res['orig_name']}"
+                        saved_path = uploads_dir / saved_name
+                        saved_path.write_bytes(res["raw_bytes"])
+                        title_stem = Path(res["orig_name"]).stem[:140]
+                        sub = store.create_submission(
+                            board_id=board_id,
+                            title=title_stem,
+                            notes="",
+                            author_label="익명" if mask_anon else actor_label,
+                            owner_id=actor_id,
+                            is_anonymous=mask_anon,
+                            file_name=res["orig_name"],
+                            file_type=res["ext"].lstrip("."),
+                            stored_path=str(saved_path),
+                            extracted_text=res["text"],
+                            file_hash=fh,
+                            file_size=res["size"],
+                            meta={"rel_folder": res.get("rel_folder", "")},
+                        )
+                        created_subs.append(sub)
+                        await analyze_submission_and_cross_routes(
+                            db=db, store=store, board=board, submission=sub, use_ai=False
+                        )
+                        job_state["succeeded"] += 1
+                        job_state["processed"] += 1
+                    job_state["progress"] = min(85 if use_ai else 99, int((job_state["processed"] / max(1, len(staged))) * (85 if use_ai else 100)))
+                    job_state["message"] = f"파일 처리 중 ({job_state['processed']}/{len(staged)})"
+
+            if use_ai and created_subs and not job_state.get("cancel_requested"):
+                from core.std_optimizer import analyze_submissions_batch_token_optimized
+
+                def _ai_prog(done_c: int, tot_c: int, msg: str) -> None:
+                    job_state["progress"] = 85 + int((done_c / max(1, tot_c)) * 14)
+                    job_state["message"] = msg
+
+                opt_stats = await analyze_submissions_batch_token_optimized(
+                    db=db,
+                    store=store,
+                    board=board,
+                    submissions=created_subs,
+                    batch_size=12,
+                    progress_cb=_ai_prog,
+                    cancel_check=lambda: bool(job_state.get("cancel_requested")),
+                )
+                job_state["optimization"] = opt_stats
+
+            job_state["progress"] = 100
+            job_state["status"] = "cancelled" if job_state.get("cancel_requested") else "done"
+            job_state["current_file"] = ""
+            job_state["message"] = (
+                f"완료: 등록 {job_state['succeeded']}건"
+                + (f", 중복 제외 {job_state['skipped_duplicates']}건" if job_state["skipped_duplicates"] else "")
+                + (f", 실패 {job_state['failed']}건" if job_state["failed"] else "")
+            )
+            _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
+        except Exception as exc:
+            job_state["status"] = "error"
+            job_state["error"] = str(exc)
+            job_state["message"] = f"세션 처리 오류: {exc}"
+        finally:
+            if sess_dir.exists():
+                shutil.rmtree(sess_dir, ignore_errors=True)
+
+    asyncio.create_task(_run_session_worker())
+    return {"ok": True, "job_id": job_id, "total": len(staged), "skipped_count": len(skipped), "skipped_items": skipped[:50]}
+
+
+@router.post("/boards/{board_id}/manuscript-preview")
+def preview_manuscript_html_route(
+    board_id: str,
+    body: ManuscriptPreviewReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store = _get_store(request)
+    db: Database = request.app.state.db
+    board = store.get_board(board_id)
+    if not board:
+        raise HTTPException(status_code=404, detail="게시글을 찾을 수 없습니다.")
+    _assert_board_access(board, db, user)
+
+    audit = body.law_audit
+    if body.revalidate:
+        subs = store.list_submissions(board_id, include_archived=False)
+        audit = validate_normative_hierarchy(db, board, subs, [], manuscript=body.manuscript)
+
+    slots = [s.strip() for s in (body.custom_approval_slots or []) if s.strip()] or None
+    html_out = render_manuscript_preview_html(
+        db=db,
+        board=board,
+        manuscript=body.manuscript,
+        law_audit=audit,
+        version_label=body.version_label,
+        approval_slots=slots,
+    )
+    return {"ok": True, "html": html_out, "law_audit": audit}
 
 
 @router.get("/submissions/{sub_id}/file")

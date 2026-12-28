@@ -13,6 +13,7 @@ Pipeline:
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from collections import defaultdict
@@ -32,9 +33,54 @@ _METRIC_RE = re.compile(
 _YEAR_PREFIX_RE = re.compile(r"\b(?:19|20)\d{2}년?\b|v\d+(?:\.\d+)*|_?\d{6,8}|최종\d*|수정\d*|복사본|사본")
 _TOKEN_RE = re.compile(r"[가-힣A-Za-z0-9]{2,}")
 
-# Estimated tokens per naive single-file AI prompt (system + full excerpt + taxonomy + JSON)
 _NAIVE_TOKENS_PER_FILE = 1450
 _AVG_CHARS_PER_TOKEN = 2.6
+
+# Deterministic 64-perm MinHash + 16-band LSH (4 rows/band) for O(N) 3,000+ file dedup
+_MINHASH_NUM_PERM = 64
+_LSH_BANDS = 16
+_LSH_ROWS = 4
+_MINHASH_PRIME = 4294967311  # first prime > 2^32
+_MINHASH_COEFFS: tuple[tuple[int, int], ...] = tuple(
+    (
+        int.from_bytes(hashlib.blake2b(f"a:{i}".encode("ascii"), digest_size=4).digest(), "little") | 1,
+        int.from_bytes(hashlib.blake2b(f"b:{i}".encode("ascii"), digest_size=4).digest(), "little"),
+    )
+    for i in range(_MINHASH_NUM_PERM)
+)
+_EMPTY_SIG: tuple[int, ...] = (_MINHASH_PRIME,) * _MINHASH_NUM_PERM
+
+
+def compute_minhash_signature(shingles: set[str], num_perm: int = _MINHASH_NUM_PERM) -> tuple[int, ...]:
+    """Compute a deterministic MinHash signature over a shingle set (pure stdlib)."""
+    if not shingles:
+        return _EMPTY_SIG[:num_perm]
+    hashes = [
+        int.from_bytes(hashlib.blake2b(sh.encode("utf-8"), digest_size=4).digest(), "little")
+        for sh in shingles
+    ]
+    coeffs = _MINHASH_COEFFS[:num_perm]
+    prime = _MINHASH_PRIME
+    return tuple(min((a * h + b) % prime for h in hashes) for a, b in coeffs)
+
+
+def lsh_band_keys(
+    sig: tuple[int, ...],
+    bands: int = _LSH_BANDS,
+    rows: int = _LSH_ROWS,
+) -> list[tuple[int, tuple[int, ...]]]:
+    """Split a MinHash signature into LSH band bucket keys."""
+    if not sig or len(sig) < bands * rows:
+        return []
+    return [(bi, sig[bi * rows : (bi + 1) * rows]) for bi in range(bands)]
+
+
+def minhash_similarity(sig_a: tuple[int, ...], sig_b: tuple[int, ...]) -> float:
+    """Estimate Jaccard similarity from two equal-length MinHash signatures."""
+    if not sig_a or len(sig_a) != len(sig_b):
+        return 0.0
+    hits = sum(1 for x, y in zip(sig_a, sig_b) if x == y)
+    return hits / float(len(sig_a))
 
 
 def _norm_stem(title: str) -> str:
@@ -87,6 +133,7 @@ def extract_structural_digest(sub: dict[str, Any]) -> dict[str, Any]:
             break
     metrics = list(dict.fromkeys(_METRIC_RE.findall(raw_text)))[:10]
     core_excerpt = re.sub(r"\s+", " ", raw_text).strip()[:480]
+    shingles = _make_shingles(raw_text)
     return {
         "id": sub["id"],
         "title": str(sub.get("title") or sub.get("file_name") or ""),
@@ -97,7 +144,8 @@ def extract_structural_digest(sub: dict[str, Any]) -> dict[str, Any]:
         "metrics": metrics,
         "lines": lines,
         "line_keys": {re.sub(r"\s+", "", ln.lower()) for ln in lines},
-        "shingles": _make_shingles(raw_text),
+        "shingles": shingles,
+        "minhash": compute_minhash_signature(shingles),
         "core_excerpt": core_excerpt,
         "richness": len(raw_text.strip()) + len(str(sub.get("notes") or "").strip()),
     }
@@ -146,6 +194,8 @@ def collapse_near_duplicate_families(
     families: list[dict[str, Any]] = []
     by_hash: dict[str, dict[str, Any]] = {}
     by_stem: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    lsh_buckets: dict[tuple[int, tuple[int, ...]], list[dict[str, Any]]] = defaultdict(list)
+    lsh_candidates_checked = 0
 
     for sub in ranked:
         dg = digests[sub["id"]]
@@ -163,11 +213,21 @@ def collapse_near_duplicate_families(
                     matched_fam = cand
                     break
 
-        # 3. High shingle similarity against recent canonical families (bounded for O(N) speed at 3,000 files)
-        if matched_fam is None and dg["shingles"]:
-            for cand in families[-120:]:
-                if _jaccard(dg["shingles"], cand["master_digest"]["shingles"]) >= similarity_threshold:
-                    matched_fam = cand
+        # 3. Full-corpus 64-perm MinHash + 16-band LSH candidate lookup (NO sliding-window blindspot!)
+        band_keys = lsh_band_keys(dg["minhash"]) if dg["shingles"] else []
+        if matched_fam is None and band_keys:
+            seen_cands: set[str] = set()
+            for bk in band_keys:
+                for cand in lsh_buckets.get(bk, ()):
+                    fid = cand["family_id"]
+                    if fid in seen_cands:
+                        continue
+                    seen_cands.add(fid)
+                    lsh_candidates_checked += 1
+                    if _jaccard(dg["shingles"], cand["master_digest"]["shingles"]) >= similarity_threshold:
+                        matched_fam = cand
+                        break
+                if matched_fam is not None:
                     break
 
         if matched_fam is not None:
@@ -193,12 +253,16 @@ def collapse_near_duplicate_families(
                 by_hash[fh] = fam
             if dg["title_stem"] and len(dg["title_stem"]) >= 3:
                 by_stem[dg["title_stem"]].append(fam)
+            for bk in band_keys:
+                lsh_buckets[bk].append(fam)
 
     return {
         "families": families,
         "total_files": len(submissions),
         "canonical_count": len(families),
         "near_duplicates_collapsed": max(0, len(submissions) - len(families)),
+        "dedup_engine": "minhash_lsh_64x16",
+        "lsh_candidates_checked": lsh_candidates_checked,
     }
 
 
@@ -231,6 +295,7 @@ async def analyze_submissions_batch_token_optimized(
     submissions: list[dict[str, Any]],
     batch_size: int = 12,
     progress_cb: Callable[[int, int, str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Classify up to 3,000+ submissions accurately using family collapsing + batched AI prompts."""
     from core.std_engine import _get_active_taxonomy, _heuristic_analyze, execute_cross_action_sync
@@ -284,6 +349,8 @@ async def analyze_submissions_batch_token_optimized(
     total_families = len(families)
 
     for start in range(0, total_families, batch_size):
+        if cancel_check and cancel_check():
+            break
         chunk = families[start : start + batch_size]
         digest_block = "\n\n".join(_format_family_digest_line(f, i + 1) for i, f in enumerate(chunk))
         prompt = f"""당신은 {church_name} 행정 문서 표준화 분류 전문가입니다.

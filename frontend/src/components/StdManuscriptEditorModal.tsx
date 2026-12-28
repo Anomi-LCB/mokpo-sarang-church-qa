@@ -2,18 +2,20 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BookCheck,
-  CheckCircle2,
+  Eye,
   FileDiff,
   Loader2,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
+import { api } from '../api';
 import type { StdDiffReport, StdManuscriptDraft } from '../types';
-import { diffTokensLcs } from '../utils/lcsDiff';
 import { ConfirmModal } from './ConfirmModal';
+import { ClauseDiffWorkbench } from './std/ClauseDiffWorkbench';
 
 const CommaListInput: React.FC<{
   values: string[];
@@ -57,15 +59,25 @@ const CommaListInput: React.FC<{
 };
 
 interface EditorProps {
+  boardId?: string;
   versionLabel: string;
   initialManuscript: StdManuscriptDraft;
-  lawAudit: Array<{ source: string; status: string; note: string }>;
+  lawAudit: Array<{
+    source: string;
+    status: string;
+    note: string;
+    severity?: string;
+    tier_higher?: string;
+    article_ref?: string;
+    remediation?: string;
+  }>;
   finalizing: boolean;
   onFinalize: (edited: StdManuscriptDraft, version: string) => void;
   onClose: () => void;
 }
 
 export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
+  boardId,
   versionLabel,
   initialManuscript,
   lawAudit,
@@ -75,9 +87,55 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
 }) => {
   const [ver, setVer] = useState(versionLabel);
   const [draft, setDraft] = useState<StdManuscriptDraft>(() => JSON.parse(JSON.stringify(initialManuscript)));
+  const [liveAudit, setLiveAudit] = useState(lawAudit);
   const [activeTab, setActiveTab] = useState<'chapters' | 'forms' | 'audit'>('chapters');
   const [isDirty, setIsDirty] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [showLivePreview, setShowLivePreview] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(false);
+
+  useEffect(() => {
+    setLiveAudit(lawAudit);
+  }, [lawAudit]);
+
+  useEffect(() => {
+    if (!showLivePreview || !boardId) return;
+    const timer = window.setTimeout(() => {
+      setPreviewBusy(true);
+      api
+        .stdPreviewManuscript(boardId, {
+          version_label: ver,
+          manuscript: draft,
+          law_audit: liveAudit as Array<Record<string, unknown>>,
+        })
+        .then((res) => setPreviewHtml(res.html || ''))
+        .catch(() => {})
+        .finally(() => setPreviewBusy(false));
+    }, 420);
+    return () => window.clearTimeout(timer);
+  }, [showLivePreview, boardId, draft, ver, liveAudit]);
+
+  const handleRevalidateAudit = async () => {
+    if (!boardId) return;
+    setPreviewBusy(true);
+    try {
+      const res = await api.stdPreviewManuscript(boardId, {
+        version_label: ver,
+        manuscript: draft,
+        law_audit: liveAudit as Array<Record<string, unknown>>,
+        revalidate: true,
+      });
+      if (Array.isArray(res.law_audit)) {
+        setLiveAudit(res.law_audit as typeof liveAudit);
+      }
+      if (res.html) setPreviewHtml(res.html);
+    } catch {
+      // ignore
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
 
   const requestClose = () => {
     if (finalizing) return;
@@ -162,8 +220,8 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
     }));
   };
 
-  const conflictCnt = lawAudit.filter((a) => a.status.includes('충돌')).length;
-  const warnCnt = lawAudit.filter((a) => a.status.includes('권고') || a.status.includes('보완')).length;
+  const conflictCnt = liveAudit.filter((a) => a.status.includes('충돌')).length;
+  const warnCnt = liveAudit.filter((a) => a.status.includes('권고') || a.status.includes('보완')).length;
 
   return (
     <div
@@ -175,7 +233,7 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
         aria-modal="true"
         aria-label="출판 전 원고 초안 검토 · 직접 편집"
         data-modal="std-manuscript-editor"
-        className="flex h-[min(88dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-surface shadow-2xl"
+        className={`flex h-[min(90dvh,840px)] w-full flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-surface shadow-2xl ${showLivePreview ? 'max-w-[96vw]' : 'max-w-5xl'}`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -188,14 +246,30 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
               장·조항 본문과 표준 서식 항목을 최종 확인·수정한 뒤 PDF · Word · 한글(HWPX) 3종으로 한 번에 조판합니다.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={requestClose}
-            aria-label="닫기"
-            className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {boardId && (
+              <button
+                type="button"
+                onClick={() => setShowLivePreview((v) => !v)}
+                className={`lx-focus-ring inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
+                  showLivePreview
+                    ? 'border-lx-accent bg-lx-accent-soft text-lx-accent'
+                    : 'border-lx-border bg-lx-elevated text-lx-ink hover:bg-lx-hover'
+                }`}
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>{showLivePreview ? '미리보기 닫기' : 'A4 미리보기'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={requestClose}
+              aria-label="닫기"
+              className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Title + Sub-tabs */}
@@ -422,45 +496,87 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                   상위 법규 대조 결과가 없습니다.
                 </div>
               ) : (
-                lawAudit.map((la, i) => {
-                  const isConflict = la.status.includes('충돌');
-                  const isWarn = la.status.includes('권고') || la.status.includes('보완');
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+                  <span className="text-[11.5px] font-semibold text-lx-muted">
+                    4등급 규범 위계 자동 감사 (헌법 &gt; 정관 &gt; 시행세칙 &gt; 내규·초안)
+                  </span>
+                  {boardId && (
+                    <button
+                      type="button"
+                      disabled={previewBusy}
+                      onClick={() => void handleRevalidateAudit()}
+                      className="lx-focus-ring inline-flex items-center gap-1 rounded-lg border border-lx-accent-border bg-lx-accent-soft px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${previewBusy ? 'animate-pulse' : ''}`} />
+                      <span>재검증</span>
+                    </button>
+                  )}
+                </div>
+                {liveAudit.map((la, i) => {
+                  const isConflict = la.status.includes('충돌') || la.severity === 'critical';
+                  const isWarn = la.status.includes('권고') || la.status.includes('보완') || la.severity === 'warning';
                   return (
                     <div
                       key={i}
                       className={`rounded-xl border p-3.5 space-y-1 ${
                         isConflict
-                          ? 'border-red-300 bg-red-50/70'
+                          ? 'border-lx-danger-ink/30 bg-lx-danger-bg/60'
                           : isWarn
-                            ? 'border-amber-300 bg-amber-50/70'
-                            : 'border-emerald-200 bg-emerald-50/50'
+                            ? 'border-lx-warn-ink/30 bg-lx-warn-bg/60'
+                            : 'border-lx-positive-ink/25 bg-lx-positive-bg/45'
                       }`}
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         {isConflict ? (
-                          <ShieldAlert className="h-4 w-4 text-red-700" />
+                          <ShieldAlert className="h-4 w-4 text-lx-danger-ink" />
                         ) : isWarn ? (
-                          <AlertTriangle className="h-4 w-4 text-amber-700" />
+                          <AlertTriangle className="h-4 w-4 text-lx-warn-ink" />
                         ) : (
-                          <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                          <ShieldCheck className="h-4 w-4 text-lx-positive-ink" />
                         )}
                         <span
                           className={`chip-nowrap rounded px-2 py-0.5 text-[11.5px] font-bold ${
                             isConflict
-                              ? 'bg-red-700 text-white'
+                              ? 'bg-lx-danger-ink text-white'
                               : isWarn
-                                ? 'bg-amber-600 text-white'
-                                : 'bg-emerald-700 text-white'
+                                ? 'bg-lx-warn-ink text-white'
+                                : 'bg-lx-positive-ink text-white'
                           }`}
                         >
                           {la.status}
                         </span>
+                        {la.tier_higher && (
+                          <span className="rounded bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-medium text-lx-ink-2">
+                            {la.tier_higher}
+                          </span>
+                        )}
                         <strong className="text-xs text-lx-ink">{la.source}</strong>
                       </div>
                       <p className="text-xs leading-relaxed text-lx-ink-2">{la.note}</p>
+                      {la.remediation && (
+                        <p className="text-[11.5px] font-semibold text-lx-accent">
+                          조치 권고: {la.remediation}
+                        </p>
+                      )}
                     </div>
                   );
-                })
+                })}
+                {showLivePreview && (
+                  <div className="mt-4 overflow-hidden rounded-xl border border-lx-border bg-white">
+                    <div className="flex items-center justify-between border-b border-lx-border bg-lx-rail px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink">
+                      <span>실시간 A4 조판 미리보기</span>
+                      {previewBusy && <span className="text-lx-muted">갱신 중…</span>}
+                    </div>
+                    <iframe
+                      title="A4 미리보기"
+                      sandbox="allow-same-origin"
+                      srcDoc={previewHtml || '<p style="padding:24px;font-family:sans-serif;color:#64748b;">미리보기를 불러오는 중…</p>'}
+                      className="h-[460px] w-full border-0 bg-white"
+                    />
+                  </div>
+                )}
+                </>
               )}
             </div>
           )}
@@ -516,35 +632,7 @@ interface DiffModalProps {
   onClose: () => void;
 }
 
-function renderInlineWordDiff(beforeText: string, afterText: string): {
-  beforeNodes: React.ReactNode;
-  afterNodes: React.ReactNode;
-} {
-  const { beforeTokens, afterTokens } = diffTokensLcs(beforeText, afterText);
-  return {
-    beforeNodes: beforeTokens.map((tok, i) =>
-      tok.kind === 'delete' ? (
-        <del key={i} className="rounded-[2px] bg-lx-danger-bg px-0.5 text-lx-danger-ink line-through decoration-lx-danger-ink/70">
-          {tok.text}
-        </del>
-      ) : (
-        <React.Fragment key={i}>{tok.text}</React.Fragment>
-      )
-    ),
-    afterNodes: afterTokens.map((tok, i) =>
-      tok.kind === 'insert' ? (
-        <ins key={i} className="rounded-[2px] bg-lx-positive-bg px-0.5 font-medium text-lx-positive-ink no-underline">
-          {tok.text}
-        </ins>
-      ) : (
-        <React.Fragment key={i}>{tok.text}</React.Fragment>
-      )
-    ),
-  };
-}
-
 export const StdDiffModal: React.FC<DiffModalProps> = ({ title, diffReport, onClose }) => {
-  const rows = diffReport.rows || [];
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -562,7 +650,7 @@ export const StdDiffModal: React.FC<DiffModalProps> = ({ title, diffReport, onCl
         aria-modal="true"
         aria-label={`신·구조문 대조표 ${title}`}
         data-modal="std-diff"
-        className="flex h-[min(86dvh,760px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated shadow-2xl"
+        className="flex h-[min(86dvh,780px)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-5 py-3.5">
@@ -597,57 +685,7 @@ export const StdDiffModal: React.FC<DiffModalProps> = ({ title, diffReport, onCl
         </div>
 
         <div className="settings-scroll flex-1 overflow-y-auto p-5">
-          {rows.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-lx-border-strong p-10 text-center text-xs text-lx-muted">
-              <CheckCircle2 className="h-6 w-6 text-lx-positive-ink" />
-              <span>이전 판본과 비교하여 변경된 조항이 없습니다.</span>
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-lx-border">
-              <table className="w-full border-collapse text-xs">
-                <thead>
-                  <tr className="bg-lx-rail text-left text-lx-ink">
-                    <th className="w-[18%] border-b border-lx-border px-3 py-2.5 font-semibold">조항 / 구분</th>
-                    <th className="w-[41%] border-b border-l border-lx-border px-3 py-2.5 font-semibold">
-                      현행 ({diffReport.prev_version || '이전'})
-                    </th>
-                    <th className="w-[41%] border-b border-l border-lx-border px-3 py-2.5 font-semibold">
-                      개정안 ({diffReport.curr_version || '신규'})
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-lx-border">
-                  {rows.map((r, idx) => {
-                    const diff = renderInlineWordDiff(r.before || '', r.after || '');
-                    return (
-                      <tr key={idx} className="align-top">
-                        <td className="px-3 py-2.5 font-semibold text-lx-ink">
-                          <div>{r.article}</div>
-                          <span
-                            className={`chip-nowrap mt-1 inline-block rounded px-1.5 py-0.5 text-[11.5px] font-bold ${
-                              r.status === '신설'
-                                ? 'bg-lx-positive-bg text-lx-positive-ink'
-                                : r.status === '삭제'
-                                  ? 'bg-lx-danger-bg text-lx-danger-ink'
-                                  : 'bg-lx-warn-bg text-lx-warn-ink'
-                            }`}
-                          >
-                            {r.status}
-                          </span>
-                        </td>
-                        <td className="border-l border-lx-border px-3 py-2.5 leading-relaxed whitespace-pre-wrap text-lx-ink-2">
-                          {r.status === '신설' ? r.before : diff.beforeNodes}
-                        </td>
-                        <td className="border-l border-lx-border bg-lx-rail/40 px-3 py-2.5 leading-relaxed whitespace-pre-wrap text-lx-ink">
-                          {r.status === '삭제' ? r.after : diff.afterNodes}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <ClauseDiffWorkbench diffReport={diffReport} />
         </div>
 
         <div className="flex justify-end border-t border-lx-border bg-lx-rail px-5 py-3">

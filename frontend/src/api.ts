@@ -1309,6 +1309,95 @@ export const api = {
       manuscript: StdManuscriptDraft;
       law_audit: Array<{ source: string; status: string; note: string }>;
     }>(`/api/std/publications/${encodeURIComponent(pubId)}/diff`),
+  stdSearchSubmissions: (
+    boardId: string,
+    params: {
+      q?: string;
+      cluster?: string;
+      status?: string;
+      page?: number;
+      page_size?: number;
+      sort?: 'newest' | 'oldest' | 'title' | 'size';
+    } = {}
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.cluster && params.cluster !== 'all') qs.set('cluster', params.cluster);
+    if (params.status) qs.set('status', params.status);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.page_size) qs.set('page_size', String(params.page_size));
+    if (params.sort) qs.set('sort', params.sort);
+    return reqJson<{
+      items: Array<Record<string, unknown>>;
+      total: number;
+      page: number;
+      page_size: number;
+      total_pages: number;
+      clusters: Array<{ key: string; count: number }>;
+      search_engine: 'fts5' | 'like' | 'index';
+    }>(`/api/std/boards/${encodeURIComponent(boardId)}/submissions?${qs.toString()}`);
+  },
+  stdCreateUploadSession: (
+    boardId: string,
+    body: { total_expected: number; use_ai: boolean; skip_duplicates: boolean }
+  ) =>
+    reqJson<{ ok: boolean; session_id: string; board_id: string; status: string }>(
+      `/api/std/boards/${encodeURIComponent(boardId)}/upload-sessions`,
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  stdUploadSessionChunk: async (
+    sessionId: string,
+    files: File[],
+    relPaths: string[],
+    chunkIndex: number
+  ) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append('files', f));
+    relPaths.forEach((rp) => fd.append('rel_paths', rp));
+    fd.append('chunk_index', String(chunkIndex));
+    const res = await fetch(`/api/std/upload-sessions/${encodeURIComponent(sessionId)}/chunk`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: fd,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(txt || `청크 업로드 실패 (${res.status})`);
+    }
+    return (await res.json()) as {
+      ok: boolean;
+      session_id: string;
+      chunk_index: number;
+      staged_count: number;
+      total_staged: number;
+      skipped_count: number;
+    };
+  },
+  stdCommitUploadSession: (sessionId: string) =>
+    reqJson<{
+      ok: boolean;
+      job_id: string;
+      total: number;
+      skipped_count: number;
+      skipped_items: Array<{ name: string; reason: string }>;
+    }>(`/api/std/upload-sessions/${encodeURIComponent(sessionId)}/commit`, {
+      method: 'POST',
+    }),
+  stdPreviewManuscript: (
+    boardId: string,
+    body: {
+      version_label?: string;
+      manuscript: StdManuscriptDraft;
+      law_audit: Array<Record<string, unknown>>;
+      approval_preset_id?: string;
+      custom_approval_slots?: string[];
+      revalidate?: boolean;
+    }
+  ) =>
+    reqJson<{ ok: boolean; html: string; law_audit: Array<Record<string, unknown>> }>(
+      `/api/std/boards/${encodeURIComponent(boardId)}/manuscript-preview`,
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
   stdPublishToQa: (
     pubId: string,
     payload: { notebook_id?: string; replace_doc_id?: string; title?: string; category?: string; priority?: number }

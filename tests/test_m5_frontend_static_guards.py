@@ -110,6 +110,7 @@ def test_p0_08_p0_10_p0_11_p0_12_frontend_contracts() -> None:
     app_tsx = (FRONTEND_SRC / "App.tsx").read_text(encoding="utf-8")
     chat_tsx = (FRONTEND_SRC / "components" / "ChatPanel.tsx").read_text(encoding="utf-8")
     std_diff_tsx = (FRONTEND_SRC / "components" / "StdManuscriptEditorModal.tsx").read_text(encoding="utf-8")
+    clause_diff_tsx = (FRONTEND_SRC / "components" / "std" / "ClauseDiffWorkbench.tsx").read_text(encoding="utf-8")
     std_cmp_tsx = (FRONTEND_SRC / "components" / "StdProposalCompareModal.tsx").read_text(encoding="utf-8")
     lcs_ts = (FRONTEND_SRC / "utils" / "lcsDiff.ts").read_text(encoding="utf-8")
 
@@ -130,7 +131,7 @@ def test_p0_08_p0_10_p0_11_p0_12_frontend_contracts() -> None:
 
     # P0-12: Myers/LCS diff replaces Set() diffing
     assert "diffTokensLcs" in lcs_ts and "diffLinesLcs" in lcs_ts
-    assert "diffTokensLcs" in std_diff_tsx
+    assert "diffTokensLcs" in (std_diff_tsx + clause_diff_tsx)
     assert "diffLinesLcs" in std_cmp_tsx
     assert "new Set(rLines" not in std_cmp_tsx
     assert "new Set(bTokens" not in std_diff_tsx
