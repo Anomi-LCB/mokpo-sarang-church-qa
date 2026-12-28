@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { BookOpen, Feather, Loader2, Plus, Search, X } from 'lucide-react';
+import { BookOpen, Feather, Layers, Loader2, Plus, Search, X } from 'lucide-react';
 import { api } from '../../api';
+import { LectureStudioPanel } from './LectureStudioPanel';
 import type {
   LectureBlock,
   LectureBoundDoc,
@@ -11,8 +12,12 @@ import type {
 interface CrossSearchAiDrawerProps {
   open: boolean;
   onClose: () => void;
+  planId: string;
+  planTitle: string;
+  blockCount: number;
   boundDocs: LectureBoundDoc[];
   focusedBlock: LectureBlock | null;
+  onFlushAutosave?: () => Promise<void>;
   onTriggerBlockAi: (
     blockId: string,
     action: 'deepen_source' | 'pulpit_tone' | 'add_questions' | 'condense' | 'custom',
@@ -26,13 +31,18 @@ interface CrossSearchAiDrawerProps {
 export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
   open,
   onClose,
+  planId,
+  planTitle,
+  blockCount,
   boundDocs,
   focusedBlock,
+  onFlushAutosave,
   onTriggerBlockAi,
   aiBusy,
   onInsertCrossHit,
   onJumpToCitation,
 }) => {
+  const [drawerTab, setDrawerTab] = useState<'studio' | 'search'>('studio');
   const [searchMode, setSearchMode] = useState<'cross' | 'scripture'>('cross');
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<LectureCrossHit[]>([]);
@@ -83,22 +93,58 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
   };
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 flex h-full w-[304px] max-w-[88vw] shrink-0 flex-col border-l border-lx-border bg-lx-rail shadow-xl lg:static lg:z-auto lg:shadow-none">
-      <div className="flex shrink-0 items-center justify-between border-b border-lx-border px-3 py-2.5 dark:border-white/10">
-        <span className="flex items-center gap-1.5 text-[12px] font-bold text-lx-ink">
-          <Feather className="h-3.5 w-3.5 text-lx-accent" />
-          교차검색 · AI 공동 집필
-        </span>
+    <aside className="fixed inset-y-0 right-0 z-40 flex h-full w-[320px] max-w-[90vw] shrink-0 flex-col border-l border-lx-border bg-lx-rail shadow-xl lg:static lg:z-auto lg:shadow-none">
+      {/* Unified Two-Tab Header matching Admin Q&A Studio */}
+      <div className="flex shrink-0 items-center border-b border-lx-border px-1">
+        <div className="flex min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => setDrawerTab('studio')}
+            className={`lx-focus-ring flex flex-1 items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[12px] font-semibold transition ${
+              drawerTab === 'studio'
+                ? 'border-lx-accent text-lx-accent'
+                : 'border-transparent text-lx-muted hover:text-lx-ink'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span>강의 스튜디오</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerTab('search')}
+            className={`lx-focus-ring flex flex-1 items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[12px] font-semibold transition ${
+              drawerTab === 'search'
+                ? 'border-lx-accent text-lx-accent'
+                : 'border-transparent text-lx-muted hover:text-lx-ink'
+            }`}
+          >
+            <Feather className="h-3.5 w-3.5" />
+            <span>교차검색 · AI</span>
+          </button>
+        </div>
         <button
           type="button"
           onClick={onClose}
-          className="rounded p-1 text-lx-muted hover:bg-lx-hover hover:text-lx-ink hover:bg-lx-hover"
+          className="lx-focus-ring mr-1 rounded p-1 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
           title="패널 닫기"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
+      {drawerTab === 'studio' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <LectureStudioPanel
+            planId={planId}
+            planTitle={planTitle}
+            blockCount={blockCount}
+            boundDocCount={boundDocs.length}
+            boundDocIds={boundDocs.map((d) => d.doc_id)}
+            onFlushAutosave={onFlushAutosave}
+            onJumpToCitation={(did, pg, ex) => onJumpToCitation(did, pg, ex || '')}
+          />
+        </div>
+      ) : (
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
         {/* Focused Block AI Co-Author */}
         <div className="rounded-[8px] border border-lx-border bg-white p-2.5 dark:border-white/10 bg-lx-subtle">
@@ -349,6 +395,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
           )}
         </div>
       </div>
+      )}
     </aside>
   );
 };

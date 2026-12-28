@@ -1462,7 +1462,7 @@ export interface ScriptureLookupResponse {
   total: number;
 }
 
-export type StudioArtifactType =
+export type AdminStudioArtifactType =
   | 'briefing'
   | 'faq'
   | 'study_guide'
@@ -1473,13 +1473,26 @@ export type StudioArtifactType =
   | 'visual_deck'
   | 'governance_brief';
 
+export type LectureStudioArtifactType =
+  | 'lecture_workbook'
+  | 'lecture_smallgroup'
+  | 'lecture_quiz'
+  | 'lecture_timeline'
+  | 'lecture_matrix'
+  | 'lecture_audio'
+  | 'lecture_mindmap'
+  | 'lecture_slides'
+  | 'lecture_cuecard';
+
+export type StudioArtifactType = AdminStudioArtifactType | LectureStudioArtifactType;
+
 export interface StudioArtifactTypeInfo {
   id: StudioArtifactType;
   label: string;
   short_label: string;
   desc: string;
   badge: string;
-  exports: Array<'md' | 'docx' | 'xlsx' | 'pptx' | 'svg' | 'html'>;
+  exports: Array<'md' | 'docx' | 'xlsx' | 'pptx' | 'svg' | 'html' | 'pdf' | 'ics' | 'wav'>;
 }
 
 export interface StudioCustomizeFormat {

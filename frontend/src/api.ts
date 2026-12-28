@@ -2023,6 +2023,42 @@ export const api = {
   // ---- LEXIA One-Click Studio Suite ----
   getStudioTypes: () =>
     reqJson<{ types: StudioArtifactTypeInfo[] }>('/api/studio/types'),
+  lectureStudioCustomizeMeta: (planId: string, artifactType: StudioArtifactType) =>
+    reqJson<StudioCustomizeMeta>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/studio/customize-meta?artifact_type=${encodeURIComponent(artifactType)}`
+    ),
+  lectureStudioListArtifacts: (planId: string) =>
+    reqJson<{ ok: boolean; items: StudioArtifactSummary[] }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/studio/artifacts`
+    ),
+  lectureStudioGenerate: (
+    planId: string,
+    payload: {
+      artifact_type: StudioArtifactType;
+      topic?: string;
+      title?: string;
+      use_ai?: boolean;
+      options?: StudioGenerateOptions;
+    }
+  ) =>
+    reqJson<{ ok: boolean; artifact: StudioArtifactDetail }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/studio/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  lectureStudioGenerateBatch: (
+    planId: string,
+    payload: { artifact_types?: StudioArtifactType[]; topic?: string } = {}
+  ) =>
+    reqJson<{ ok: boolean; artifacts: StudioArtifactDetail[]; errors: string[] }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/studio/generate-batch`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
   getStudioCustomizeMeta: (notebookId: string, artifactType: StudioArtifactType, docIds?: string[]) => {
     const qs = new URLSearchParams({
       notebook_id: notebookId,
@@ -2104,6 +2140,8 @@ export const api = {
       `/api/studio/artifacts/${encodeURIComponent(artifactId)}/payload`,
       { method: 'PATCH', body: JSON.stringify(body) }
     ),
+  studioArtifactExportUrl: (artifactId: string, fmt: string) =>
+    `/api/studio/artifacts/${encodeURIComponent(artifactId)}/export/${encodeURIComponent(fmt)}`,
   fetchStudioMediaBlobUrl: async (mediaUrl: string): Promise<string> => {
     const res = await fetch(mediaUrl, { headers: authHeaders() });
     if (!res.ok) {

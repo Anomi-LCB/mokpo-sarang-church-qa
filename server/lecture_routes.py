@@ -1537,6 +1537,144 @@ def create_source_highlight_endpoint(
     return {"ok": True, "highlight": item}
 
 
+# ---- LV.17: Lecture One-Click Studio (9 Specialized Lecture/Sermon/Small-Group Tools) ----
+
+class LectureStudioGenerateReq(BaseModel):
+    artifact_type: str = Field(..., max_length=40)
+    topic: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=120)
+    use_ai: bool = False
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class LectureStudioBatchReq(BaseModel):
+    artifact_types: list[str] = Field(
+        default_factory=lambda: [
+            "lecture_slides",
+            "lecture_workbook",
+            "lecture_smallgroup",
+            "lecture_audio",
+        ],
+        min_length=1,
+        max_length=9,
+    )
+    topic: str = Field(default="", max_length=200)
+
+
+@router.get("/plans/{plan_id}/studio/types")
+def get_lecture_studio_types_endpoint(
+    plan_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    from core.lecture_studio_pack import LECTURE_DEFAULT_BATCH_PACK, LECTURE_STUDIO_TYPES
+
+    db, store = _get_stores(request)
+    _require_plan_read(plan_id, db, store, user)
+    return {
+        "ok": True,
+        "types": LECTURE_STUDIO_TYPES,
+        "default_batch_pack": LECTURE_DEFAULT_BATCH_PACK,
+    }
+
+
+@router.get("/plans/{plan_id}/studio/customize-meta")
+async def get_lecture_studio_customize_meta_endpoint(
+    plan_id: str,
+    request: Request,
+    artifact_type: str = Query(default="lecture_workbook", max_length=40),
+    user: AuthUser = Depends(require_user),
+):
+    from core.lecture_studio_pack import get_lecture_studio_customize_meta
+
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
+    is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id) or (user.role == "admin")
+    safe_plan = plan if is_owner else sanitize_plan_for_viewer(plan, force_strip_private=True)
+    meta = await asyncio.to_thread(get_lecture_studio_customize_meta, db, store, safe_plan, artifact_type)
+    return meta
+
+
+@router.get("/plans/{plan_id}/studio/artifacts")
+async def list_lecture_studio_artifacts_endpoint(
+    plan_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    from core.lecture_studio_pack import list_lecture_studio_artifacts
+
+    db, store = _get_stores(request)
+    _require_plan_read(plan_id, db, store, user)
+    items = await asyncio.to_thread(list_lecture_studio_artifacts, db, plan_id)
+    return {"ok": True, "items": items}
+
+
+@router.post("/plans/{plan_id}/studio/generate")
+async def generate_lecture_studio_artifact_endpoint(
+    plan_id: str,
+    body: LectureStudioGenerateReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    from core.lecture_studio_pack import generate_lecture_studio_artifact
+
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
+    is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id) or (user.role == "admin")
+    safe_plan = plan if is_owner else sanitize_plan_for_viewer(plan, force_strip_private=True)
+    try:
+        art = await generate_lecture_studio_artifact(
+            db=db,
+            lecture_store=store,
+            plan=safe_plan,
+            artifact_type=body.artifact_type,
+            topic=body.topic,
+            custom_title=body.title,
+            created_by=user.label or "교역자",
+            use_ai=body.use_ai,
+            options=body.options,
+            include_private=is_owner,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "artifact": art}
+
+
+@router.post("/plans/{plan_id}/studio/generate-batch")
+async def generate_lecture_studio_batch_endpoint(
+    plan_id: str,
+    body: LectureStudioBatchReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    from core.lecture_studio_pack import generate_lecture_studio_artifact
+
+    db, store = _get_stores(request)
+    plan = _require_plan_read(plan_id, db, store, user)
+    is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id) or (user.role == "admin")
+    safe_plan = plan if is_owner else sanitize_plan_for_viewer(plan, force_strip_private=True)
+    created: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for atype in body.artifact_types:
+        try:
+            art = await generate_lecture_studio_artifact(
+                db=db,
+                lecture_store=store,
+                plan=safe_plan,
+                artifact_type=atype,
+                topic=body.topic,
+                created_by=user.label or "교역자",
+                use_ai=False,
+                include_private=is_owner,
+            )
+            created.append(art)
+        except Exception as exc:
+            errors.append(f"{atype}: {exc}")
+    if not created and errors:
+        raise HTTPException(status_code=400, detail="; ".join(errors))
+    return {"ok": True, "artifacts": created, "errors": errors}
+
+
 @router.delete("/plans/{plan_id}/highlights/{highlight_id}")
 def delete_source_highlight_endpoint(
     plan_id: str,

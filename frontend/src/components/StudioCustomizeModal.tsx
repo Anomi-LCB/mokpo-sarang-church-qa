@@ -228,6 +228,7 @@ const SlideThemePreview: React.FC<{ themeId: string }> = ({ themeId }) => {
 interface StudioCustomizeModalProps {
   open: boolean;
   notebookId: string;
+  planId?: string;
   artifactType: StudioArtifactType;
   artifactLabel: string;
   Icon: React.ElementType;
@@ -241,6 +242,7 @@ interface StudioCustomizeModalProps {
 export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
   open,
   notebookId,
+  planId,
   artifactType,
   artifactLabel,
   Icon,
@@ -266,8 +268,10 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
     setSelectedIds(initialDocIds);
     setShowSources(false);
     setLoading(true);
-    api
-      .getStudioCustomizeMeta(notebookId, artifactType, initialDocIds)
+    const req = planId
+      ? api.lectureStudioCustomizeMeta(planId, artifactType)
+      : api.getStudioCustomizeMeta(notebookId, artifactType, initialDocIds);
+    req
       .then((res) => {
         setMeta(res);
         if (res.formats.length > 0) setFormatId(res.formats[0].id);
@@ -281,7 +285,7 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
         setMeta(null);
       })
       .finally(() => setLoading(false));
-  }, [open, notebookId, artifactType]);
+  }, [open, notebookId, planId, artifactType]);
 
   useEffect(() => {
     if (!open) return;
@@ -369,7 +373,7 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
                 <div className={`grid gap-2.5 ${meta.formats.length > 3 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-3'}`}>
                   {meta.formats.map((fmt) => {
                     const active = formatId === fmt.id;
-                    if (artifactType === 'visual_deck') {
+                    if (artifactType === 'visual_deck' || artifactType === 'lecture_slides') {
                       return (
                         <button
                           key={fmt.id}

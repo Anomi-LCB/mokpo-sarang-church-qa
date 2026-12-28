@@ -145,7 +145,7 @@ async def api_synthesize_studio_audio(
 ) -> dict[str, Any]:
     db: Database = request.app.state.db
     art = await asyncio.to_thread(get_studio_artifact, db, artifact_id)
-    if not art or art.get("artifact_type") != "audio_overview":
+    if not art or art.get("artifact_type") not in {"audio_overview", "lecture_audio"}:
         raise HTTPException(status_code=404, detail="오디오 브리핑 자료를 찾을 수 없습니다.")
     payload = dict(art.get("payload") or {})
     dialogue = list(payload.get("dialogue") or [])
@@ -192,7 +192,7 @@ async def api_patch_studio_payload(
     if not art:
         raise HTTPException(status_code=404, detail="스튜디오 자료를 찾을 수 없습니다.")
     t0 = time.perf_counter()
-    if art.get("artifact_type") == "visual_deck":
+    if art.get("artifact_type") in {"visual_deck", "lecture_slides"}:
         new_payload, new_md = apply_deck_payload_edits(
             art,
             {
@@ -233,7 +233,7 @@ async def api_regenerate_studio_slide_image(
 ) -> dict[str, Any]:
     db: Database = request.app.state.db
     art = await asyncio.to_thread(get_studio_artifact, db, artifact_id)
-    if not art or art.get("artifact_type") != "visual_deck":
+    if not art or art.get("artifact_type") not in {"visual_deck", "lecture_slides"}:
         raise HTTPException(status_code=404, detail="슬라이드 덱을 찾을 수 없습니다.")
     payload = dict(art.get("payload") or {})
     slides = list(payload.get("slides") or [])
@@ -417,7 +417,14 @@ async def api_export_studio_artifact(
         media = "text/markdown; charset=utf-8"
         ext = "md"
     elif fmt_l == "docx":
-        data = await asyncio.to_thread(export_artifact_docx, art)
+        if art.get("artifact_type") == "lecture_workbook":
+            from core.lecture_studio_pack import export_lecture_workbook_docx
+            data = await asyncio.to_thread(export_lecture_workbook_docx, art)
+        elif art.get("artifact_type") == "lecture_smallgroup":
+            from core.lecture_studio_pack import export_lecture_smallgroup_docx
+            data = await asyncio.to_thread(export_lecture_smallgroup_docx, art)
+        else:
+            data = await asyncio.to_thread(export_artifact_docx, art)
         media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         ext = "docx"
     elif fmt_l == "xlsx":
@@ -433,18 +440,32 @@ async def api_export_studio_artifact(
         media = "image/svg+xml; charset=utf-8"
         ext = "svg"
     elif fmt_l == "html":
-        if art.get("artifact_type") == "visual_deck":
+        if art.get("artifact_type") in {"visual_deck", "lecture_slides"}:
             data = export_deck_html(art)
+        elif art.get("artifact_type") == "lecture_cuecard":
+            from core.lecture_studio_pack import export_lecture_cuecard_html
+            data = export_lecture_cuecard_html(art)
         else:
             data = export_artifact_quiz_html(art)
         media = "text/html; charset=utf-8"
         ext = "html"
     elif fmt_l == "pdf":
         try:
-            if art.get("artifact_type") == "visual_deck":
+            atype = art.get("artifact_type")
+            if atype in {"visual_deck", "lecture_slides"}:
                 data = await asyncio.to_thread(export_deck_pdf, art)
-            elif art.get("artifact_type") == "governance_brief":
+            elif atype == "governance_brief":
                 data = await asyncio.to_thread(export_governance_brief_pdf, art)
+            elif atype == "lecture_workbook":
+                from core.lecture_studio_pack import export_lecture_workbook_pdf
+                show_ans = request.query_params.get("answers", "0") in ("1", "true", "yes")
+                data = await asyncio.to_thread(export_lecture_workbook_pdf, art, show_ans)
+            elif atype == "lecture_smallgroup":
+                from core.lecture_studio_pack import export_lecture_smallgroup_pdf
+                data = await asyncio.to_thread(export_lecture_smallgroup_pdf, art)
+            elif atype == "lecture_cuecard":
+                from core.lecture_studio_pack import export_lecture_cuecard_pdf
+                data = await asyncio.to_thread(export_lecture_cuecard_pdf, art)
             else:
                 raise HTTPException(status_code=400, detail="이 자료 유형은 PDF 내보내기를 지원하지 않습니다.")
         except RuntimeError as exc:

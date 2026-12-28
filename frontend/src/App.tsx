@@ -216,7 +216,13 @@ export function App() {
     }
   });
   const [lectureMobileRailOpen, setLectureMobileRailOpen] = useState(false);
-  const [showLectureRightDrawer, setShowLectureRightDrawer] = useState(false);
+  const [showLectureRightDrawer, setShowLectureRightDrawer] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('church_search_show_lecture_right') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [showInspector, setShowInspector] = useState<boolean>(() => {
     try {
       return localStorage.getItem('church_search_show_inspector') !== '0';
@@ -1928,13 +1934,23 @@ export function App() {
           )}
           {workspace === 'lecture' && (
             <ToolbarTip
-              label={showLectureRightDrawer ? '오른쪽 교차검색·AI 패널 접기' : '오른쪽 교차검색·AI 패널 열기'}
+              label={showLectureRightDrawer ? '강의 스튜디오 · 교차검색 패널 접기' : '강의 스튜디오 · 교차검색 패널 열기'}
               align="right"
             >
               <button
                 type="button"
-                onClick={() => setShowLectureRightDrawer((v) => !v)}
-                aria-label={showLectureRightDrawer ? '오른쪽 교차검색·AI 패널 접기' : '오른쪽 교차검색·AI 패널 열기'}
+                onClick={() =>
+                  setShowLectureRightDrawer((v) => {
+                    const next = !v;
+                    try {
+                      localStorage.setItem('church_search_show_lecture_right', next ? '1' : '0');
+                    } catch {
+                      // ignore
+                    }
+                    return next;
+                  })
+                }
+                aria-label={showLectureRightDrawer ? '강의 스튜디오 · 교차검색 패널 접기' : '강의 스튜디오 · 교차검색 패널 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
                   showLectureRightDrawer ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
                 }`}
@@ -2035,7 +2051,17 @@ export function App() {
             sidebarOpen={isDesktopLg ? showLectureSidebar : lectureMobileRailOpen}
             onCloseMobileSidebar={() => setLectureMobileRailOpen(false)}
             rightDrawerOpen={showLectureRightDrawer}
-            onToggleRightDrawer={() => setShowLectureRightDrawer((v) => !v)}
+            onToggleRightDrawer={() =>
+              setShowLectureRightDrawer((v) => {
+                const next = !v;
+                try {
+                  localStorage.setItem('church_search_show_lecture_right', next ? '1' : '0');
+                } catch {
+                  // ignore
+                }
+                return next;
+              })
+            }
             onOpenViewer={(docId, pageNo, highlightText) =>
               setViewerTarget({ docId, pageNo, highlightText })
             }

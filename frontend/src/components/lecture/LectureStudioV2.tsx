@@ -1158,13 +1158,19 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
           </div>
         )}
 
-        {/* Right Toggleable Drawer: Cross-Search & AI Co-Author */}
+        {/* Right Toggleable Drawer: Lecture Studio (9 tools) + Cross-Search & AI */}
         {activePlan && !activeCourse && (
           <CrossSearchAiDrawer
             open={effectiveRightOpen}
             onClose={handleCloseRight}
+            planId={activePlan.id}
+            planTitle={draftTitle || activePlan.title}
+            blockCount={draftBlocks.length}
             boundDocs={boundDocs}
             focusedBlock={focusedBlock}
+            onFlushAutosave={async () => {
+              await flushAutosave();
+            }}
             onTriggerBlockAi={(bid, act, inst) => void handleTriggerBlockAi(bid, act, inst)}
             aiBusy={Boolean(aiBusyBlockId)}
             onInsertCrossHit={handleInsertCrossHit}
@@ -1383,7 +1389,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
           >
             <span className="inline-flex items-center gap-2">
               <PanelRight className="h-3.5 w-3.5 text-lx-muted" />
-              <span>교차검색 · AI</span>
+              <span>스튜디오 · AI</span>
             </span>
             {effectiveRightOpen && (
               <span className="rounded bg-lx-accent-soft px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-accent">

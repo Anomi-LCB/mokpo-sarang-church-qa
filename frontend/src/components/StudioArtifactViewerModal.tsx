@@ -19,6 +19,11 @@ import { api, triggerTicketDownload } from '../api';
 import { AuthImg } from './ui/AuthImg';
 import { AudioOverviewViewer } from './studio/AudioOverviewViewer';
 import { GovernanceBriefViewer } from './studio/GovernanceBriefViewer';
+import {
+  LectureCueCardViewer,
+  LectureSmallGroupViewer,
+  LectureWorkbookViewer,
+} from './studio/LectureStudioViewers';
 import { MatrixViewer, TimelineViewer } from './studio/MatrixTimelineViewers';
 import { MindMapCanvas } from './studio/MindMapCanvas';
 import { SlideInlineEditorBar } from './studio/SlideInlineEditorBar';
@@ -41,6 +46,15 @@ const TYPE_LABEL: Record<StudioArtifactType, string> = {
   mindmap: '인터랙티브 마인드맵',
   visual_deck: '슬라이드 · 인포그래픽',
   governance_brief: '당회·제직회 보고서',
+  lecture_workbook: '수강생 워크북',
+  lecture_smallgroup: '소그룹 나눔지',
+  lecture_quiz: '복습 퀴즈카드',
+  lecture_timeline: '강의·역사 타임라인',
+  lecture_matrix: '개념·본문 비교표',
+  lecture_audio: '예습·복습 팟캐스트',
+  lecture_mindmap: '강의 구조 마인드맵',
+  lecture_slides: '강단 슬라이드',
+  lecture_cuecard: '큐카드 · 카드뉴스',
 };
 
 type StudioExportFmt = 'md' | 'docx' | 'xlsx' | 'pptx' | 'svg' | 'html' | 'pdf' | 'ics' | 'wav';
@@ -55,6 +69,15 @@ const TYPE_EXPORTS: Record<StudioArtifactType, StudioExportFmt[]> = {
   mindmap: ['svg', 'md'],
   visual_deck: ['pptx', 'pdf', 'html', 'docx', 'md'],
   governance_brief: ['pdf', 'docx', 'pptx', 'md'],
+  lecture_workbook: ['pdf', 'docx', 'md'],
+  lecture_smallgroup: ['pdf', 'docx', 'md'],
+  lecture_quiz: ['html', 'docx', 'xlsx', 'md'],
+  lecture_timeline: ['ics', 'docx', 'xlsx', 'md'],
+  lecture_matrix: ['xlsx', 'docx', 'md'],
+  lecture_audio: ['wav', 'docx', 'md'],
+  lecture_mindmap: ['svg', 'md'],
+  lecture_slides: ['pptx', 'pdf', 'html', 'docx', 'md'],
+  lecture_cuecard: ['pdf', 'html', 'md'],
 };
 
 interface QuizItem {
@@ -139,7 +162,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
         onClose();
         return;
       }
-      if (liveArtifact.artifact_type === 'visual_deck' && slidesLen > 0) {
+      if ((liveArtifact.artifact_type === 'visual_deck' || liveArtifact.artifact_type === 'lecture_slides') && slidesLen > 0) {
         const tag = (e.target as HTMLElement | null)?.tagName || '';
         const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
         if (e.key === 'ArrowRight') setActiveSlideIdx((i) => Math.min(slidesLen - 1, i + 1));
@@ -241,6 +264,18 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   );
 
   const renderBody = () => {
+    if (kind === 'lecture_workbook') {
+      return <LectureWorkbookViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
+    }
+
+    if (kind === 'lecture_smallgroup') {
+      return <LectureSmallGroupViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
+    }
+
+    if (kind === 'lecture_cuecard') {
+      return <LectureCueCardViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
+    }
+
     if (kind === 'audio_overview') {
       return (
         <AudioOverviewViewer

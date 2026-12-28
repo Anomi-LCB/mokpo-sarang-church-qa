@@ -1,0 +1,2294 @@
+"""LEXIA Lecture One-Click Studio v17 — 9 Lecture/Sermon/Small-Group Specialized Tools.
+
+Benchmarked against Google NotebookLM Studio, Logos Sermon Builder, Pulpit AI, SermonShots,
+Diffit, MagicSchool AI, and Gamma.
+
+Core principles:
+- 4-source grounding: plan blocks + user source highlights + bound books + visual assets
+- Zero `private_note` leak into audience artifacts or social cards (allowed ONLY in owner's cue card)
+- Storage isolation inside `studio_artifacts` with `notebook_id = f"lecture:{plan_id}"`
+- 100% payload compatibility with existing Studio v16 interactive viewers & exporters
+  (AudioOverviewViewer, MindMapCanvas, MatrixViewer, TimelineViewer, Quiz 3D Flip Cards, Flagship Slides)
+- Dedicated A4/A5 Headless Edge PDF, DOCX, and standalone HTML exporters for:
+  * lecture_workbook (Concept-driven Cloze + Word Bank + Weekly Challenge + Answer Key)
+  * lecture_smallgroup (5-Stage Cell/Small-Group Leader Guide + Sentence Stems)
+  * lecture_cuecard (Owner A5 Podium Cue Card + SermonShots-style Social Card News + Kakao Notice)
+"""
+from __future__ import annotations
+
+import io
+import json
+import re
+import subprocess
+import tempfile
+import time
+import uuid
+from collections import defaultdict
+from html import escape as html_escape
+from pathlib import Path
+from typing import Any
+
+from core.database import Database, now_iso
+from core.lecture_export import (
+    _resolve_block_image_path,
+    build_lecture_flagship_deck_artifact,
+)
+from core.lecture_store import (
+    BLOCK_TYPE_LABELS,
+    LectureStore,
+    convert_v1_segments_to_blocks,
+    normalize_blocks,
+)
+from core.llm import run_ai_json_task
+from core.retriever import retrieve
+from core.std_publisher import _find_headless_browser
+from core.studio_generator import (
+    _clean_snippet,
+    _DEADLINE_RE,
+    _make_citation,
+    _target_count_by_length,
+    ensure_studio_schema,
+    list_studio_artifacts,
+)
+
+# ── 1. Catalog & Presets for All 9 Lecture Studio Tools ──────────────────────
+
+LECTURE_STUDIO_TYPES: list[dict[str, Any]] = [
+    {
+        "id": "lecture_workbook",
+        "label": "수강생 워크북",
+        "short_label": "워크북",
+        "desc": "개념 중심 빈칸 채우기·단어 은행·필기란·한 주간 적용 과제 (정답지 분리)",
+        "badge": "A4 인쇄",
+        "exports": ["pdf", "docx", "md"],
+    },
+    {
+        "id": "lecture_smallgroup",
+        "label": "소그룹 나눔지",
+        "short_label": "나눔지",
+        "desc": "아이스브레이크→관찰→해석→적용→기도 5단계 셀·목장 리더 가이드",
+        "badge": "5단계",
+        "exports": ["pdf", "docx", "md"],
+    },
+    {
+        "id": "lecture_quiz",
+        "label": "복습 퀴즈카드",
+        "short_label": "퀴즈",
+        "desc": "청중·학생 복습용 3D 뒤집기 뉴스카드와 객관식 핵심 개념 점검",
+        "badge": "3D 카드",
+        "exports": ["html", "docx", "xlsx", "md"],
+    },
+    {
+        "id": "lecture_timeline",
+        "label": "강의·역사 타임라인",
+        "short_label": "타임라인",
+        "desc": "강의 전개 흐름과 본문 속 시대·사건·장절 순서를 시간축으로 정리",
+        "badge": "흐름도",
+        "exports": ["ics", "docx", "xlsx", "md"],
+    },
+    {
+        "id": "lecture_matrix",
+        "label": "개념·본문 비교표",
+        "short_label": "비교표",
+        "desc": "핵심 개념·성경 본문·인물·적용점을 한눈에 대조하는 매트릭스 + XLSX",
+        "badge": "XLSX",
+        "exports": ["xlsx", "docx", "md"],
+    },
+    {
+        "id": "lecture_audio",
+        "label": "예습·복습 팟캐스트",
+        "short_label": "오디오",
+        "desc": "2인 진행자가 강의를 쉽고 따뜻하게 풀어주는 한국어 음성 (결석자 복습)",
+        "badge": "2인 음성",
+        "exports": ["wav", "docx", "md"],
+    },
+    {
+        "id": "lecture_mindmap",
+        "label": "강의 구조 마인드맵",
+        "short_label": "마인드맵",
+        "desc": "서론→본론→결론과 형광펜·성경 근거를 클릭 확장으로 보는 구조 맵",
+        "badge": "SVG 맵",
+        "exports": ["svg", "md"],
+    },
+    {
+        "id": "lecture_slides",
+        "label": "강단 슬라이드",
+        "short_label": "슬라이드",
+        "desc": "강의 블록과 비주얼 갤러리 이미지를 자동 배치한 16:9 플래그십 PPTX",
+        "badge": "PPTX",
+        "exports": ["pptx", "pdf", "html", "docx", "md"],
+    },
+    {
+        "id": "lecture_cuecard",
+        "label": "큐카드 · 카드뉴스",
+        "short_label": "큐카드·홍보",
+        "desc": "강단 리허설 A5 큐카드 + 주보·카톡·SNS 카드뉴스 4~6장 통합",
+        "badge": "강의 특화",
+        "exports": ["pdf", "html", "md"],
+    },
+]
+
+LECTURE_STUDIO_TYPE_MAP: dict[str, dict[str, Any]] = {t["id"]: t for t in LECTURE_STUDIO_TYPES}
+LECTURE_STUDIO_TYPE_IDS: set[str] = set(LECTURE_STUDIO_TYPE_MAP.keys())
+
+LECTURE_DEFAULT_BATCH_PACK: list[str] = [
+    "lecture_slides",
+    "lecture_workbook",
+    "lecture_smallgroup",
+    "lecture_audio",
+]
+
+LECTURE_STUDIO_PRESETS: dict[str, dict[str, Any]] = {
+    "lecture_workbook": {
+        "formats": [
+            {
+                "id": "cloze_standard",
+                "label": "빈칸 채우기 + 단어 은행",
+                "desc": "핵심 개념어와 오답 교란어가 포함된 단어 은행으로 깊이 있는 복습을 돕습니다.",
+                "badge": "추천",
+            },
+            {
+                "id": "guided_notes",
+                "label": "강의 듣기 가이드 노트",
+                "desc": "강의 흐름에 맞춰 요점 빈칸과 넉넉한 필기 여백 중심으로 배치합니다.",
+            },
+            {
+                "id": "family_apply",
+                "label": "적용 · 묵상 실천 워크북",
+                "desc": "핵심 요약과 한 주간 개인·가정·소그룹 실천 체크리스트에 집중합니다.",
+            },
+        ],
+        "prompt_label": "수강생 연령·수준과 강조할 학습 포인트를 알려주세요",
+        "prompt_placeholder": "예: 새가족 눈높이에 맞춰 어려운 신학 용어는 쉽게 풀고, 주중 적용 과제를 구체적으로 넣어줘.",
+        "tones": ["친근한 설명체", "정중한 공식체", "간결한 핵심체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_smallgroup": {
+        "formats": [
+            {
+                "id": "five_stage",
+                "label": "5단계 셀·목장 나눔지",
+                "desc": "아이스브레이크 → 관찰 → 해석 → 적용 → 합심 기도 순서의 표준 60분 가이드.",
+                "badge": "추천",
+            },
+            {
+                "id": "deep_inductive",
+                "label": "본문 탐구형(귀납 연구)",
+                "desc": "형광펜 구절과 본문 관찰·해석 질문을 강화해 성경공부반에 맞춘 구성.",
+            },
+            {
+                "id": "youth_open",
+                "label": "청년 · 새신자 열린 대화",
+                "desc": "부담 없이 참여할 수 있는 생활 사례와 문장 시작 도우미(Stems)를 확대합니다.",
+            },
+        ],
+        "prompt_label": "어떤 소그룹(연령·분위기)에서 몇 분 동안 나누나요?",
+        "prompt_placeholder": "예: 직장인 목장 50분 모임, 서로 솔직한 고민을 나누며 한 주간 한 가지씩 실천하도록 이끌어줘.",
+        "tones": ["친근한 설명체", "간결한 핵심체", "정중한 공식체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_quiz": {
+        "formats": [
+            {
+                "id": "flip_cards",
+                "label": "3D 복습 뉴스카드",
+                "desc": "앞면 질문을 클릭하면 뒷면 정답·성경 근거·해설이 회전해 나타납니다.",
+                "badge": "HTML",
+            },
+            {
+                "id": "flash_drill",
+                "label": "핵심 개념 · 구절 암기",
+                "desc": "강의에서 강조한 용어·인물·장절을 빠르게 점검합니다.",
+            },
+            {
+                "id": "case_eval",
+                "label": "삶 적용 사례 퀴즈",
+                "desc": "배운 원리를 일상 상황에 적용해보는 판단형 문항을 만듭니다.",
+            },
+        ],
+        "prompt_label": "어떤 핵심 개념과 난이도로 복습 카드를 만들까요?",
+        "prompt_placeholder": "예: 오늘 형광펜으로 표시한 핵심 구절과 혼동하기 쉬운 개념을 6장으로 정리해줘.",
+        "tones": ["친근한 설명체", "간결한 핵심체", "정중한 공식체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_timeline": {
+        "formats": [
+            {
+                "id": "lecture_flow",
+                "label": "강의 전개 타임라인",
+                "desc": "도입→본론→예화→적용 각 순서와 배분 시간을 시간축으로 정리합니다.",
+                "badge": "추천",
+            },
+            {
+                "id": "history",
+                "label": "성경·역사 시대 흐름",
+                "desc": "본문에 언급된 연대·시대·사건과 장절 순서를 한눈에 배열합니다.",
+            },
+            {
+                "id": "procedure",
+                "label": "주간 실천 로드맵",
+                "desc": "강의 직후부터 다음 주까지 5단계 실천 흐름으로 구성합니다.",
+            },
+        ],
+        "prompt_label": "시간축으로 정리할 핵심 사건이나 강의 흐름을 적어주세요",
+        "prompt_placeholder": "예: 본문의 역사적 배경 변화와 설교 3대지 전개 순서를 함께 보여줘.",
+        "tones": ["간결한 핵심체", "친근한 설명체", "정중한 공식체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_matrix": {
+        "formats": [
+            {
+                "id": "auto_compare",
+                "label": "핵심 개념 대조표",
+                "desc": "강의 블록의 핵심 논지·성경 근거·교재 인용·적용점을 한 표로 비교합니다.",
+                "badge": "XLSX",
+            },
+            {
+                "id": "cross_doc",
+                "label": "구약·신약 / 교재 교차비교",
+                "desc": "연결된 여러 교재 또는 관점 A와 B의 차이와 공통점을 정리합니다.",
+            },
+            {
+                "id": "checklist",
+                "label": "강단 점검 체크표",
+                "desc": "핵심 메시지, 근거 구절, 오해 방지, 적용점 누락 여부를 점검합니다.",
+            },
+        ],
+        "prompt_label": "어떤 대상이나 개념들을 나란히 비교할까요?",
+        "prompt_placeholder": "예: 오해하기 쉬운 통념 vs 본문이 말하는 바른 의미를 대조표로 정리해줘.",
+        "tones": ["간결한 핵심체", "정중한 공식체", "친근한 설명체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_audio": {
+        "formats": [
+            {
+                "id": "deep_dive",
+                "label": "예습·복습 2인 팟캐스트",
+                "desc": "해설자와 수강생이 주고받으며 이번 강의 핵심을 쉽고 따뜻하게 풀어줍니다.",
+                "badge": "음성",
+            },
+            {
+                "id": "summary",
+                "label": "출퇴근 3분 핵심 브리핑",
+                "desc": "결석자·바쁜 성도를 위해 꼭 기억할 3~4가지 포인트만 압축해 들려줍니다.",
+            },
+            {
+                "id": "immersive",
+                "label": "질의응답 심화 대담",
+                "desc": "청중이 궁금해할 만한 질문과 오해 포인트를 집중적으로 풀어줍니다.",
+            },
+        ],
+        "prompt_label": "팟캐스트 진행자가 어떤 분위기와 포인트로 대화하면 좋을까요?",
+        "prompt_placeholder": "예: 청년부 수련회 전 예습용으로 밝고 부담 없는 톤, 적용 사례를 풍부하게 다뤄줘.",
+        "tones": ["친근한 설명체", "정중한 공식체", "간결한 핵심체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_mindmap": {
+        "formats": [
+            {
+                "id": "hierarchy",
+                "label": "강의 목차 구조 맵",
+                "desc": "제목 → 대지/블록 → 성경·형광펜 근거 순으로 펼쳐지는 표준 구조도.",
+                "badge": "SVG",
+            },
+            {
+                "id": "concept",
+                "label": "핵심 개념 연결 맵",
+                "desc": "논지·본문·예화·질문·적용 5개 축으로 주제를 재구성합니다.",
+            },
+            {
+                "id": "action_tree",
+                "label": "실천 적용 트리",
+                "desc": "말씀 원리가 개인·가정·소그룹·일터 실천으로 어떻게 뻗는지 시각화합니다.",
+            },
+        ],
+        "prompt_label": "구조도에서 중심으로 보여줄 핵심 주제가 있나요?",
+        "prompt_placeholder": "예: 핵심 논지와 인용한 성경 구절, 적용 질문을 한눈에 연결해줘.",
+        "tones": ["간결한 핵심체", "친근한 설명체", "정중한 공식체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_slides": {
+        "formats": [
+            {
+                "id": "sanctuary_parchment",
+                "label": "클래식 양피지",
+                "desc": "신학 모노그래프·강해 설교에 어울리는 버건디와 앤티크 골드 톤.",
+                "badge": "추천",
+            },
+            {
+                "id": "keynote_ivory",
+                "label": "에디토리얼 아이보리",
+                "desc": "따뜻한 종이 여백과 정갈한 남색 포인트의 아카데미 발표 톤.",
+            },
+            {
+                "id": "dark_keynote",
+                "label": "프리젠테이션 다크",
+                "desc": "대형 강단·예배당 프로젝터에 선명한 옵시디언 고대비 톤.",
+            },
+            {
+                "id": "executive_navy",
+                "label": "컨설팅 네이비",
+                "desc": "제직 세미나·행정 교육에 명쾌한 권위를 주는 네이비·골드 톤.",
+            },
+            {
+                "id": "kinfolk_sage",
+                "label": "킨포크 세이지",
+                "desc": "리넨 톤과 깊은 포레스트·테라코타의 고요한 소그룹 매거진 톤.",
+            },
+            {
+                "id": "swiss_vermilion",
+                "label": "스위스 모던",
+                "desc": "갤러리 화이트와 버밀리온 포인트의 현대적 세미나 톤.",
+            },
+        ],
+        "prompt_label": "청중과 강단 분위기에 맞는 강조 포인트를 적어주세요",
+        "prompt_placeholder": "예: 예배당 스크린에서도 한눈에 읽히도록 큰 제목과 핵심 구절 중심으로 구성해줘.",
+        "tones": ["정중한 공식체", "간결한 핵심체", "친근한 설명체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_cuecard": {
+        "formats": [
+            {
+                "id": "dual_pack",
+                "label": "큐카드 + 카드뉴스 통합",
+                "desc": "강단 리허설 A5 큐카드와 주보·카톡·SNS 카드뉴스 5장을 동시에 만듭니다.",
+                "badge": "특화",
+            },
+            {
+                "id": "rehearsal_focus",
+                "label": "강단 리허설 집중",
+                "desc": "시간 배분·핵심 멘트·전환 문구·축약 포인트에 집중한 큐카드.",
+            },
+            {
+                "id": "social_focus",
+                "label": "카드뉴스 · 홍보 집중",
+                "desc": "주보·카톡방·인스타그램에 바로 공유할 6장 카드뉴스와 안내문.",
+            },
+        ],
+        "prompt_label": "전달하고 싶은 핵심 한 문장이나 행사 안내가 있나요?",
+        "prompt_placeholder": "예: 이번 주일 오후 2시 교육관, 결석자도 핵심을 바로 잡을 수 있는 문구로 만들어줘.",
+        "tones": ["친근한 설명체", "간결한 핵심체", "정중한 공식체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+}
+
+_SCRIPTURE_REF_RE = re.compile(
+    r"(?:창세기|출애굽기|레위기|민수기|신명기|여호수아|사사기|룻기|사무엘상|사무엘하|열왕기상|열왕기하|"
+    r"역대상|역대하|에스라|느헤미야|에스더|욥기|시편|잠언|전도서|아가|이사야|예레미야|예레미야애가|"
+    r"에스겔|다니엘|호세아|요엘|아모스|오바댜|요나|미가|나훔|하박국|스바냐|학개|스가랴|말라기|"
+    r"마태복음|마가복음|누가복음|요한복음|사도행전|로마서|고린도전서|고린도후서|갈라디아서|에베소서|"
+    r"빌립보서|골로새서|데살로니가전서|데살로니가후서|디모데전서|디모데후서|디도서|빌레몬서|히브리서|"
+    r"야고보서|베드로전서|베드로후서|요한일서|요한이서|요한삼서|유다서|요한계시록|"
+    r"창|출|레|민|신|수|삿|룻|삼상|삼하|왕상|왕하|대상|대하|스|느|에|욥|시|잠|전|아|사|렘|애|"
+    r"겔|단|호|욜|암|옵|욘|미|나|합|습|학|슥|말|마|막|눅|요|행|롬|고전|고후|갈|엡|빌|골|살전|살후|"
+    r"딤전|딤후|딛|몬|히|약|벧전|벧후|요일|요이|요삼|유|계)\s*\d+\s*[:장]\s*\d*(?:\s*[-~]\s*\d+)?(?:\s*절)?"
+)
+
+_STOPWORDS_KO = {
+    "그리고", "하지만", "그러나", "따라서", "그러므로", "때문에", "위해서", "통해서", "대한", "있는", "없는",
+    "하는", "되는", "같은", "이런", "저런", "우리", "자신", "모든", "어떤", "가장", "함께", "오늘", "바로",
+    "이것", "그것", "여기", "거기", "매우", "정말", "항상", "다시", "먼저", "다음", "또한", "부분", "경우",
+}
+
+
+def lecture_studio_scope(plan_id: str) -> str:
+    return f"lecture:{plan_id}"
+
+
+def _audience_label(preset: str) -> str:
+    return {
+        "discipleship": "제자훈련 · 소그룹",
+        "sunday_school": "주일학교 · 다음세대",
+        "youth": "청년부",
+        "newcomers": "새가족반",
+        "leaders": "직분자 · 리더십",
+        "general": "전교인 · 일반",
+        "congregation": "온 성도",
+    }.get(str(preset or ""), str(preset or "수강생"))
+
+
+def _resolve_options(artifact_type: str, options: dict[str, Any] | None) -> dict[str, Any]:
+    preset = LECTURE_STUDIO_PRESETS.get(artifact_type) or LECTURE_STUDIO_PRESETS["lecture_workbook"]
+    raw = options if isinstance(options, dict) else {}
+    formats = preset["formats"]
+    fmt_id = str(raw.get("format_id") or "").strip()
+    chosen = next((f for f in formats if f["id"] == fmt_id), formats[0])
+    tone = str(raw.get("tone") or preset["tones"][0]).strip()
+    if tone not in preset["tones"]:
+        tone = preset["tones"][0]
+    length = str(raw.get("length") or "기본값").strip()
+    if length not in ("간결", "기본값", "상세"):
+        length = "기본값"
+    return {
+        "format_id": chosen["id"],
+        "format_label": chosen["label"],
+        "tone": tone,
+        "length": length,
+        "focus_prompt": str(raw.get("focus_prompt") or "").strip()[:400],
+    }
+
+
+# ── 2. 4-Source Grounded Corpus Gatherer ─────────────────────────────────────
+
+def _normalize_plan_blocks(plan: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    raw_blocks = plan.get("blocks") or []
+    all_blks = normalize_blocks(raw_blocks) if raw_blocks else normalize_blocks(convert_v1_segments_to_blocks(plan))
+    public_blocks: list[dict[str, Any]] = []
+    private_notes: list[dict[str, Any]] = []
+    for b in all_blks:
+        if b.get("type") == "private_note" or bool(b.get("private")):
+            private_notes.append(b)
+        else:
+            public_blocks.append(b)
+    return public_blocks, private_notes
+
+
+def gather_lecture_studio_corpus(
+    db: Database,
+    lecture_store: LectureStore,
+    plan: dict[str, Any],
+    topic: str = "",
+    include_private: bool = False,
+) -> dict[str, Any]:
+    """Assemble 4-source grounded context:
+    1) Public lecture blocks (private_note strictly isolated!)
+    2) User's source highlights (`lecture_source_highlights`)
+    3) Bound book pages & retrieval chunks
+    4) Plan visual assets & block images
+    """
+    plan_id = str(plan.get("id") or "")
+    public_blocks, private_notes = _normalize_plan_blocks(plan)
+    highlights: list[dict[str, Any]] = []
+    try:
+        raw_hls = lecture_store.list_source_highlights(plan_id)
+        for h in raw_hls:
+            item = dict(h)
+            item.setdefault("text", str(item.get("quote") or item.get("text") or "").strip())
+            if item["text"]:
+                highlights.append(item)
+    except Exception:
+        highlights = []
+
+    bound_docs = list(plan.get("bound_docs") or [])
+    doc_ids: list[str] = []
+    doc_meta_map: dict[str, dict[str, Any]] = {}
+    for bd in bound_docs:
+        did = str(bd.get("doc_id") or "").strip()
+        if did and did not in doc_ids:
+            doc_ids.append(did)
+            doc_meta_map[did] = {
+                "id": did,
+                "title": str(bd.get("title") or bd.get("doc_title") or "연결 교재"),
+                "category": "연결 교재",
+                "page_count": int(bd.get("page_count") or 0),
+            }
+    primary_doc_id = str(plan.get("doc_id") or "").strip()
+    if primary_doc_id and primary_doc_id not in doc_ids:
+        doc_ids.insert(0, primary_doc_id)
+        doc_meta_map[primary_doc_id] = {
+            "id": primary_doc_id,
+            "title": str(plan.get("doc_title") or "주 교재"),
+            "category": "주 교재",
+            "page_count": int(plan.get("page_end") or 0),
+        }
+
+    # Build docs list enriched from DB when available
+    docs: list[dict[str, Any]] = []
+    for did in doc_ids:
+        db_doc = db.get_document(did)
+        if db_doc:
+            docs.append({
+                "id": did,
+                "title": str(db_doc.get("title") or doc_meta_map[did]["title"]),
+                "category": str(db_doc.get("category") or "교재"),
+                "page_count": int(db_doc.get("page_count") or doc_meta_map[did]["page_count"] or 0),
+            })
+        else:
+            docs.append(doc_meta_map[did])
+
+    # Build unified chunks list (compatible with studio_generator helpers)
+    chunks: list[dict[str, Any]] = []
+    scripture_refs: list[str] = []
+    seen_scripture: set[str] = set()
+
+    def _collect_scripture(txt: str) -> None:
+        for m in _SCRIPTURE_REF_RE.findall(txt or ""):
+            mm = re.sub(r"\s+", " ", m).strip()
+            if mm and mm not in seen_scripture:
+                seen_scripture.add(mm)
+                scripture_refs.append(mm)
+
+    primary_doc_title = str(plan.get("doc_title") or (docs[0]["title"] if docs else plan.get("title") or "강의안"))
+
+    # Priority 1: Lecture public blocks (NEVER private_note)
+    for bi, b in enumerate(public_blocks, 1):
+        btype = str(b.get("type") or "thesis")
+        btitle = str(b.get("title") or BLOCK_TYPE_LABELS.get(btype, "핵심")).strip()
+        bquote = str(b.get("quote") or "").strip()
+        bbody = str(b.get("body") or "").strip()
+        cites = b.get("citations") or []
+        c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+        cdoc_id = str(c0.get("doc_id") or primary_doc_id)
+        cdoc_title = str(c0.get("book_title") or c0.get("doc_title") or primary_doc_title)
+        cpage = int(c0.get("page") or c0.get("page_start") or plan.get("page_start") or 1)
+        combined = "\n".join(x for x in (bquote, bbody) if x).strip() or btitle
+        _collect_scripture(f"{btitle} {combined}")
+        chunks.append({
+            "doc_id": cdoc_id,
+            "doc_title": cdoc_title,
+            "category": BLOCK_TYPE_LABELS.get(btype, "강의 블록"),
+            "heading": btitle,
+            "section_path": f"{bi:02d}. {BLOCK_TYPE_LABELS.get(btype, btype)}",
+            "page_start": cpage,
+            "page_end": cpage,
+            "content": combined,
+            "source_kind": "block",
+            "block_type": btype,
+            "block_id": str(b.get("id") or f"blk_{bi}"),
+            "minutes": int(b.get("minutes") or 5),
+        })
+
+    # Priority 2: User source highlights
+    for hi, h in enumerate(highlights[:20], 1):
+        htext = str(h.get("text") or "").strip()
+        if not htext:
+            continue
+        _collect_scripture(htext)
+        hdoc_id = str(h.get("doc_id") or primary_doc_id)
+        hdoc_title = doc_meta_map.get(hdoc_id, {}).get("title") or primary_doc_title
+        hpage = int(h.get("page_no") or 1)
+        hnote = str(h.get("note") or "").strip()
+        chunks.append({
+            "doc_id": hdoc_id,
+            "doc_title": hdoc_title,
+            "category": "형광펜 하이라이트",
+            "heading": hnote or f"중요 표시 구절 {hi}",
+            "section_path": f"형광펜 p.{hpage}",
+            "page_start": hpage,
+            "page_end": hpage,
+            "content": htext,
+            "source_kind": "highlight",
+        })
+
+    # Priority 3: Bound book retrieval chunks if topic or small block count
+    if doc_ids and (len(chunks) < 8 or topic.strip()):
+        nb_id = str(plan.get("notebook_id") or "mokpo-sarang-church")
+        q_str = topic.strip() or str(plan.get("title") or "핵심 내용")
+        try:
+            hits = retrieve(db, nb_id, q_str, doc_ids=doc_ids, top_k=10)
+            seen_keys = {(c["doc_id"], c["page_start"], c["content"][:40]) for c in chunks}
+            for h in hits:
+                key = (h.get("doc_id", ""), int(h.get("page_start") or 1), str(h.get("content") or "")[:40])
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                txt = str(h.get("content") or "").strip()
+                if not txt:
+                    continue
+                _collect_scripture(txt)
+                chunks.append({
+                    "doc_id": str(h.get("doc_id") or primary_doc_id),
+                    "doc_title": str(h.get("doc_title") or primary_doc_title),
+                    "category": "교재 원문",
+                    "heading": str(h.get("heading") or ""),
+                    "section_path": str(h.get("section_path") or ""),
+                    "page_start": int(h.get("page_start") or 1),
+                    "page_end": int(h.get("page_end") or h.get("page_start") or 1),
+                    "content": txt,
+                    "source_kind": "book",
+                })
+        except Exception:
+            pass
+
+    visual_assets = list(plan.get("visual_assets") or [])
+    block_images = [
+        {
+            "block_id": str(b.get("id") or ""),
+            "title": str(b.get("image_caption") or b.get("title") or ""),
+            "url": str(b.get("image_url") or ""),
+            "asset_id": str(b.get("image_asset_id") or ""),
+        }
+        for b in public_blocks
+        if b.get("image_url")
+    ]
+
+    return {
+        "plan": plan,
+        "plan_id": plan_id,
+        "plan_title": str(plan.get("title") or "강의안"),
+        "plan_subtitle": str(plan.get("subtitle") or ""),
+        "audience_label": _audience_label(str(plan.get("audience_preset") or "discipleship")),
+        "duration_minutes": int(plan.get("duration_minutes") or 50),
+        "topic": (topic or "").strip(),
+        "public_blocks": public_blocks,
+        "private_notes": private_notes if include_private else [],
+        "include_private": bool(include_private),
+        "highlights": highlights,
+        "docs": docs or [{"id": primary_doc_id, "title": primary_doc_title, "category": "강의안", "page_count": 1}],
+        "chunks": chunks,
+        "scripture_refs": scripture_refs[:10],
+        "visual_assets": visual_assets,
+        "block_images": block_images,
+        "primary_doc_id": primary_doc_id,
+        "primary_doc_title": primary_doc_title,
+    }
+
+
+def _extract_cloze_target(sentence: str, used: set[str]) -> str | None:
+    """Pick a meaningful Korean concept noun (2-6 chars) for concept-driven cloze blanks."""
+    candidates: list[str] = []
+    # Quoted terms first
+    for m in re.findall(r"['\"‘“]([가-힣A-Za-z]{2,8})['\"’”]", sentence):
+        if m not in used and m not in _STOPWORDS_KO:
+            candidates.append(m)
+    # Korean words stripping common particles
+    for tok in re.findall(r"[가-힣]{2,9}", sentence):
+        base = re.sub(r"(은|는|이|가|을|를|의|에|에서|로|으로|와|과|도|만|부터|까지|처럼|보다|이며|이고|이다)$", "", tok)
+        if 2 <= len(base) <= 6 and base not in used and base not in _STOPWORDS_KO:
+            candidates.append(base)
+    if not candidates:
+        return None
+    # Prefer longer, conceptually dense nouns (3-5 chars)
+    candidates.sort(key=lambda w: (0 if 3 <= len(w) <= 5 else 1, -len(w)))
+    return candidates[0]
+
+
+def _pick_distractors(answers: list[str], extra_text: str) -> list[str]:
+    pool: list[str] = []
+    ans_set = set(answers)
+    for tok in re.findall(r"[가-힣]{2,7}", extra_text):
+        base = re.sub(r"(은|는|이|가|을|를|의|에|에서|로|으로|와|과|도|만)$", "", tok)
+        if 2 <= len(base) <= 5 and base not in ans_set and base not in _STOPWORDS_KO and base not in pool:
+            pool.append(base)
+        if len(pool) >= 3:
+            break
+    fallbacks = ["기복주의", "형식주의", "개인주의"]
+    for fb in fallbacks:
+        if len(pool) >= 2:
+            break
+        if fb not in ans_set and fb not in pool:
+            pool.append(fb)
+    return pool[:2]
+
+
+# ── 3. Nine Specialized Offline-First Lecture Studio Builders ────────────────
+
+def _build_lecture_workbook(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    length = opts["length"]
+    max_sections = _target_count_by_length(length, 3, 5, 7)
+    blocks = ctx["public_blocks"]
+    citations: list[dict[str, Any]] = []
+    sections: list[dict[str, Any]] = []
+    all_answers: list[str] = []
+    used_words: set[str] = set()
+    all_text_for_distractors: list[str] = []
+
+    target_blocks = [b for b in blocks if (b.get("body") or b.get("quote"))] or blocks
+    for idx, b in enumerate(target_blocks[:max_sections], 1):
+        btype = str(b.get("type") or "thesis")
+        btitle = str(b.get("title") or BLOCK_TYPE_LABELS.get(btype, f"핵심 {idx}")).strip()
+        raw_txt = " ".join(x for x in (str(b.get("quote") or "").strip(), str(b.get("body") or "").strip()) if x)
+        all_text_for_distractors.append(raw_txt)
+        cites = b.get("citations") or []
+        c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+        cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+        cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+        cpage = int(c0.get("page") or 1)
+        cite_obj = _make_citation(
+            {
+                "doc_id": cdoc_id,
+                "doc_title": cdoc_title,
+                "heading": btitle,
+                "section_path": BLOCK_TYPE_LABELS.get(btype, btype),
+                "page_start": cpage,
+                "page_end": cpage,
+                "content": raw_txt,
+            },
+            len(citations) + 1,
+        )
+        citations.append(cite_obj)
+
+        sents = [s.strip() for s in re.split(r"(?<=[.!?다함요])\s+|\n+", raw_txt) if len(s.strip()) >= 14]
+        cloze_items: list[dict[str, Any]] = []
+        max_blanks = 1 if fmt_id == "family_apply" else (3 if fmt_id == "cloze_standard" and length == "상세" else 2)
+        for sent in sents:
+            if len(cloze_items) >= max_blanks:
+                break
+            ans = _extract_cloze_target(sent, used_words)
+            if not ans:
+                continue
+            used_words.add(ans)
+            all_answers.append(ans)
+            prompt_blank = sent.replace(ans, f"(   {len(all_answers)}   )", 1)
+            cloze_items.append({
+                "no": len(all_answers),
+                "prompt_with_blank": _clean_snippet(prompt_blank, 190),
+                "answer": ans,
+                "hint": f"초성 힌트: {ans[0]}… ({len(ans)}자)",
+                "doc_id": cdoc_id,
+                "doc_title": cdoc_title,
+                "page_start": cpage,
+            })
+
+        sections.append({
+            "no": idx,
+            "heading": btitle,
+            "block_type_label": BLOCK_TYPE_LABELS.get(btype, "핵심"),
+            "summary": _clean_snippet(raw_txt, 170),
+            "cloze_items": cloze_items,
+            "note_prompt": f"'{btitle}'에서 내 삶·사역에 바로 연결하고 싶은 한 문장을 적어보세요.",
+            "doc_id": cdoc_id,
+            "doc_title": cdoc_title,
+            "page_start": cpage,
+            "cite_idx": len(citations),
+        })
+
+    distractors = _pick_distractors(all_answers, " ".join(all_text_for_distractors))
+    word_bank = sorted(all_answers + distractors)
+
+    app_blocks = [b for b in blocks if b.get("type") == "application"]
+    weekly_challenge: list[str] = []
+    for ab in app_blocks[:3]:
+        for ln in re.split(r"[\n•·]+", str(ab.get("body") or ab.get("title") or "")):
+            clean = ln.strip().lstrip("-*0123456789.) ")
+            if len(clean) >= 6:
+                weekly_challenge.append(_clean_snippet(clean, 100))
+    if len(weekly_challenge) < 3:
+        defaults = [
+            "오늘 워크북에서 밑줄 친 핵심 문장을 하루 한 번 소리 내어 읽기",
+            "함께 나눈 성경 구절을 이번 주 소그룹 또는 가족과 1분 나누기",
+            "다음 모임 전까지 구체적 실천 한 가지를 정해 완료 체크하기",
+        ]
+        for d in defaults:
+            if len(weekly_challenge) < 3:
+                weekly_challenge.append(d)
+
+    highlights_box = [
+        {
+            "text": _clean_snippet(str(h.get("text") or ""), 150),
+            "page_no": int(h.get("page_no") or 1),
+            "note": str(h.get("note") or ""),
+        }
+        for h in ctx["highlights"][:4]
+    ]
+
+    title = f"{ctx['plan_title']} 수강생 워크북"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 수강생 워크북"
+    payload = {
+        "kind": "lecture_workbook",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": length,
+        "workbook_title": title,
+        "subtitle": ctx["plan_subtitle"] or f"{ctx['primary_doc_title']} 기반 강의 학습지",
+        "audience_label": ctx["audience_label"],
+        "duration_minutes": ctx["duration_minutes"],
+        "scripture_banner": " · ".join(ctx["scripture_refs"][:3]),
+        "word_bank": word_bank,
+        "distractors": distractors,
+        "sections": sections,
+        "highlights_box": highlights_box,
+        "weekly_challenge": weekly_challenge[:4],
+        "answer_key": [
+            {"no": ci["no"], "answer": ci["answer"], "section": sec["heading"]}
+            for sec in sections
+            for ci in sec["cloze_items"]
+        ],
+    }
+
+    md_lines = [
+        f"# {title}",
+        f"> 대상: {ctx['audience_label']} · 시간: {ctx['duration_minutes']}분" + (f" · 본문: {payload['scripture_banner']}" if payload["scripture_banner"] else ""),
+        "",
+    ]
+    if word_bank:
+        md_lines.extend([f"**단어 은행**: {' · '.join(word_bank)}", ""])
+    for sec in sections:
+        md_lines.append(f"## {sec['no']}. {sec['heading']} (`{sec['doc_title']} p.{sec['page_start']}`)")
+        md_lines.append(sec["summary"])
+        for ci in sec["cloze_items"]:
+            md_lines.append(f"- {ci['prompt_with_blank']}")
+        md_lines.extend([f"- _메모_: {sec['note_prompt']}", ""])
+    md_lines.append("## 한 주간 적용 과제")
+    for ch in weekly_challenge[:4]:
+        md_lines.append(f"- [ ] {ch}")
+    md_lines.extend(["", "## 강사용 정답지"])
+    for ak in payload["answer_key"]:
+        md_lines.append(f"- ({ak['no']}) **{ak['answer']}** — {ak['section']}")
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_smallgroup(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    blocks = ctx["public_blocks"]
+    disc_blocks = [b for b in blocks if b.get("type") == "discussion"]
+    thesis_blocks = [b for b in blocks if b.get("type") in ("thesis", "quote", "scripture")]
+    app_blocks = [b for b in blocks if b.get("type") == "application"]
+    citations: list[dict[str, Any]] = []
+
+    for i, c in enumerate(ctx["chunks"][:6], 1):
+        citations.append(_make_citation(c, i))
+
+    total_m = 50 if opts["length"] == "간결" else (75 if opts["length"] == "상세" else 60)
+    t_ice, t_obs, t_int, t_app, t_pry = (
+        (5, 10, 12, 15, 8) if total_m == 50 else ((10, 15, 20, 20, 10) if total_m == 75 else (8, 12, 15, 15, 10))
+    )
+
+    verse_ref = ctx["scripture_refs"][0] if ctx["scripture_refs"] else ctx["primary_doc_title"]
+    main_point = thesis_blocks[0]["title"] if thesis_blocks else ctx["plan_title"]
+    highlight_txt = _clean_snippet(str(ctx["highlights"][0]["text"]), 120) if ctx["highlights"] else ""
+
+    custom_disc_qs: list[str] = []
+    for db_blk in disc_blocks:
+        for ln in re.split(r"[\n?]+", str(db_blk.get("body") or "")):
+            cl = ln.strip().lstrip("-•·0123456789.) ")
+            if len(cl) >= 8:
+                custom_disc_qs.append(cl.rstrip("?") + "?")
+
+    stages = [
+        {
+            "no": 1,
+            "key": "icebreak",
+            "title": "아이스브레이크",
+            "time_min": t_ice,
+            "goal": "마음을 열고 한 주간의 삶을 가볍게 나눕니다.",
+            "questions": [
+                {
+                    "q": f"지난 한 주간 가장 감사했거나 마음이 쓰였던 한 장면을 1분씩 나눠볼까요?",
+                    "leader_tip": "리더가 먼저 솔직하고 짧은 이야기로 분위기를 부드럽게 열어주세요.",
+                    "sample_answer": "업무/가정에서 있었던 구체적 소일거리 하나면 충분합니다.",
+                    "evidence_ref": "",
+                },
+                {
+                    "q": f"오늘 주제 '{main_point}'를 들었을 때 가장 먼저 떠오른 단어나 느낌은 무엇인가요?",
+                    "leader_tip": "정답을 평가하지 말고 모든 응답을 공감하며 받아주세요.",
+                    "sample_answer": "궁금증, 기대감, 부담감 등 솔직한 첫인상을 환영합니다.",
+                    "evidence_ref": verse_ref,
+                },
+            ],
+        },
+        {
+            "no": 2,
+            "key": "observe",
+            "title": "본문 · 교재 관찰",
+            "time_min": t_obs,
+            "goal": "내 생각보다 먼저 본문과 교재가 직접 말하는 사실을 찾습니다.",
+            "questions": [
+                {
+                    "q": (
+                        f"함께 읽은 핵심 구절({verse_ref})에서 반복되거나 가장 인상 깊었던 표현은 무엇인가요?"
+                    ),
+                    "leader_tip": "교재나 성경에 밑줄 친 단어를 그대로 읽어주도록 안내하세요.",
+                    "sample_answer": highlight_txt or f"강의의 '{main_point}' 대목에서 강조된 핵심 표현.",
+                    "evidence_ref": f"{ctx['primary_doc_title']} p.{ctx['chunks'][0]['page_start'] if ctx['chunks'] else 1}",
+                },
+                {
+                    "q": custom_disc_qs[0] if custom_disc_qs else f"오늘 강의에서 '{main_point}'의 핵심 근거로 제시된 사실이나 말씀은 무엇이었나요?",
+                    "leader_tip": "개인 감상 전에 본문·원문 근거를 먼저 확인하면 나눔이 깊어집니다.",
+                    "sample_answer": _clean_snippet(str(thesis_blocks[0].get("body") or main_point), 110) if thesis_blocks else main_point,
+                    "evidence_ref": ctx["primary_doc_title"],
+                },
+            ],
+        },
+        {
+            "no": 3,
+            "key": "interpret",
+            "title": "핵심 해석 · 대화",
+            "time_min": t_int,
+            "goal": "우리가 흔히 빠지는 오해와 본문의 참뜻을 대조하며 이해를 깊게 합니다.",
+            "questions": [
+                {
+                    "q": custom_disc_qs[1] if len(custom_disc_qs) > 1 else f"사람들이 '{main_point}'에 대해 흔히 오해하는 지점은 무엇이며, 본문은 이를 어떻게 바로잡나요?",
+                    "leader_tip": "한 사람이 길게 말하지 않도록 '다른 분의 생각은 어떤가요?'로 이어주세요.",
+                    "sample_answer": "형식이나 감정에 머물기보다 본래 취지와 중심 태도를 살피는 방향으로 정리합니다.",
+                    "evidence_ref": f"{ctx['primary_doc_title']}",
+                },
+                {
+                    "q": "오늘 배운 핵심 원리가 지금 우리 공동체에 왜 특별히 중요할까요?",
+                    "leader_tip": "추상적인 교리 설명을 넘어 오늘날 현실의 언어로 바꿔 표현해 보게 하세요.",
+                    "sample_answer": "관계 회복, 바른 분별, 일상 속 진실성 등 구체적 영역을 짚습니다.",
+                    "evidence_ref": verse_ref,
+                },
+            ],
+        },
+        {
+            "no": 4,
+            "key": "apply",
+            "title": "삶 적용 · 한 주 실천",
+            "time_min": t_app,
+            "goal": "이번 주 안에 실행 가능한 아주 작고 구체적인 결단 한 가지를 정합니다.",
+            "questions": [
+                {
+                    "q": custom_disc_qs[2] if len(custom_disc_qs) > 2 else "오늘 나눈 말씀 중 내 가정·직장·관계에서 가장 먼저 적용해 보고 싶은 영역 한 곳은 어디인가요?",
+                    "leader_tip": "'열심히 하겠다' 대신 '누구에게, 언제, 무엇을'이 담긴 실천으로 다듬어 주세요.",
+                    "sample_answer": _clean_snippet(str(app_blocks[0].get("body") or "작은 순종 한 가지 정하기"), 110) if app_blocks else "매일 아침 말씀 한 구절 읽고 감사 문장 남기기",
+                    "evidence_ref": "",
+                },
+                {
+                    "q": "그 실천을 방해할 수 있는 가장 큰 어려움은 무엇이고, 서로 어떻게 응원할 수 있을까요?",
+                    "leader_tip": "짝을 지어 주중 한 번 안부 문자를 보내도록 제안하면 실천율이 크게 올라갑니다.",
+                    "sample_answer": "분주함·망각을 피하기 위해 주중 중간 점검 알람이나 소그룹 단톡방 인증을 활용합니다.",
+                    "evidence_ref": "",
+                },
+            ],
+        },
+        {
+            "no": 5,
+            "key": "prayer",
+            "title": "합심 기도제목",
+            "time_min": t_pry,
+            "goal": "나눈 적용과 서로의 필요를 기도로 묶어 모임을 따뜻하게 마무리합니다.",
+            "questions": [
+                {
+                    "q": f"오늘 나눈 '{main_point}'가 우리의 말이 아니라 실제 삶으로 열매 맺도록 함께 기도할 제목을 나눠주세요.",
+                    "leader_tip": "기도제목은 메모해 두고 다음 주 모임 오프닝에서 응답을 먼저 나누세요.",
+                    "sample_answer": "개인의 실천 결단, 가정의 평안, 공동체의 하나 됨을 위한 기도.",
+                    "evidence_ref": "",
+                },
+            ],
+        },
+    ]
+
+    sentence_stems = [
+        "저는 오늘 본문에서 '___'라는 부분이 마음에 남았는데, 그 이유는…",
+        "비슷한 상황에서 제가 흔히 했던 생각은 ___였지만, 다시 보게 된 점은…",
+        "이번 주에 제가 작게 실천해 보고 싶은 한 가지는 ___입니다.",
+    ]
+    if fmt_id == "youth_open":
+        sentence_stems.append("솔직히 아직 잘 이해되지 않거나 더 고민해 보고 싶은 질문은…")
+
+    title = f"{ctx['plan_title']} 소그룹 나눔지"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 소그룹 나눔지"
+    payload = {
+        "kind": "lecture_smallgroup",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "guide_title": title,
+        "theme_verse": verse_ref,
+        "duration_minutes": total_m,
+        "audience_label": ctx["audience_label"],
+        "stages": stages,
+        "sentence_stems": sentence_stems,
+        "leader_checklist": [
+            "모임 시작 전 본문·교재 핵심 구절에 미리 책갈피 꽂기",
+            "발언이 한쪽에 치우치지 않도록 침묵을 5초 기다리며 골고루 초대하기",
+            "각자의 한 주간 실천 결단을 기록해 주중에 격려 메시지 보내기",
+        ],
+    }
+
+    md_lines = [
+        f"# {title}",
+        f"> 기준 시간: {total_m}분 · 본문/근거: {verse_ref} · 대상: {ctx['audience_label']}",
+        "",
+    ]
+    for st in stages:
+        md_lines.append(f"## {st['no']}. {st['title']} ({st['time_min']}분)")
+        md_lines.append(f"_{st['goal']}_")
+        for q in st["questions"]:
+            md_lines.append(f"- **Q.** {q['q']}")
+            md_lines.append(f"  - _리더 팁_: {q['leader_tip']}")
+        md_lines.append("")
+    md_lines.append("## 나눔 시작 문장 도우미")
+    for stem in sentence_stems:
+        md_lines.append(f"- {stem}")
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_quiz(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    target_n = _target_count_by_length(opts["length"], 4, 6, 9)
+    chunks = ctx["chunks"]
+    citations: list[dict[str, Any]] = []
+    quiz: list[dict[str, Any]] = []
+    glossary: list[dict[str, Any]] = []
+
+    answer_pool: list[str] = []
+    for c in chunks:
+        h = str(c.get("heading") or "").strip()
+        if 2 <= len(h) <= 28 and h not in answer_pool:
+            answer_pool.append(h)
+
+    for idx, ch in enumerate(chunks[:target_n], 1):
+        cit = _make_citation(ch, idx)
+        citations.append(cit)
+        head = str(ch.get("heading") or f"핵심 요점 {idx}").strip()
+        content = _clean_snippet(str(ch.get("content") or head), 150)
+        cat_label = str(ch.get("category") or "핵심")
+        if ch.get("source_kind") == "highlight":
+            prompt = f"강사가 중요하게 표시한 이 구절(p.{ch['page_start']})의 핵심 주제와 가장 가까운 것은?"
+        elif fmt_id == "case_eval":
+            prompt = f"'{head}'의 원리를 현장에 적용할 때 가장 알맞은 설명은?"
+        elif fmt_id == "flash_drill":
+            prompt = f"다음 설명이 가리키는 강의 핵심 개념·항목은 무엇인가요?"
+        else:
+            prompt = f"[{cat_label}] '{head}'에 대한 올바른 이해는?"
+
+        correct_opt = head if fmt_id == "flash_drill" else _clean_snippet(content, 68)
+        if fmt_id == "flash_drill":
+            others = [a for a in answer_pool if a != head][:3]
+            while len(others) < 3:
+                others.append(["서론 배경 정리", "일반 상식 추론", "형식적 절차 확인"][len(others)])
+        else:
+            others = [
+                f"{head}의 원문을 무시하고 개인 인상만으로 해석한다.",
+                "본문 맥락과 무관하게 결론만 별도로 적용한다.",
+                "핵심 근거 확인 없이 이전 관행만 그대로 반복한다.",
+            ]
+        options = [correct_opt] + others[:3]
+        rot = idx % 4
+        rotated = options[rot:] + options[:rot]
+        correct_idx = rotated.index(correct_opt)
+        quiz.append({
+            "id": f"lq_{idx}",
+            "prompt": prompt,
+            "context": content,
+            "options": rotated,
+            "correct_index": correct_idx,
+            "answer": correct_opt,
+            "explanation": f"{head} — {content} ({ch['doc_title']} p.{ch['page_start']})",
+            "doc_id": ch["doc_id"],
+            "doc_title": ch["doc_title"],
+            "page_start": ch["page_start"],
+            "cite_idx": idx,
+        })
+        glossary.append({
+            "term": head[:24],
+            "definition": _clean_snippet(content, 110),
+            "doc_id": ch["doc_id"],
+            "doc_title": ch["doc_title"],
+            "page_start": ch["page_start"],
+        })
+
+    cards = [
+        {
+            "id": f"lcard_{i + 1}",
+            "card_no": i + 1,
+            "category_tag": "형광펜 핵심" if i < len(ctx["highlights"]) else ("실전 적용" if fmt_id == "case_eval" else "강의 복습"),
+            "headline": f"{q['doc_title'][:16]} · 핵심 {i + 1}",
+            "question": q["prompt"],
+            "hint": q["context"][:90] + ("…" if len(q["context"]) > 90 else ""),
+            "answer": q["answer"],
+            "explanation": q["explanation"],
+            "key_quote": q["context"],
+            "doc_id": q["doc_id"],
+            "doc_title": q["doc_title"],
+            "page_start": q["page_start"],
+            "cite_idx": q["cite_idx"],
+        }
+        for i, q in enumerate(quiz)
+    ]
+
+    title = f"{ctx['plan_title']} 복습 퀴즈카드"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 복습 퀴즈카드"
+    payload = {
+        "kind": "study_guide",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "learning_objectives": [
+            f"'{ctx['plan_title']}'의 핵심 논지와 성경 근거를 정확히 설명할 수 있다.",
+            "강의에서 강조된 형광펜 구절을 자신의 언어로 요약할 수 있다.",
+        ],
+        "quiz": quiz,
+        "cards": cards,
+        "glossary": glossary[:8],
+    }
+    md_lines = [f"# {title}", "", "## 복습 퀴즈"]
+    for i, q in enumerate(quiz, 1):
+        md_lines.append(f"### {i}. {q['prompt']}")
+        md_lines.append(f"> {q['context']}")
+        md_lines.append(f"- **정답**: {q['answer']} ({q['doc_title']} p.{q['page_start']})")
+        md_lines.append("")
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_timeline(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    blocks = ctx["public_blocks"]
+    citations: list[dict[str, Any]] = []
+    steps: list[dict[str, Any]] = []
+    phases_map: dict[str, list[int]] = {}
+    cursor_min = 0
+
+    for idx, b in enumerate(blocks, 1):
+        btype = str(b.get("type") or "thesis")
+        btitle = str(b.get("title") or BLOCK_TYPE_LABELS.get(btype, f"단계 {idx}")).strip()
+        dur = max(1, int(b.get("minutes") or 5))
+        start_m, end_m = cursor_min, cursor_min + dur
+        cursor_min = end_m
+        cites = b.get("citations") or []
+        c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+        cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+        cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+        cpage = int(c0.get("page") or 1)
+        body_txt = " ".join(x for x in (str(b.get("quote") or ""), str(b.get("body") or "")) if x).strip() or btitle
+        citations.append(_make_citation({
+            "doc_id": cdoc_id, "doc_title": cdoc_title, "heading": btitle,
+            "section_path": BLOCK_TYPE_LABELS.get(btype, btype), "page_start": cpage, "page_end": cpage, "content": body_txt,
+        }, idx))
+
+        if fmt_id == "procedure":
+            phase_name = ["1. 말씀 듣기", "2. 핵심 묵상", "3. 질문 나누기", "4. 삶 적용", "5. 기도 응답"][min(4, (idx - 1) * 5 // max(1, len(blocks)))]
+            timing = f"D+{(idx - 1) * 2}" if idx > 1 else "당일"
+        elif fmt_id == "history":
+            yr_m = re.search(r"((?:BC|AD)?\s*\d{2,4}\s*년|\d+세기)", body_txt)
+            timing = yr_m.group(1) if yr_m else f"p.{cpage}"
+            phase_name = f"구간 {((idx - 1) // 2) + 1}"
+        else:
+            timing = f"{start_m:02d}~{end_m:02d}분"
+            phase_name = f"{BLOCK_TYPE_LABELS.get(btype, '진행')}"
+
+        badges = [timing, f"{dur}분"]
+        steps.append({
+            "step": idx,
+            "step_no": idx,
+            "phase": phase_name,
+            "phase_idx": idx,
+            "timing": timing,
+            "actor": BLOCK_TYPE_LABELS.get(btype, "강사"),
+            "action": btitle,
+            "heading": btitle,
+            "timing_badges": badges,
+            "authority": [BLOCK_TYPE_LABELS.get(btype, "진행")],
+            "detail": _clean_snippet(body_txt, 180),
+            "checklist_item": f"[{timing}] {btitle} ({dur}분)",
+            "doc_id": cdoc_id,
+            "doc_title": cdoc_title,
+            "page_start": cpage,
+            "cite_idx": idx,
+        })
+        phases_map.setdefault(phase_name, []).append(idx)
+
+    phases = [{"label": k, "step_nos": v} for k, v in phases_map.items()]
+    title = f"{ctx['plan_title']} 타임라인"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 타임라인"
+    payload = {
+        "kind": "timeline",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "phases": phases,
+        "steps": steps,
+    }
+    md_lines = [f"# {title}", ""]
+    for st in steps:
+        md_lines.append(f"### {st['step_no']}. {st['heading']} (`{' / '.join(st['timing_badges'])}`)")
+        md_lines.append(f"- 근거: **{st['doc_title']} p.{st['page_start']}**")
+        md_lines.append(f"- {st['detail']}")
+        md_lines.append("")
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_matrix(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    blocks = ctx["public_blocks"]
+    citations: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
+    columns = ["구분 · 유형", "핵심 제목", "배분 · 근거", "성경 · 출처", "핵심 요약", "쪽수"]
+
+    for idx, b in enumerate(blocks[:14], 1):
+        btype = str(b.get("type") or "thesis")
+        btitle = str(b.get("title") or BLOCK_TYPE_LABELS.get(btype, "항목")).strip()
+        body_txt = " ".join(x for x in (str(b.get("quote") or ""), str(b.get("body") or "")) if x).strip() or btitle
+        cites = b.get("citations") or []
+        c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+        cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+        cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+        cpage = int(c0.get("page") or 1)
+        refs = _SCRIPTURE_REF_RE.findall(body_txt)
+        citations.append(_make_citation({
+            "doc_id": cdoc_id, "doc_title": cdoc_title, "heading": btitle,
+            "section_path": BLOCK_TYPE_LABELS.get(btype, btype), "page_start": cpage, "page_end": cpage, "content": body_txt,
+        }, idx))
+        rows.append({
+            "doc_id": cdoc_id,
+            "doc_title": BLOCK_TYPE_LABELS.get(btype, "블록"),
+            "category": cdoc_title[:16],
+            "clause": btitle,
+            "criteria": f"{int(b.get('minutes') or 5)}분 · {'인용 포함' if b.get('quote') else '핵심 요약'}",
+            "authority": ", ".join(refs[:2]) if refs else cdoc_title[:16],
+            "summary": _clean_snippet(body_txt, 140),
+            "page_start": cpage,
+            "cite_idx": idx,
+        })
+
+    pivot_columns = ["비교 기준", "강의 핵심 내용", "본문 · 교재 근거", "현장 적용 포인트"]
+    pivot_criteria = [
+        ("핵심 논지", ("thesis",)),
+        ("원문 · 성경", ("quote", "scripture")),
+        ("예화 · 비유", ("illustration",)),
+        ("질문 · 나눔", ("discussion",)),
+        ("실천 · 적용", ("application",)),
+    ]
+    pivot_rows: list[dict[str, Any]] = []
+    for label, types in pivot_criteria:
+        matched = [b for b in blocks if b.get("type") in types]
+        if matched:
+            m0 = matched[0]
+            txt = _clean_snippet(str(m0.get("body") or m0.get("quote") or m0.get("title") or ""), 85)
+            cites = m0.get("citations") or []
+            c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+            cpage = int(c0.get("page") or 1)
+            cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+            cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+            cells = [
+                f"{m0.get('title', label)}: {txt}",
+                f"{cdoc_title[:16]} p.{cpage}",
+                f"권장 {sum(int(x.get('minutes') or 5) for x in matched)}분 · 총 {len(matched)}개 블록",
+            ]
+            has_diff = False
+        else:
+            cells = ["아직 작성된 블록 없음", "교재 원문 확인 권장", "보강 시 완성도 상승"]
+            cpage, cdoc_id, cdoc_title, has_diff = 1, ctx["primary_doc_id"], ctx["primary_doc_title"], True
+        pivot_rows.append({
+            "criterion": label,
+            "cells": cells,
+            "has_diff": has_diff,
+            "summary": "보강 권장" if has_diff else "구성 완료",
+            "doc_id": cdoc_id,
+            "doc_title": cdoc_title,
+            "page_start": cpage,
+            "cite_idx": 1,
+        })
+
+    title = f"{ctx['plan_title']} 개념·본문 비교표"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 개념·본문 비교표"
+    payload = {
+        "kind": "matrix",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "columns": columns,
+        "rows": rows,
+        "pivot_columns": pivot_columns,
+        "pivot_rows": pivot_rows,
+    }
+    md_lines = [
+        f"# {title}",
+        "",
+        "| " + " | ".join(pivot_columns) + " | 상태 |",
+        "| " + " | ".join(["---"] * (len(pivot_columns) + 1)) + " |",
+    ]
+    for pr in pivot_rows:
+        md_lines.append("| " + " | ".join([pr["criterion"], *[c.replace("|", "/") for c in pr["cells"]], pr["summary"]]) + " |")
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_audio(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    topic_pairs = _target_count_by_length(opts["length"], 3, 5, 7)
+    chunks = ctx["chunks"]
+    citations = [_make_citation(c, i + 1) for i, c in enumerate(chunks[:topic_pairs])]
+
+    host_a = "진행자 은혜 (해설)"
+    host_b = "진행자 도윤 (질문)"
+    subj = ctx["topic"] or ctx["plan_title"]
+    p_doc_id = ctx["primary_doc_id"]
+    p_doc_title = ctx["primary_doc_title"]
+
+    dialogue: list[dict[str, Any]] = [
+        {
+            "turn": 1,
+            "speaker": host_a,
+            "voice_role": "host_a",
+            "text": f"안녕하세요. '{subj}' 예습·복습 팟캐스트입니다. 바쁜 한 주 가운데 핵심만 편안하고 깊이 있게 짚어드리겠습니다.",
+            "doc_id": p_doc_id,
+            "doc_title": p_doc_title,
+            "page_start": chunks[0]["page_start"] if chunks else 1,
+            "cite_idx": 1 if chunks else 0,
+        },
+        {
+            "turn": 2,
+            "speaker": host_b,
+            "voice_role": "host_b",
+            "text": f"좋아요! 오늘 강의는 {ctx['duration_minutes']}분 분량인데요, 듣기 전에 꼭 붙잡아야 할 흐름부터 하나씩 풀어주세요.",
+            "doc_id": p_doc_id,
+            "doc_title": p_doc_title,
+            "page_start": chunks[0]["page_start"] if chunks else 1,
+            "cite_idx": 1 if chunks else 0,
+        },
+    ]
+    turn_no = 3
+    for idx, ch in enumerate(chunks[:topic_pairs], 1):
+        head = str(ch.get("heading") or f"포인트 {idx}").strip()
+        snip = _clean_snippet(str(ch.get("content") or head), 115 if fmt_id == "summary" else 165)
+        if fmt_id == "immersive":
+            q_txt = f"솔직히 '{head}' 대목은 듣고 나면 금방 헷갈리거나 질문이 생기거든요. 어떻게 이해하면 정확할까요?"
+            a_txt = f"좋은 질문입니다. 핵심만 짚으면 이렇습니다. {snip} 특히 문맥과 함께 읽으시면 오해를 자연스럽게 피할 수 있습니다."
+        elif fmt_id == "summary":
+            q_txt = f"{idx}번 핵심, '{head}'를 한 문장으로 요약하면요?"
+            a_txt = f"{snip}"
+        else:
+            q_txt = f"{idx}번째로 함께 살펴볼 대목은 '{head}'입니다. 수강생분들이 왜 이 부분을 꼭 기억해야 할까요?"
+            a_txt = f"강의안과 원문을 함께 보면 선명해집니다. {snip} 오늘 모임에서 이 지점을 중심으로 나누면 큰 울림이 있을 거예요."
+        dialogue.append({
+            "turn": turn_no, "speaker": host_b, "voice_role": "host_b", "text": q_txt,
+            "doc_id": ch["doc_id"], "doc_title": ch["doc_title"], "page_start": ch["page_start"], "cite_idx": idx,
+        })
+        turn_no += 1
+        dialogue.append({
+            "turn": turn_no, "speaker": host_a, "voice_role": "host_a", "text": a_txt,
+            "doc_id": ch["doc_id"], "doc_title": ch["doc_title"], "page_start": ch["page_start"], "cite_idx": idx,
+        })
+        turn_no += 1
+
+    dialogue.append({
+        "turn": turn_no,
+        "speaker": host_a,
+        "voice_role": "host_a",
+        "text": f"오늘 '{subj}' 예습·복습 정리를 마칩니다. 워크북과 소그룹 나눔지도 함께 열어보시고, 한 주간 삶 속에서 따뜻하게 실천해 보세요.",
+        "doc_id": p_doc_id,
+        "doc_title": p_doc_title,
+        "page_start": chunks[0]["page_start"] if chunks else 1,
+        "cite_idx": 1 if chunks else 0,
+    })
+
+    est_minutes = max(1, round(sum(len(t["text"]) for t in dialogue) / 360))
+    title = f"{subj} 예습·복습 팟캐스트 ({est_minutes}분)"
+    payload = {
+        "kind": "audio_overview",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "estimated_minutes": est_minutes,
+        "hosts": [host_a, host_b],
+        "dialogue": dialogue,
+        "audio_ready": False,
+        "audio_url": "",
+        "audio_filename": "",
+        "waveform_peaks": [],
+        "turn_timings": [],
+    }
+    md_lines = [f"# {title}", "", f"> 2인 한국어 대담 · 예상 약 {est_minutes}분 · AI 스튜디오 음성 합성 지원", ""]
+    for t in dialogue:
+        md_lines.append(f"**{t['speaker']}** (`{t['doc_title']} p.{t['page_start']}`): {t['text']}")
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_mindmap(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    blocks = ctx["public_blocks"]
+    citations: list[dict[str, Any]] = []
+    branches: list[dict[str, Any]] = []
+
+    if fmt_id in ("concept", "action_tree"):
+        groups = [
+            ("핵심 논지", ("thesis",)),
+            ("성경 · 원문 근거", ("quote", "scripture")),
+            ("예화 · 비유", ("illustration",)),
+            ("질문 · 소그룹 나눔", ("discussion",)),
+            ("적용 · 생활 과제", ("application",)),
+        ]
+        for gi, (g_label, g_types) in enumerate(groups, 1):
+            matched = [b for b in blocks if b.get("type") in g_types]
+            if not matched:
+                continue
+            children = []
+            for b in matched[:5]:
+                cites = b.get("citations") or []
+                c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+                cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+                cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+                cpage = int(c0.get("page") or 1)
+                txt = str(b.get("body") or b.get("quote") or b.get("title") or "")
+                citations.append(_make_citation({
+                    "doc_id": cdoc_id, "doc_title": cdoc_title, "heading": str(b.get("title") or g_label),
+                    "section_path": g_label, "page_start": cpage, "page_end": cpage, "content": txt,
+                }, len(citations) + 1))
+                parts = [p.strip() for p in re.split(r"(?<=[.다함임요])\s+|\n+", txt) if len(p.strip()) >= 8]
+                children.append({
+                    "id": f"lmn_{gi}_{len(citations)}",
+                    "label": str(b.get("title") or g_label)[:38],
+                    "relation_tag": "실천" if b.get("type") == "application" else ("나눔" if b.get("type") == "discussion" else "근거"),
+                    "detail": _clean_snippet(txt, 150),
+                    "sub_items": [_clean_snippet(p, 70) for p in parts[:3]],
+                    "doc_id": cdoc_id,
+                    "doc_title": cdoc_title,
+                    "page_start": cpage,
+                    "cite_idx": len(citations),
+                })
+            branches.append({
+                "id": f"lbr_{gi}",
+                "label": g_label,
+                "category": "강의 축",
+                "doc_id": ctx["primary_doc_id"],
+                "page_count": len(children),
+                "children": children,
+            })
+
+    if not branches:
+        for bi, b in enumerate(blocks[:6], 1):
+            btype = str(b.get("type") or "thesis")
+            btitle = str(b.get("title") or BLOCK_TYPE_LABELS.get(btype, f"파트 {bi}")).strip()
+            txt = str(b.get("body") or b.get("quote") or btitle)
+            cites = b.get("citations") or []
+            c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+            cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+            cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+            cpage = int(c0.get("page") or 1)
+            parts = [p.strip() for p in re.split(r"(?<=[.다함임요])\s+|\n+", txt) if len(p.strip()) >= 8][:4]
+            children = []
+            for pi, ptxt in enumerate(parts or [txt], 1):
+                citations.append(_make_citation({
+                    "doc_id": cdoc_id, "doc_title": cdoc_title, "heading": btitle,
+                    "section_path": BLOCK_TYPE_LABELS.get(btype, btype), "page_start": cpage, "page_end": cpage, "content": ptxt,
+                }, len(citations) + 1))
+                children.append({
+                    "id": f"lmn_{bi}_{pi}",
+                    "label": _clean_snippet(ptxt, 34),
+                    "relation_tag": BLOCK_TYPE_LABELS.get(btype, "핵심")[:2],
+                    "detail": _clean_snippet(ptxt, 150),
+                    "sub_items": [],
+                    "doc_id": cdoc_id,
+                    "doc_title": cdoc_title,
+                    "page_start": cpage,
+                    "cite_idx": len(citations),
+                })
+            branches.append({
+                "id": f"lbr_{bi}",
+                "label": f"{bi}. {btitle[:30]}",
+                "category": BLOCK_TYPE_LABELS.get(btype, "블록"),
+                "doc_id": cdoc_id,
+                "page_count": len(children),
+                "children": children,
+            })
+
+    if ctx["highlights"]:
+        h_kids = []
+        for hi, h in enumerate(ctx["highlights"][:4], 1):
+            htxt = str(h.get("text") or "").strip()
+            hpage = int(h.get("page_no") or 1)
+            citations.append(_make_citation({
+                "doc_id": str(h.get("doc_id") or ctx["primary_doc_id"]),
+                "doc_title": ctx["primary_doc_title"],
+                "heading": str(h.get("note") or f"형광펜 {hi}"),
+                "section_path": "형광펜",
+                "page_start": hpage,
+                "page_end": hpage,
+                "content": htxt,
+            }, len(citations) + 1))
+            h_kids.append({
+                "id": f"lmn_hl_{hi}",
+                "label": _clean_snippet(str(h.get("note") or htxt), 34),
+                "relation_tag": "형광펜",
+                "detail": _clean_snippet(htxt, 150),
+                "sub_items": [],
+                "doc_id": str(h.get("doc_id") or ctx["primary_doc_id"]),
+                "doc_title": ctx["primary_doc_title"],
+                "page_start": hpage,
+                "cite_idx": len(citations),
+            })
+        branches.append({
+            "id": "lbr_highlights",
+            "label": "강사 형광펜 핵심",
+            "category": "하이라이트",
+            "doc_id": ctx["primary_doc_id"],
+            "page_count": len(h_kids),
+            "children": h_kids,
+        })
+
+    root_label = ctx["topic"] or ctx["plan_title"]
+    title = f"{root_label} 강의 구조 마인드맵"
+    payload = {
+        "kind": "mindmap",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "root": {
+            "id": "root",
+            "label": root_label[:38],
+            "doc_count": len(branches),
+            "branches": branches,
+        },
+    }
+    md_lines = [f"# {title}", ""]
+    for br in branches:
+        md_lines.append(f"## {br['label']}")
+        for kid in br["children"]:
+            md_lines.append(f"- **{kid['label']}** (`p.{kid['page_start']}`): {kid['detail']}")
+        md_lines.append("")
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_slides(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    plan = ctx["plan"]
+    # Always pass private-note-stripped copy into audience slide deck payload
+    safe_plan = dict(plan)
+    safe_plan["blocks"] = ctx["public_blocks"]
+    theme_id = opts["format_id"]
+    deck = build_lecture_flagship_deck_artifact(safe_plan, theme_id=theme_id, include_private_notes=False)
+    payload = dict(deck.get("payload") or {})
+    slides = list(payload.get("slides") or [])
+
+    # Attach any block-level visual gallery image URLs as data URIs when present locally
+    img_by_title: dict[str, dict[str, str]] = {
+        bi["title"]: bi for bi in ctx["block_images"] if bi.get("url")
+    }
+    for sl in slides:
+        stitle = str(sl.get("title") or "")
+        if stitle in img_by_title and not sl.get("image_url"):
+            sl["image_url"] = img_by_title[stitle]["url"]
+            sl["image_caption"] = sl.get("image_caption") or img_by_title[stitle]["title"]
+
+    # Ensure every slide carries a unique slide_no
+    for si, sl in enumerate(slides, 1):
+        sl["slide_no"] = si
+
+    payload["kind"] = "visual_deck"
+    payload["selected_format"] = theme_id
+    payload["format_label"] = opts["format_label"]
+    payload["tone"] = opts["tone"]
+    payload["length"] = opts["length"]
+    payload["slides"] = slides
+    payload["slide_count"] = len(slides)
+
+    citations = [
+        {
+            "index": i + 1,
+            "doc_id": str(sl.get("doc_id") or ctx["primary_doc_id"]),
+            "doc_title": ctx["primary_doc_title"],
+            "heading": str(sl.get("title") or ""),
+            "section_path": str(sl.get("index_tag") or ""),
+            "page_start": int(sl.get("page_start") or 1),
+            "page_end": int(sl.get("page_start") or 1),
+            "excerpt": str(sl.get("lead") or sl.get("title") or "")[:160],
+        }
+        for i, sl in enumerate(slides)
+    ]
+
+    title = f"{ctx['plan_title']} 강단 슬라이드"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 강단 슬라이드"
+    md_lines = [f"# {title}", f"> 테마: {opts['format_label']} · 총 {len(slides)}장", ""]
+    for sl in slides:
+        md_lines.append(f"## 슬라이드 {sl['slide_no']}. {sl.get('title', '')}")
+        for bu in sl.get("bullets") or []:
+            md_lines.append(f"- {bu}")
+        if sl.get("quote"):
+            md_lines.append(f"> {sl['quote']}")
+        md_lines.append("")
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_cuecard(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    pub_blocks = ctx["public_blocks"]
+    priv_notes = ctx["private_notes"] if ctx["include_private"] else []
+    citations: list[dict[str, Any]] = []
+
+    cursor_min = 0
+    segments: list[dict[str, Any]] = []
+    for idx, b in enumerate(pub_blocks, 1):
+        btype = str(b.get("type") or "thesis")
+        btitle = str(b.get("title") or BLOCK_TYPE_LABELS.get(btype, f"파트 {idx}")).strip()
+        dur = max(1, int(b.get("minutes") or 5))
+        s_m, e_m = cursor_min, cursor_min + dur
+        cursor_min = e_m
+        raw_txt = str(b.get("body") or b.get("quote") or btitle).strip()
+        first_sent = re.split(r"(?<=[.!?다요])\s+|\n+", raw_txt)[0].strip() if raw_txt else btitle
+        next_b = pub_blocks[idx] if idx < len(pub_blocks) else None
+        transition = (
+            f"이어서 '{next_b.get('title', '다음 핵심')}'로 넘어가 보겠습니다."
+            if next_b
+            else "핵심을 한 문장으로 정리하고 함께 기도로 마무리하겠습니다."
+        )
+        refs = _SCRIPTURE_REF_RE.findall(raw_txt)
+        cites = b.get("citations") or []
+        c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+        cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+        cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+        cpage = int(c0.get("page") or 1)
+        citations.append(_make_citation({
+            "doc_id": cdoc_id, "doc_title": cdoc_title, "heading": btitle,
+            "section_path": BLOCK_TYPE_LABELS.get(btype, btype), "page_start": cpage, "page_end": cpage, "content": raw_txt,
+        }, idx))
+        segments.append({
+            "order": idx,
+            "block_type": btype,
+            "block_type_label": BLOCK_TYPE_LABELS.get(btype, "핵심"),
+            "title": btitle,
+            "minutes": dur,
+            "time_range": f"{s_m:02d}:00~{e_m:02d}:00",
+            "key_line": _clean_snippet(first_sent, 110),
+            "transition_line": transition,
+            "scripture": refs[0] if refs else "",
+            "cut_if_short": dur <= 3 or btype == "illustration",
+            "doc_id": cdoc_id,
+            "page_start": cpage,
+        })
+
+    # Owner-only private hints appended separately ONLY inside cue_card (NEVER social_cards/kakao_notice!)
+    owner_private_hints = (
+        [
+            {"title": str(pn.get("title") or "강사 메모"), "text": _clean_snippet(str(pn.get("body") or ""), 180)}
+            for pn in priv_notes
+        ]
+        if ctx["include_private"]
+        else []
+    )
+
+    cue_card = {
+        "total_minutes": cursor_min or ctx["duration_minutes"],
+        "opening_hook": f"'{ctx['plan_title']}' — 오늘 우리가 꼭 붙잡을 질문 하나로 시작합니다.",
+        "closing_call": "들었던 말씀 중 이번 주에 실천할 단 한 가지를 기억하고 함께 걸어갑시다.",
+        "segments": segments,
+        "owner_private_hints": owner_private_hints,
+    }
+
+    # SermonShots-grade social card news (STRICTLY zero private_note!)
+    palettes = ["ivory_ink", "navy_gold", "sage_linen", "burgundy_cream"]
+    social_cards: list[dict[str, Any]] = [
+        {
+            "card_no": 1,
+            "kind": "cover",
+            "kicker": ctx["audience_label"],
+            "headline": ctx["plan_title"],
+            "body": ctx["plan_subtitle"] or f"{ctx['primary_doc_title']} 핵심 메시지",
+            "footer": f"{ctx['duration_minutes']}분 강의 핵심 요약",
+            "palette_id": palettes[0],
+        }
+    ]
+    if ctx["scripture_refs"]:
+        social_cards.append({
+            "card_no": len(social_cards) + 1,
+            "kind": "verse",
+            "kicker": "핵심 구절",
+            "headline": ctx["scripture_refs"][0],
+            "body": _clean_snippet(
+                str(ctx["highlights"][0]["text"]) if ctx["highlights"] else (pub_blocks[0].get("quote") or pub_blocks[0].get("body") or ctx["plan_title"]),
+                110,
+            ),
+            "footer": ctx["primary_doc_title"],
+            "palette_id": palettes[1],
+        })
+    for b in pub_blocks[:3]:
+        btitle = str(b.get("title") or "").strip()
+        bbody = _clean_snippet(str(b.get("body") or b.get("quote") or ""), 100)
+        if not btitle:
+            continue
+        social_cards.append({
+            "card_no": len(social_cards) + 1,
+            "kind": "point",
+            "kicker": BLOCK_TYPE_LABELS.get(str(b.get("type") or "thesis"), "핵심"),
+            "headline": btitle[:44],
+            "body": bbody,
+            "footer": ctx["plan_title"][:24],
+            "palette_id": palettes[len(social_cards) % len(palettes)],
+        })
+    social_cards.append({
+        "card_no": len(social_cards) + 1,
+        "kind": "action",
+        "kicker": "이번 주 실천",
+        "headline": "말씀을 삶으로 잇는 한 걸음",
+        "body": "오늘 나눈 핵심 한 문장을 기억하고, 주중 소그룹이나 가정에서 1분간 나눠보세요.",
+        "footer": "LEXIA 강의 스튜디오",
+        "palette_id": palettes[2],
+    })
+    for ci, sc in enumerate(social_cards, 1):
+        sc["card_no"] = ci
+
+    key_bullets = "\n".join(f"· {seg['title']}" for seg in segments[:3]) or f"· {ctx['plan_title']}"
+    first_verse = f"본문: {ctx['scripture_refs'][0]}\n" if ctx["scripture_refs"] else ""
+    kakao_notice = (
+        f"[{ctx['plan_title']}]\n"
+        f"{first_verse}"
+        f"\n이번 모임 핵심 요약:\n{key_bullets}\n\n"
+        f"나눔 질문: 오늘 말씀 중 내 삶에 가장 먼저 적용하고 싶은 한 가지는 무엇인가요?\n"
+        f"함께 기대하며 준비해 오세요."
+    )
+
+    title = f"{ctx['plan_title']} 큐카드 · 카드뉴스"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 큐카드 · 카드뉴스"
+    payload = {
+        "kind": "lecture_cuecard",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "cue_card": cue_card,
+        "social_cards": social_cards,
+        "kakao_notice": kakao_notice,
+    }
+    md_lines = [
+        f"# {title}",
+        "",
+        f"## 1. 강단 리허설 큐카드 (총 {cue_card['total_minutes']}분)",
+        f"- **도입 멘트**: {cue_card['opening_hook']}",
+    ]
+    for seg in segments:
+        cut_tag = " [시간 부족 시 축약]" if seg["cut_if_short"] else ""
+        md_lines.append(f"- `{seg['time_range']}` **{seg['title']}**{cut_tag} — {seg['key_line']}")
+    md_lines.extend(["", "## 2. 주보 · 카톡 안내문", "```", kakao_notice, "```", "", "## 3. 카드뉴스 원고"])
+    for sc in social_cards:
+        md_lines.append(f"- **[카드 {sc['card_no']}] {sc['headline']}** — {sc['body']}")
+    return title, payload, "\n".join(md_lines), citations
+
+
+_LECTURE_BUILDERS = {
+    "lecture_workbook": _build_lecture_workbook,
+    "lecture_smallgroup": _build_lecture_smallgroup,
+    "lecture_quiz": _build_lecture_quiz,
+    "lecture_timeline": _build_lecture_timeline,
+    "lecture_matrix": _build_lecture_matrix,
+    "lecture_audio": _build_lecture_audio,
+    "lecture_mindmap": _build_lecture_mindmap,
+    "lecture_slides": _build_lecture_slides,
+    "lecture_cuecard": _build_lecture_cuecard,
+}
+
+
+# ── 4. Optional Stage-2 Grounded AI Polish ───────────────────────────────────
+
+async def _enhance_with_ai(
+    db: Database,
+    artifact_type: str,
+    ctx: dict[str, Any],
+    payload: dict[str, Any],
+    opts: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Optional AI polish using grounded blocks/highlights only (zero private_note leak)."""
+    if artifact_type == "lecture_slides":
+        return payload, False
+    digest_blocks = [
+        f"[{b.get('type', '')}] {b.get('title', '')}: {_clean_snippet(str(b.get('body') or b.get('quote') or ''), 180)}"
+        for b in ctx["public_blocks"][:8]
+    ]
+    hl_lines = [f"[형광펜 p.{h.get('page_no', 1)}] {_clean_snippet(str(h.get('text') or ''), 120)}" for h in ctx["highlights"][:5]]
+    source_blob = "\n".join(digest_blocks + hl_lines)[:3600]
+    focus_note = f"\n집중 요청: {opts['focus_prompt'] or ctx['topic']}" if (opts["focus_prompt"] or ctx["topic"]) else ""
+
+    schema_hint = ""
+    if artifact_type == "lecture_workbook":
+        schema_hint = '{"weekly_challenge":["실천1","실천2","실천3"],"subtitle":"한 줄 부제"}'
+    elif artifact_type == "lecture_smallgroup":
+        schema_hint = '{"sentence_stems":["나눔문장1","나눔문장2","나눔문장3"],"leader_checklist":["팁1","팁2","팁3"]}'
+    elif artifact_type == "lecture_cuecard":
+        schema_hint = '{"opening_hook":"강렬한 도입 멘트","closing_call":"따뜻한 마무리 권면","kakao_notice":"카톡 안내문"}'
+    elif artifact_type == "lecture_audio":
+        schema_hint = '{"dialogue":[{"speaker":"진행자 은혜 (해설)","voice_role":"host_a","text":"자연스러운 구어체"}]}'
+    else:
+        return payload, False
+
+    prompt = (
+        f"당신은 한국 교회 최고의 교육·설교 에디터입니다.\n"
+        f"아래 강의안과 형광펜 근거만을 사용해 '{LECTURE_STUDIO_TYPE_MAP[artifact_type]['label']}'의 품질을 다듬으세요.\n"
+        f"톤: {opts['tone']}{focus_note}\n"
+        f"근거 자료:\n{source_blob}\n\n"
+        f"반드시 아래 JSON 스키마만 반환하세요:\n{schema_hint}"
+    )
+    try:
+        res, _engine = await run_ai_json_task(db, prompt)
+        if not isinstance(res, dict) or not res:
+            return payload, False
+        merged = dict(payload)
+        if artifact_type == "lecture_workbook":
+            if isinstance(res.get("weekly_challenge"), list) and res["weekly_challenge"]:
+                merged["weekly_challenge"] = [str(x)[:120] for x in res["weekly_challenge"][:4] if str(x).strip()]
+            if isinstance(res.get("subtitle"), str) and res["subtitle"].strip():
+                merged["subtitle"] = res["subtitle"].strip()[:100]
+        elif artifact_type == "lecture_smallgroup":
+            if isinstance(res.get("sentence_stems"), list) and res["sentence_stems"]:
+                merged["sentence_stems"] = [str(x)[:120] for x in res["sentence_stems"][:4] if str(x).strip()]
+            if isinstance(res.get("leader_checklist"), list) and res["leader_checklist"]:
+                merged["leader_checklist"] = [str(x)[:120] for x in res["leader_checklist"][:4] if str(x).strip()]
+        elif artifact_type == "lecture_cuecard":
+            cc = dict(merged.get("cue_card") or {})
+            if isinstance(res.get("opening_hook"), str) and res["opening_hook"].strip():
+                cc["opening_hook"] = res["opening_hook"].strip()[:160]
+            if isinstance(res.get("closing_call"), str) and res["closing_call"].strip():
+                cc["closing_call"] = res["closing_call"].strip()[:160]
+            merged["cue_card"] = cc
+            if isinstance(res.get("kakao_notice"), str) and len(res["kakao_notice"].strip()) >= 20:
+                merged["kakao_notice"] = res["kakao_notice"].strip()[:800]
+        elif artifact_type == "lecture_audio":
+            if isinstance(res.get("dialogue"), list) and len(res["dialogue"]) >= 4:
+                base_doc_id = ctx["primary_doc_id"]
+                base_doc_title = ctx["primary_doc_title"]
+                new_d = []
+                for ti, t in enumerate(res["dialogue"][:14], 1):
+                    if not isinstance(t, dict) or not str(t.get("text") or "").strip():
+                        continue
+                    role = "host_b" if str(t.get("voice_role") or "") == "host_b" else "host_a"
+                    new_d.append({
+                        "turn": ti,
+                        "speaker": str(t.get("speaker") or ("진행자 도윤 (질문)" if role == "host_b" else "진행자 은혜 (해설)")),
+                        "voice_role": role,
+                        "text": str(t["text"]).strip()[:360],
+                        "doc_id": base_doc_id,
+                        "doc_title": base_doc_title,
+                        "page_start": 1,
+                        "cite_idx": 1,
+                    })
+                if len(new_d) >= 4:
+                    merged["dialogue"] = new_d
+        return merged, True
+    except Exception:
+        return payload, False
+
+
+# ── 5. Public Service API ────────────────────────────────────────────────────
+
+def get_lecture_studio_customize_meta(
+    db: Database,
+    lecture_store: LectureStore,
+    plan: dict[str, Any],
+    artifact_type: str,
+) -> dict[str, Any]:
+    atype = artifact_type if artifact_type in LECTURE_STUDIO_PRESETS else "lecture_workbook"
+    preset = LECTURE_STUDIO_PRESETS[atype]
+    ctx = gather_lecture_studio_corpus(db, lecture_store, plan, include_private=False)
+    suggested_topics: list[str] = []
+    for b in ctx["public_blocks"][:5]:
+        t = str(b.get("title") or "").strip()
+        if t and len(t) <= 22 and t not in suggested_topics:
+            suggested_topics.append(t)
+    for sr in ctx["scripture_refs"][:3]:
+        if sr not in suggested_topics:
+            suggested_topics.append(sr)
+    ai_ready = False
+    ai_label = "오프라인 즉시 생성"
+    try:
+        from server.cli_providers import load_ai_config
+        cfg = load_ai_config(db)
+        ai_ready = bool(cfg.get("active_provider") or cfg.get("providers") or cfg.get("api_keys"))
+        if ai_ready:
+            ai_label = str(cfg.get("active_provider") or "AI 연결됨")
+    except Exception:
+        ai_ready = False
+    sources = [
+        {
+            "id": str(d.get("id") or f"src_{i}"),
+            "title": str(d.get("title") or "연결 자료"),
+            "category": str(d.get("category") or "교재"),
+            "page_count": int(d.get("page_count") or 0),
+            "selected": True,
+        }
+        for i, d in enumerate(ctx["docs"])
+    ]
+    return {
+        "artifact_type": atype,
+        "label": LECTURE_STUDIO_TYPE_MAP[atype]["label"],
+        "desc": LECTURE_STUDIO_TYPE_MAP[atype]["desc"],
+        "formats": preset["formats"],
+        "tones": preset["tones"],
+        "lengths": preset["lengths"],
+        "prompt_label": preset["prompt_label"],
+        "prompt_placeholder": preset["prompt_placeholder"],
+        "suggested_topics": suggested_topics[:6],
+        "sources": sources,
+        "ai_status": {
+            "configured": ai_ready,
+            "provider_label": ai_label if ai_ready else "오프라인 엔진",
+            "estimated_tokens": 1800 if ai_ready else 0,
+            "usage_pct": 28 if ai_ready else 8,
+        },
+        "source_summary": {
+            "block_count": len(ctx["public_blocks"]),
+            "highlight_count": len(ctx["highlights"]),
+            "doc_count": len(ctx["docs"]),
+            "visual_count": len(ctx["visual_assets"]) + len(ctx["block_images"]),
+        },
+    }
+
+
+def list_lecture_studio_artifacts(db: Database, plan_id: str, limit: int = 40) -> list[dict[str, Any]]:
+    return list_studio_artifacts(db, lecture_studio_scope(plan_id), limit=limit)
+
+
+async def generate_lecture_studio_artifact(
+    db: Database,
+    lecture_store: LectureStore,
+    plan: dict[str, Any],
+    artifact_type: str,
+    topic: str = "",
+    custom_title: str = "",
+    created_by: str = "교역자",
+    use_ai: bool = False,
+    options: dict[str, Any] | None = None,
+    include_private: bool = False,
+) -> dict[str, Any]:
+    if artifact_type not in _LECTURE_BUILDERS:
+        raise ValueError(f"지원하지 않는 강의 스튜디오 유형입니다: {artifact_type}")
+
+    ensure_studio_schema(db)
+    t0 = time.perf_counter()
+    resolved_opts = _resolve_options(artifact_type, options)
+    eff_topic = (topic or resolved_opts["focus_prompt"] or "").strip()
+    ctx = gather_lecture_studio_corpus(
+        db,
+        lecture_store,
+        plan,
+        topic=eff_topic,
+        include_private=include_private and (artifact_type == "lecture_cuecard"),
+    )
+    if not ctx["public_blocks"] and not ctx["chunks"]:
+        raise ValueError("강의안에 내용이 없어 스튜디오 자료를 생성할 수 없습니다. 먼저 블록을 추가하세요.")
+
+    auto_title, payload, md_text, citations = _LECTURE_BUILDERS[artifact_type](ctx, resolved_opts)
+    ai_used = False
+    if use_ai:
+        payload, ai_used = await _enhance_with_ai(db, artifact_type, ctx, payload, resolved_opts)
+
+    final_title = (custom_title or "").strip() or auto_title
+    gen_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    scope_id = lecture_studio_scope(str(plan.get("id") or ""))
+    used_doc_ids = [d["id"] for d in ctx["docs"] if d.get("id")]
+    art_id = f"lart_{uuid.uuid4().hex[:12]}"
+    ts = now_iso()
+
+    record = {
+        "id": art_id,
+        "notebook_id": scope_id,
+        "artifact_type": artifact_type,
+        "title": final_title,
+        "topic": eff_topic,
+        "doc_ids": used_doc_ids,
+        "doc_count": len(used_doc_ids),
+        "payload": payload,
+        "markdown_text": md_text,
+        "citations": citations,
+        "grounding_score": 100.0 if citations else 95.0,
+        "verified_citations": len(citations),
+        "generation_ms": gen_ms,
+        "mode": "ai_enhanced" if ai_used else "offline_instant",
+        "pinned": False,
+        "created_by": created_by or "교역자",
+        "created_at": ts,
+        "updated_at": ts,
+    }
+
+    with db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO studio_artifacts (
+                id, notebook_id, artifact_type, title, topic, doc_ids_json,
+                payload_json, markdown_text, citations_json, grounding_score,
+                verified_citations, generation_ms, mode, pinned, created_by,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                art_id,
+                scope_id,
+                artifact_type,
+                final_title,
+                eff_topic,
+                json.dumps(used_doc_ids, ensure_ascii=False),
+                json.dumps(payload, ensure_ascii=False),
+                md_text,
+                json.dumps(citations, ensure_ascii=False),
+                record["grounding_score"],
+                record["verified_citations"],
+                gen_ms,
+                record["mode"],
+                0,
+                record["created_by"],
+                ts,
+                ts,
+            ),
+        )
+    return record
+
+
+# ── 6. Dedicated Exporters (PDF / DOCX / Standalone HTML) ────────────────────
+
+def _render_html_to_pdf(html_doc: str, name: str = "doc") -> bytes:
+    browser = _find_headless_browser()
+    if not browser:
+        raise RuntimeError("PDF 렌더링용 브라우저(Edge/Chrome)를 찾을 수 없습니다.")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        html_path = tmp / f"{name}.html"
+        pdf_path = tmp / f"{name}.pdf"
+        profile_dir = tmp / "profile"
+        profile_dir.mkdir(exist_ok=True)
+        html_path.write_text(html_doc, encoding="utf-8")
+        cmd = [
+            browser,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            f"--user-data-dir={profile_dir}",
+            "--no-pdf-header-footer",
+            f"--print-to-pdf={pdf_path}",
+            html_path.as_uri(),
+        ]
+        subprocess.run(cmd, check=True, timeout=45, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not pdf_path.exists() or pdf_path.stat().st_size == 0:
+            raise RuntimeError("PDF 파일이 생성되지 않았습니다.")
+        return pdf_path.read_bytes()
+
+
+def export_lecture_workbook_pdf(artifact: dict[str, Any], show_answers: bool = False) -> bytes:
+    p = artifact.get("payload") or {}
+    title = html_escape(str(p.get("workbook_title") or artifact.get("title") or "수강생 워크북"))
+    subtitle = html_escape(str(p.get("subtitle") or ""))
+    banner = html_escape(str(p.get("scripture_banner") or ""))
+    word_bank = p.get("word_bank") or []
+    sections = p.get("sections") or []
+    challenges = p.get("weekly_challenge") or []
+    answer_key = p.get("answer_key") or []
+
+    wb_html = (
+        f'<div class="bank"><strong>단어 은행</strong>: '
+        + " &nbsp;·&nbsp; ".join(f"<span>{html_escape(str(w))}</span>" for w in word_bank)
+        + "</div>"
+        if word_bank
+        else ""
+    )
+    sec_html = ""
+    for sec in sections:
+        items_html = ""
+        for ci in sec.get("cloze_items") or []:
+            txt = html_escape(str(ci.get("prompt_with_blank") or ""))
+            if show_answers:
+                txt += f' <strong class="ans">→ {html_escape(str(ci.get("answer") or ""))}</strong>'
+            items_html += f'<div class="cloze">{txt}</div>'
+        sec_html += (
+            f'<section class="sec">'
+            f'<h3>{sec.get("no", "")}. {html_escape(str(sec.get("heading") or ""))} '
+            f'<small>{html_escape(str(sec.get("doc_title") or ""))} p.{sec.get("page_start", 1)}</small></h3>'
+            f'<p class="sum">{html_escape(str(sec.get("summary") or ""))}</p>'
+            f"{items_html}"
+            f'<div class="note-box"><span>메모: {html_escape(str(sec.get("note_prompt") or ""))}</span></div>'
+            f"</section>"
+        )
+    ch_html = "".join(f"<li>&#9744; {html_escape(str(c))}</li>" for c in challenges)
+    ak_html = (
+        '<div class="ak"><strong>정답지</strong>: '
+        + " / ".join(f"({a['no']}) {html_escape(str(a['answer']))}" for a in answer_key)
+        + "</div>"
+        if answer_key and show_answers
+        else ""
+    )
+
+    doc_html = f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/><title>{title}</title>
+<style>
+@page {{ size: A4 portrait; margin: 16mm 14mm; }}
+body {{ font-family: 'Malgun Gothic', 'Pretendard', sans-serif; color: #19191b; font-size: 10pt; line-height: 1.6; margin: 0; }}
+header {{ border-bottom: 2px solid #163b5c; padding-bottom: 10px; margin-bottom: 14px; }}
+.kicker {{ font-size: 8.5pt; color: #163b5c; font-weight: 700; letter-spacing: .06em; }}
+h1 {{ font-size: 18pt; margin: 4px 0; }}
+.meta {{ font-size: 9pt; color: #525866; }}
+.bank {{ background: #f3f6fa; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; font-size: 9.5pt; }}
+.sec {{ margin-bottom: 16px; page-break-inside: avoid; }}
+.sec h3 {{ font-size: 11.5pt; color: #163b5c; border-bottom: 1px solid #e2e8f0; padding-bottom: 3px; margin: 0 0 6px; }}
+.sec h3 small {{ font-size: 8pt; color: #64748b; font-weight: 400; float: right; }}
+.sum {{ margin: 0 0 6px; color: #334155; font-size: 9.5pt; }}
+.cloze {{ background: #fbfcfd; border-left: 3px solid #163b5c; padding: 6px 10px; margin: 5px 0; }}
+.ans {{ color: #0f766e; }}
+.note-box {{ border: 1px dashed #cbd5e1; height: 42px; margin-top: 6px; padding: 4px 8px; font-size: 8pt; color: #94a3b8; }}
+ul {{ padding-left: 18px; margin: 6px 0; }}
+.ak {{ margin-top: 16px; padding: 10px 12px; background: #f8fafc; border-top: 2px solid #94a3b8; font-size: 9pt; }}
+</style></head><body>
+<header>
+  <div class="kicker">LEXIA · LECTURE WORKBOOK</div>
+  <h1>{title}</h1>
+  <div class="meta">{subtitle}{' · ' + banner if banner else ''} &nbsp;|&nbsp; 이름: ____________</div>
+</header>
+{wb_html}
+{sec_html}
+<section class="sec"><h3>한 주간 적용 과제</h3><ul>{ch_html}</ul></section>
+{ak_html}
+</body></html>"""
+    return _render_html_to_pdf(doc_html, "workbook")
+
+
+def export_lecture_workbook_docx(artifact: dict[str, Any]) -> bytes:
+    import docx
+    from docx.shared import Pt
+
+    p = artifact.get("payload") or {}
+    d = docx.Document()
+    d.add_heading(str(p.get("workbook_title") or artifact.get("title") or "수강생 워크북"), level=0)
+    if p.get("subtitle") or p.get("scripture_banner"):
+        d.add_paragraph(f"{p.get('subtitle', '')} · {p.get('scripture_banner', '')}")
+    if p.get("word_bank"):
+        para = d.add_paragraph()
+        r = para.add_run("단어 은행: " + " · ".join(str(x) for x in p["word_bank"]))
+        r.bold = True
+        r.font.size = Pt(10)
+    for sec in p.get("sections") or []:
+        d.add_heading(f"{sec.get('no', '')}. {sec.get('heading', '')}", level=1)
+        d.add_paragraph(str(sec.get("summary") or ""))
+        for ci in sec.get("cloze_items") or []:
+            d.add_paragraph(f"• {ci.get('prompt_with_blank', '')}")
+        d.add_paragraph(f"[메모] {sec.get('note_prompt', '')}\n")
+    d.add_heading("한 주간 적용 과제", level=1)
+    for c in p.get("weekly_challenge") or []:
+        d.add_paragraph(f"☐ {c}")
+    d.add_page_break()
+    d.add_heading("강사용 정답지", level=1)
+    for ak in p.get("answer_key") or []:
+        d.add_paragraph(f"({ak['no']}) {ak['answer']} — {ak['section']}")
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def export_lecture_smallgroup_pdf(artifact: dict[str, Any]) -> bytes:
+    p = artifact.get("payload") or {}
+    title = html_escape(str(p.get("guide_title") or artifact.get("title") or "소그룹 나눔지"))
+    verse = html_escape(str(p.get("theme_verse") or ""))
+    dur = p.get("duration_minutes", 60)
+    stages = p.get("stages") or []
+    stems = p.get("sentence_stems") or []
+
+    stages_html = ""
+    for st in stages:
+        qs_html = "".join(
+            f'<div class="q"><strong>Q.</strong> {html_escape(str(q.get("q") or ""))}'
+            f'<div class="tip">리더 팁: {html_escape(str(q.get("leader_tip") or ""))}</div></div>'
+            for q in st.get("questions") or []
+        )
+        stages_html += (
+            f'<section class="stage"><h3>{st.get("no", "")}. {html_escape(str(st.get("title") or ""))} '
+            f'<span class="min">{st.get("time_min", 10)}분</span></h3>'
+            f'<p class="goal">{html_escape(str(st.get("goal") or ""))}</p>{qs_html}</section>'
+        )
+    stems_html = "".join(f"<li>“{html_escape(str(s))}”</li>" for s in stems)
+
+    doc_html = f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/><title>{title}</title>
+<style>
+@page {{ size: A4 portrait; margin: 16mm 14mm; }}
+body {{ font-family: 'Malgun Gothic', 'Pretendard', sans-serif; color: #1a1b1f; font-size: 10pt; line-height: 1.6; margin: 0; }}
+header {{ border-bottom: 2px solid #2f5e4e; padding-bottom: 10px; margin-bottom: 14px; }}
+.kicker {{ font-size: 8.5pt; color: #2f5e4e; font-weight: 700; letter-spacing: .06em; }}
+h1 {{ font-size: 18pt; margin: 4px 0; }}
+.meta {{ font-size: 9pt; color: #525866; }}
+.stage {{ margin-bottom: 14px; page-break-inside: avoid; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; }}
+.stage h3 {{ font-size: 11.5pt; color: #2f5e4e; margin: 0 0 4px; }}
+.min {{ float: right; font-size: 9pt; color: #475569; }}
+.goal {{ margin: 0 0 8px; font-size: 9pt; color: #64748b; }}
+.q {{ margin: 6px 0; }}
+.tip {{ font-size: 8.5pt; color: #475569; background: #f4f7f5; padding: 4px 8px; border-radius: 4px; margin-top: 3px; }}
+.stems {{ background: #f8faf9; border-left: 3px solid #2f5e4e; padding: 8px 12px; }}
+</style></head><body>
+<header>
+  <div class="kicker">LEXIA · SMALL GROUP GUIDE</div>
+  <h1>{title}</h1>
+  <div class="meta">본문/근거: {verse} &nbsp;|&nbsp; 권장 진행 시간: {dur}분</div>
+</header>
+{stages_html}
+<section class="stems"><strong>나눔 시작 문장 도우미</strong><ul>{stems_html}</ul></section>
+</body></html>"""
+    return _render_html_to_pdf(doc_html, "smallgroup")
+
+
+def export_lecture_smallgroup_docx(artifact: dict[str, Any]) -> bytes:
+    import docx
+
+    p = artifact.get("payload") or {}
+    d = docx.Document()
+    d.add_heading(str(p.get("guide_title") or artifact.get("title") or "소그룹 나눔지"), level=0)
+    d.add_paragraph(f"본문/근거: {p.get('theme_verse', '')} · 권장 시간: {p.get('duration_minutes', 60)}분")
+    for st in p.get("stages") or []:
+        d.add_heading(f"{st.get('no', '')}. {st.get('title', '')} ({st.get('time_min', 10)}분)", level=1)
+        d.add_paragraph(str(st.get("goal") or ""))
+        for q in st.get("questions") or []:
+            d.add_paragraph(f"Q. {q.get('q', '')}")
+            d.add_paragraph(f"   리더 팁: {q.get('leader_tip', '')}")
+    d.add_heading("나눔 시작 문장 도우미", level=1)
+    for s in p.get("sentence_stems") or []:
+        d.add_paragraph(f"• {s}")
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def export_lecture_cuecard_pdf(artifact: dict[str, Any]) -> bytes:
+    p = artifact.get("payload") or {}
+    cc = p.get("cue_card") or {}
+    title = html_escape(str(artifact.get("title") or "강단 큐카드"))
+    segs = cc.get("segments") or []
+    rows_html = "".join(
+        f'<tr><td class="t">{html_escape(str(s.get("time_range") or ""))}</td>'
+        f'<td><strong>{html_escape(str(s.get("title") or ""))}</strong>'
+        f'{" <span class=\"cut\">[축약 가능]</span>" if s.get("cut_if_short") else ""}'
+        f'<div class="k">{html_escape(str(s.get("key_line") or ""))}</div>'
+        f'<div class="tr">전환 → {html_escape(str(s.get("transition_line") or ""))}</div></td>'
+        f'<td class="m">{s.get("minutes", 5)}분</td></tr>'
+        for s in segs
+    )
+    hints = cc.get("owner_private_hints") or []
+    hints_html = (
+        '<div class="priv"><strong>강사 전용 메모 (비공개)</strong><ul>'
+        + "".join(f"<li><strong>{html_escape(str(h.get('title') or ''))}</strong>: {html_escape(str(h.get('text') or ''))}</li>" for h in hints)
+        + "</ul></div>"
+        if hints
+        else ""
+    )
+    doc_html = f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/><title>{title}</title>
+<style>
+@page {{ size: A5 portrait; margin: 10mm; }}
+body {{ font-family: 'Malgun Gothic', sans-serif; color: #16181d; font-size: 9pt; line-height: 1.45; margin: 0; }}
+h1 {{ font-size: 13pt; margin: 0 0 6px; border-bottom: 2px solid #163b5c; padding-bottom: 4px; }}
+.hook {{ background: #f3f6fa; padding: 6px 9px; border-left: 3px solid #163b5c; margin-bottom: 8px; font-size: 8.5pt; }}
+table {{ width: 100%; border-collapse: collapse; }}
+th, td {{ border-bottom: 1px solid #d1d5db; padding: 5px 4px; vertical-align: top; }}
+td.t {{ width: 66px; font-family: monospace; font-size: 8pt; color: #163b5c; font-weight: 700; }}
+td.m {{ width: 32px; text-align: right; color: #64748b; }}
+.k {{ font-size: 8.5pt; color: #334155; margin-top: 2px; }}
+.tr {{ font-size: 7.5pt; color: #64748b; margin-top: 2px; }}
+.cut {{ font-size: 7.5pt; color: #b45309; }}
+.priv {{ margin-top: 10px; border: 1px dashed #b45309; background: #fffbeb; padding: 6px 8px; font-size: 8pt; }}
+</style></head><body>
+<h1>{title} ({cc.get("total_minutes", 50)}분)</h1>
+<div class="hook"><strong>도입:</strong> {html_escape(str(cc.get("opening_hook") or ""))}</div>
+<table><tbody>{rows_html}</tbody></table>
+<div class="hook" style="margin-top:8px;"><strong>마무리:</strong> {html_escape(str(cc.get("closing_call") or ""))}</div>
+{hints_html}
+</body></html>"""
+    return _render_html_to_pdf(doc_html, "cuecard")
+
+
+def export_lecture_cuecard_html(artifact: dict[str, Any]) -> bytes:
+    """Standalone downloadable SermonShots-grade card news HTML deck."""
+    p = artifact.get("payload") or {}
+    cards = p.get("social_cards") or []
+    title = html_escape(str(artifact.get("title") or "카드뉴스"))
+    pal_map = {
+        "ivory_ink": ("#f7f5f0", "#181a1f", "#163b5c"),
+        "navy_gold": ("#0e223d", "#f8f6f0", "#d4a853"),
+        "sage_linen": ("#eef1ec", "#1d2a24", "#355c4b"),
+        "burgundy_cream": ("#2b191c", "#f6efe4", "#d9a97c"),
+    }
+    cards_html = ""
+    for c in cards:
+        bg, fg, ac = pal_map.get(str(c.get("palette_id") or "ivory_ink"), pal_map["ivory_ink"])
+        cards_html += (
+            f'<div class="card" style="background:{bg};color:{fg};">'
+            f'<div class="kicker" style="color:{ac};">{html_escape(str(c.get("kicker") or ""))}</div>'
+            f'<h2>{html_escape(str(c.get("headline") or ""))}</h2>'
+            f'<p>{html_escape(str(c.get("body") or ""))}</p>'
+            f'<div class="foot"><span>{html_escape(str(c.get("footer") or ""))}</span>'
+            f'<span>{c.get("card_no", 1)} / {len(cards)}</span></div></div>'
+        )
+    doc = f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>{title}</title><style>
+body{{margin:0;padding:32px;background:#eceae4;font-family:'Pretendard','Malgun Gothic',sans-serif;}}
+h1{{text-align:center;font-size:18px;color:#181a1f;margin:0 0 24px;}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;max-width:1100px;margin:0 auto;}}
+.card{{aspect-ratio:4/5;border-radius:18px;padding:32px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 12px 30px rgba(0,0,0,.1);box-sizing:border-box;}}
+.kicker{{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;}}
+.card h2{{font-size:26px;line-height:1.3;margin:16px 0 12px;font-weight:800;word-break:keep-all;}}
+.card p{{font-size:15px;line-height:1.65;margin:0;opacity:.9;word-break:keep-all;flex:1;}}
+.foot{{display:flex;justify-content:space-between;font-size:11.5px;opacity:.65;border-top:1px solid currentColor;padding-top:12px;margin-top:20px;}}
+</style></head><body><h1>{title}</h1><div class="grid">{cards_html}</div></body></html>"""
+    return doc.encode("utf-8")
