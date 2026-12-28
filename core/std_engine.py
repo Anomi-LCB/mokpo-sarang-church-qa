@@ -31,9 +31,44 @@ from server.cli_providers import load_ai_config, stream_cli_with_failover
 IMAGE_EXTENSIONS: set[str] = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 STD_LEAF_EXTENSIONS: set[str] = (SUPPORTED_EXTENSIONS - {".zip"}) | IMAGE_EXTENSIONS | {".pptx"}
 STD_ALLOWED_EXTENSIONS: set[str] = STD_LEAF_EXTENSIONS | {".zip"}
-MAX_STD_FILE_BYTES: int = 30 * 1024 * 1024  # 30 MB per uploaded file
-MAX_STD_BULK_FILES: int = 3000
-MAX_STD_BULK_TOTAL_BYTES: int = 2 * 1024 * 1024 * 1024  # 2 GB per bulk upload session
+MAX_STD_FILE_BYTES: int = 512 * 1024 * 1024  # 512 MB per file (streamed to disk, zero-RAM buffering)
+MAX_STD_BULK_FILES: int = 0  # 0 = unlimited (chunked streaming sessions + disk headroom guard)
+MAX_STD_BULK_TOTAL_BYTES: int = 0  # 0 = unlimited (guarded by MIN_STD_DISK_HEADROOM_BYTES)
+MIN_STD_DISK_HEADROOM_BYTES: int = 5 * 1024 * 1024 * 1024  # Preserve at least 5 GB free disk
+MAX_ZIP_BOMB_RATIO: float = 120.0
+
+
+def is_std_file_limit_reached(count: int, max_files: int = MAX_STD_BULK_FILES) -> bool:
+    """Return True only when an explicit positive max_files cap is configured and reached."""
+    return max_files > 0 and count >= max_files
+
+
+def check_std_disk_headroom(
+    target_dir: Path,
+    incoming_bytes: int = 0,
+    min_headroom: int = MIN_STD_DISK_HEADROOM_BYTES,
+) -> tuple[bool, int]:
+    """Check whether target_dir's filesystem maintains at least min_headroom free bytes."""
+    probe = target_dir
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    try:
+        free_bytes = shutil.disk_usage(str(probe)).free
+    except OSError:
+        return True, 0
+    return (free_bytes - max(0, incoming_bytes)) >= min_headroom, int(free_bytes)
+
+
+def sha256_file_stream(path: Path, chunk_size: int = 256 * 1024) -> str:
+    """Compute SHA-256 hex digest using constant memory."""
+    hasher = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            buf = f.read(chunk_size)
+            if not buf:
+                break
+            hasher.update(buf)
+    return hasher.hexdigest()
 
 _IGNORED_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
 _IGNORED_DIRS = {"__macosx", ".git", ".svn", "node_modules"}
@@ -74,12 +109,13 @@ def expand_zip_archive(
     zip_path: Path,
     out_dir: Path,
     max_files: int = MAX_STD_BULK_FILES,
-    max_total_bytes: int = 1500 * 1024 * 1024,
+    max_total_bytes: int = 0,
 ) -> tuple[list[tuple[Path, str, str]], list[dict[str, str]]]:
-    """Safely unpack a .zip archive (with Zip-Slip, Korean CP949/UTF-8, and bomb protection).
+    """Safely unpack a .zip archive (Zip-Slip, Korean CP949/UTF-8, disk headroom & bomb protection).
 
     Returns (extracted_items, skipped_items) where extracted_items is list of
     (extracted_disk_path, orig_file_name, rel_folder).
+    max_files=0 and max_total_bytes=0 mean unlimited (bounded by MIN_STD_DISK_HEADROOM_BYTES).
     """
     out_root = out_dir.resolve()
     out_root.mkdir(parents=True, exist_ok=True)
@@ -120,13 +156,19 @@ def expand_zip_archive(
                 skipped.append({"path": norm_rel, "reason": f"미지원 형식({ext or '없음'})"})
                 continue
 
-            if len(extracted) >= max_files:
+            if is_std_file_limit_reached(len(extracted), max_files):
                 skipped.append({"path": norm_rel, "reason": f"최대 처리 파일 수({max_files}개) 초과"})
                 continue
 
+            max_file_mb = MAX_STD_FILE_BYTES // (1024 * 1024)
             if info.file_size > MAX_STD_FILE_BYTES:
-                skipped.append({"path": norm_rel, "reason": "개별 파일 용량(30MB) 초과"})
+                skipped.append({"path": norm_rel, "reason": f"개별 파일 용량({max_file_mb}MB) 초과"})
                 continue
+
+            ok_disk, _free_b = check_std_disk_headroom(out_root, max(0, info.file_size))
+            if not ok_disk:
+                skipped.append({"path": norm_rel, "reason": "디스크 여유 공간 안전 한도(5GB) 도달"})
+                break
 
             rel_folder = "/".join(clean_parts[:-1])
             safe_name = re.sub(r'[\\/:*?"<>|]+', "_", orig_name)
@@ -138,6 +180,7 @@ def expand_zip_archive(
                 continue
 
             member_written = 0
+            last_disk_check = 0
             aborted_reason = ""
             try:
                 with zf.open(info, "r") as src_f, dest.open("wb") as dst_f:
@@ -148,11 +191,24 @@ def expand_zip_archive(
                         member_written += len(chunk)
                         total_written += len(chunk)
                         if member_written > MAX_STD_FILE_BYTES:
-                            aborted_reason = "압축 해제 후 파일 용량(30MB) 초과"
+                            aborted_reason = f"압축 해제 후 파일 용량({max_file_mb}MB) 초과"
                             break
-                        if total_written > max_total_bytes:
+                        if (
+                            info.compress_size > 0
+                            and member_written > 10 * 1024 * 1024
+                            and (member_written / info.compress_size) > MAX_ZIP_BOMB_RATIO
+                        ):
+                            aborted_reason = "비정상 압축 비율(ZIP 폭탄 의심) 차단"
+                            break
+                        if max_total_bytes > 0 and total_written > max_total_bytes:
                             aborted_reason = "압축 해제 총 용량 한도 초과"
                             break
+                        if max_total_bytes <= 0 and (total_written - last_disk_check) >= 16 * 1024 * 1024:
+                            last_disk_check = total_written
+                            ok_now, _ = check_std_disk_headroom(out_root)
+                            if not ok_now:
+                                aborted_reason = "디스크 여유 공간 안전 한도(5GB) 도달"
+                                break
                         dst_f.write(chunk)
             except Exception as exc:
                 aborted_reason = f"읽기 실패: {exc}"
@@ -161,7 +217,7 @@ def expand_zip_archive(
                 dest.unlink(missing_ok=True)
                 shutil.rmtree(slot_dir, ignore_errors=True)
                 skipped.append({"path": norm_rel, "reason": aborted_reason})
-                if "총 용량" in aborted_reason:
+                if "총 용량" in aborted_reason or "여유 공간" in aborted_reason:
                     break
                 continue
 

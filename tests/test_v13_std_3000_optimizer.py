@@ -7,7 +7,12 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from core.database import Database
-from core.std_engine import MAX_STD_BULK_FILES, MAX_STD_BULK_TOTAL_BYTES
+from core.std_engine import (
+    MAX_STD_BULK_FILES,
+    MAX_STD_BULK_TOTAL_BYTES,
+    MAX_STD_FILE_BYTES,
+    MIN_STD_DISK_HEADROOM_BYTES,
+)
 from core.std_optimizer import (
     analyze_submissions_batch_token_optimized,
     collapse_near_duplicate_families,
@@ -39,8 +44,10 @@ def _login(client: TestClient) -> dict[str, str]:
 
 
 def test_bulk_limits_raised_to_3000_files_and_2gb() -> None:
-    assert MAX_STD_BULK_FILES == 3000
-    assert MAX_STD_BULK_TOTAL_BYTES == 2 * 1024 * 1024 * 1024
+    assert MAX_STD_BULK_FILES == 0
+    assert MAX_STD_BULK_TOTAL_BYTES == 0
+    assert MAX_STD_FILE_BYTES == 512 * 1024 * 1024
+    assert MIN_STD_DISK_HEADROOM_BYTES == 5 * 1024 * 1024 * 1024
 
 
 def test_near_duplicate_family_collapsing_preserves_sibling_deltas() -> None:
@@ -214,5 +221,6 @@ def test_auto_generate_api_returns_optimization_summary(tmp_path: Path) -> None:
         assert gen_r.status_code == 200, gen_r.text
         data = gen_r.json()
         assert data["ok"] is True
-        assert data["optimization_summary"]["max_bulk_files"] == 3000
+        assert data["optimization_summary"]["max_bulk_files"] == 0
+        assert data["optimization_summary"]["unlimited_files"] is True
         assert data["optimization_summary"]["total_submissions_covered"] == 1

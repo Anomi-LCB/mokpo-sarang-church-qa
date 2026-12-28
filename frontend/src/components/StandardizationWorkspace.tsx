@@ -80,6 +80,7 @@ import {
   IMAGE_EXTS,
   STD_ACCEPT_ATTR,
   STD_MAX_BULK_FILES,
+  STD_MAX_FILE_MB,
   STD_PAGE_SIZE,
   STD_UPLOAD_CHUNK_SIZE,
   STATUS_META,
@@ -133,6 +134,12 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
   // Church Taxonomy / Approval Line / PDF Cover Configuration
   const [stdConfig, setStdConfig] = useState<StdConfig | null>(null);
+  const [stdCapacity, setStdCapacity] = useState<{
+    unlimited_files: boolean;
+    max_file_mb: number;
+    min_headroom_gb: number;
+    free_gb: number;
+  } | null>(null);
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [confirmDeleteBoard, setConfirmDeleteBoard] = useState<{ id: string; title: string } | null>(null);
   const [compileApprovalPresetId, setCompileApprovalPresetId] = useState('');
@@ -277,13 +284,17 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const loadBoards = useCallback(async (selectId?: string) => {
     setLoading(true);
     try {
-      const [list, mems, cfg] = await Promise.all([
+      const [list, mems, cfg, cap] = await Promise.all([
         api.stdListBoards(),
         api.stdListCrossMemories('', 'pending'),
         api.stdGetConfig().catch(() => null),
+        api.stdGetCapacity().catch(() => null),
       ]);
       if (cfg) {
         setStdConfig(cfg);
+      }
+      if (cap) {
+        setStdCapacity(cap);
       }
       const visibleList = list.filter((b) => !deletedBoardIdsRef.current.has(b.id));
       setBoards(visibleList);
@@ -525,7 +536,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
         if (rel) queuedRelPathsRef.current.set(f, rel);
         const key = `${rel || f.name}:${f.size}`;
         if (!seen.has(key)) {
-          if (next.length >= STD_MAX_BULK_FILES) {
+          if (STD_MAX_BULK_FILES > 0 && next.length >= STD_MAX_BULK_FILES) {
             overflow += 1;
             continue;
           }
@@ -533,7 +544,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           next.push(f);
         }
       }
-      if (overflow > 0) {
+      if (overflow > 0 && STD_MAX_BULK_FILES > 0) {
         flashNotice(`최대 ${STD_MAX_BULK_FILES}개까지 한 번에 등록할 수 있습니다. (초과 ${overflow}개 제외)`);
       }
       return next;
@@ -553,7 +564,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
     const collected: Array<{ file: File; relPath: string }> = [];
     const readEntry = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
-      if (collected.length >= STD_MAX_BULK_FILES) return;
+      if (STD_MAX_BULK_FILES > 0 && collected.length >= STD_MAX_BULK_FILES) return;
       if (entry.isFile) {
         const file = await new Promise<File | null>((resolve) => {
           (entry as FileSystemFileEntry).file(
@@ -577,7 +588,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           });
           for (const child of batch) {
             await readEntry(child, nextPrefix);
-            if (collected.length >= STD_MAX_BULK_FILES) return;
+            if (STD_MAX_BULK_FILES > 0 && collected.length >= STD_MAX_BULK_FILES) return;
           }
         } while (batch.length > 0);
       }
@@ -593,7 +604,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     }
     for (const r of roots) {
       await readEntry(r, '');
-      if (collected.length >= STD_MAX_BULK_FILES) break;
+      if (STD_MAX_BULK_FILES > 0 && collected.length >= STD_MAX_BULK_FILES) break;
     }
     return collected;
   };
@@ -1954,7 +1965,9 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                     {!showSubComposer && subFiles.length === 0 ? (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lx-border bg-lx-subtle px-4 py-2.5">
                         <span className="text-xs text-lx-muted">
-                          제출 자료 <strong className="text-lx-ink">{detail.submissions.length}건</strong> · PDF, Word, HWPX, Excel, PPTX, 이미지, ZIP · PC 폴더 통째로 (최대 {STD_MAX_BULK_FILES}개)
+                          제출 자료 <strong className="text-lx-ink">{detail.submissions.length}건</strong> · PDF, Word, HWPX, Excel, PPTX, 이미지, ZIP · PC 폴더 통째로 (
+                          {STD_MAX_BULK_FILES > 0 ? `최대 ${STD_MAX_BULK_FILES}개` : '파일 수 무제한'}
+                          {stdCapacity ? ` · 파일당 ${stdCapacity.max_file_mb}MB · 여유 ${stdCapacity.free_gb.toFixed(0)}GB` : ` · 파일당 ${STD_MAX_FILE_MB}MB`})
                         </span>
                         <button
                           type="button"
@@ -1994,7 +2007,11 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         </span>
                         <div className="flex items-center gap-2">
                           <span className="text-[11.5px] text-lx-muted">
-                            문서 · PPTX · 이미지 · ZIP · 폴더 (최대 {STD_MAX_BULK_FILES.toLocaleString()}개, 총 2GB)
+                            문서 · PPTX · 이미지 · ZIP · 폴더 (
+                            {STD_MAX_BULK_FILES > 0 ? `최대 ${STD_MAX_BULK_FILES.toLocaleString()}개` : '무제한 스트리밍'}
+                            {stdCapacity
+                              ? ` · 파일당 최대 ${stdCapacity.max_file_mb}MB · 여유 ${stdCapacity.free_gb.toFixed(0)}GB · ${stdCapacity.min_headroom_gb}GB 안전보존`
+                              : ` · 파일당 최대 ${STD_MAX_FILE_MB}MB`})
                           </span>
                           <button
                             type="button"

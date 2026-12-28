@@ -1126,6 +1126,17 @@ export const api = {
     ),
 
   // ---- Administrative Standardization Workspace ----
+  stdGetCapacity: () =>
+    reqJson<{
+      ok: boolean;
+      disk_ok: boolean;
+      unlimited_files: boolean;
+      max_bulk_files: number;
+      max_file_mb: number;
+      min_headroom_gb: number;
+      free_gb: number;
+      compact_policy: Record<string, boolean>;
+    }>('/api/std/capacity'),
   stdGetConfig: () => reqJson<StdConfig>('/api/std/config'),
   stdSaveConfig: (payload: Partial<StdConfig>) =>
     reqJson<StdConfig>('/api/std/config', { method: 'PUT', body: JSON.stringify(payload) }),

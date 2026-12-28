@@ -88,8 +88,13 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
     }, [planId]);
 
     useEffect(() => {
+      setTopic('');
+      setNotice('');
+      setActiveArtifact(null);
+      setCustomizeType(null);
+      setConfirmDeleteId('');
       void loadList();
-    }, [loadList]);
+    }, [planId, loadList]);
 
     const handleGenerate = async (
       atype: LectureStudioArtifactType,

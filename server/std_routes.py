@@ -35,15 +35,19 @@ from core.std_engine import (
     MAX_STD_BULK_FILES,
     MAX_STD_BULK_TOTAL_BYTES,
     MAX_STD_FILE_BYTES,
+    MIN_STD_DISK_HEADROOM_BYTES,
     STD_ALLOWED_EXTENSIONS,
     STD_LEAF_EXTENSIONS,
     analyze_submission_and_cross_routes,
+    check_std_disk_headroom,
     execute_cross_action_sync,
     expand_zip_archive,
     extract_submission_file,
     generate_voting_proposals_for_board,
     is_ignored_bulk_filename,
+    is_std_file_limit_reached,
     rematch_deferred_memories_for_board,
+    sha256_file_stream,
 )
 from core.std_publisher import (
     _build_offline_manuscript,
@@ -607,10 +611,18 @@ async def create_submission(
                 detail=f"지원하지 않는 파일 형식입니다({orig_name}). 지원 형식: PDF, Word, HWPX, Excel, PPTX, 이미지(PNG·JPG·WEBP 등), TXT, MD, ZIP",
             )
         safe_name = re.sub(r'[\\/:*?"<>|]+', "_", orig_name)
-        dest = get_std_uploads_dir(board_id) / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+        uploads_dir = get_std_uploads_dir(board_id)
+        ok_disk, free_b = check_std_disk_headroom(uploads_dir)
+        if not ok_disk:
+            raise HTTPException(
+                status_code=507,
+                detail=f"디스크 여유 공간이 안전 한도(5GB) 미만입니다. (현재 약 {free_b / (1024**3):.1f}GB)",
+            )
+        dest = uploads_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
 
         hasher = hashlib.sha256()
         total_bytes = 0
+        max_file_mb = MAX_STD_FILE_BYTES // (1024 * 1024)
         try:
             with dest.open("wb") as out_f:
                 while True:
@@ -623,7 +635,7 @@ async def create_submission(
                         dest.unlink(missing_ok=True)
                         raise HTTPException(
                             status_code=413,
-                            detail=f"파일 크기가 최대 허용 용량(30MB)을 초과했습니다: {orig_name}",
+                            detail=f"파일 크기가 최대 허용 용량({max_file_mb}MB)을 초과했습니다: {orig_name}",
                         )
                     hasher.update(chunk)
                     out_f.write(chunk)
@@ -817,7 +829,7 @@ async def create_submissions_bulk(
         raise HTTPException(status_code=404, detail="모집 게시글을 찾을 수 없습니다.")
     _assert_board_access(board, db, user)
 
-    if len(files) > MAX_STD_BULK_FILES:
+    if is_std_file_limit_reached(len(files)):
         raise HTTPException(
             status_code=400,
             detail=f"한 번에 최대 {MAX_STD_BULK_FILES}개 파일까지 업로드할 수 있습니다.",
@@ -860,7 +872,13 @@ async def create_submissions_bulk(
             dest = slot_dir / safe_name
 
             file_bytes = 0
+            last_disk_check = 0
+            max_file_mb = MAX_STD_FILE_BYTES // (1024 * 1024)
             limit_hit = ""
+            ok_start, _ = check_std_disk_headroom(tmp_dir)
+            if not ok_start:
+                skipped.append({"path": norm_rel, "reason": "디스크 여유 공간 안전 한도(5GB) 도달"})
+                break
             with dest.open("wb") as out_f:
                 while True:
                     chunk = await uf.read(1024 * 256)
@@ -869,23 +887,29 @@ async def create_submissions_bulk(
                     file_bytes += len(chunk)
                     total_uploaded_bytes += len(chunk)
                     if ext != ".zip" and file_bytes > MAX_STD_FILE_BYTES:
-                        limit_hit = "개별 파일 용량(30MB) 초과"
+                        limit_hit = f"개별 파일 용량({max_file_mb}MB) 초과"
                         break
-                    if total_uploaded_bytes > MAX_STD_BULK_TOTAL_BYTES:
-                        limit_hit = "일괄 업로드 총 용량(2GB) 초과"
+                    if MAX_STD_BULK_TOTAL_BYTES > 0 and total_uploaded_bytes > MAX_STD_BULK_TOTAL_BYTES:
+                        limit_hit = f"일괄 업로드 총 용량({MAX_STD_BULK_TOTAL_BYTES // (1024 * 1024)}MB) 초과"
                         break
+                    if (total_uploaded_bytes - last_disk_check) >= 16 * 1024 * 1024:
+                        last_disk_check = total_uploaded_bytes
+                        ok_now, _ = check_std_disk_headroom(tmp_dir)
+                        if not ok_now:
+                            limit_hit = "디스크 여유 공간 안전 한도(5GB) 도달"
+                            break
                     out_f.write(chunk)
 
             if limit_hit:
                 dest.unlink(missing_ok=True)
                 skipped.append({"path": norm_rel, "reason": limit_hit})
-                if "총 용량" in limit_hit:
+                if "총 용량" in limit_hit or "여유 공간" in limit_hit:
                     break
                 continue
 
             if ext == ".zip":
-                remaining = max(0, MAX_STD_BULK_FILES - len(queued))
-                if remaining == 0:
+                remaining = 0 if MAX_STD_BULK_FILES <= 0 else max(0, MAX_STD_BULK_FILES - len(queued))
+                if MAX_STD_BULK_FILES > 0 and remaining == 0:
                     skipped.append({"path": norm_rel, "reason": f"최대 처리 파일 수({MAX_STD_BULK_FILES}개) 초과"})
                     continue
                 zip_out = tmp_dir / f"zout_{idx:04d}"
@@ -896,7 +920,7 @@ async def create_submissions_bulk(
                     merged_folder = "/".join(x for x in (rel_folder, zfolder) if x)
                     queued.append((zp, zname, merged_folder))
             else:
-                if len(queued) >= MAX_STD_BULK_FILES:
+                if is_std_file_limit_reached(len(queued)):
                     dest.unlink(missing_ok=True)
                     skipped.append({"path": norm_rel, "reason": f"최대 처리 파일 수({MAX_STD_BULK_FILES}개) 초과"})
                     continue
@@ -1370,8 +1394,32 @@ async def bulk_analyze_submissions_route(
 
 # ---- LV.14: FTS5 Server-Paginated Search, Single-Session 3,000-File Upload & Live A4 Preview ----
 
+@router.get("/capacity")
+def get_std_capacity_route(
+    request: Request,
+    _: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    """Return live disk headroom, per-file streaming limit, and compact storage policy."""
+    from core.compact_storage import load_storage_policy
+
+    db: Database = request.app.state.db
+    std_dir = get_std_dir()
+    ok_disk, free_bytes = check_std_disk_headroom(std_dir)
+    policy = load_storage_policy(db)
+    return {
+        "ok": True,
+        "disk_ok": ok_disk,
+        "unlimited_files": MAX_STD_BULK_FILES <= 0,
+        "max_bulk_files": MAX_STD_BULK_FILES,
+        "max_file_mb": MAX_STD_FILE_BYTES // (1024 * 1024),
+        "min_headroom_gb": MIN_STD_DISK_HEADROOM_BYTES // (1024 ** 3),
+        "free_gb": round(free_bytes / (1024 ** 3), 1),
+        "compact_policy": policy,
+    }
+
+
 class UploadSessionCreateReq(BaseModel):
-    total_expected: int = Field(default=0, ge=0, le=MAX_STD_BULK_FILES)
+    total_expected: int = Field(default=0, ge=0)
     use_ai: bool = False
     skip_duplicates: bool = True
 
@@ -1459,13 +1507,14 @@ async def upload_session_chunk_route(
     _assert_board_access(board, db, user)
 
     already = len(sess.get("staged_files") or [])
-    if already >= MAX_STD_BULK_FILES:
+    if is_std_file_limit_reached(already):
         raise HTTPException(status_code=400, detail=f"최대 업로드 한도({MAX_STD_BULK_FILES}건)에 도달했습니다.")
 
     sess_dir = get_std_dir() / "sessions" / session_id
     sess_dir.mkdir(parents=True, exist_ok=True)
     staged_add: list[dict[str, Any]] = []
     skipped_add: list[dict[str, str]] = []
+    max_file_mb = MAX_STD_FILE_BYTES // (1024 * 1024)
 
     for idx, up in enumerate(files):
         raw_name = (up.filename or f"file_{idx}").strip()
@@ -1477,19 +1526,51 @@ async def upload_session_chunk_route(
         if ext not in STD_ALLOWED_EXTENSIONS:
             skipped_add.append({"name": raw_name, "reason": f"미지원 확장자({ext or '없음'})"})
             continue
-        if already + len(staged_add) >= MAX_STD_BULK_FILES:
+        if is_std_file_limit_reached(already + len(staged_add)):
             skipped_add.append({"name": raw_name, "reason": f"세션 한도 초과({MAX_STD_BULK_FILES}건)"})
             continue
-        data = await up.read()
-        if not data:
+        ok_disk, free_b = check_std_disk_headroom(sess_dir)
+        if not ok_disk:
+            raise HTTPException(
+                status_code=507,
+                detail=f"디스크 여유 공간이 안전 한도(5GB) 미만입니다. (현재 약 {free_b / (1024**3):.1f}GB)",
+            )
+        safe_fname = f"{uuid.uuid4().hex[:10]}_{re.sub(r'[\\/:*?\"<>|]+', '_', Path(raw_name).name)}"
+        dest = sess_dir / safe_fname
+        written = 0
+        last_disk_check = 0
+        skip_reason = ""
+        try:
+            with dest.open("wb") as out_f:
+                while True:
+                    chunk = await up.read(1024 * 256)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > MAX_STD_FILE_BYTES:
+                        skip_reason = f"파일 용량 초과({max_file_mb}MB)"
+                        break
+                    if (written - last_disk_check) >= 4 * 1024 * 1024:
+                        last_disk_check = written
+                        ok_now, _ = check_std_disk_headroom(sess_dir)
+                        if not ok_now:
+                            skip_reason = "디스크 여유 공간 안전 한도(5GB) 도달"
+                            break
+                    out_f.write(chunk)
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            skipped_add.append({"name": raw_name, "reason": f"저장 실패: {exc}"})
+            continue
+        if skip_reason:
+            dest.unlink(missing_ok=True)
+            skipped_add.append({"name": raw_name, "reason": skip_reason})
+            if "여유 공간" in skip_reason:
+                break
+            continue
+        if written <= 0:
+            dest.unlink(missing_ok=True)
             skipped_add.append({"name": raw_name, "reason": "빈 파일"})
             continue
-        if len(data) > MAX_STD_FILE_BYTES:
-            skipped_add.append({"name": raw_name, "reason": "파일 용량 초과"})
-            continue
-        safe_fname = f"{uuid.uuid4().hex[:10]}_{Path(raw_name).name}"
-        dest = sess_dir / safe_fname
-        dest.write_bytes(data)
         rel_folder = str(Path(rel_path).parent).replace("\\", "/") if "/" in rel_path.replace("\\", "/") else ""
         if rel_folder == ".":
             rel_folder = ""
@@ -1497,7 +1578,7 @@ async def upload_session_chunk_route(
             "temp_path": str(dest),
             "orig_name": Path(raw_name).name,
             "rel_folder": rel_folder,
-            "size": len(data),
+            "size": written,
         })
 
     updated = store.append_upload_session_chunk(session_id, staged_add, skipped_add)
@@ -1571,11 +1652,10 @@ async def commit_upload_session_route(
 
         def _extract_one(it: dict[str, Any]) -> dict[str, Any]:
             tp = Path(it["temp_path"])
-            raw = tp.read_bytes()
-            fh = hashlib.sha256(raw).hexdigest()
+            fh = sha256_file_stream(tp)
             ext = Path(it["orig_name"]).suffix.lower()
             text, ext_meta = extract_submission_file(tp)
-            return {**it, "file_hash": fh, "ext": ext, "text": text, "ext_meta": ext_meta, "raw_bytes": raw}
+            return {**it, "file_hash": fh, "ext": ext, "text": text, "ext_meta": ext_meta}
 
         try:
             loop = asyncio.get_running_loop()
@@ -1596,13 +1676,46 @@ async def commit_upload_session_route(
                             continue
                         fh = res["file_hash"]
                         if skip_dups and (fh in seen_hashes or store.find_duplicate_submission(board_id, fh)):
+                            Path(res["temp_path"]).unlink(missing_ok=True)
                             job_state["skipped_duplicates"] += 1
                             job_state["processed"] += 1
                             continue
                         seen_hashes.add(fh)
-                        saved_name = f"{uuid.uuid4().hex[:10]}_{res['orig_name']}"
+                        safe_orig = re.sub(r'[\\/:*?"<>|]+', "_", Path(res["orig_name"]).name)
+                        saved_name = f"{uuid.uuid4().hex[:10]}_{safe_orig}"
                         saved_path = uploads_dir / saved_name
-                        saved_path.write_bytes(res["raw_bytes"])
+                        src_tp = Path(res["temp_path"])
+                        shutil.move(str(src_tp), str(saved_path))
+                        final_size = int(res.get("size") or (saved_path.stat().st_size if saved_path.exists() else 0))
+                        final_ext = res["ext"].lstrip(".")
+                        extra_meta: dict[str, Any] = {"rel_folder": res.get("rel_folder", "")}
+                        try:
+                            from core.compact_storage import (
+                                compact_pdf_file,
+                                load_storage_policy,
+                                optimize_image_file_to_webp,
+                            )
+                            policy = load_storage_policy(db)
+                            if res["ext"] in IMAGE_EXTENSIONS and policy.get("compact_images_webp", True):
+                                opt_p, _b, opt_a = await asyncio.to_thread(optimize_image_file_to_webp, saved_path)
+                                if opt_p != saved_path or opt_a < final_size:
+                                    saved_path = opt_p
+                                    final_ext = opt_p.suffix.lstrip(".").lower()
+                                    final_size = opt_a
+                            elif res["ext"] == ".pdf" and policy.get("compact_pdf_streams", True):
+                                _b, opt_a = await asyncio.to_thread(compact_pdf_file, saved_path)
+                                if opt_a > 0:
+                                    final_size = opt_a
+                            if policy.get("prune_original_after_index", False) and str(res.get("text") or "").strip():
+                                import gzip
+                                gz_path = saved_path.with_suffix(".md.gz")
+                                gz_path.write_bytes(gzip.compress(str(res["text"]).encode("utf-8"), compresslevel=6))
+                                saved_path.unlink(missing_ok=True)
+                                saved_path = gz_path
+                                final_size = gz_path.stat().st_size
+                                extra_meta["pruned_original_to_mdgz"] = True
+                        except Exception:
+                            pass
                         title_stem = Path(res["orig_name"]).stem[:140]
                         sub = store.create_submission(
                             board_id=board_id,
@@ -1612,12 +1725,12 @@ async def commit_upload_session_route(
                             owner_id=actor_id,
                             is_anonymous=mask_anon,
                             file_name=res["orig_name"],
-                            file_type=res["ext"].lstrip("."),
+                            file_type=final_ext,
                             stored_path=str(saved_path),
                             extracted_text=res["text"],
                             file_hash=fh,
-                            file_size=res["size"],
-                            meta={"rel_folder": res.get("rel_folder", "")},
+                            file_size=final_size,
+                            meta=extra_meta,
                         )
                         created_subs.append(sub)
                         await analyze_submission_and_cross_routes(
@@ -2058,6 +2171,7 @@ async def generate_proposals(
             "total_submissions_covered": total_subs,
             "mode": "hierarchical_map_reduce" if use_ai else "offline_lossless",
             "max_bulk_files": MAX_STD_BULK_FILES,
+            "unlimited_files": MAX_STD_BULK_FILES <= 0,
         },
     }
 
