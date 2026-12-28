@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import json
 import os
 import re
 import shutil
@@ -79,6 +80,23 @@ PPTX_THEMES: dict[str, dict[str, Any]] = {
         "font": "맑은 고딕",
     },
 }
+
+
+def _plan_content_digest(plan: dict[str, Any], extra: str = "") -> str:
+    """Deterministic content hash so sub-second edits never serve stale exports."""
+    canonical = json.dumps(
+        {
+            "id": plan.get("id"),
+            "title": plan.get("title"),
+            "blocks": plan.get("blocks") or [],
+            "worksheet": plan.get("worksheet") or {},
+            "homework": plan.get("homework") or {},
+            "extra": extra,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:10]
 
 
 def _safe_name(text: str, max_len: int = 38) -> str:
@@ -363,7 +381,7 @@ def export_lecture_docx(
 
     out_dir = get_lecture_exports_dir() / "docx"
     out_dir.mkdir(parents=True, exist_ok=True)
-    uid = hashlib.sha1(f"{plan.get('id')}:{variant}:{theme}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
+    uid = _plan_content_digest(plan, f"doc:{variant}:{theme}")
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{VARIANT_LABELS[variant].replace(' ', '_')}_{uid}.docx"
     if out_path.exists() and out_path.stat().st_size > 1000:
         return out_path
@@ -624,7 +642,7 @@ def export_lecture_pdf(
     html_str = render_lecture_handout_html(plan, variant=variant, theme=theme)
     out_dir = get_lecture_exports_dir() / "pdf"
     out_dir.mkdir(parents=True, exist_ok=True)
-    uid = hashlib.sha1(f"{plan.get('id')}:{variant}:{theme}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
+    uid = _plan_content_digest(plan, f"doc:{variant}:{theme}")
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{VARIANT_LABELS[variant].replace(' ', '_')}_{uid}.pdf"
     if out_path.exists() and out_path.stat().st_size > 1000:
         return out_path
@@ -768,7 +786,7 @@ def export_lecture_hwpx(
 
     out_dir = get_lecture_exports_dir() / "hwpx"
     out_dir.mkdir(parents=True, exist_ok=True)
-    uid = hashlib.sha1(f"{plan.get('id')}:{variant}:{theme}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
+    uid = _plan_content_digest(plan, f"doc:{variant}:{theme}")
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{VARIANT_LABELS[variant].replace(' ', '_')}_{uid}.hwpx"
     if out_path.exists() and out_path.stat().st_size > 1000:
         return out_path
@@ -945,7 +963,7 @@ def export_lecture_pptx(
     total_slides = len(slide_specs) + 1
     out_dir = get_lecture_exports_dir() / "pptx"
     out_dir.mkdir(parents=True, exist_ok=True)
-    uid = hashlib.sha1(f"{plan.get('id')}:{t_key}:{int(bool(include_private_notes))}:{plan.get('updated_at')}".encode()).hexdigest()[:6]
+    uid = _plan_content_digest(plan, f"pptx:{t_key}:{int(bool(include_private_notes))}")
     out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_{t_key}_{uid}.pptx"
     if out_path.exists() and out_path.stat().st_size > 1000:
         return out_path
@@ -1112,4 +1130,227 @@ def export_lecture_pptx(
         return _commit_tmp(tmp_pptx, out_path)
     except Exception:
         tmp_pptx.unlink(missing_ok=True)
+        raise
+
+
+# ---- LV.15: Unified PPT Architect v16 Export & Lecture Pack ZIP ----
+
+def build_lecture_flagship_deck_artifact(
+    plan: dict[str, Any],
+    theme_id: str = "sanctuary_parchment",
+    include_private_notes: bool = False,
+) -> dict[str, Any]:
+    """Convert Lecture Studio blocks into a PPT Architect v16 flagship deck artifact."""
+    from core.ppt_architect import PPT_THEMES
+    from core.ppt_visual_tools import summarize_visual_toolkit
+
+    eff_theme_id = theme_id if theme_id in PPT_THEMES else "sanctuary_parchment"
+    pal = PPT_THEMES[eff_theme_id]
+    all_blocks = normalize_blocks(plan.get("blocks") or [])
+    if not all_blocks and (plan.get("segments") or []):
+        all_blocks = normalize_blocks(convert_v1_segments_to_blocks(plan))
+
+    cover_notes: list[str] = []
+    public_blocks: list[dict[str, Any]] = []
+    notes_by_idx: dict[int, list[str]] = {}
+    for b in all_blocks:
+        is_priv = b.get("type") == "private_note" or bool(b.get("private"))
+        if is_priv:
+            if include_private_notes:
+                nt = f"[강사 메모] {b.get('title', '')}\n{b.get('body', '')}".strip()
+                if public_blocks:
+                    notes_by_idx.setdefault(len(public_blocks) - 1, []).append(nt)
+                else:
+                    cover_notes.append(nt)
+            continue
+        public_blocks.append(b)
+
+    title = str(plan.get("title") or "LEXIA 강의 자료").strip()
+    doc_title = str(plan.get("doc_title") or "강의 원문").strip()
+    target_min = int(plan.get("duration_minutes") or 40)
+
+    slides: list[dict[str, Any]] = [
+        {
+            "slide_no": 1,
+            "layout": "cover",
+            "index_tag": f"LEXIA · {target_min}분 강의",
+            "title": title,
+            "subtitle": f"{doc_title} · 핵심 강해 및 현장 적용",
+            "colophon": f"구성 {len(public_blocks)}블록 · {pal['label']}",
+            "speaker_notes": "\n\n".join(cover_notes) or f"'{title}' 강의를 시작합니다.",
+            "citation": "",
+        }
+    ]
+
+    last_layout = "cover"
+    for bi, blk in enumerate(public_blocks):
+        btype = str(blk.get("type") or "thesis")
+        btitle = str(blk.get("title") or title)[:48]
+        bbody = str(blk.get("body") or "").strip()
+        bquote = str(blk.get("quote") or "").strip()
+        cites = blk.get("citations") or []
+        c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+        cite_str = (
+            f"{c0.get('doc_title') or doc_title} · p.{c0.get('page_start') or 1}"
+            if c0
+            else doc_title
+        )
+        lines = [ln.strip(" -•·") for ln in bbody.splitlines() if ln.strip()][:4]
+        if not lines and bbody:
+            lines = [bbody[:120]]
+
+        if btype in ("quote", "scripture") and (bquote or bbody):
+            layout = "pull_quote"
+        elif btype == "discussion":
+            layout = "contrast_duet"
+        elif btype == "application":
+            layout = "process_rail"
+        elif blk.get("image_url"):
+            layout = "image_spotlight"
+        else:
+            layout = "asymmetric_split"
+
+        if layout == last_layout:
+            layout = "hero_metric" if layout != "hero_metric" else "asymmetric_split"
+        last_layout = layout
+
+        sl: dict[str, Any] = {
+            "slide_no": len(slides) + 1,
+            "layout": layout,
+            "index_tag": f"{bi + 1:02d} {btype.upper()}",
+            "title": btitle,
+            "bullets": lines[:4],
+            "lead": lines[0] if lines else bquote[:80],
+            "citation": cite_str,
+            "doc_id": str(c0.get("doc_id") or ""),
+            "page_start": int(c0.get("page_start") or 1),
+            "speaker_notes": "\n\n".join(notes_by_idx.get(bi, [])) or (bbody[:260] if bbody else ""),
+        }
+        if layout == "pull_quote":
+            sl["quote"] = (bquote or bbody)[:260]
+            sl["attribution"] = cite_str
+        elif layout == "contrast_duet":
+            sl["left_title"] = "핵심 질문"
+            sl["left_bullets"] = lines[:2] or [btitle]
+            sl["right_title"] = "현장 나눔"
+            sl["right_bullets"] = lines[2:4] or ["각자의 적용점 나누기"]
+        elif layout == "process_rail":
+            sl["steps"] = [
+                {"num": f"0{si + 1}", "heading": ln[:22], "detail": ln[:80]}
+                for si, ln in enumerate((lines or ["핵심 원리 확인", "구체적 실천"])[:4])
+            ]
+        elif layout == "hero_metric":
+            sl["metric_value"] = f"{int(blk.get('minutes') or 5)}분"
+            sl["metric_label"] = "권장 배분 시간"
+        elif layout == "asymmetric_split":
+            sl["rows"] = [{"label": f"요점 {ri + 1}", "detail": ln[:120]} for ri, ln in enumerate(lines[:4])]
+        elif layout == "image_spotlight":
+            sl["image_caption"] = str(blk.get("image_caption") or btitle)
+        slides.append(sl)
+
+    app_bullets = [
+        str(b.get("title") or "").strip()
+        for b in public_blocks
+        if b.get("type") in ("application", "discussion") and str(b.get("title") or "").strip()
+    ][:3] or ["핵심 말씀/원리 기억하기", "한 주간 실천 과제 적용", "소그룹 나눔으로 연결"]
+    slides.append(
+        {
+            "slide_no": len(slides) + 1,
+            "layout": "closing_thesis",
+            "index_tag": "마무리",
+            "title": "오늘 배운 핵심을 현장의 실천으로 이어갑니다",
+            "bullets": app_bullets,
+            "qr_note": "LEXIA 강의 검증",
+            "citation": "",
+            "speaker_notes": "전체 핵심을 정리하고 질의응답 및 실천 과제를 안내합니다.",
+        }
+    )
+
+    return {
+        "id": f"lec_deck_{plan.get('id', 'plan')}",
+        "artifact_type": "visual_deck",
+        "title": title,
+        "grounding_score": 100.0,
+        "verified_citations": len(public_blocks),
+        "payload": {
+            "kind": "visual_deck",
+            "theme_id": eff_theme_id,
+            "theme_palette": pal,
+            "selected_format": eff_theme_id,
+            "archetype_id": "sacred_literary",
+            "slide_count": len(slides),
+            "slides": slides,
+            "visual_toolkit": summarize_visual_toolkit(slides),
+        },
+    }
+
+
+def export_lecture_flagship_pptx(
+    plan: dict[str, Any],
+    theme_id: str = "sanctuary_parchment",
+    include_private_notes: bool = False,
+) -> Path:
+    """Render a Lecture Studio plan into a 16:9 PPTX via PPT Architect v16."""
+    from core.ppt_architect import PPT_THEMES, render_flagship_pptx
+
+    eff_theme = theme_id if theme_id in PPT_THEMES else "sanctuary_parchment"
+    out_dir = get_lecture_exports_dir() / "pptx"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    uid = _plan_content_digest(plan, f"flagship:{eff_theme}:{int(bool(include_private_notes))}")
+    out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_flagship_{eff_theme}_{uid}.pptx"
+    if out_path.exists() and out_path.stat().st_size > 1000:
+        return out_path
+
+    deck_art = build_lecture_flagship_deck_artifact(
+        plan, theme_id=eff_theme, include_private_notes=include_private_notes
+    )
+    pptx_bytes = render_flagship_pptx(deck_art)
+    tmp_path = _atomic_tmp_path(out_path)
+    try:
+        tmp_path.write_bytes(pptx_bytes)
+        return _commit_tmp(tmp_path, out_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def export_lecture_pack_zip(
+    plan: dict[str, Any],
+    theme_id: str = "sanctuary_parchment",
+    include_private_notes: bool = False,
+) -> Path:
+    """Bundle PPT Architect 16:9 PPTX + Instructor DOCX + Student DOCX + HWPX (+ optional PDF) into 1 ZIP."""
+    import zipfile
+
+    out_dir = get_lecture_exports_dir() / "packs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    uid = _plan_content_digest(plan, f"pack:{theme_id}:{int(bool(include_private_notes))}")
+    out_path = out_dir / f"{_safe_name(plan.get('title', ''))}_lecture_pack_{uid}.zip"
+    if out_path.exists() and out_path.stat().st_size > 1000:
+        return out_path
+
+    from core.lecture_store import sanitize_plan_for_viewer
+
+    safe_plan = plan if include_private_notes else sanitize_plan_for_viewer(plan, force_strip_private=True)
+    pptx_path = export_lecture_flagship_pptx(safe_plan, theme_id=theme_id, include_private_notes=include_private_notes)
+    inst_docx = export_lecture_docx(safe_plan, variant="instructor_guide", theme="academy_workbook")
+    stud_docx = export_lecture_docx(safe_plan, variant="student_worksheet", theme="academy_workbook")
+    hwpx_path = export_lecture_hwpx(safe_plan, variant="student_worksheet", theme="academy_workbook")
+
+    tmp_zip = _atomic_tmp_path(out_path)
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(pptx_path, arcname="01_발표슬라이드_PPTX.pptx")
+            zf.write(inst_docx, arcname="02_강사용_원고_DOCX.docx")
+            zf.write(stud_docx, arcname="03_수강생_학습지_DOCX.docx")
+            zf.write(hwpx_path, arcname="04_한글원고_HWPX.hwpx")
+            try:
+                pdf_path = export_lecture_pdf(safe_plan, variant="student_worksheet", theme="academy_workbook")
+                if pdf_path.exists() and pdf_path.stat().st_size > 500:
+                    zf.write(pdf_path, arcname="05_수강생_학습지_PDF.pdf")
+            except Exception:
+                pass
+        return _commit_tmp(tmp_zip, out_path)
+    except Exception:
+        tmp_zip.unlink(missing_ok=True)
         raise

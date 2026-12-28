@@ -1668,15 +1668,16 @@ async def generate_visual_asset(
 
 
 BLOCK_PRESET_MAP: dict[str, str] = {
-    "opening": "cover_banner",
-    "hook": "cover_banner",
-    "scripture": "scripture_card",
-    "meditation": "scripture_card",
+    "thesis": "diagram_visual",
     "quote": "key_quote_card",
+    "scripture": "scripture_card",
+    "discussion": "weekly_challenge",
     "illustration": "key_quote_card",
     "application": "weekly_challenge",
+    "opening": "cover_banner",
+    "hook": "cover_banner",
+    "meditation": "scripture_card",
     "closing": "weekly_challenge",
-    "discussion": "weekly_challenge",
 }
 
 
@@ -1706,26 +1707,37 @@ async def batch_generate_block_visuals(
     created_assets: list[dict[str, Any]] = []
     attached_block_ids: list[str] = []
 
-    for idx in eligible_indices:
+    sem = asyncio.Semaphore(3)
+
+    async def _gen_one(idx: int) -> tuple[int, dict[str, Any] | None]:
         blk = blocks[idx]
         preset_id = BLOCK_PRESET_MAP.get(str(blk.get("type") or ""), "diagram_visual")
         blk_title = str(blk.get("title") or plan.get("title") or "").strip()[:100]
         blk_sub = BLOCK_TYPE_LABELS.get(str(blk.get("type") or ""), "")
         blk_body = str(blk.get("quote") or blk.get("body") or "").strip()[:320]
+        async with sem:
+            try:
+                asset = await generate_visual_asset(
+                    db=db,
+                    store=store,
+                    plan=plan,
+                    preset_id=preset_id,
+                    style_id=style_id,
+                    custom_title=blk_title,
+                    custom_subtitle=blk_sub,
+                    custom_body=blk_body,
+                    custom_prompt="",
+                    use_ai=use_ai,
+                )
+                return idx, asset
+            except Exception:
+                return idx, None
 
-        working_plan = {**plan, "visual_assets": current_assets}
-        asset = await generate_visual_asset(
-            db=db,
-            store=store,
-            plan=working_plan,
-            preset_id=preset_id,
-            style_id=style_id,
-            custom_title=blk_title,
-            custom_subtitle=blk_sub,
-            custom_body=blk_body,
-            custom_prompt="",
-            use_ai=use_ai,
-        )
+    results = await asyncio.gather(*(_gen_one(idx) for idx in eligible_indices))
+    for idx, asset in results:
+        if not asset:
+            continue
+        blk = blocks[idx]
         current_assets.insert(0, asset)
         created_assets.append(asset)
         blk["image_asset_id"] = asset["id"]

@@ -181,11 +181,26 @@ CREATE INDEX IF NOT EXISTS idx_lecture_plans_group ON lecture_plans(group_id, is
 CREATE TABLE IF NOT EXISTS lecture_lectern_states (
     plan_id TEXT PRIMARY KEY,
     active_block_idx INTEGER NOT NULL DEFAULT 0,
+    active_block_id TEXT NOT NULL DEFAULT '',
     black_screen INTEGER NOT NULL DEFAULT 0,
     pushed_citation_json TEXT NOT NULL DEFAULT 'null',
     updated_by TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS lecture_source_highlights (
+    id TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    page_no INTEGER NOT NULL DEFAULT 1,
+    quote TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT 'amber',
+    owner_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lecture_hl_plan_doc ON lecture_source_highlights(plan_id, doc_id, page_no);
 
 CREATE TABLE IF NOT EXISTS lecture_snapshots (
     id TEXT PRIMARY KEY,
@@ -1310,6 +1325,7 @@ class LectureStore:
             return {
                 "plan_id": plan_id,
                 "active_block_idx": 0,
+                "active_block_id": "",
                 "black_screen": False,
                 "pushed_citation": None,
                 "updated_by": "",
@@ -1318,6 +1334,7 @@ class LectureStore:
         return {
             "plan_id": row["plan_id"],
             "active_block_idx": max(0, int(row["active_block_idx"] or 0)),
+            "active_block_id": str(row["active_block_id"] or "") if "active_block_id" in row.keys() else "",
             "black_screen": bool(row["black_screen"]),
             "pushed_citation": _loads_safe(row["pushed_citation_json"], {}) if row["pushed_citation_json"] not in ("", "null", None) else None,
             "updated_by": str(row["updated_by"] or ""),
@@ -1329,6 +1346,7 @@ class LectureStore:
         plan_id: str,
         *,
         active_block_idx: int | None = None,
+        active_block_id: str | None = None,
         black_screen: bool | None = None,
         pushed_citation: dict[str, Any] | None = None,
         clear_citation: bool = False,
@@ -1336,6 +1354,7 @@ class LectureStore:
     ) -> dict[str, Any]:
         cur = self.get_lectern_state(plan_id)
         next_idx = max(0, int(active_block_idx)) if active_block_idx is not None else cur["active_block_idx"]
+        next_bid = str(active_block_id or "").strip() if active_block_id is not None else str(cur.get("active_block_id") or "")
         next_black = bool(black_screen) if black_screen is not None else cur["black_screen"]
         if clear_citation:
             next_cite = None
@@ -1345,13 +1364,15 @@ class LectureStore:
             next_cite = cur["pushed_citation"]
         now = _now_iso()
         with self.write_tx() as conn:
+            _ensure_column(conn, "lecture_lectern_states", "active_block_id", "TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 """
                 INSERT INTO lecture_lectern_states (
-                    plan_id, active_block_idx, black_screen, pushed_citation_json, updated_by, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    plan_id, active_block_idx, active_block_id, black_screen, pushed_citation_json, updated_by, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(plan_id) DO UPDATE SET
                     active_block_idx = excluded.active_block_idx,
+                    active_block_id = excluded.active_block_id,
                     black_screen = excluded.black_screen,
                     pushed_citation_json = excluded.pushed_citation_json,
                     updated_by = excluded.updated_by,
@@ -1360,6 +1381,7 @@ class LectureStore:
                 (
                     plan_id,
                     next_idx,
+                    next_bid,
                     1 if next_black else 0,
                     json.dumps(next_cite, ensure_ascii=False) if next_cite is not None else "null",
                     str(updated_by or ""),
@@ -1522,4 +1544,59 @@ class LectureStore:
     def delete_custom_hymn(self, hymn_id: str) -> bool:
         with self.write_tx() as conn:
             cur = conn.execute("DELETE FROM custom_hymns WHERE id = ?", (hymn_id,))
+            return cur.rowcount > 0
+
+    # ---- LV.15: Logos Source Highlights & Margin Notes ----
+    def list_source_highlights(
+        self,
+        plan_id: str,
+        doc_id: str = "",
+        page_no: int | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = ["plan_id = ?"]
+        params: list[Any] = [plan_id]
+        if doc_id:
+            clauses.append("doc_id = ?")
+            params.append(doc_id)
+        if page_no is not None:
+            clauses.append("page_no = ?")
+            params.append(int(page_no))
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM lecture_source_highlights WHERE {' AND '.join(clauses)} ORDER BY page_no ASC, created_at ASC",
+                params,
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def create_source_highlight(
+        self,
+        plan_id: str,
+        doc_id: str,
+        page_no: int,
+        quote: str,
+        note: str = "",
+        color: str = "amber",
+        owner_id: str = "",
+    ) -> dict[str, Any]:
+        safe_color = color if color in ("amber", "sky", "emerald", "rose") else "amber"
+        hid = f"hl_{uuid.uuid4().hex[:10]}"
+        now = _now_iso()
+        with self.write_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO lecture_source_highlights (id, plan_id, doc_id, page_no, quote, note, color, owner_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (hid, plan_id, doc_id, max(1, int(page_no)), quote.strip()[:1200], note.strip()[:600], safe_color, owner_id, now),
+            )
+            row = conn.execute("SELECT * FROM lecture_source_highlights WHERE id = ?", (hid,)).fetchone()
+        assert row is not None
+        return dict(row)
+
+    def delete_source_highlight(self, plan_id: str, highlight_id: str) -> bool:
+        with self.write_tx() as conn:
+            cur = conn.execute(
+                "DELETE FROM lecture_source_highlights WHERE id = ? AND plan_id = ?",
+                (highlight_id, plan_id),
+            )
             return cur.rowcount > 0

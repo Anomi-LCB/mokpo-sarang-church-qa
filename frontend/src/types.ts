@@ -128,6 +128,7 @@ export interface TriPillarGraph {
 export interface LecternBroadcastState {
   plan_id: string;
   active_block_idx: number;
+  active_block_id?: string;
   black_screen: boolean;
   pushed_citation?: {
     title?: string;

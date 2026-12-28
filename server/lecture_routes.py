@@ -35,7 +35,9 @@ from core.lecture_export import (
     VARIANT_LABELS,
     delete_plan_exports,
     export_lecture_docx,
+    export_lecture_flagship_pptx,
     export_lecture_hwpx,
+    export_lecture_pack_zip,
     export_lecture_pdf,
     export_lecture_pptx,
     render_lecture_handout_html,
@@ -154,9 +156,18 @@ class BlocksAutosaveReq(BaseModel):
 
 class LecternStateReq(BaseModel):
     active_block_idx: int | None = Field(default=None, ge=0, le=500)
+    active_block_id: str | None = Field(default=None, max_length=64)
     black_screen: bool | None = None
     pushed_citation: dict[str, Any] | None = None
     clear_citation: bool = False
+
+
+class SourceHighlightReq(BaseModel):
+    doc_id: str = Field(..., min_length=1, max_length=80)
+    page_no: int = Field(default=1, ge=1, le=5000)
+    quote: str = Field(..., min_length=1, max_length=1200)
+    note: str = Field(default="", max_length=600)
+    color: str = Field(default="amber", max_length=16)
 
 
 class PolicyTranspileReq(BaseModel):
@@ -1228,9 +1239,20 @@ def _run_export(
         path = export_lecture_hwpx(plan, variant=variant, theme=theme or "academy_workbook")
         media = "application/hwp+zip"
     elif f == "pptx":
-        pptx_theme = theme if theme in PPTX_THEMES else "sanctuary_dark"
-        path = export_lecture_pptx(plan, theme=pptx_theme, include_private_notes=include_private_notes)
+        from core.ppt_architect import PPT_THEMES
+
+        if theme in PPT_THEMES:
+            path = export_lecture_flagship_pptx(plan, theme_id=theme, include_private_notes=include_private_notes)
+        else:
+            pptx_theme = theme if theme in PPTX_THEMES else "sanctuary_dark"
+            path = export_lecture_pptx(plan, theme=pptx_theme, include_private_notes=include_private_notes)
         media = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    elif f == "flagship_pptx":
+        path = export_lecture_flagship_pptx(plan, theme_id=theme or "sanctuary_parchment", include_private_notes=include_private_notes)
+        media = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    elif f == "pack":
+        path = export_lecture_pack_zip(plan, theme_id=theme or "sanctuary_parchment", include_private_notes=include_private_notes)
+        media = "application/zip"
     elif f == "png":
         safe = sanitize_plan_for_viewer(plan, force_strip_private=True)
         illust = _resolve_plan_illustration_uri(safe)
@@ -1401,6 +1423,7 @@ def set_lectern_state_endpoint(
     state = store.set_lectern_state(
         plan_id,
         active_block_idx=req.active_block_idx,
+        active_block_id=req.active_block_id,
         black_screen=req.black_screen,
         pushed_citation=pushed,
         clear_citation=clear_cite,
@@ -1452,7 +1475,7 @@ def export_lecture_file(
     db, store = _get_stores(request)
     plan = _require_plan_read(plan_id, db, store, user)
     is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
-    allow_private = bool(include_private_notes) and is_owner and format.lower() == "pptx"
+    allow_private = bool(include_private_notes) and is_owner and format.lower() in ("pptx", "flagship_pptx", "pack")
     export_plan = plan if allow_private else sanitize_plan_for_viewer(plan, force_strip_private=True)
     return _run_export(export_plan, format, variant, theme, palette, template, include_private_notes=allow_private)
 
@@ -1472,6 +1495,58 @@ def export_lecture_file_path(
     db, store = _get_stores(request)
     plan = _require_plan_read(plan_id, db, store, user)
     is_owner = (not plan.get("owner_id")) or (plan.get("owner_id") == user.owner_id)
-    allow_private = bool(include_private_notes) and is_owner and fmt.lower() == "pptx"
+    allow_private = bool(include_private_notes) and is_owner and fmt.lower() in ("pptx", "flagship_pptx", "pack")
     export_plan = plan if allow_private else sanitize_plan_for_viewer(plan, force_strip_private=True)
     return _run_export(export_plan, fmt, variant, theme, palette, template, include_private_notes=allow_private)
+
+
+# ---- LV.15: Logos Source Highlights CRUD ----
+
+@router.get("/plans/{plan_id}/highlights")
+def list_source_highlights_endpoint(
+    plan_id: str,
+    request: Request,
+    doc_id: str = Query(default="", max_length=80),
+    page_no: int | None = Query(default=None, ge=1),
+    user: AuthUser = Depends(require_user),
+):
+    db, store = _get_stores(request)
+    _require_plan_read(plan_id, db, store, user)
+    items = store.list_source_highlights(plan_id, doc_id=doc_id, page_no=page_no)
+    return {"ok": True, "highlights": items}
+
+
+@router.post("/plans/{plan_id}/highlights")
+def create_source_highlight_endpoint(
+    plan_id: str,
+    req: SourceHighlightReq,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    _require_plan_write(plan_id, store, user)
+    item = store.create_source_highlight(
+        plan_id=plan_id,
+        doc_id=req.doc_id,
+        page_no=req.page_no,
+        quote=req.quote,
+        note=req.note,
+        color=req.color,
+        owner_id=user.owner_id or user.label or "",
+    )
+    return {"ok": True, "highlight": item}
+
+
+@router.delete("/plans/{plan_id}/highlights/{highlight_id}")
+def delete_source_highlight_endpoint(
+    plan_id: str,
+    highlight_id: str,
+    request: Request,
+    user: AuthUser = Depends(require_user),
+):
+    _, store = _get_stores(request)
+    _require_plan_write(plan_id, store, user)
+    ok = store.delete_source_highlight(plan_id, highlight_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="하이라이트를 찾을 수 없습니다.")
+    return {"ok": True}

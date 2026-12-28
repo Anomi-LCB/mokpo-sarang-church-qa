@@ -161,9 +161,32 @@ export const LecternViewModal: React.FC<{
   const broadcastState = useCallback(
     (nextIdx: number, nextBlack: boolean, nextCite: LecternBroadcastState['pushed_citation']) => {
       if (!planId) return;
+      const safeVisIdx = Math.max(0, Math.min(nextIdx, Math.max(0, visibleBlocks.length - 1)));
+      const targetBlk = visibleBlocks[safeVisIdx];
+      let audIdx = 0;
+      let targetId = '';
+      if (audienceMode) {
+        audIdx = Math.max(0, Math.min(nextIdx, Math.max(0, audienceSafeBlocks.length - 1)));
+        targetId = audienceSafeBlocks[audIdx]?.id || '';
+      } else if (targetBlk) {
+        const direct = audienceSafeBlocks.findIndex((b) => b.id === targetBlk.id);
+        if (direct >= 0) {
+          audIdx = direct;
+          targetId = targetBlk.id;
+        } else {
+          let countPublic = 0;
+          for (let i = 0; i < safeVisIdx; i++) {
+            const bi = visibleBlocks[i];
+            if (bi && bi.type !== 'private_note' && !bi.private) countPublic++;
+          }
+          audIdx = Math.max(0, Math.min(countPublic > 0 ? countPublic - 1 : 0, Math.max(0, audienceSafeBlocks.length - 1)));
+          targetId = audienceSafeBlocks[audIdx]?.id || '';
+        }
+      }
       const payload: Partial<LecternBroadcastState> = {
         plan_id: planId,
-        active_block_idx: nextIdx,
+        active_block_idx: audIdx,
+        active_block_id: targetId,
         black_screen: nextBlack,
         pushed_citation: nextCite,
       };
@@ -174,7 +197,7 @@ export const LecternViewModal: React.FC<{
       }
       void api.lectureSetLecternState(planId, payload).catch(() => {});
     },
-    [planId]
+    [planId, audienceMode, visibleBlocks, audienceSafeBlocks]
   );
 
   useEffect(() => {
@@ -342,6 +365,22 @@ export const LecternViewModal: React.FC<{
               <Monitor className="h-3.5 w-3.5" />
               <span>{audienceMode ? '강사용 복귀' : '청중 화면'}</span>
             </button>
+            {!audienceMode && planId && (
+              <button
+                type="button"
+                onClick={() => {
+                  window.open(
+                    `${window.location.origin}/?stage=${encodeURIComponent(planId)}`,
+                    'lexia_stage',
+                    'popup,width=1280,height=720'
+                  );
+                }}
+                title="청중 투사용 독립 팝업 창 열기"
+                className="inline-flex items-center gap-1 rounded border border-current/25 px-2 py-1 hover:bg-black/10"
+              >
+                <span>청중 창 열기</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

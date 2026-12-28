@@ -75,6 +75,9 @@ const StandardizationWorkspace = lazy(() =>
 const LectureWorkspace = lazy(() =>
   import('./components/LectureWorkspace').then((m) => ({ default: m.LectureWorkspace }))
 );
+const StageProjectionView = lazy(() =>
+  import('./components/lecture/StageProjectionView').then((m) => ({ default: m.StageProjectionView }))
+);
 const UpdateModal = lazy(() => import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal })));
 import {
   bundleToDocuments,
@@ -1528,6 +1531,25 @@ export function App() {
           setAuth({ authenticated: true, role, label, owner_id: ownerId, is_default_pin: isDefaultPin });
         }}
       />
+    );
+  }
+
+  const stagePlanId = (() => {
+    try {
+      const sp = new URLSearchParams(window.location.search).get('stage');
+      if (sp) return sp.trim();
+      const m = window.location.pathname.match(/^\/stage\/([A-Za-z0-9_-]+)/);
+      return m ? m[1] : '';
+    } catch {
+      return '';
+    }
+  })();
+
+  if (stagePlanId) {
+    return (
+      <Suspense fallback={<div className="flex h-dvh items-center justify-center bg-lx-canvas text-lx-muted">강단 화면 불러오는 중…</div>}>
+        <StageProjectionView planId={stagePlanId} />
+      </Suspense>
     );
   }
 

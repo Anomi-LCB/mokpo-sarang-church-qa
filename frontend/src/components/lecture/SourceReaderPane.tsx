@@ -4,17 +4,20 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
+  Highlighter,
   Image as ImageIcon,
   Maximize2,
   Minimize2,
   Plus,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../../api';
 import type { LectureBoundDoc, LecturePageContent, LecturePageParagraph } from '../../types';
 import { LxSkeleton, reflowKoreanPdfText } from '../ui/LxPrimitives';
 
 interface SourceReaderPaneProps {
+  planId?: string;
   boundDocs: LectureBoundDoc[];
   activeBookId: string;
   onSelectBook: (docId: string) => void;
@@ -25,7 +28,19 @@ interface SourceReaderPaneProps {
   onOpenViewer?: (docId: string, pageNo: number, highlightText?: string) => void;
 }
 
+interface SourceHighlightItem {
+  id: string;
+  plan_id: string;
+  doc_id: string;
+  page_no: number;
+  quote: string;
+  note: string;
+  color: string;
+  created_at: string;
+}
+
 export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
+  planId,
   boundDocs,
   activeBookId,
   onSelectBook,
@@ -35,6 +50,55 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
   onInsertQuote,
   onOpenViewer,
 }) => {
+  const [highlights, setHighlights] = useState<SourceHighlightItem[]>([]);
+  const [hlBusy, setHlBusy] = useState(false);
+
+  useEffect(() => {
+    if (!planId || !activeBookId) {
+      setHighlights([]);
+      return;
+    }
+    let alive = true;
+    api
+      .lectureListHighlights(planId, activeBookId, pageNo)
+      .then((res) => {
+        if (alive) setHighlights(res.highlights || []);
+      })
+      .catch(() => {
+        if (alive) setHighlights([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [planId, activeBookId, pageNo]);
+
+  const handleSaveHighlight = async (quoteText: string, color: string = 'amber') => {
+    if (!planId || !activeBookId || !quoteText.trim() || hlBusy) return;
+    setHlBusy(true);
+    try {
+      const res = await api.lectureCreateHighlight(planId, {
+        doc_id: activeBookId,
+        page_no: pageNo,
+        quote: quoteText.trim().slice(0, 600),
+        color,
+      });
+      if (res.highlight) setHighlights((prev) => [...prev, res.highlight]);
+    } catch {
+      // ignore
+    } finally {
+      setHlBusy(false);
+    }
+  };
+
+  const handleRemoveHighlight = async (hid: string) => {
+    if (!planId) return;
+    try {
+      await api.lectureDeleteHighlight(planId, hid);
+      setHighlights((prev) => prev.filter((h) => h.id !== hid));
+    } catch {
+      // ignore
+    }
+  };
   const [viewMode, setViewMode] = useState<'text' | 'image'>('text');
   const [pageData, setPageData] = useState<LecturePageContent | null>(null);
   const [loading, setLoading] = useState(false);
@@ -516,10 +580,45 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                           >
                             <Plus className="h-3 w-3" /> 인용 넣기
                           </button>
+                          {planId && (
+                            <button
+                              type="button"
+                              disabled={hlBusy}
+                              onClick={() => void handleSaveHighlight(para.text, 'amber')}
+                              title="이 문단 형광펜 저장 (Logos 하이라이트)"
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 transition hover:border-lx-warn-ink/40 hover:bg-lx-warn-bg hover:text-lx-warn-ink disabled:opacity-50"
+                            >
+                              <Highlighter className="h-3 w-3" /> 형광펜
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
                   })}
+                  {highlights.length > 0 && (
+                    <div className="mt-4 space-y-1.5 rounded-xl border border-lx-border bg-lx-rail p-3">
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-lx-ink">
+                        <Highlighter className="h-3.5 w-3.5 text-lx-warn-ink" />
+                        <span>이 페이지 하이라이트 ({highlights.length})</span>
+                      </div>
+                      {highlights.map((hl) => (
+                        <div
+                          key={hl.id}
+                          className="flex items-start justify-between gap-2 rounded-lg border border-lx-warn-ink/25 bg-lx-warn-bg/45 px-2.5 py-1.5 text-[11.5px]"
+                        >
+                          <p className="line-clamp-2 text-lx-ink">{hl.quote}</p>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveHighlight(hl.id)}
+                            aria-label="하이라이트 삭제"
+                            className="shrink-0 rounded p-0.5 text-lx-muted hover:text-lx-danger-ink"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

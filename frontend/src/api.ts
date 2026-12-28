@@ -1895,6 +1895,54 @@ export const api = {
     );
     return (res as { state?: LecternBroadcastState })?.state ?? (res as LecternBroadcastState);
   },
+  lectureListHighlights: (planId: string, docId?: string, pageNo?: number) => {
+    const qs = new URLSearchParams();
+    if (docId) qs.set('doc_id', docId);
+    if (pageNo !== undefined) qs.set('page_no', String(pageNo));
+    return reqJson<{
+      ok: boolean;
+      highlights: Array<{
+        id: string;
+        plan_id: string;
+        doc_id: string;
+        page_no: number;
+        quote: string;
+        note: string;
+        color: string;
+        created_at: string;
+      }>;
+    }>(`/api/lecture/plans/${encodeURIComponent(planId)}/highlights?${qs.toString()}`);
+  },
+  lectureCreateHighlight: (
+    planId: string,
+    body: { doc_id: string; page_no: number; quote: string; note?: string; color?: string }
+  ) =>
+    reqJson<{
+      ok: boolean;
+      highlight: {
+        id: string;
+        plan_id: string;
+        doc_id: string;
+        page_no: number;
+        quote: string;
+        note: string;
+        color: string;
+        created_at: string;
+      };
+    }>(`/api/lecture/plans/${encodeURIComponent(planId)}/highlights`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  lectureDeleteHighlight: (planId: string, highlightId: string) =>
+    reqJson<{ ok: boolean }>(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/highlights/${encodeURIComponent(highlightId)}`,
+      { method: 'DELETE' }
+    ),
+  lectureDownloadPack: (planId: string, theme = 'sanctuary_parchment') =>
+    triggerTicketDownload(
+      `/api/lecture/plans/${encodeURIComponent(planId)}/export/pack?theme=${encodeURIComponent(theme)}`,
+      `lecture_pack_${planId}.zip`
+    ),
   lectureAutosaveBlocksVersioned: (
     planId: string,
     payload: {

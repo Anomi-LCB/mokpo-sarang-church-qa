@@ -19,7 +19,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api } from '../../api';
+import { api, triggerTicketDownload } from '../../api';
 import type {
   LectureBlock,
   LectureMediaPresets,
@@ -558,12 +558,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
   };
 
   const handleDownloadAsset = (asset: LectureVisualAsset) => {
-    const a = document.createElement('a');
-    a.href = `${asset.url}?download=1`;
-    a.download = `${asset.title || asset.id}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    void triggerTicketDownload(`${asset.url}?download=1`, `${asset.title || asset.id}.png`);
   };
 
   return (

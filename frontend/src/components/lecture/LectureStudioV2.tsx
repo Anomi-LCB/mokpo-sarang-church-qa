@@ -963,6 +963,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                 }`}
               >
                 <SourceReaderPane
+                  planId={activePlan?.id}
                   boundDocs={boundDocs}
                   activeBookId={activeBookId}
                   onSelectBook={(did) => {

@@ -85,6 +85,12 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
   const [slashBlockId, setSlashBlockId] = useState<string | null>(null);
 
   const totalMin = blocks.reduce((acc, b) => acc + (b.minutes || 0), 0);
+  // Calm Korean pulpit/lecture speaking cadence (~330 non-whitespace chars/min, excluding private_note)
+  const spokenChars = blocks
+    .filter((b) => b.type !== 'private_note' && !b.private)
+    .reduce((acc, b) => acc + `${b.title || ''} ${b.quote || ''} ${b.body || ''}`.replace(/\s+/g, '').length, 0);
+  const estSpeechMin = Math.max(0, +(spokenChars / 330).toFixed(1));
+  const speechDiffRatio = targetMinutes > 0 ? Math.abs(estSpeechMin - targetMinutes) / targetMinutes : 0;
   const pct = Math.min(100, Math.round((totalMin / Math.max(1, targetMinutes)) * 100));
   const sm = STATUS_META[status] || STATUS_META.draft;
 
@@ -133,6 +139,20 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                   style={{ width: `${pct}%` }}
                 />
               </span>
+              {spokenChars > 0 && (
+                <span
+                  title="공개 블록 기준 한국어 강단 발화 속도(분당 330자) 추정"
+                  className={`chip-nowrap rounded-full px-2 py-0.5 font-mono text-[11.5px] font-semibold tabular-nums-safe ${
+                    estSpeechMin > targetMinutes * 1.15
+                      ? 'bg-lx-danger-bg text-lx-danger-ink'
+                      : speechDiffRatio <= 0.15
+                        ? 'bg-lx-positive-bg text-lx-positive-ink'
+                        : 'bg-lx-pill text-lx-ink-2'
+                  }`}
+                >
+                  발화 약 {estSpeechMin.toFixed(1)}분
+                </span>
+              )}
             </div>
             {forkedFromAuthor && (
               <span className="rounded bg-lx-subtle px-2 py-0.5 text-[11.5px] text-lx-muted bg-lx-rail">
@@ -186,6 +206,16 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                   setOverIdx(null);
                 }}
                 onClick={() => onFocusBlock(blk.id)}
+                onKeyDown={(e) => {
+                  if (readOnly || !e.altKey) return;
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    onMoveBlock(blk.id, -1);
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    onMoveBlock(blk.id, 1);
+                  }
+                }}
                 className={`group relative rounded-xl border-l-2 py-3 ${readOnly ? 'pl-4' : 'pl-8'} pr-3.5 transition ${
                   isPrivate
                     ? 'border-l-lx-scripture-rule border border-lx-scripture-rule/30 bg-lx-scripture-bg'
