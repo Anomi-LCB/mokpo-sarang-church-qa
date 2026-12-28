@@ -136,6 +136,13 @@ export const PageViewerModal: React.FC<Props> = ({
   const [textScale, setTextScale] = useState<'sm' | 'md' | 'lg'>('md');
   const [copiedPage, setCopiedPage] = useState(false);
   const textBoxRef = useRef<HTMLDivElement>(null);
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const wheelAccumRef = useRef<{ dir: 1 | -1 | 0; sum: number; lastTs: number }>({ dir: 0, sum: 0, lastTs: 0 });
+  const pageTurnCooldownRef = useRef(0);
+  const touchStartYRef = useRef<number | null>(null);
+  const pendingScrollPosRef = useRef<'top' | 'bottom' | null>(null);
+  const edgeHintTimerRef = useRef<number | null>(null);
+  const [edgeHint, setEdgeHint] = useState<'next' | 'prev' | null>(null);
 
   // Annotations & Versions drawer state
   const [sideTab, setSideTab] = useState<'none' | 'annotations' | 'versions'>('none');
@@ -331,7 +338,111 @@ export const PageViewerModal: React.FC<Props> = ({
       setImgLoading(true);
       setImgNotice('');
     }
+    if (scrollAreaRef.current) {
+      const targetPos = pendingScrollPosRef.current;
+      if (targetPos === 'bottom' && viewMode !== 'image') {
+        window.requestAnimationFrame(() => {
+          if (scrollAreaRef.current) {
+            scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight;
+          }
+          pendingScrollPosRef.current = null;
+        });
+      } else if (targetPos === 'top' || targetPos === null) {
+        scrollAreaRef.current.scrollTop = 0;
+        if (viewMode !== 'image') pendingScrollPosRef.current = null;
+      }
+    }
   }, [pageNo, viewMode, meta?.file_type]);
+
+  useEffect(() => {
+    return () => {
+      if (edgeHintTimerRef.current !== null) {
+        window.clearTimeout(edgeHintTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showEdgeHintBrief = (dir: 'next' | 'prev') => {
+    setEdgeHint(dir);
+    if (edgeHintTimerRef.current !== null) {
+      window.clearTimeout(edgeHintTimerRef.current);
+    }
+    edgeHintTimerRef.current = window.setTimeout(() => setEdgeHint(null), 900);
+  };
+
+  const triggerEdgePageTurn = (dir: 'next' | 'prev') => {
+    const now = Date.now();
+    if (now < pageTurnCooldownRef.current) return;
+    if (dir === 'next' && pageNo < pageCount) {
+      pageTurnCooldownRef.current = now + 520;
+      wheelAccumRef.current = { dir: 0, sum: 0, lastTs: 0 };
+      pendingScrollPosRef.current = 'top';
+      setEdgeHint(null);
+      setPageNo((p) => Math.min(pageCount, p + 1));
+    } else if (dir === 'prev' && pageNo > 1) {
+      pageTurnCooldownRef.current = now + 520;
+      wheelAccumRef.current = { dir: 0, sum: 0, lastTs: 0 };
+      pendingScrollPosRef.current = 'bottom';
+      setEdgeHint(null);
+      setPageNo((p) => Math.max(1, p - 1));
+    }
+  };
+
+  const handleViewerWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (viewMode === 'markdown' || loading || e.ctrlKey || e.metaKey) return;
+    const el = scrollAreaRef.current;
+    if (!el) return;
+    const now = Date.now();
+    if (now < pageTurnCooldownRef.current) return;
+
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 6;
+    const atTop = el.scrollTop <= 4;
+
+    if (e.deltaY > 0 && atBottom && pageNo < pageCount) {
+      const prev = wheelAccumRef.current;
+      const sum = prev.dir === 1 && now - prev.lastTs < 380 ? prev.sum + e.deltaY : e.deltaY;
+      wheelAccumRef.current = { dir: 1, sum, lastTs: now };
+      if (sum >= 150) {
+        triggerEdgePageTurn('next');
+      } else if (sum >= 35) {
+        showEdgeHintBrief('next');
+      }
+    } else if (e.deltaY < 0 && atTop && pageNo > 1) {
+      const prev = wheelAccumRef.current;
+      const absDelta = Math.abs(e.deltaY);
+      const sum = prev.dir === -1 && now - prev.lastTs < 380 ? prev.sum + absDelta : absDelta;
+      wheelAccumRef.current = { dir: -1, sum, lastTs: now };
+      if (sum >= 150) {
+        triggerEdgePageTurn('prev');
+      } else if (sum >= 35) {
+        showEdgeHintBrief('prev');
+      }
+    } else {
+      wheelAccumRef.current = { dir: 0, sum: 0, lastTs: now };
+    }
+  };
+
+  const handleViewerTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (viewMode === 'markdown' || loading || e.touches.length !== 1) return;
+    touchStartYRef.current = e.touches[0].clientY;
+  };
+
+  const handleViewerTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (viewMode === 'markdown' || loading || touchStartYRef.current === null || e.changedTouches.length !== 1) return;
+    const el = scrollAreaRef.current;
+    const startY = touchStartYRef.current;
+    touchStartYRef.current = null;
+    if (!el) return;
+    const endY = e.changedTouches[0].clientY;
+    const diff = startY - endY;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8;
+    const atTop = el.scrollTop <= 4;
+    if (atBottom && diff >= 70 && pageNo < pageCount) {
+      triggerEdgePageTurn('next');
+    } else if (atTop && diff <= -70 && pageNo > 1) {
+      triggerEdgePageTurn('prev');
+    }
+  };
 
   useEffect(() => {
     if (isOfflineMode || viewMode !== 'image' || meta?.file_type !== 'pdf') return;
@@ -603,8 +714,23 @@ export const PageViewerModal: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex-1 overflow-auto bg-lx-rail p-3 sm:p-5">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          {edgeHint && (
+            <div className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-4" style={{ [edgeHint === 'next' ? 'bottom' : 'top']: '16px' }}>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-lx-accent-border bg-lx-elevated/95 px-3.5 py-1.5 text-[12px] font-semibold text-lx-accent shadow-lg backdrop-blur-xs">
+                {edgeHint === 'next'
+                  ? `계속 내리면 다음 쪽 (${Math.min(pageCount, pageNo + 1)}쪽)`
+                  : `계속 올리면 이전 쪽 (${Math.max(1, pageNo - 1)}쪽)`}
+              </span>
+            </div>
+          )}
+          <div
+            ref={scrollAreaRef}
+            onWheel={handleViewerWheel}
+            onTouchStart={handleViewerTouchStart}
+            onTouchEnd={handleViewerTouchEnd}
+            className="flex-1 overflow-auto bg-lx-rail p-3 sm:p-5"
+          >
             {imgNotice && (
               <div className="mx-auto mb-3 max-w-2xl rounded-lg border border-lx-border bg-lx-warn-bg px-3 py-1.5 text-center text-[11.5px] text-lx-warn-ink">
                 {imgNotice}
@@ -725,7 +851,17 @@ export const PageViewerModal: React.FC<Props> = ({
                   <img
                     src={safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}.png?dpi=180`)}
                     alt={`${meta.doc_title} ${pageNo}쪽`}
-                    onLoad={() => setImgLoading(false)}
+                    onLoad={() => {
+                      setImgLoading(false);
+                      if (scrollAreaRef.current) {
+                        if (pendingScrollPosRef.current === 'bottom') {
+                          scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight;
+                        } else if (pendingScrollPosRef.current === 'top') {
+                          scrollAreaRef.current.scrollTop = 0;
+                        }
+                        pendingScrollPosRef.current = null;
+                      }
+                    }}
                     onError={() => {
                       setImgLoading(false);
                       setImgNotice('스캔 이미지를 불러오지 못해 텍스트 원문 보기로 전환했습니다.');
@@ -803,6 +939,13 @@ export const PageViewerModal: React.FC<Props> = ({
                 >
                   {highlightedNodes.nodes || '추출된 텍스트가 없습니다.'}
                 </div>
+              </div>
+            )}
+            {viewMode !== 'markdown' && !loading && pageNo < pageCount && (
+              <div className="mt-4 flex justify-center">
+                <span className="text-[11.5px] text-lx-muted">
+                  맨 아래에서 스크롤을 내리면 다음 쪽({pageNo + 1}쪽)으로 이동합니다
+                </span>
               </div>
             )}
           </div>
