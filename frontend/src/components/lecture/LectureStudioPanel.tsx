@@ -1,16 +1,19 @@
 import React, { memo, useCallback, useEffect, useState } from 'react';
 import {
   BookmarkCheck,
+  BookMarked,
   BookOpenCheck,
-  Clock,
+  CalendarHeart,
   FileBarChart2,
   GraduationCap,
   Headphones,
   Layers,
-  Network,
+  MessageSquareQuote,
+  Music,
   Pin,
   PinOff,
   Presentation,
+  ShieldQuestion,
   Table2,
   Trash2,
   Users,
@@ -33,6 +36,7 @@ interface LectureStudioPanelProps {
   boundDocCount: number;
   boundDocIds: string[];
   onFlushAutosave?: () => Promise<void>;
+  onInsertIllustrationBlock?: (title: string, body: string) => void;
   onJumpToCitation: (docId: string, pageNo: number, highlightText?: string) => void;
 }
 
@@ -42,15 +46,22 @@ const LECTURE_STUDIO_CARDS: Array<{
   badge: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }> = [
+  // Row 1: 수강생 · 소그룹 배포
   { type: 'lecture_workbook', label: '워크북', badge: 'A4', icon: BookOpenCheck },
   { type: 'lecture_smallgroup', label: '나눔지', badge: '5단계', icon: Users },
-  { type: 'lecture_quiz', label: '퀴즈', badge: '3D', icon: GraduationCap },
-  { type: 'lecture_timeline', label: '타임라인', badge: '흐름', icon: Clock },
-  { type: 'lecture_matrix', label: '비교표', badge: 'XLSX', icon: Table2 },
-  { type: 'lecture_audio', label: '오디오', badge: '2인', icon: Headphones },
-  { type: 'lecture_mindmap', label: '마인드맵', badge: 'SVG', icon: Network },
+  { type: 'lecture_devotional', label: '5일 묵상', badge: '월~금', icon: CalendarHeart },
+  // Row 2: 강단 리서치 · 깊이
+  { type: 'lecture_illustration', label: '예화·비유', badge: '대지매칭', icon: MessageSquareQuote },
+  { type: 'lecture_qa_prep', label: '예상 Q&A', badge: '반론대비', icon: ShieldQuestion },
+  { type: 'lecture_glossary', label: '배경·용어', badge: '원어·배경', icon: BookMarked },
+  // Row 3: 예배 · 발표 · 홍보
+  { type: 'lecture_liturgy', label: '예배·찬양', badge: '순서지', icon: Music },
   { type: 'lecture_slides', label: '슬라이드', badge: 'PPTX', icon: Presentation },
   { type: 'lecture_cuecard', label: '큐카드·홍보', badge: '특화', icon: BookmarkCheck },
+  // Row 4: 복습 · 비교 · 음성
+  { type: 'lecture_quiz', label: '퀴즈', badge: '3D', icon: GraduationCap },
+  { type: 'lecture_matrix', label: '비교표', badge: 'XLSX', icon: Table2 },
+  { type: 'lecture_audio', label: '오디오', badge: '2인', icon: Headphones },
 ];
 
 const CARD_LABEL_MAP = Object.fromEntries(LECTURE_STUDIO_CARDS.map((c) => [c.type, c.label]));
@@ -66,6 +77,7 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
     boundDocCount,
     boundDocIds,
     onFlushAutosave,
+    onInsertIllustrationBlock,
     onJumpToCitation,
   }) => {
     const [topic, setTopic] = useState('');
@@ -193,7 +205,7 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
             <div className="flex items-center gap-1.5">
               <h2 className="text-[12px] font-semibold tracking-tight text-lx-ink">강의 스튜디오</h2>
               <span className="chip-nowrap rounded-full bg-lx-accent-soft px-1.5 py-0.5 font-mono text-[11.5px] font-semibold text-lx-accent tabular-nums-safe">
-                9종
+                12종
               </span>
             </div>
             <span
@@ -268,7 +280,7 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
               compact
               icon={FileBarChart2}
               title="아직 생성된 자료가 없습니다"
-              hint="위 9종 카드를 눌러 워크북·나눔지·슬라이드·팟캐스트를 바로 만들어보세요."
+              hint="위 12종 카드를 눌러 묵상집·예화·Q&A·순서지·워크북·슬라이드를 바로 만들어보세요."
             />
           ) : (
             <div className="space-y-0.5">
@@ -365,6 +377,7 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
             artifact={activeArtifact}
             onOpenViewer={onJumpToCitation}
             onAskInChat={() => setActiveArtifact(null)}
+            onInsertIllustrationBlock={onInsertIllustrationBlock}
             onClose={() => setActiveArtifact(null)}
           />
         )}

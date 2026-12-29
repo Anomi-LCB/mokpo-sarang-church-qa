@@ -176,8 +176,13 @@ def _seed_lecture(tmp_path: Path) -> tuple[Database, LectureStore, dict[str, Any
 
 def test_all_9_lecture_studio_types_and_zero_private_leak(tmp_path: Path) -> None:
     db, lstore, plan = _seed_lecture(tmp_path)
-    assert len(LECTURE_STUDIO_TYPES) == 9
+    assert len(LECTURE_STUDIO_TYPES) == 12
     assert len(LECTURE_DEFAULT_BATCH_PACK) == 4
+    active_ids = {t["id"] for t in LECTURE_STUDIO_TYPES}
+    assert "lecture_timeline" not in active_ids
+    assert "lecture_mindmap" not in active_ids
+    for nid in ("lecture_devotional", "lecture_illustration", "lecture_qa_prep", "lecture_glossary", "lecture_liturgy"):
+        assert nid in active_ids
 
     async def _run() -> dict[str, dict[str, Any]]:
         results: dict[str, dict[str, Any]] = {}
@@ -196,11 +201,11 @@ def test_all_9_lecture_studio_types_and_zero_private_leak(tmp_path: Path) -> Non
         return results
 
     arts = asyncio.run(_run())
-    assert len(arts) == 9
+    assert len(arts) == 12
 
     # Storage isolation: Admin Q&A notebook list MUST NOT include lecture artifacts
     assert list_studio_artifacts(db, "nb_test_lec") == []
-    assert len(list_lecture_studio_artifacts(db, plan["id"])) == 9
+    assert len(list_lecture_studio_artifacts(db, plan["id"])) == 12
 
     # Zero private_note leak into 8 audience artifacts
     for atype, art in arts.items():
@@ -230,9 +235,12 @@ def test_all_9_lecture_studio_types_and_zero_private_leak(tmp_path: Path) -> Non
     # Audio compatible with AudioOverviewViewer
     assert arts["lecture_audio"]["payload"]["kind"] == "audio_overview"
     assert len(arts["lecture_audio"]["payload"]["dialogue"]) >= 6
-    # Mindmap compatible with MindMapCanvas
-    assert arts["lecture_mindmap"]["payload"]["kind"] == "mindmap"
-    assert arts["lecture_mindmap"]["payload"]["root"]["branches"]
+    # Mindmap/timeline kept as legacy builders; active 5 new tools verified
+    assert len(arts["lecture_devotional"]["payload"]["days"]) == 5
+    assert len(arts["lecture_illustration"]["payload"]["items"]) >= 3
+    assert len(arts["lecture_qa_prep"]["payload"]["items"]) >= 4
+    assert len(arts["lecture_glossary"]["payload"]["terms"]) >= 4
+    assert len(arts["lecture_liturgy"]["payload"]["hymns"]) >= 2
     # Slides compatible with flagship viewer
     assert arts["lecture_slides"]["payload"]["kind"] == "visual_deck"
     assert len(arts["lecture_slides"]["payload"]["slides"]) >= 5
@@ -245,15 +253,32 @@ def test_all_9_lecture_studio_types_and_zero_private_leak(tmp_path: Path) -> Non
     assert "estimated_tokens" in meta["ai_status"]
 
     # Real exporter bytes checks
+    from core.lecture_studio_pack import (
+        export_lecture_devotional_docx,
+        export_lecture_glossary_docx,
+        export_lecture_illustration_docx,
+        export_lecture_liturgy_docx,
+        export_lecture_qa_prep_docx,
+    )
     assert len(export_lecture_workbook_docx(arts["lecture_workbook"])) > 1000
     assert len(export_lecture_smallgroup_docx(arts["lecture_smallgroup"])) > 1000
+    assert len(export_lecture_devotional_docx(arts["lecture_devotional"])) > 1000
+    assert len(export_lecture_illustration_docx(arts["lecture_illustration"])) > 1000
+    assert len(export_lecture_qa_prep_docx(arts["lecture_qa_prep"])) > 1000
+    assert len(export_lecture_glossary_docx(arts["lecture_glossary"])) > 1000
+    assert len(export_lecture_liturgy_docx(arts["lecture_liturgy"])) > 1000
     assert b"card" in export_lecture_cuecard_html(arts["lecture_cuecard"])
     assert len(export_artifact_quiz_html(arts["lecture_quiz"])) > 1000
-    assert len(export_artifact_ics(arts["lecture_timeline"])) > 100
     assert len(export_artifact_xlsx(arts["lecture_matrix"])) > 1000
-    assert b"<svg" in export_artifact_svg(arts["lecture_mindmap"])
+    assert len(export_artifact_xlsx(arts["lecture_qa_prep"])) > 1000
+    assert len(export_artifact_xlsx(arts["lecture_glossary"])) > 1000
     assert len(export_artifact_pptx(arts["lecture_slides"])) > 2000
     assert len(export_artifact_markdown(arts["lecture_workbook"])) > 200
+    # Verify legacy timeline/mindmap exporters remain callable for backward compatibility
+    legacy_tl = asyncio.run(generate_lecture_studio_artifact(db, lstore, plan, "lecture_timeline"))
+    legacy_mm = asyncio.run(generate_lecture_studio_artifact(db, lstore, plan, "lecture_mindmap"))
+    assert len(export_artifact_ics(legacy_tl)) > 100
+    assert b"<svg" in export_artifact_svg(legacy_mm)
 
 
 def test_lecture_cuecard_strips_private_for_non_owner(tmp_path: Path) -> None:
@@ -299,7 +324,7 @@ def test_lecture_studio_api_endpoints_e2e(tmp_path: Path, monkeypatch: pytest.Mo
 
         r_types = client.get(f"/api/lecture/plans/{pid}/studio/types")
         assert r_types.status_code == 200
-        assert len(r_types.json()["types"]) == 9
+        assert len(r_types.json()["types"]) == 12
 
         r_meta = client.get(f"/api/lecture/plans/{pid}/studio/customize-meta?artifact_type=lecture_workbook")
         assert r_meta.status_code == 200

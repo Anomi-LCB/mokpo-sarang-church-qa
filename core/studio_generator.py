@@ -2089,6 +2089,34 @@ def export_artifact_xlsx(artifact: dict[str, Any]) -> bytes:
             [i + 1, q["prompt"], q["answer"], q["explanation"], f"{q['doc_title']} p.{q['page_start']}"]
             for i, q in enumerate(payload.get("quiz", []))
         ]
+    elif kind == "lecture_qa_prep":
+        headers = ["번호", "난이도", "분류", "질문", "30초 답변", "심화 답변", "출처"]
+        rows = [
+            [
+                it.get("no", i + 1),
+                it.get("difficulty", ""),
+                it.get("category", ""),
+                it.get("question", ""),
+                it.get("short_answer_30s", ""),
+                it.get("deep_answer", ""),
+                f"{it.get('doc_title', '')} p.{it.get('page_start', 1)}",
+            ]
+            for i, it in enumerate(payload.get("items", []))
+        ]
+    elif kind == "lecture_glossary":
+        headers = ["번호", "용어", "분류", "쉬운 해설", "강의 속 의미", "오해 주의", "출처"]
+        rows = [
+            [
+                t.get("no", i + 1),
+                t.get("term", ""),
+                t.get("category", ""),
+                t.get("plain_meaning", ""),
+                t.get("in_this_lecture", ""),
+                t.get("common_pitfall", ""),
+                f"{t.get('doc_title', '')} p.{t.get('page_start', 1)}",
+            ]
+            for i, t in enumerate(payload.get("terms", []))
+        ]
     else:
         headers = ["번호", "문서", "조항", "쪽수", "원문 발췌"]
         rows = [

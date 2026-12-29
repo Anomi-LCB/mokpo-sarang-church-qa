@@ -54,6 +54,7 @@ from core.studio_generator import (
 # ── 1. Catalog & Presets for All 9 Lecture Studio Tools ──────────────────────
 
 LECTURE_STUDIO_TYPES: list[dict[str, Any]] = [
+    # Row 1: 수강생 · 소그룹 배포
     {
         "id": "lecture_workbook",
         "label": "수강생 워크북",
@@ -71,44 +72,46 @@ LECTURE_STUDIO_TYPES: list[dict[str, Any]] = [
         "exports": ["pdf", "docx", "md"],
     },
     {
-        "id": "lecture_quiz",
-        "label": "복습 퀴즈카드",
-        "short_label": "퀴즈",
-        "desc": "청중·학생 복습용 3D 뒤집기 뉴스카드와 객관식 핵심 개념 점검",
-        "badge": "3D 카드",
-        "exports": ["html", "docx", "xlsx", "md"],
+        "id": "lecture_devotional",
+        "label": "5일 묵상집",
+        "short_label": "5일 묵상",
+        "desc": "월~금 매일 5분 말씀·묵상·질문·한 줄 기도 + 카톡 1일 발송 복사",
+        "badge": "월~금",
+        "exports": ["pdf", "docx", "md"],
+    },
+    # Row 2: 강단 리서치 · 깊이
+    {
+        "id": "lecture_illustration",
+        "label": "예화 · 비유집",
+        "short_label": "예화·비유",
+        "desc": "각 대지별 맞춤 일상·역사 예화와 도입 훅 (원클릭 강의안 삽입)",
+        "badge": "대지매칭",
+        "exports": ["pdf", "docx", "md"],
     },
     {
-        "id": "lecture_timeline",
-        "label": "강의·역사 타임라인",
-        "short_label": "타임라인",
-        "desc": "강의 전개 흐름과 본문 속 시대·사건·장절 순서를 시간축으로 정리",
-        "badge": "흐름도",
-        "exports": ["ics", "docx", "xlsx", "md"],
+        "id": "lecture_qa_prep",
+        "label": "예상 Q&A · 반론 대비",
+        "short_label": "예상 Q&A",
+        "desc": "청중의 날카로운 질문·흔한 오해 6~8선 + 근거 기반 30초/심화 답변",
+        "badge": "반론대비",
+        "exports": ["pdf", "docx", "xlsx", "md"],
     },
     {
-        "id": "lecture_matrix",
-        "label": "개념·본문 비교표",
-        "short_label": "비교표",
-        "desc": "핵심 개념·성경 본문·인물·적용점을 한눈에 대조하는 매트릭스 + XLSX",
-        "badge": "XLSX",
-        "exports": ["xlsx", "docx", "md"],
+        "id": "lecture_glossary",
+        "label": "배경 · 용어 해설",
+        "short_label": "배경·용어",
+        "desc": "본문 속 신학 개념·시대 배경·원어 뉘앙스를 쉽게 푸는 해설 카드",
+        "badge": "원어·배경",
+        "exports": ["pdf", "docx", "xlsx", "md"],
     },
+    # Row 3: 예배 · 발표 · 홍보
     {
-        "id": "lecture_audio",
-        "label": "예습·복습 팟캐스트",
-        "short_label": "오디오",
-        "desc": "2인 진행자가 강의를 쉽고 따뜻하게 풀어주는 한국어 음성 (결석자 복습)",
-        "badge": "2인 음성",
-        "exports": ["wav", "docx", "md"],
-    },
-    {
-        "id": "lecture_mindmap",
-        "label": "강의 구조 마인드맵",
-        "short_label": "마인드맵",
-        "desc": "서론→본론→결론과 형광펜·성경 근거를 클릭 확장으로 보는 구조 맵",
-        "badge": "SVG 맵",
-        "exports": ["svg", "md"],
+        "id": "lecture_liturgy",
+        "label": "찬양 · 예배 순서지",
+        "short_label": "예배·찬양",
+        "desc": "본문 맞춤 찬송/CCM 선곡·대표기도 초안·교독문·파송 권면 패키지",
+        "badge": "순서지",
+        "exports": ["pdf", "docx", "md"],
     },
     {
         "id": "lecture_slides",
@@ -126,6 +129,31 @@ LECTURE_STUDIO_TYPES: list[dict[str, Any]] = [
         "badge": "강의 특화",
         "exports": ["pdf", "html", "md"],
     },
+    # Row 4: 복습 · 비교 · 음성
+    {
+        "id": "lecture_quiz",
+        "label": "복습 퀴즈카드",
+        "short_label": "퀴즈",
+        "desc": "청중·학생 복습용 3D 뒤집기 뉴스카드와 객관식 핵심 개념 점검",
+        "badge": "3D 카드",
+        "exports": ["html", "docx", "xlsx", "md"],
+    },
+    {
+        "id": "lecture_matrix",
+        "label": "개념·본문 비교표",
+        "short_label": "비교표",
+        "desc": "핵심 개념·성경 본문·인물·적용점을 한눈에 대조하는 매트릭스 + XLSX",
+        "badge": "XLSX",
+        "exports": ["xlsx", "docx", "md"],
+    },
+    {
+        "id": "lecture_audio",
+        "label": "예습·복습 팟캐스트",
+        "short_label": "오디오",
+        "desc": "2인 진행자가 강의를 쉽고 따뜻하게 풀어주는 한국어 음성 (결석자 복습)",
+        "badge": "2인 음성",
+        "exports": ["wav", "docx", "md"],
+    },
 ]
 
 LECTURE_STUDIO_TYPE_MAP: dict[str, dict[str, Any]] = {t["id"]: t for t in LECTURE_STUDIO_TYPES}
@@ -139,6 +167,126 @@ LECTURE_DEFAULT_BATCH_PACK: list[str] = [
 ]
 
 LECTURE_STUDIO_PRESETS: dict[str, dict[str, Any]] = {
+    "lecture_devotional": {
+        "formats": [
+            {
+                "id": "five_day_qt",
+                "label": "월~금 5일 주간 QT",
+                "desc": "본문 만나기→핵심 진리→오해 넘기→공동체 나눔→일상 실천 5일 묵상 여정.",
+                "badge": "추천",
+            },
+            {
+                "id": "family_table",
+                "label": "가정 예배 · 식탁 묵상",
+                "desc": "부모와 자녀가 식탁에서 5분 동안 쉽게 읽고 나눌 수 있는 따뜻한 질문 중심.",
+            },
+            {
+                "id": "morning_3min",
+                "label": "출근길 3분 한 구절",
+                "desc": "바쁜 성도가 아침에 카톡으로 받아 바로 묵상할 수 있도록 간결하게 압축합니다.",
+            },
+        ],
+        "prompt_label": "어떤 성도층을 위한 5일 묵상집인가요?",
+        "prompt_placeholder": "예: 주중 단톡방 발송용으로, 매일 짧은 격려 문장과 구체적 기도 한 줄을 넣어줘.",
+        "tones": ["친근한 설명체", "정중한 공식체", "간결한 핵심체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_illustration": {
+        "formats": [
+            {
+                "id": "balanced_mix",
+                "label": "일상 · 역사 균형 예화",
+                "desc": "공감되는 현대 일상 비유와 신뢰감 있는 역사·고전 사례를 균형 있게 배치합니다.",
+                "badge": "추천",
+            },
+            {
+                "id": "modern_workplace",
+                "label": "직장 · 가정 현실 사례",
+                "desc": "성도들이 평일 내내 마주하는 관계·선택·일터의 구체적 장면으로 연결합니다.",
+            },
+            {
+                "id": "nextgen_story",
+                "label": "청년 · 다음세대 비유",
+                "desc": "어려운 교리를 직관적이고 생동감 있는 오늘날의 언어로 풀어냅니다.",
+            },
+        ],
+        "prompt_label": "피하고 싶은 예화 유형이나 원하는 분위기가 있나요?",
+        "prompt_placeholder": "예: 진부한 성공담 대신 소소하고 진정성 있는 일상 장면 위주로 대지별 1개씩 추천해줘.",
+        "tones": ["친근한 설명체", "간결한 핵심체", "정중한 공식체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_qa_prep": {
+        "formats": [
+            {
+                "id": "tough_questions",
+                "label": "날카로운 질문 · 반론 대비",
+                "desc": "현장에서 나오기 쉬운 어려운 질문과 30초 즉답·심화 근거 답변을 준비합니다.",
+                "badge": "추천",
+            },
+            {
+                "id": "misconception_fix",
+                "label": "흔한 오해 바로잡기",
+                "desc": "성도들이 자주 착각하거나 극단적으로 이해하기 쉬운 포인트를 먼저 교정합니다.",
+            },
+            {
+                "id": "newcomer_easy",
+                "label": "새가족 · 입문자 기초 문답",
+                "desc": "처음 듣는 사람도 편안하게 고개를 끄덕일 수 있는 기초 질문 중심으로 구성합니다.",
+            },
+        ],
+        "prompt_label": "청중이 특히 궁금해하거나 반문할 만한 주제가 있나요?",
+        "prompt_placeholder": "예: 현실에서 실천하기 어렵다는 반론과 성경 해석상 오해 지점을 집중 대비해줘.",
+        "tones": ["정중한 공식체", "친근한 설명체", "간결한 핵심체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_glossary": {
+        "formats": [
+            {
+                "id": "theology_bg",
+                "label": "신학 개념 + 시대 배경",
+                "desc": "본문의 핵심 용어와 당시 역사·문화적 배경을 함께 풀어 깊이를 더합니다.",
+                "badge": "추천",
+            },
+            {
+                "id": "word_study",
+                "label": "핵심 단어 · 뉘앙스 해설",
+                "desc": "문맥 속에서 강조되는 핵심 어휘의 정확한 의미와 흔한 오독을 정리합니다.",
+            },
+            {
+                "id": "easy_bridge",
+                "label": "쉬운 일상어 번역 사전",
+                "desc": "딱딱한 신학·교재 표현을 중학생도 이해할 수 있는 일상 문장으로 풀어줍니다.",
+            },
+        ],
+        "prompt_label": "꼭 쉽게 설명하고 싶은 용어나 시대 배경이 있나요?",
+        "prompt_placeholder": "예: 새가족도 막힘없이 들을 수 있도록 핵심 개념어를 쉬운 비유와 함께 풀어줘.",
+        "tones": ["친근한 설명체", "정중한 공식체", "간결한 핵심체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
+    "lecture_liturgy": {
+        "formats": [
+            {
+                "id": "sunday_service",
+                "label": "예배 · 집회 표준 순서지",
+                "desc": "찬송/CCM 선곡, 대표기도 초안, 교독 문구, 파송 권면까지 한 장으로 완성합니다.",
+                "badge": "추천",
+            },
+            {
+                "id": "small_worship",
+                "label": "소그룹 · 수련회 찬양기도",
+                "desc": "친밀한 분위기에서 부를 CCM과 함께 읽을 고백문 중심으로 가볍게 구성합니다.",
+            },
+            {
+                "id": "seminar_opening",
+                "label": "특강 · 세미나 개·폐회",
+                "desc": "교육·제직 세미나 시작 기도와 마무리 결단 문구를 깔끔하게 준비합니다.",
+            },
+        ],
+        "prompt_label": "예배 성격(주일/수요/수련회/특강)과 선호 찬양 스타일을 적어주세요",
+        "prompt_placeholder": "예: 수요 저녁예배 60분, 찬송가 2곡과 잔잔한 CCM 2곡으로 본문 흐름에 맞게 선곡해줘.",
+        "tones": ["정중한 공식체", "친근한 설명체", "간결한 핵심체"],
+        "lengths": ["간결", "기본값", "상세"],
+    },
     "lecture_workbook": {
         "formats": [
             {
@@ -1739,9 +1887,409 @@ def _build_lecture_cuecard(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[s
     return title, payload, "\n".join(md_lines), citations
 
 
+# ── 3B. Five New High-Value Lecture Studio Builders (v19) ────────────────────
+
+def _build_lecture_devotional(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    blocks = ctx["public_blocks"]
+    highlights = ctx["highlights"]
+    citations: list[dict[str, Any]] = []
+    weekdays = ["월", "화", "수", "목", "금"]
+    arc_themes = [
+        "말씀 만나기",
+        "핵심 진리 붙잡기",
+        "오해 내려놓기",
+        "공동체와 나누기",
+        "일상으로 걸어가기",
+    ]
+    pool = blocks if blocks else [{"title": ctx["plan_title"], "body": ctx["plan_subtitle"], "type": "thesis"}]
+    days: list[dict[str, Any]] = []
+
+    for di in range(5):
+        b = pool[di % len(pool)]
+        btitle = str(b.get("title") or arc_themes[di]).strip()
+        raw_txt = " ".join(x for x in (str(b.get("quote") or ""), str(b.get("body") or "")) if x).strip() or btitle
+        hl_txt = str(highlights[di % len(highlights)]["text"]).strip() if highlights else ""
+        focus_quote = _clean_snippet(hl_txt if (di == 0 and hl_txt) else (str(b.get("quote") or "") or raw_txt), 120)
+        sref = ctx["scripture_refs"][di % len(ctx["scripture_refs"])] if ctx["scripture_refs"] else ctx["primary_doc_title"]
+        cites = b.get("citations") or []
+        c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+        cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+        cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+        cpage = int(c0.get("page") or 1)
+        citations.append(_make_citation({
+            "doc_id": cdoc_id, "doc_title": cdoc_title, "heading": btitle,
+            "section_path": f"{weekdays[di]}요일 묵상", "page_start": cpage, "page_end": cpage, "content": raw_txt,
+        }, di + 1))
+
+        max_len = 130 if fmt_id == "morning_3min" else (210 if fmt_id == "family_table" else 185)
+        meditation = _clean_snippet(raw_txt, max_len)
+        if fmt_id == "family_table":
+            reflection_q = f"우리 가족이 '{btitle}'을(를) 이번 주 식탁이나 대화에서 어떻게 실천해 볼까요?"
+        elif fmt_id == "morning_3min":
+            reflection_q = f"오늘 하루 '{btitle}'을(를) 기억해야 할 가장 중요한 순간은 언제인가요?"
+        else:
+            reflection_q = f"'{btitle}'의 관점으로 나의 말·선택·태도를 돌아볼 때 가장 먼저 바꿀 한 가지는 무엇인가요?"
+        prayer = f"주님, 오늘 '{btitle}'의 진리가 머리에 머물지 않고 제 삶의 작은 순종으로 이어지게 하소서. 아멘."
+        kakao = (
+            f"[{weekdays[di]}요일 5분 묵상 · {arc_themes[di]}]\n"
+            f"주제: {btitle}\n"
+            f"본문: {sref}\n\n"
+            f"“{focus_quote}”\n\n"
+            f"{meditation}\n\n"
+            f"묵상 질문: {reflection_q}\n"
+            f"한 줄 기도: {prayer}"
+        )
+        days.append({
+            "day_no": di + 1,
+            "weekday": weekdays[di],
+            "arc_label": arc_themes[di],
+            "theme": btitle,
+            "scripture_ref": sref,
+            "focus_quote": focus_quote,
+            "meditation": meditation,
+            "reflection_q": reflection_q,
+            "one_line_prayer": prayer,
+            "kakao_daily_text": kakao,
+            "doc_id": cdoc_id,
+            "doc_title": cdoc_title,
+            "page_start": cpage,
+        })
+
+    title = f"{ctx['plan_title']} 5일 묵상집"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 5일 묵상집"
+    payload = {
+        "kind": "lecture_devotional",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "guide_title": title,
+        "theme_summary": ctx["plan_subtitle"] or f"{ctx['primary_doc_title']} 월~금 주간 묵상 여정",
+        "days": days,
+    }
+    md_lines = [f"# {title}", f"> {payload['theme_summary']}", ""]
+    for d in days:
+        md_lines.extend([
+            f"## {d['day_no']}일차 ({d['weekday']}) · {d['arc_label']} — {d['theme']}",
+            f"> “{d['focus_quote']}” ({d['scripture_ref']})",
+            "",
+            d["meditation"],
+            f"- **질문**: {d['reflection_q']}",
+            f"- **기도**: {d['one_line_prayer']}",
+            "",
+        ])
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_illustration(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    blocks = ctx["public_blocks"]
+    limit = _target_count_by_length(opts["length"], 4, 5, 7)
+    categories = (
+        ["현장 사례", "일상 비유", "도입 질문 훅", "현장 사례"]
+        if fmt_id == "modern_workplace"
+        else (
+            ["일상 비유", "도입 질문 훅", "현장 사례", "일상 비유"]
+            if fmt_id == "nextgen_story"
+            else ["일상 비유", "역사·고전", "현장 사례", "도입 질문 훅"]
+        )
+    )
+    citations: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
+    target_blocks = [b for b in blocks if b.get("type") in ("thesis", "illustration", "scripture", "application")] or blocks
+
+    for idx, b in enumerate(target_blocks[:limit], 1):
+        btitle = str(b.get("title") or f"핵심 대지 {idx}").strip()
+        raw_txt = " ".join(x for x in (str(b.get("quote") or ""), str(b.get("body") or "")) if x).strip() or btitle
+        cat = categories[(idx - 1) % len(categories)]
+        cites = b.get("citations") or []
+        c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
+        cdoc_id = str(c0.get("doc_id") or ctx["primary_doc_id"])
+        cdoc_title = str(c0.get("book_title") or ctx["primary_doc_title"])
+        cpage = int(c0.get("page") or 1)
+        citations.append(_make_citation({
+            "doc_id": cdoc_id, "doc_title": cdoc_title, "heading": btitle,
+            "section_path": "예화·비유", "page_start": cpage, "page_end": cpage, "content": raw_txt,
+        }, idx))
+
+        if b.get("type") == "illustration" and str(b.get("body") or "").strip():
+            story = _clean_snippet(str(b["body"]), 220)
+            hook = f"잠시 한 장면을 떠올려 보시죠. {btitle}."
+        elif cat == "일상 비유":
+            hook = f"우리가 매일 겪는 익숙한 장면 속에서 '{btitle}'의 원리를 볼 수 있습니다."
+            story = f"스마트폰 배터리가 충전기 없이 오래 버티기 어렵듯, 겉모습만 바쁘다고 속이 채워지지는 않습니다. {_clean_snippet(raw_txt, 140)} 이 장면이 오늘 본문이 말하는 중심을 선명하게 비춰줍니다."
+        elif cat == "역사·고전":
+            hook = f"오랜 세월 검증된 지혜는 '{btitle}'을(를) 한결같이 증언합니다."
+            story = f"역사 속 공동체가 위기를 맞을 때마다 무너진 곳은 제도가 아니라 처음의 마음과 중심이었습니다. {_clean_snippet(raw_txt, 140)} 본문 역시 같은 핵심을 정면으로 짚고 있습니다."
+        elif cat == "현장 사례":
+            hook = f"직장과 가정에서 자주 마주하는 선택의 순간을 생각해 보세요."
+            story = f"중요한 결정을 앞두었을 때 당장 편한 길과 바른 길 사이에서 흔들리곤 합니다. {_clean_snippet(raw_txt, 140)} 작은 선택 하나가 결국 방향 전체를 바꿉니다."
+        else:
+            hook = f"만약 여러분이 오늘 '{btitle}'을(를) 단 한 문장으로 증명해야 한다면 어떻게 말하시겠습니까?"
+            story = f"질문을 먼저 던지면 청중의 귀가 열립니다. {_clean_snippet(raw_txt, 140)} 잠시 3초의 침묵을 둔 뒤 핵심 문장으로 자연스럽게 이어가 보세요."
+
+        items.append({
+            "no": idx,
+            "target_block_title": btitle,
+            "category": cat,
+            "title": f"{btitle} ({cat})",
+            "opening_hook": hook,
+            "story": story,
+            "bridge_to_message": f"바로 이 지점이 오늘 말씀이 '{btitle}'을(를) 강조하는 이유입니다.",
+            "caution_note": "예화가 메시지보다 길어지지 않도록 60~90초 안에 핵심으로 전환하세요.",
+            "audience_fit": ctx["audience_label"],
+            "doc_id": cdoc_id,
+            "doc_title": cdoc_title,
+            "page_start": cpage,
+        })
+
+    title = f"{ctx['plan_title']} 예화·비유집"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 예화·비유집"
+    payload = {
+        "kind": "lecture_illustration",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "guide_title": title,
+        "items": items,
+    }
+    md_lines = [f"# {title}", ""]
+    for it in items:
+        md_lines.extend([
+            f"## {it['no']}. [{it['category']}] {it['target_block_title']}",
+            f"- **도입 훅**: {it['opening_hook']}",
+            f"- **이야기**: {it['story']}",
+            f"- **메시지 연결**: {it['bridge_to_message']}",
+            f"- _유의_: {it['caution_note']}",
+            "",
+        ])
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_qa_prep(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    limit = _target_count_by_length(opts["length"], 4, 6, 8)
+    chunks = ctx["chunks"]
+    citations: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
+    diffs = ["기초", "심화", "반론"] if fmt_id == "tough_questions" else (["기초", "반론", "심화"] if fmt_id == "misconception_fix" else ["기초", "기초", "심화"])
+    cats = ["신학·본문", "오해 교정", "현장 적용"]
+
+    for idx, ch in enumerate(chunks[:limit], 1):
+        cit = _make_citation(ch, idx)
+        citations.append(cit)
+        head = str(ch.get("heading") or f"핵심 주제 {idx}").strip()
+        snip = _clean_snippet(str(ch.get("content") or head), 155)
+        diff = diffs[(idx - 1) % len(diffs)]
+        cat = cats[(idx - 1) % len(cats)]
+        if diff == "반론":
+            q = f"'{head}'의 기준이 오늘날 현실에서는 너무 이상적이거나 부담스럽지 않나요?"
+            why = "청중이 말씀의 이상과 일상 속 피로감 사이에서 갈등을 느낄 때 나오는 정직한 질문입니다."
+        elif cat == "오해 교정":
+            q = f"'{head}'을(를) 문자 그대로 또는 형식적으로만 지키면 충분한 것 아닌가요?"
+            why = "핵심 원리를 외형적 규율로 축소해 오해하는 경우가 많습니다."
+        else:
+            q = f"'{head}'에서 가장 먼저 확인하고 기억해야 할 핵심 의미는 무엇인가요?"
+            why = "강의 핵심을 한눈에 정리해 실제 삶과 연결하려는 질문입니다."
+
+        short_ans = f"핵심은 분명합니다. {_clean_snippet(snip, 88)} 본래 취지를 놓치지 않는 것이 중요합니다."
+        deep_ans = f"{ch['doc_title']} p.{ch['page_start']} 근거를 함께 살펴보면 다음과 같습니다. {snip} 따라서 겉으로 보이는 결과만 따르기보다 본문이 강조하는 중심 방향을 함께 붙잡아야 균형 잡힌 답변이 됩니다."
+        items.append({
+            "no": idx,
+            "difficulty": diff,
+            "category": cat,
+            "question": q,
+            "why_they_ask": why,
+            "short_answer_30s": short_ans,
+            "deep_answer": deep_ans,
+            "evidence_quote": snip,
+            "doc_id": ch["doc_id"],
+            "doc_title": ch["doc_title"],
+            "page_start": ch["page_start"],
+        })
+
+    title = f"{ctx['plan_title']} 예상 Q&A · 반론 대비"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 예상 Q&A"
+    payload = {
+        "kind": "lecture_qa_prep",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "guide_title": title,
+        "items": items,
+    }
+    md_lines = [f"# {title}", ""]
+    for it in items:
+        md_lines.extend([
+            f"## Q{it['no']}. [{it['difficulty']} · {it['category']}] {it['question']}",
+            f"- **30초 핵심 답변**: {it['short_answer_30s']}",
+            f"- **심화 근거 답변**: {it['deep_answer']}",
+            f"- **원문 근거**: {it['doc_title']} p.{it['page_start']}",
+            "",
+        ])
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_glossary(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    limit = _target_count_by_length(opts["length"], 5, 7, 10)
+    chunks = ctx["chunks"]
+    citations: list[dict[str, Any]] = []
+    terms: list[dict[str, Any]] = []
+    seen_terms: set[str] = set()
+    cats = ["핵심 개념", "성경 배경", "원어·뉘앙스", "오해 주의"]
+
+    for ch in chunks:
+        if len(terms) >= limit:
+            break
+        raw_txt = str(ch.get("content") or "").strip()
+        cand = _extract_cloze_target(f"{ch.get('heading', '')} {raw_txt}", seen_terms)
+        term_name = cand or str(ch.get("heading") or "").strip()[:14]
+        if not term_name or term_name in seen_terms:
+            continue
+        seen_terms.add(term_name)
+        idx = len(terms) + 1
+        citations.append(_make_citation(ch, idx))
+        snip = _clean_snippet(raw_txt, 145)
+        cat = cats[(idx - 1) % len(cats)]
+        sref = next((r for r in ctx["scripture_refs"] if r in raw_txt), ctx["scripture_refs"][0] if ctx["scripture_refs"] else "")
+        terms.append({
+            "no": idx,
+            "term": term_name,
+            "category": cat,
+            "plain_meaning": f"'{term_name}'은(는) 본문 문맥에서 {_clean_snippet(snip, 75)}",
+            "in_this_lecture": snip,
+            "common_pitfall": f"단어 자체의 일상적 의미로만 축소하지 말고 '{ch['doc_title']}' p.{ch['page_start']}의 앞뒤 문맥과 함께 읽어야 합니다.",
+            "related_verse": sref,
+            "doc_id": ch["doc_id"],
+            "doc_title": ch["doc_title"],
+            "page_start": ch["page_start"],
+        })
+
+    historical_context = [
+        f"주 교재·출처: {ctx['primary_doc_title']} ({ctx['audience_label']} 눈높이)",
+        f"핵심 성경 본문: {', '.join(ctx['scripture_refs'][:3]) if ctx['scripture_refs'] else '강의 본문 전체 참조'}",
+        f"형광펜 강조 구절 {len(ctx['highlights'])}건과 공개 강의 블록 {len(ctx['public_blocks'])}개를 기준으로 용어와 배경을 정리했습니다.",
+    ]
+
+    title = f"{ctx['plan_title']} 배경 · 용어 해설"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 배경 · 용어 해설"
+    payload = {
+        "kind": "lecture_glossary",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "guide_title": title,
+        "historical_context": historical_context,
+        "terms": terms,
+    }
+    md_lines = [f"# {title}", "", "## 시대 · 문맥 배경"]
+    for hc in historical_context:
+        md_lines.append(f"- {hc}")
+    md_lines.extend(["", "## 핵심 용어 해설"])
+    for t in terms:
+        md_lines.extend([
+            f"### {t['no']}. {t['term']} (`{t['category']}`)",
+            f"- **쉬운 뜻**: {t['plain_meaning']}",
+            f"- **강의 속 의미**: {t['in_this_lecture']}",
+            f"- **오해 주의**: {t['common_pitfall']}",
+            "",
+        ])
+    return title, payload, "\n".join(md_lines), citations
+
+
+def _build_lecture_liturgy(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[str, dict[str, Any], str, list[dict[str, Any]]]:
+    fmt_id = opts["format_id"]
+    blocks = ctx["public_blocks"]
+    citations = [_make_citation(c, i + 1) for i, c in enumerate(ctx["chunks"][:4])]
+    verse_ref = ctx["scripture_refs"][0] if ctx["scripture_refs"] else ctx["primary_doc_title"]
+    main_title = ctx["plan_title"]
+    key_theme = str(blocks[0].get("title") or main_title).strip() if blocks else main_title
+
+    if fmt_id == "seminar_opening":
+        hymns = [
+            {"slot": "개회 찬송", "title": "내 구주 예수를 더욱 사랑", "style": "찬송가", "reason": "섬김과 배움의 시작을 겸손한 고백으로 엽니다.", "key_lyric_focus": "변함없는 헌신과 사랑의 중심 회복"},
+            {"slot": "폐회 결단", "title": "주님 다시 오실 때까지", "style": "찬송가", "reason": "배운 내용을 현장 사역과 일상의 소명으로 잇습니다.", "key_lyric_focus": "맡겨진 자리에서의 신실한 동행"},
+        ]
+    elif fmt_id == "small_worship":
+        hymns = [
+            {"slot": "마음 열기", "title": "예수 내 힘되시니", "style": "CCM", "reason": "지친 한 주를 내려놓고 말씀 앞에 집중하게 합니다.", "key_lyric_focus": "분주함 속 쉼과 주님께로의 시선 고정"},
+            {"slot": "말씀 전", "title": "주님 말씀하시면", "style": "CCM", "reason": "오늘 주제에 대한 열린 순종의 마음을 준비합니다.", "key_lyric_focus": "듣는 자리에서 순종의 자리로"},
+            {"slot": "파송 · 기도", "title": "삶으로", "style": "CCM", "reason": "나눈 고백을 주중의 작은 실천으로 연결합니다.", "key_lyric_focus": "말뿐인 신앙을 넘어선 살아있는 예배"},
+        ]
+    else:
+        hymns = [
+            {"slot": "여는 찬양", "title": "만복의 근원 하나님", "style": "찬송가", "reason": "온 회중이 한마음으로 경외와 감사의 예배를 엽니다.", "key_lyric_focus": "은혜의 근원 되시는 하나님 찬양"},
+            {"slot": "말씀 전 찬양", "title": "나의 마음을 정금과 같이", "style": "CCM", "reason": f"'{key_theme}' 말씀 앞에 마음을 정결하게 준비합니다.", "key_lyric_focus": "처음 사랑과 진실한 중심 회복"},
+            {"slot": "결단 찬양", "title": "내 영혼이 은총 입어", "style": "찬송가", "reason": "말씀의 위로를 기쁨과 감사의 고백으로 화답합니다.", "key_lyric_focus": "회복된 기쁨과 담대한 소망"},
+            {"slot": "파송 찬양", "title": "하나님의 나팔 소리 / 사명", "style": "찬송가/CCM", "reason": "오늘 들은 진리를 가정과 일터로 들고 나갑니다.", "key_lyric_focus": "일상 속 선교적 삶의 결단"},
+        ]
+
+    opening_prayer = (
+        f"사랑과 은혜가 풍성하신 하나님, 한 주간 분주한 삶 속에서도 저희를 이 자리에 모아 주셔서 감사합니다. "
+        f"오늘 '{main_title}' 말씀을 대할 때 익숙한 지식에 기대지 않고 처음 듣는 마음으로 귀를 열게 하옵소서. "
+        f"전하는 이와 듣는 이 모두가 {verse_ref} 말씀 안에서 방향을 다시 점검하고, "
+        f"오늘 깨달은 한 가지 진리를 삶의 자리에서 기쁨으로 살아내게 인도하여 주옵소서. 예수님의 이름으로 기도드립니다. 아멘."
+    )
+    responsive_reading = [
+        {"leader": f"오늘 우리에게 주시는 주제는 '{main_title}'입니다.", "people": "주님, 우리의 마음과 귀를 열어 진리를 보게 하소서."},
+        {"leader": "형식에 머무르지 않고 본질로 돌아가는 공동체가 됩시다.", "people": "처음 사랑과 진실한 순종을 다시 회복하겠습니다."},
+        {"leader": "들은 말씀을 가정과 일터, 소그룹의 사랑으로 이어갑시다.", "people": "아멘, 오늘부터 작은 순종으로 응답하겠습니다."},
+    ]
+    benediction_call = f"이제 '{key_theme}'의 말씀을 가슴에 품고 여러분의 가정과 일터로 나아가십시오. 작은 한 걸음의 순종 위에 주님의 평강과 지혜가 가득하기를 축복합니다."
+    order_of_service = [
+        {"order": 1, "item": "환영 · 여는 찬양", "minutes": 8, "note": hymns[0]["title"]},
+        {"order": 2, "item": "대표기도", "minutes": 4, "note": "아래 대표기도 초안 활용"},
+        {"order": 3, "item": "함께 고백하는 교독", "minutes": 3, "note": verse_ref},
+        {"order": 4, "item": "말씀 · 강의", "minutes": ctx["duration_minutes"], "note": main_title},
+        {"order": 5, "item": "결단 찬양 · 합심 기도", "minutes": 7, "note": hymns[-1]["title"]},
+        {"order": 6, "item": "광고 · 파송 축복", "minutes": 3, "note": "5일 묵상집 / 소그룹 나눔지 안내"},
+    ]
+
+    title = f"{ctx['plan_title']} 찬양·예배 순서지"
+    if ctx["topic"]:
+        title = f"{ctx['topic']} 찬양·예배 순서지"
+    payload = {
+        "kind": "lecture_liturgy",
+        "selected_format": fmt_id,
+        "format_label": opts["format_label"],
+        "tone": opts["tone"],
+        "length": opts["length"],
+        "guide_title": title,
+        "theme_verse": verse_ref,
+        "worship_arc": "경배 → 말씀 준비 → 진리 선포 → 결단·파송",
+        "hymns": hymns,
+        "opening_prayer": opening_prayer,
+        "responsive_reading": responsive_reading,
+        "benediction_call": benediction_call,
+        "order_of_service": order_of_service,
+    }
+    md_lines = [f"# {title}", f"> 본문: {verse_ref} · 흐름: {payload['worship_arc']}", "", "## 진행 순서"]
+    for o in order_of_service:
+        md_lines.append(f"{o['order']}. **{o['item']}** ({o['minutes']}분) — {o['note']}")
+    md_lines.extend(["", "## 찬양 선곡"])
+    for h in hymns:
+        md_lines.append(f"- **{h['slot']}**: {h['title']} ({h['style']}) — {h['reason']}")
+    md_lines.extend(["", "## 대표기도 초안", opening_prayer, "", "## 파송 권면", benediction_call])
+    return title, payload, "\n".join(md_lines), citations
+
+
 _LECTURE_BUILDERS = {
     "lecture_workbook": _build_lecture_workbook,
     "lecture_smallgroup": _build_lecture_smallgroup,
+    "lecture_devotional": _build_lecture_devotional,
+    "lecture_illustration": _build_lecture_illustration,
+    "lecture_qa_prep": _build_lecture_qa_prep,
+    "lecture_glossary": _build_lecture_glossary,
+    "lecture_liturgy": _build_lecture_liturgy,
     "lecture_quiz": _build_lecture_quiz,
     "lecture_timeline": _build_lecture_timeline,
     "lecture_matrix": _build_lecture_matrix,
@@ -1780,6 +2328,11 @@ async def _enhance_with_ai(
         "lecture_matrix": '{"comparisons":[{"criterion":"항목명","summary":"핵심 대조 한 줄","cells":["강의핵심","본문근거","적용점"]}]}',
         "lecture_mindmap": '{"branches":[{"branch_idx":1,"children":[{"child_idx":1,"detail":"정제된 요약","sub_items":["핵심어1","핵심어2"]}]}]}',
         "lecture_slides": '{"slides":[{"slide_no":1,"title":"선명한 결론형 제목(Action Title)","bullets":["간결한 요점1","요점2"],"speaker_notes":"자연스러운 구어체 강단 멘트"}]}',
+        "lecture_devotional": '{"days":[{"day_no":1,"meditation":"따뜻한 묵상 글","reflection_q":"질문","one_line_prayer":"한 줄 기도"}]}',
+        "lecture_illustration": '{"items":[{"no":1,"opening_hook":"도입 훅","story":"생생한 예화","bridge_to_message":"메시지 연결 문장"}]}',
+        "lecture_qa_prep": '{"items":[{"no":1,"question":"청중 질문","short_answer_30s":"30초 즉답","deep_answer":"근거 포함 심화 답변"}]}',
+        "lecture_glossary": '{"historical_context":["배경1","배경2"],"terms":[{"no":1,"plain_meaning":"쉬운 해설","common_pitfall":"오해 주의"}]}',
+        "lecture_liturgy": '{"opening_prayer":"은혜로운 대표기도문","benediction_call":"파송 축복 권면"}',
     }
     schema_hint = schema_hints.get(artifact_type)
     if not schema_hint:
@@ -1985,6 +2538,96 @@ async def _enhance_with_ai(
                         applied = True
                 if applied:
                     merged["slides"] = cur_slides
+        elif artifact_type == "lecture_devotional":
+            ai_days = res.get("days")
+            cur_days = [dict(d) for d in (merged.get("days") or [])]
+            if isinstance(ai_days, list) and cur_days:
+                by_no = {int(d.get("day_no") or (i + 1)): i for i, d in enumerate(cur_days)}
+                for item in ai_days:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        di = by_no.get(int(item.get("day_no") or 0))
+                    except (TypeError, ValueError):
+                        continue
+                    if di is None:
+                        continue
+                    for fk, lim in (("meditation", 260), ("reflection_q", 160), ("one_line_prayer", 160)):
+                        if isinstance(item.get(fk), str) and item[fk].strip():
+                            cur_days[di][fk] = item[fk].strip()[:lim]
+                            applied = True
+                if applied:
+                    merged["days"] = cur_days
+        elif artifact_type == "lecture_illustration":
+            ai_items = res.get("items")
+            cur_items = [dict(x) for x in (merged.get("items") or [])]
+            if isinstance(ai_items, list) and cur_items:
+                by_no = {int(x.get("no") or (i + 1)): i for i, x in enumerate(cur_items)}
+                for item in ai_items:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        ii = by_no.get(int(item.get("no") or 0))
+                    except (TypeError, ValueError):
+                        continue
+                    if ii is None:
+                        continue
+                    for fk, lim in (("opening_hook", 140), ("story", 340), ("bridge_to_message", 160)):
+                        if isinstance(item.get(fk), str) and item[fk].strip():
+                            cur_items[ii][fk] = item[fk].strip()[:lim]
+                            applied = True
+                if applied:
+                    merged["items"] = cur_items
+        elif artifact_type == "lecture_qa_prep":
+            ai_items = res.get("items")
+            cur_items = [dict(x) for x in (merged.get("items") or [])]
+            if isinstance(ai_items, list) and cur_items:
+                by_no = {int(x.get("no") or (i + 1)): i for i, x in enumerate(cur_items)}
+                for item in ai_items:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        ii = by_no.get(int(item.get("no") or 0))
+                    except (TypeError, ValueError):
+                        continue
+                    if ii is None:
+                        continue
+                    for fk, lim in (("question", 160), ("short_answer_30s", 180), ("deep_answer", 380)):
+                        if isinstance(item.get(fk), str) and item[fk].strip():
+                            cur_items[ii][fk] = item[fk].strip()[:lim]
+                            applied = True
+                if applied:
+                    merged["items"] = cur_items
+        elif artifact_type == "lecture_glossary":
+            if isinstance(res.get("historical_context"), list) and res["historical_context"]:
+                merged["historical_context"] = [str(x).strip()[:160] for x in res["historical_context"][:5] if str(x).strip()]
+                applied = True
+            ai_terms = res.get("terms")
+            cur_terms = [dict(x) for x in (merged.get("terms") or [])]
+            if isinstance(ai_terms, list) and cur_terms:
+                by_no = {int(x.get("no") or (i + 1)): i for i, x in enumerate(cur_terms)}
+                for item in ai_terms:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        ti = by_no.get(int(item.get("no") or 0))
+                    except (TypeError, ValueError):
+                        continue
+                    if ti is None:
+                        continue
+                    for fk, lim in (("plain_meaning", 180), ("common_pitfall", 180)):
+                        if isinstance(item.get(fk), str) and item[fk].strip():
+                            cur_terms[ti][fk] = item[fk].strip()[:lim]
+                            applied = True
+                if applied:
+                    merged["terms"] = cur_terms
+        elif artifact_type == "lecture_liturgy":
+            if isinstance(res.get("opening_prayer"), str) and res["opening_prayer"].strip():
+                merged["opening_prayer"] = res["opening_prayer"].strip()[:800]
+                applied = True
+            if isinstance(res.get("benediction_call"), str) and res["benediction_call"].strip():
+                merged["benediction_call"] = res["benediction_call"].strip()[:400]
+                applied = True
 
         return (merged, True) if applied else (payload, False)
     except Exception:
@@ -2442,3 +3085,188 @@ h1{{text-align:center;font-size:18px;color:#181a1f;margin:0 0 24px;}}
 .foot{{display:flex;justify-content:space-between;font-size:11.5px;opacity:.65;border-top:1px solid currentColor;padding-top:12px;margin-top:20px;}}
 </style></head><body><h1>{title}</h1><div class="grid">{cards_html}</div></body></html>"""
     return doc.encode("utf-8")
+
+
+# ── 7. Dedicated Exporters for New 5 Lecture Studio Tools (v19) ──────────────
+
+def _export_simple_a4_pdf(title: str, kicker: str, meta: str, body_html: str, accent: str = "#163b5c", name: str = "doc") -> bytes:
+    doc_html = f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"/><title>{html_escape(title)}</title>
+<style>
+@page {{ size: A4 portrait; margin: 15mm 14mm; }}
+body {{ font-family: 'Malgun Gothic', 'Pretendard', sans-serif; color: #19191b; font-size: 9.8pt; line-height: 1.6; margin: 0; }}
+header {{ border-bottom: 2px solid {accent}; padding-bottom: 9px; margin-bottom: 14px; }}
+.kicker {{ font-size: 8.5pt; color: {accent}; font-weight: 700; letter-spacing: .06em; }}
+h1 {{ font-size: 17pt; margin: 4px 0; }}
+.meta {{ font-size: 9pt; color: #525866; }}
+.card {{ border: 1px solid #d9e0e8; border-left: 3.5px solid {accent}; border-radius: 6px; padding: 10px 13px; margin-bottom: 11px; page-break-inside: avoid; background: #fbfcfd; }}
+.card h3 {{ margin: 0 0 5px; font-size: 11pt; color: {accent}; }}
+.sub {{ font-size: 8.5pt; color: #64748b; margin-bottom: 5px; }}
+.q {{ background: #f1f5f9; padding: 5px 9px; border-radius: 4px; margin-top: 6px; font-size: 9.2pt; }}
+table {{ width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 9.2pt; }}
+th, td {{ border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; text-align: left; }}
+th {{ background: {accent}; color: #fff; }}
+</style></head><body>
+<header><div class="kicker">{html_escape(kicker)}</div><h1>{html_escape(title)}</h1><div class="meta">{html_escape(meta)}</div></header>
+{body_html}
+</body></html>"""
+    return _render_html_to_pdf(doc_html, name)
+
+
+def export_lecture_devotional_pdf(artifact: dict[str, Any]) -> bytes:
+    p = artifact.get("payload") or {}
+    body = ""
+    for d in p.get("days") or []:
+        body += (
+            f'<div class="card"><h3>{d.get("day_no", "")}일차 ({html_escape(str(d.get("weekday", "")))}) · {html_escape(str(d.get("arc_label", "")))} — {html_escape(str(d.get("theme", "")))}</h3>'
+            f'<div class="sub">{html_escape(str(d.get("scripture_ref", "")))}</div>'
+            f'<p><em>“{html_escape(str(d.get("focus_quote", "")))}”</em></p>'
+            f'<p>{html_escape(str(d.get("meditation", "")))}</p>'
+            f'<div class="q"><strong>묵상 질문:</strong> {html_escape(str(d.get("reflection_q", "")))}<br/>'
+            f'<strong>한 줄 기도:</strong> {html_escape(str(d.get("one_line_prayer", "")))}</div></div>'
+        )
+    return _export_simple_a4_pdf(str(p.get("guide_title") or artifact.get("title")), "LEXIA · 5-DAY DEVOTIONAL", str(p.get("theme_summary") or ""), body, "#2f5e4e", "devotional")
+
+
+def export_lecture_devotional_docx(artifact: dict[str, Any]) -> bytes:
+    import docx
+    p = artifact.get("payload") or {}
+    d = docx.Document()
+    d.add_heading(str(p.get("guide_title") or artifact.get("title")), level=0)
+    d.add_paragraph(str(p.get("theme_summary") or ""))
+    for day in p.get("days") or []:
+        d.add_heading(f"{day.get('day_no')}일차 ({day.get('weekday')}) · {day.get('theme')}", level=1)
+        d.add_paragraph(f"“{day.get('focus_quote', '')}” ({day.get('scripture_ref', '')})")
+        d.add_paragraph(str(day.get("meditation") or ""))
+        d.add_paragraph(f"묵상 질문: {day.get('reflection_q', '')}")
+        d.add_paragraph(f"한 줄 기도: {day.get('one_line_prayer', '')}")
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def export_lecture_illustration_pdf(artifact: dict[str, Any]) -> bytes:
+    p = artifact.get("payload") or {}
+    body = ""
+    for it in p.get("items") or []:
+        body += (
+            f'<div class="card"><h3>{it.get("no")}. [{html_escape(str(it.get("category", "")))}] {html_escape(str(it.get("target_block_title", "")))}</h3>'
+            f'<p><strong>도입 훅:</strong> {html_escape(str(it.get("opening_hook", "")))}</p>'
+            f'<p>{html_escape(str(it.get("story", "")))}</p>'
+            f'<div class="q"><strong>메시지 연결:</strong> {html_escape(str(it.get("bridge_to_message", "")))}</div></div>'
+        )
+    return _export_simple_a4_pdf(str(p.get("guide_title") or artifact.get("title")), "LEXIA · ILLUSTRATION KIT", str(p.get("format_label") or ""), body, "#7c4a2d", "illustration")
+
+
+def export_lecture_illustration_docx(artifact: dict[str, Any]) -> bytes:
+    import docx
+    p = artifact.get("payload") or {}
+    d = docx.Document()
+    d.add_heading(str(p.get("guide_title") or artifact.get("title")), level=0)
+    for it in p.get("items") or []:
+        d.add_heading(f"{it.get('no')}. [{it.get('category')}] {it.get('target_block_title')}", level=1)
+        d.add_paragraph(f"도입 훅: {it.get('opening_hook', '')}")
+        d.add_paragraph(str(it.get("story") or ""))
+        d.add_paragraph(f"메시지 연결: {it.get('bridge_to_message', '')}")
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def export_lecture_qa_prep_pdf(artifact: dict[str, Any]) -> bytes:
+    p = artifact.get("payload") or {}
+    body = ""
+    for it in p.get("items") or []:
+        body += (
+            f'<div class="card"><h3>Q{it.get("no")}. [{html_escape(str(it.get("difficulty", "")))} · {html_escape(str(it.get("category", "")))}] {html_escape(str(it.get("question", "")))}</h3>'
+            f'<p><strong>30초 핵심 답변:</strong> {html_escape(str(it.get("short_answer_30s", "")))}</p>'
+            f'<div class="q"><strong>심화 답변:</strong> {html_escape(str(it.get("deep_answer", "")))}</div></div>'
+        )
+    return _export_simple_a4_pdf(str(p.get("guide_title") or artifact.get("title")), "LEXIA · Q&A PREP BRIEF", str(p.get("format_label") or ""), body, "#163b5c", "qa_prep")
+
+
+def export_lecture_qa_prep_docx(artifact: dict[str, Any]) -> bytes:
+    import docx
+    p = artifact.get("payload") or {}
+    d = docx.Document()
+    d.add_heading(str(p.get("guide_title") or artifact.get("title")), level=0)
+    for it in p.get("items") or []:
+        d.add_heading(f"Q{it.get('no')}. [{it.get('difficulty')}] {it.get('question')}", level=1)
+        d.add_paragraph(f"30초 답변: {it.get('short_answer_30s', '')}")
+        d.add_paragraph(f"심화 답변: {it.get('deep_answer', '')}")
+        d.add_paragraph(f"근거: {it.get('doc_title', '')} p.{it.get('page_start', 1)}")
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def export_lecture_glossary_pdf(artifact: dict[str, Any]) -> bytes:
+    p = artifact.get("payload") or {}
+    hc = "".join(f"<li>{html_escape(str(x))}</li>" for x in p.get("historical_context") or [])
+    body = f'<div class="card"><h3>시대 · 문맥 배경</h3><ul>{hc}</ul></div>' if hc else ""
+    for t in p.get("terms") or []:
+        body += (
+            f'<div class="card"><h3>{t.get("no")}. {html_escape(str(t.get("term", "")))} ({html_escape(str(t.get("category", "")))})</h3>'
+            f'<p>{html_escape(str(t.get("plain_meaning", "")))}</p>'
+            f'<p>{html_escape(str(t.get("in_this_lecture", "")))}</p>'
+            f'<div class="q"><strong>오해 주의:</strong> {html_escape(str(t.get("common_pitfall", "")))}</div></div>'
+        )
+    return _export_simple_a4_pdf(str(p.get("guide_title") or artifact.get("title")), "LEXIA · CONTEXT & GLOSSARY", str(p.get("format_label") or ""), body, "#4b3869", "glossary")
+
+
+def export_lecture_glossary_docx(artifact: dict[str, Any]) -> bytes:
+    import docx
+    p = artifact.get("payload") or {}
+    d = docx.Document()
+    d.add_heading(str(p.get("guide_title") or artifact.get("title")), level=0)
+    d.add_heading("시대 · 문맥 배경", level=1)
+    for hc in p.get("historical_context") or []:
+        d.add_paragraph(f"• {hc}")
+    d.add_heading("핵심 용어 해설", level=1)
+    for t in p.get("terms") or []:
+        d.add_heading(f"{t.get('no')}. {t.get('term')} ({t.get('category')})", level=2)
+        d.add_paragraph(str(t.get("plain_meaning") or ""))
+        d.add_paragraph(f"강의 적용: {t.get('in_this_lecture', '')}")
+        d.add_paragraph(f"오해 주의: {t.get('common_pitfall', '')}")
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def export_lecture_liturgy_pdf(artifact: dict[str, Any]) -> bytes:
+    p = artifact.get("payload") or {}
+    rows = "".join(
+        f'<tr><td>{o.get("order")}</td><td><strong>{html_escape(str(o.get("item", "")))}</strong></td><td>{o.get("minutes")}분</td><td>{html_escape(str(o.get("note", "")))}</td></tr>'
+        for o in p.get("order_of_service") or []
+    )
+    hymns = "".join(
+        f'<li><strong>{html_escape(str(h.get("slot", "")))}</strong>: {html_escape(str(h.get("title", "")))} ({html_escape(str(h.get("style", "")))}) — {html_escape(str(h.get("reason", "")))}</li>'
+        for h in p.get("hymns") or []
+    )
+    body = (
+        f'<table><thead><tr><th>순서</th><th>항목</th><th>시간</th><th>비고</th></tr></thead><tbody>{rows}</tbody></table>'
+        f'<div class="card" style="margin-top:12px;"><h3>찬양 선곡</h3><ul>{hymns}</ul></div>'
+        f'<div class="card"><h3>대표기도 초안</h3><p>{html_escape(str(p.get("opening_prayer", "")))}</p></div>'
+        f'<div class="card"><h3>파송 축복 권면</h3><p>{html_escape(str(p.get("benediction_call", "")))}</p></div>'
+    )
+    return _export_simple_a4_pdf(str(p.get("guide_title") or artifact.get("title")), "LEXIA · WORSHIP ORDER", f"본문: {p.get('theme_verse', '')}", body, "#6b2737", "liturgy")
+
+
+def export_lecture_liturgy_docx(artifact: dict[str, Any]) -> bytes:
+    import docx
+    p = artifact.get("payload") or {}
+    d = docx.Document()
+    d.add_heading(str(p.get("guide_title") or artifact.get("title")), level=0)
+    d.add_paragraph(f"본문: {p.get('theme_verse', '')} · {p.get('worship_arc', '')}")
+    d.add_heading("진행 순서", level=1)
+    for o in p.get("order_of_service") or []:
+        d.add_paragraph(f"{o.get('order')}. {o.get('item')} ({o.get('minutes')}분) — {o.get('note')}")
+    d.add_heading("찬양 선곡", level=1)
+    for h in p.get("hymns") or []:
+        d.add_paragraph(f"• {h.get('slot')}: {h.get('title')} ({h.get('style')}) — {h.get('reason')}")
+    d.add_heading("대표기도 초안", level=1)
+    d.add_paragraph(str(p.get("opening_prayer") or ""))
+    d.add_heading("파송 권면", level=1)
+    d.add_paragraph(str(p.get("benediction_call") or ""))
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()

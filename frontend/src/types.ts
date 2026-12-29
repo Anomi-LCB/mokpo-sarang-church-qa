@@ -1476,6 +1476,11 @@ export type AdminStudioArtifactType =
 export type LectureStudioArtifactType =
   | 'lecture_workbook'
   | 'lecture_smallgroup'
+  | 'lecture_devotional'
+  | 'lecture_illustration'
+  | 'lecture_qa_prep'
+  | 'lecture_glossary'
+  | 'lecture_liturgy'
   | 'lecture_quiz'
   | 'lecture_timeline'
   | 'lecture_matrix'

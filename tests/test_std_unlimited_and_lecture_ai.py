@@ -148,6 +148,11 @@ def test_lecture_studio_ai_polish_all_9_types_and_fallback(tmp_path: Path, monke
         "lecture_matrix": {"comparisons": [{"criterion": "핵심 논지", "summary": "AI 핵심 대조", "cells": ["A", "B", "C"]}]},
         "lecture_mindmap": {"branches": [{"branch_idx": 1, "children": [{"child_idx": 1, "detail": "AI 정제 설명", "sub_items": ["키1", "키2"]}]}]},
         "lecture_slides": {"slides": [{"slide_no": 1, "title": "AI 결론형 표지 제목", "bullets": ["핵심 1", "핵심 2"], "speaker_notes": "AI 강단 멘트"}]},
+        "lecture_devotional": {"days": [{"day_no": 1, "meditation": "AI 묵상 글", "reflection_q": "AI 질문?", "one_line_prayer": "AI 한 줄 기도."}]},
+        "lecture_illustration": {"items": [{"no": 1, "opening_hook": "AI 도입 훅", "story": "AI 생생한 예화", "bridge_to_message": "AI 연결"}]},
+        "lecture_qa_prep": {"items": [{"no": 1, "question": "AI 질문?", "short_answer_30s": "AI 30초 답변", "deep_answer": "AI 심화 답변"}]},
+        "lecture_glossary": {"historical_context": ["AI 배경 1", "AI 배경 2"], "terms": [{"no": 1, "plain_meaning": "AI 쉬운 뜻", "common_pitfall": "AI 주의"}]},
+        "lecture_liturgy": {"opening_prayer": "AI 대표기도문", "benediction_call": "AI 파송 축복"},
     }
 
     async def _fake_ai(_db: Any, prompt: str, **_kw: Any) -> tuple[dict[str, Any] | None, str]:

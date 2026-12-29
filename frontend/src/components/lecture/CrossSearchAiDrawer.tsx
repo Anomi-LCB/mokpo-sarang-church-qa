@@ -18,6 +18,7 @@ interface CrossSearchAiDrawerProps {
   boundDocs: LectureBoundDoc[];
   focusedBlock: LectureBlock | null;
   onFlushAutosave?: () => Promise<void>;
+  onInsertIllustrationBlock?: (title: string, body: string) => void;
   onTriggerBlockAi: (
     blockId: string,
     action: 'deepen_source' | 'pulpit_tone' | 'add_questions' | 'condense' | 'custom',
@@ -37,6 +38,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
   boundDocs,
   focusedBlock,
   onFlushAutosave,
+  onInsertIllustrationBlock,
   onTriggerBlockAi,
   aiBusy,
   onInsertCrossHit,
@@ -141,6 +143,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
             boundDocCount={boundDocs.length}
             boundDocIds={boundDocs.map((d) => d.doc_id)}
             onFlushAutosave={onFlushAutosave}
+            onInsertIllustrationBlock={onInsertIllustrationBlock}
             onJumpToCitation={(did, pg, ex) => onJumpToCitation(did, pg, ex || '')}
           />
         </div>

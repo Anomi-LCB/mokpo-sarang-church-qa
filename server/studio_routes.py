@@ -417,12 +417,28 @@ async def api_export_studio_artifact(
         media = "text/markdown; charset=utf-8"
         ext = "md"
     elif fmt_l == "docx":
-        if art.get("artifact_type") == "lecture_workbook":
+        atype = art.get("artifact_type")
+        if atype == "lecture_workbook":
             from core.lecture_studio_pack import export_lecture_workbook_docx
             data = await asyncio.to_thread(export_lecture_workbook_docx, art)
-        elif art.get("artifact_type") == "lecture_smallgroup":
+        elif atype == "lecture_smallgroup":
             from core.lecture_studio_pack import export_lecture_smallgroup_docx
             data = await asyncio.to_thread(export_lecture_smallgroup_docx, art)
+        elif atype == "lecture_devotional":
+            from core.lecture_studio_pack import export_lecture_devotional_docx
+            data = await asyncio.to_thread(export_lecture_devotional_docx, art)
+        elif atype == "lecture_illustration":
+            from core.lecture_studio_pack import export_lecture_illustration_docx
+            data = await asyncio.to_thread(export_lecture_illustration_docx, art)
+        elif atype == "lecture_qa_prep":
+            from core.lecture_studio_pack import export_lecture_qa_prep_docx
+            data = await asyncio.to_thread(export_lecture_qa_prep_docx, art)
+        elif atype == "lecture_glossary":
+            from core.lecture_studio_pack import export_lecture_glossary_docx
+            data = await asyncio.to_thread(export_lecture_glossary_docx, art)
+        elif atype == "lecture_liturgy":
+            from core.lecture_studio_pack import export_lecture_liturgy_docx
+            data = await asyncio.to_thread(export_lecture_liturgy_docx, art)
         else:
             data = await asyncio.to_thread(export_artifact_docx, art)
         media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -466,6 +482,21 @@ async def api_export_studio_artifact(
             elif atype == "lecture_cuecard":
                 from core.lecture_studio_pack import export_lecture_cuecard_pdf
                 data = await asyncio.to_thread(export_lecture_cuecard_pdf, art)
+            elif atype == "lecture_devotional":
+                from core.lecture_studio_pack import export_lecture_devotional_pdf
+                data = await asyncio.to_thread(export_lecture_devotional_pdf, art)
+            elif atype == "lecture_illustration":
+                from core.lecture_studio_pack import export_lecture_illustration_pdf
+                data = await asyncio.to_thread(export_lecture_illustration_pdf, art)
+            elif atype == "lecture_qa_prep":
+                from core.lecture_studio_pack import export_lecture_qa_prep_pdf
+                data = await asyncio.to_thread(export_lecture_qa_prep_pdf, art)
+            elif atype == "lecture_glossary":
+                from core.lecture_studio_pack import export_lecture_glossary_pdf
+                data = await asyncio.to_thread(export_lecture_glossary_pdf, art)
+            elif atype == "lecture_liturgy":
+                from core.lecture_studio_pack import export_lecture_liturgy_pdf
+                data = await asyncio.to_thread(export_lecture_liturgy_pdf, art)
             else:
                 raise HTTPException(status_code=400, detail="이 자료 유형은 PDF 내보내기를 지원하지 않습니다.")
         except RuntimeError as exc:

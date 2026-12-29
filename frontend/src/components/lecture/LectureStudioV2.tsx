@@ -1171,6 +1171,28 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             onFlushAutosave={async () => {
               await flushAutosave();
             }}
+            onInsertIllustrationBlock={(title, body) => {
+              if (isReadOnlyBankPlan) {
+                toast('읽기 전용 공유 강의안에는 블록을 삽입할 수 없습니다.');
+                return;
+              }
+              const newBlk: LectureBlock = {
+                id: `blk_${Date.now().toString(36)}`,
+                order: draftBlocks.length,
+                type: 'illustration',
+                title,
+                body,
+                quote: '',
+                minutes: 5,
+                origin: 'ai_draft',
+                locked_by_human: false,
+                private: false,
+                citations: [],
+              };
+              applyBlocks([...draftBlocks, newBlk]);
+              setFocusedBlockId(newBlk.id);
+              toast(`'${title}' 예화 블록을 강의안 하단에 삽입했습니다.`);
+            }}
             onTriggerBlockAi={(bid, act, inst) => void handleTriggerBlockAi(bid, act, inst)}
             aiBusy={Boolean(aiBusyBlockId)}
             onInsertCrossHit={handleInsertCrossHit}

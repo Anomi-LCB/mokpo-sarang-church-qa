@@ -24,6 +24,13 @@ import {
   LectureSmallGroupViewer,
   LectureWorkbookViewer,
 } from './studio/LectureStudioViewers';
+import {
+  LectureDevotionalViewer,
+  LectureGlossaryViewer,
+  LectureIllustrationViewer,
+  LectureLiturgyViewer,
+  LectureQaPrepViewer,
+} from './studio/LectureStudioViewers2';
 import { MatrixViewer, TimelineViewer } from './studio/MatrixTimelineViewers';
 import { MindMapCanvas } from './studio/MindMapCanvas';
 import { SlideInlineEditorBar } from './studio/SlideInlineEditorBar';
@@ -33,6 +40,7 @@ interface Props {
   artifact: StudioArtifactDetail;
   onOpenViewer: (docId: string, pageNo: number, highlightText?: string) => void;
   onAskInChat: (query: string) => void;
+  onInsertIllustrationBlock?: (title: string, body: string) => void;
   onClose: () => void;
 }
 
@@ -48,6 +56,11 @@ const TYPE_LABEL: Record<StudioArtifactType, string> = {
   governance_brief: '당회·제직회 보고서',
   lecture_workbook: '수강생 워크북',
   lecture_smallgroup: '소그룹 나눔지',
+  lecture_devotional: '5일 묵상집',
+  lecture_illustration: '예화 · 비유집',
+  lecture_qa_prep: '예상 Q&A · 반론 대비',
+  lecture_glossary: '배경 · 용어 해설',
+  lecture_liturgy: '찬양 · 예배 순서지',
   lecture_quiz: '복습 퀴즈카드',
   lecture_timeline: '강의·역사 타임라인',
   lecture_matrix: '개념·본문 비교표',
@@ -71,6 +84,11 @@ const TYPE_EXPORTS: Record<StudioArtifactType, StudioExportFmt[]> = {
   governance_brief: ['pdf', 'docx', 'pptx', 'md'],
   lecture_workbook: ['pdf', 'docx', 'md'],
   lecture_smallgroup: ['pdf', 'docx', 'md'],
+  lecture_devotional: ['pdf', 'docx', 'md'],
+  lecture_illustration: ['pdf', 'docx', 'md'],
+  lecture_qa_prep: ['pdf', 'docx', 'xlsx', 'md'],
+  lecture_glossary: ['pdf', 'docx', 'xlsx', 'md'],
+  lecture_liturgy: ['pdf', 'docx', 'md'],
   lecture_quiz: ['html', 'docx', 'xlsx', 'md'],
   lecture_timeline: ['ics', 'docx', 'xlsx', 'md'],
   lecture_matrix: ['xlsx', 'docx', 'md'],
@@ -97,6 +115,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   artifact,
   onOpenViewer,
   onAskInChat,
+  onInsertIllustrationBlock,
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
@@ -274,6 +293,32 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
 
     if (kind === 'lecture_cuecard') {
       return <LectureCueCardViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
+    }
+
+    if (kind === 'lecture_devotional') {
+      return <LectureDevotionalViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
+    }
+
+    if (kind === 'lecture_illustration') {
+      return (
+        <LectureIllustrationViewer
+          artifact={liveArtifact}
+          onOpenViewer={onOpenViewer}
+          onInsertIllustrationBlock={onInsertIllustrationBlock}
+        />
+      );
+    }
+
+    if (kind === 'lecture_qa_prep') {
+      return <LectureQaPrepViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
+    }
+
+    if (kind === 'lecture_glossary') {
+      return <LectureGlossaryViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
+    }
+
+    if (kind === 'lecture_liturgy') {
+      return <LectureLiturgyViewer artifact={liveArtifact} onOpenViewer={onOpenViewer} />;
     }
 
     if (kind === 'audio_overview') {
