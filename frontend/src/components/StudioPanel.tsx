@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Clock,
   FileBarChart2,
@@ -23,6 +23,7 @@ import type {
   StudioArtifactType,
   StudioGenerateOptions,
 } from '../types';
+import { ArtifactTypeFilterDropdown } from './studio/ArtifactTypeFilterDropdown';
 import { StudioArtifactViewerModal } from './StudioArtifactViewerModal';
 import { StudioCustomizeModal } from './StudioCustomizeModal';
 import { LxEmptyState } from './ui/LxPrimitives';
@@ -66,6 +67,7 @@ export const StudioPanel: React.FC<Props> = memo(({
 }) => {
   const [topic, setTopic] = useState('');
   const [items, setItems] = useState<StudioArtifactSummary[]>([]);
+  const [typeFilter, setTypeFilter] = useState<string>('all');
   const [generatingType, setGeneratingType] = useState<string>('');
   const [batchBusy, setBatchBusy] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<StudioArtifactDetail | null>(null);
@@ -84,8 +86,20 @@ export const StudioPanel: React.FC<Props> = memo(({
   }, [notebookId]);
 
   useEffect(() => {
+    setTypeFilter('all');
     void loadList();
   }, [loadList]);
+
+  useEffect(() => {
+    if (typeFilter !== 'all' && items.length > 0 && !items.some((it) => it.artifact_type === typeFilter)) {
+      setTypeFilter('all');
+    }
+  }, [items, typeFilter]);
+
+  const filteredItems = useMemo(
+    () => (typeFilter === 'all' ? items : items.filter((it) => it.artifact_type === typeFilter)),
+    [items, typeFilter]
+  );
 
   const handleGenerate = async (
     atype: StudioArtifactType,
@@ -233,14 +247,23 @@ export const StudioPanel: React.FC<Props> = memo(({
         )}
       </div>
 
-      {/* Saved Studio Artifacts List */}
-      <div className="flex-1 overflow-y-auto px-2 py-2">
-        <div className="mb-1.5 flex items-center justify-between px-1.5">
-          <span className="text-[11.5px] font-semibold text-lx-muted">
-            생성된 자료 ({items.length})
-          </span>
-        </div>
+      {/* Saved Studio Artifacts Header (outside scroll container so dropdown never clips) */}
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1">
+        <span className="text-[11.5px] font-semibold text-lx-muted">
+          {typeFilter === 'all'
+            ? `생성된 자료 (${items.length})`
+            : `생성된 자료 (${filteredItems.length} / ${items.length})`}
+        </span>
+        <ArtifactTypeFilterDropdown
+          value={typeFilter}
+          onChange={setTypeFilter}
+          items={items}
+          catalog={STUDIO_CARDS}
+        />
+      </div>
 
+      {/* Saved Studio Artifacts List */}
+      <div className="flex-1 overflow-y-auto px-2 pb-2">
         {items.length === 0 ? (
           <LxEmptyState
             compact
@@ -250,7 +273,7 @@ export const StudioPanel: React.FC<Props> = memo(({
           />
         ) : (
           <div className="space-y-0.5">
-            {items.map((it) => {
+            {filteredItems.map((it) => {
               const ItemIcon = CARD_ICON_MAP[it.artifact_type] || FileBarChart2;
               const typeLabel = CARD_LABEL_MAP[it.artifact_type] || it.artifact_type;
               return (

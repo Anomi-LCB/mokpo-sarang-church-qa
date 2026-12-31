@@ -11,6 +11,30 @@ import type { StudioArtifactDetail } from '../src/types';
 
 vi.mock('../src/api', () => ({
   api: {
+    lectureStudioListArtifacts: vi.fn().mockResolvedValue({
+      items: [
+        {
+          id: 'a1',
+          notebook_id: 'lecture:plan_test_1',
+          artifact_type: 'lecture_workbook',
+          title: '1강 워크북 자료',
+          grounding_score: 100,
+          generation_ms: 12,
+          pinned: false,
+          created_at: '2026-12-31T10:00:00+09:00',
+        },
+        {
+          id: 'a2',
+          notebook_id: 'lecture:plan_test_1',
+          artifact_type: 'lecture_devotional',
+          title: '1강 묵상집 자료',
+          grounding_score: 100,
+          generation_ms: 15,
+          pinned: false,
+          created_at: '2026-12-31T10:01:00+09:00',
+        },
+      ],
+    }),
     listLectureStudioArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }),
     getLectureStudioMeta: vi.fn().mockResolvedValue({ types: [], presets: [] }),
     generateLectureStudioArtifact: vi.fn(),
@@ -51,11 +75,42 @@ describe('LectureStudioPanel (12-tool v19/v20)', () => {
       '비교표',
       '오디오',
     ]) {
-      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1);
     }
 
     expect(screen.queryByText('타임라인')).not.toBeInTheDocument();
     expect(screen.queryByText('마인드맵')).not.toBeInTheDocument();
+  });
+
+  it('filters saved artifacts by type via top-right dropdown menu', async () => {
+    render(
+      <LectureStudioPanel
+        planId="plan_test_1"
+        planTitle="요한계시록 1강"
+        blockCount={4}
+        boundDocCount={1}
+        boundDocIds={['doc_1']}
+        onJumpToCitation={() => {}}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('1강 워크북 자료')).toBeInTheDocument();
+      expect(screen.getByText('1강 묵상집 자료')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByLabelText('자료 종류별 보기'));
+    const listbox = screen.getByRole('listbox');
+    fireEvent.click(listbox.querySelectorAll('button')[2]); // 5일 묵상 (0: 전체 보기, 1: 워크북, 2: 5일 묵상)
+
+    expect(screen.queryByText('1강 워크북 자료')).not.toBeInTheDocument();
+    expect(screen.getByText('1강 묵상집 자료')).toBeInTheDocument();
+    expect(screen.getByText('생성된 강의 자료 (1 / 2)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('자료 종류별 보기'));
+    fireEvent.click(screen.getByText('전체 보기'));
+    expect(screen.getByText('1강 워크북 자료')).toBeInTheDocument();
+    expect(screen.getByText('1강 묵상집 자료')).toBeInTheDocument();
   });
 });
 
