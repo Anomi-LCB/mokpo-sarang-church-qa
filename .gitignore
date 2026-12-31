@@ -45,3 +45,6 @@ NEXT.md
 _installed_PF_backups/
 _preserved_heavy_archive.7z
 *.7z
+
+# Rust native vault build artifacts
+rust/lexia-vault-cli/target/

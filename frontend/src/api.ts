@@ -2232,4 +2232,50 @@ export const api = {
     reqJson<{ jobs: Array<Record<string, unknown>> }>(
       boardId ? `/api/std/jobs?board_id=${encodeURIComponent(boardId)}` : '/api/std/jobs'
     ),
+  getSmartVaultStatus: () =>
+    reqJson<{
+      rust_accelerator: { available: boolean; binary: string; mode: string };
+      ffmpeg_available: boolean;
+      cas_blobs_count: number;
+      cas_saved_bytes: number;
+      ledger_files_count: number;
+      policy: Record<string, boolean | number>;
+      last_run: { finished_at?: string; total_saved_bytes?: number; trigger?: string } | null;
+      last_verify: {
+        ok?: boolean;
+        checked?: number;
+        valid?: number;
+        missing_count?: number;
+        corrupted_count?: number;
+        accelerator?: string;
+        verified_at?: string;
+        elapsed_ms?: number;
+      } | null;
+    }>('/api/storage/vault-status'),
+  runSmartVaultOptimize: () =>
+    reqJson<{
+      ok: boolean;
+      total_saved_bytes: number;
+      elapsed_ms: number;
+      integrity: { ok: boolean; valid: number; checked: number; accelerator: string };
+      cas_dedup: { deduped_files: number; bytes_saved: number; accelerator: string };
+      markdown_sync: { notebook_md_synced: number; std_md_synced: number };
+      media_optimize: { images_optimized: number; audio_flac_converted: number; video_faststart_remuxed: number };
+    }>('/api/storage/vault-optimize', { method: 'POST' }),
+  verifySmartVaultIntegrity: () =>
+    reqJson<{
+      ok: boolean;
+      accelerator: string;
+      checked: number;
+      valid: number;
+      missing_count: number;
+      corrupted_count: number;
+      elapsed_ms: number;
+      verified_at: string;
+    }>('/api/storage/vault-verify', { method: 'POST' }),
+  updateStoragePolicyPatch: (patch: Record<string, boolean | number>) =>
+    reqJson<{ ok: boolean; policy: Record<string, boolean | number> }>('/api/storage/policy', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
 };

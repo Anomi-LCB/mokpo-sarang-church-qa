@@ -1,0 +1,26 @@
+services:
+  lexia:
+    build:
+      context: ../..
+      dockerfile: packaging/nas/Dockerfile
+    container_name: lexia-church-server
+    restart: unless-stopped
+    ports:
+      - "17865:17865"
+    environment:
+      - CHURCH_SEARCH_DATA_DIR=/app/data
+      - TZ=Asia/Seoul
+    volumes:
+      # 교회 NAS/미니PC 로컬 SSD/HDD 경로에 수 TB 원본·DB·CAS 볼트를 직접 보관합니다.
+      - ./data:/app/data
+      # 선택: OneDrive/Google Drive/외부 백업 공유 폴더 마운트 시 아래 주석 해제
+      # - /volume1/backup/lexia-mirror:/backup-mirror
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:17865/api/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+# 원격 접속 권장 구성:
+# 1) Tailscale: 호스트 NAS/미니PC에 Tailscale 설치 -> 사설 IP:17865 접속 (포트 개방 불필요)
+# 2) Cloudflare Tunnel: 별도 cloudflared 서비스로 외부 도메인 연결 (SSL 자동)

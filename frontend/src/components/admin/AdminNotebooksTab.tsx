@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, triggerTicketDownload } from '../../api';
+import { SmartVaultCard } from './SmartVaultCard';
 import { SyncBridgeCard } from './SyncBridgeCard';
 import type { BackupItem, Notebook } from '../../types';
 
@@ -431,6 +432,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
         </div>
       </div>
 
+      <SmartVaultCard />
       <SyncBridgeCard />
     </div>
   );

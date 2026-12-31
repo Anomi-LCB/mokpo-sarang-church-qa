@@ -249,6 +249,12 @@ class StoragePolicyReq(BaseModel):
     compact_pdf_streams: bool | None = None
     compact_images_webp: bool | None = None
     prune_original_after_index: bool | None = None
+    strict_lossless: bool | None = None
+    cas_dedup_enabled: bool | None = None
+    auto_optimize_enabled: bool | None = None
+    auto_optimize_interval_hours: int | None = None
+    auto_mirror_on_optimize: bool | None = None
+    media_lossless_remux: bool | None = None
 
 
 class StorageOptimizeReq(BaseModel):
@@ -387,9 +393,50 @@ def create_app(
         import threading
         from core.korean_nlp import get_kiwi
         threading.Thread(target=get_kiwi, name="lexia-kiwi-warmup", daemon=True).start()
+
+        # Lightweight background lossless Smart Vault scheduler (disabled under pytest)
+        vault_task: asyncio.Task[None] | None = None
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            async def _auto_vault_scheduler() -> None:
+                from datetime import datetime, timezone
+                from core.compact_storage import load_storage_policy
+                from core.smart_vault import get_smart_vault_status, run_full_smart_vault_optimize
+
+                await asyncio.sleep(180)
+                while True:
+                    try:
+                        pol = load_storage_policy(db)
+                        if pol.get("auto_optimize_enabled", True):
+                            interval_h = max(1, int(pol.get("auto_optimize_interval_hours") or 24))
+                            st = await asyncio.to_thread(get_smart_vault_status, db)
+                            last_ts = str((st.get("last_run") or {}).get("finished_at") or "")
+                            should_run = not last_ts
+                            if last_ts:
+                                try:
+                                    last_dt = datetime.fromisoformat(last_ts.replace("Z", "+00:00"))
+                                    elapsed_h = (datetime.now(timezone.utc) - last_dt.astimezone(timezone.utc)).total_seconds() / 3600.0
+                                    should_run = elapsed_h >= interval_h
+                                except Exception:
+                                    should_run = True
+                            if should_run:
+                                await asyncio.to_thread(run_full_smart_vault_optimize, db, "scheduled")
+                    except asyncio.CancelledError:
+                        break
+                    except Exception:
+                        pass
+                    await asyncio.sleep(3600)
+
+            vault_task = asyncio.create_task(_auto_vault_scheduler())
+
         try:
             yield
         finally:
+            if vault_task is not None:
+                vault_task.cancel()
+                try:
+                    await vault_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             discovery.stop()
             tunnel_mgr.stop_cloudflare_tunnel()
             await close_shared_http_client()
@@ -1394,6 +1441,46 @@ def create_app(
         )
         saved_mb = round(res["saved_bytes"] / (1024 * 1024), 2)
         db.log_audit("storage_optimize", user.role, user.label, get_client_ip(request), f"안전 저장공간 최적화: {saved_mb}MB 절감")
+        return res
+
+    @app.get("/api/storage/vault-status")
+    async def get_smart_vault_status_route(
+        request: Request,
+        _: AuthUser = Depends(require_user),
+    ) -> dict[str, Any]:
+        from core.smart_vault import get_smart_vault_status
+
+        return await asyncio.to_thread(get_smart_vault_status, request.app.state.db)
+
+    @app.post("/api/storage/vault-optimize")
+    async def run_smart_vault_optimize_route(
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.smart_vault import run_full_smart_vault_optimize
+
+        db: Database = request.app.state.db
+        res = await asyncio.to_thread(run_full_smart_vault_optimize, db, "manual")
+        saved_mb = round(res["total_saved_bytes"] / (1024 * 1024), 2)
+        db.log_audit("smart_vault_optimize", user.role, user.label, get_client_ip(request), f"무손실 스마트 볼트 최적화: {saved_mb}MB 절감")
+        return res
+
+    @app.post("/api/storage/vault-verify")
+    async def verify_smart_vault_route(
+        request: Request,
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.smart_vault import verify_vault_integrity
+
+        db: Database = request.app.state.db
+        res = await asyncio.to_thread(verify_vault_integrity, db)
+        db.log_audit(
+            "smart_vault_verify",
+            user.role,
+            user.label,
+            get_client_ip(request),
+            f"무결성 검증: {res['valid']}/{res['checked']} 정상 ({res['accelerator']})",
+        )
         return res
 
     @app.post("/api/storage/prune-originals")

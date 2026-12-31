@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -21,34 +22,47 @@ from core.database import (
 
 STORAGE_POLICY_KEY = "storage_policy"
 
-DEFAULT_STORAGE_POLICY: dict[str, bool] = {
+DEFAULT_STORAGE_POLICY: dict[str, bool | int] = {
     "compact_markdown_gzip": True,
     "compact_pdf_streams": True,
     "compact_images_webp": True,
     "prune_original_after_index": False,
+    "strict_lossless": True,
+    "cas_dedup_enabled": True,
+    "auto_optimize_enabled": True,
+    "auto_optimize_interval_hours": 24,
+    "auto_mirror_on_optimize": True,
+    "media_lossless_remux": True,
 }
 
 
-def load_storage_policy(db: Database) -> dict[str, bool]:
-    policy = dict(DEFAULT_STORAGE_POLICY)
+def load_storage_policy(db: Database) -> dict[str, Any]:
+    policy: dict[str, Any] = dict(DEFAULT_STORAGE_POLICY)
     try:
         raw = db.get_setting(STORAGE_POLICY_KEY, "")
         if raw:
             parsed = json.loads(raw)
             if isinstance(parsed, dict):
-                for k in DEFAULT_STORAGE_POLICY:
-                    if k in parsed:
+                for k, default_v in DEFAULT_STORAGE_POLICY.items():
+                    if k not in parsed:
+                        continue
+                    if isinstance(default_v, bool):
                         policy[k] = bool(parsed[k])
+                    else:
+                        policy[k] = max(1, min(168, int(parsed[k] or default_v)))
     except Exception:
         pass
     return policy
 
 
-def save_storage_policy(db: Database, patch: dict[str, Any]) -> dict[str, bool]:
+def save_storage_policy(db: Database, patch: dict[str, Any]) -> dict[str, Any]:
     cur = load_storage_policy(db)
-    for k in DEFAULT_STORAGE_POLICY:
+    for k, default_v in DEFAULT_STORAGE_POLICY.items():
         if k in patch and patch[k] is not None:
-            cur[k] = bool(patch[k])
+            if isinstance(default_v, bool):
+                cur[k] = bool(patch[k])
+            else:
+                cur[k] = max(1, min(168, int(patch[k])))
     db.set_setting(STORAGE_POLICY_KEY, json.dumps(cur, ensure_ascii=False))
     return cur
 
@@ -66,8 +80,23 @@ def _dir_size_bytes(path: Path) -> int:
     return total
 
 
-def compact_pdf_file(pdf_path: Path) -> tuple[int, int]:
-    """Losslessly compact PDF internal streams/xref via PyMuPDF; keep original if not smaller."""
+def _pdf_text_fingerprint(pdf_path: Path) -> tuple[int, str]:
+    import pymupdf
+
+    h = hashlib.sha256()
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        pages = doc.page_count
+        for p in doc:
+            h.update((p.get_text("text") or "").encode("utf-8"))
+            h.update(b"\x00")
+        return pages, h.hexdigest()
+    finally:
+        doc.close()
+
+
+def compact_pdf_file(pdf_path: Path, verify_lossless: bool = True) -> tuple[int, int]:
+    """Losslessly compact PDF internal streams/xref via PyMuPDF; verify page count & text hash before replacing."""
     if not pdf_path.exists() or pdf_path.suffix.lower() != ".pdf":
         return 0, 0
     before = pdf_path.stat().st_size
@@ -80,13 +109,25 @@ def compact_pdf_file(pdf_path: Path) -> tuple[int, int]:
     try:
         import pymupdf
 
+        before_fp: tuple[int, str] | None = None
         doc = pymupdf.open(str(pdf_path))
         try:
+            if verify_lossless:
+                h = hashlib.sha256()
+                for p in doc:
+                    h.update((p.get_text("text") or "").encode("utf-8"))
+                    h.update(b"\x00")
+                before_fp = (doc.page_count, h.hexdigest())
             doc.save(str(tmp_path), garbage=4, deflate=True, clean=True)
         finally:
             doc.close()
         after = tmp_path.stat().st_size
         if 0 < after < before:
+            if verify_lossless and before_fp is not None:
+                after_fp = _pdf_text_fingerprint(tmp_path)
+                if after_fp != before_fp:
+                    tmp_path.unlink(missing_ok=True)
+                    return before, before
             os.replace(str(tmp_path), str(pdf_path))
             return before, after
         tmp_path.unlink(missing_ok=True)
@@ -101,12 +142,16 @@ def optimize_image_file_to_webp(
     max_dim: int = 1600,
     quality: int = 82,
     min_bytes_to_convert: int = 48 * 1024,
+    strict_lossless: bool = False,
 ) -> tuple[Path, int, int]:
-    """Convert heavy non-animated image files to crisp WebP; keep original if not smaller."""
+    """Convert image files to WebP; in strict_lossless mode preserve JPEGs untouched and use lossless full-res WebP."""
     if not src_path.exists():
         return src_path, 0, 0
     before = src_path.stat().st_size
-    if before < min_bytes_to_convert and src_path.suffix.lower() == ".webp":
+    ext = src_path.suffix.lower()
+    if strict_lossless and ext in (".jpg", ".jpeg"):
+        return src_path, before, before
+    if before < min_bytes_to_convert and ext == ".webp":
         return src_path, before, before
     if before < 16 * 1024:
         return src_path, before, before
@@ -119,20 +164,30 @@ def optimize_image_file_to_webp(
     try:
         from PIL import Image, ImageOps
 
+        orig_size: tuple[int, int] = (0, 0)
         with Image.open(str(src_path)) as im:
             if getattr(im, "is_animated", False):
                 tmp_path.unlink(missing_ok=True)
                 return src_path, before, before
             im = ImageOps.exif_transpose(im)
+            orig_size = im.size
             w, h = im.size
-            if max(w, h) > max_dim:
+            if not strict_lossless and max(w, h) > max_dim:
                 im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
             if im.mode not in ("RGB", "RGBA"):
                 im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
-            im.save(str(tmp_path), format="WEBP", quality=quality, method=6)
+            if strict_lossless:
+                im.save(str(tmp_path), format="WEBP", lossless=True, quality=100, method=6)
+            else:
+                im.save(str(tmp_path), format="WEBP", quality=quality, method=6)
 
         after = tmp_path.stat().st_size
         if 0 < after < before:
+            if strict_lossless:
+                with Image.open(str(tmp_path)) as check_im:
+                    if check_im.size != orig_size:
+                        tmp_path.unlink(missing_ok=True)
+                        return src_path, before, before
             os.replace(str(tmp_path), str(dest))
             if not same_target:
                 try:
