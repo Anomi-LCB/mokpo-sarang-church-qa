@@ -104,8 +104,14 @@ async def run_ai_json_task(
     timeout_sec: int = 120,
     repair_on_fail: bool = True,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Single clean LLM JSON boundary for core modules (failover + balanced parsing + 1-shot JSON repair)."""
+    """Single clean LLM JSON boundary for core modules (failover + balanced parsing + 1-shot JSON repair + budget guard)."""
+    from core.ai_budget import check_ai_budget_allowed, estimate_tokens, record_ai_usage
     from server.cli_providers import load_ai_config, stream_cli_with_failover
+
+    allowed, reason = check_ai_budget_allowed(db, estimate_tokens(prompt))
+    if not allowed:
+        logger.info("AI budget guard blocked call (%s); falling back to offline engine", reason)
+        return None, reason
 
     cfg = load_ai_config(db)
     # Strictly avoid leaking CLI model aliases (e.g. Claude aliases) into API mode providers
@@ -135,6 +141,11 @@ async def run_ai_json_task(
         return None, "offline"
 
     raw = "".join(chunks)
+    if raw.strip() and engine_used != "offline":
+        try:
+            record_ai_usage(db, engine_used, prompt, raw)
+        except Exception:
+            pass
     parsed = extract_json_object(raw)
     if parsed is not None:
         return parsed, engine_used

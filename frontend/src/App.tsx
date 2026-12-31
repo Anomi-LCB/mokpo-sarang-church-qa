@@ -6,6 +6,7 @@ import {
   FolderKanban,
   FolderOpen,
   GraduationCap,
+  HelpCircle,
   LogOut,
   MessageSquareText,
   Moon,
@@ -32,6 +33,7 @@ import { FormsVault } from './components/FormsVault';
 import { StudioPanel } from './components/StudioPanel';
 import { LexiaAboutArtwork } from './components/LexiaAboutArtwork';
 import { LexiaLogo } from './components/LexiaLogo';
+import { OnboardingTourModal, ONBOARDING_STORAGE_KEY } from './components/OnboardingTourModal';
 import { EvidenceReaderPane, type EvidenceRefItem } from './components/EvidenceReaderPane';
 import { clearAuthImgCache } from './components/ui/AuthImg';
 import { ShortcutCheatsheetModal } from './components/ui/ShortcutCheatsheetModal';
@@ -508,6 +510,7 @@ export function App() {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [localSkippedVer, setLocalSkippedVer] = useState<string>(() => {
     try {
       return localStorage.getItem('church_search_skipped_ver') || '';
@@ -518,6 +521,17 @@ export function App() {
 
   const activeNbIdRef = useRef(activeNbId);
   activeNbIdRef.current = activeNbId;
+
+  useEffect(() => {
+    if (!auth?.authenticated) return;
+    try {
+      if (!localStorage.getItem(ONBOARDING_STORAGE_KEY)) {
+        setShowOnboarding(true);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [auth?.authenticated]);
 
   useEffect(() => {
     if (!showAboutModal) return;
@@ -1721,6 +1735,19 @@ export function App() {
             </ToolbarTip>
           )}
 
+          {/* Slot 1.5: Interactive Onboarding Guide */}
+          <ToolbarTip label="사용 가이드" align="right">
+            <button
+              type="button"
+              onClick={() => setShowOnboarding(true)}
+              aria-label="사용 가이드"
+              title="사용 가이드"
+              className="lx-focus-ring inline-flex items-center justify-center rounded-lg p-1.5 text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
+          </ToolbarTip>
+
           {/* Slot 2: Admin OS */}
           {!isOfflineMode && (
             <ToolbarTip label="행정 관리" align="right">
@@ -2571,6 +2598,12 @@ export function App() {
           </div>
         </div>
       )}
+
+      <OnboardingTourModal
+        open={showOnboarding}
+        onClose={() => setShowOnboarding(false)}
+        onNavigateWorkspace={(ws) => setWorkspace(ws)}
+      />
 
       </Suspense>
     </div>

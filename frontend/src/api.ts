@@ -2161,4 +2161,75 @@ export const api = {
     const blob = await res.blob();
     return URL.createObjectURL(blob);
   },
+
+  // ---- LV.20: Cloud Mirror Backup, Unified iCal Feed & AI Monthly Token Budget Guard ----
+  getSyncBridgeStatus: () =>
+    reqJson<{
+      mirror: {
+        enabled: boolean;
+        target_dir: string;
+        keep_last: number;
+        include_markdown: boolean;
+        last_mirror_at: string;
+        last_mirror_file: string;
+        last_mirror_sha256: string;
+        last_mirror_bytes: number;
+        last_error: string;
+      };
+      ical: { token: string; feed_path: string };
+      ai_budget: {
+        month: string;
+        monthly_token_limit: number;
+        warn_threshold_pct: number;
+        enforce_hard_cap: boolean;
+        usage_pct: number;
+        is_warning: boolean;
+        is_exceeded: boolean;
+        usage: {
+          total_tokens: number;
+          prompt_tokens: number;
+          completion_tokens: number;
+          call_count: number;
+          by_provider: Record<string, number>;
+        };
+      };
+    }>('/api/admin/sync-bridge'),
+  saveMirrorConfig: (body: {
+    enabled?: boolean;
+    target_dir?: string;
+    keep_last?: number;
+    include_markdown?: boolean;
+  }) =>
+    reqJson<{ ok: boolean; mirror: Record<string, unknown> }>('/api/admin/sync-bridge/mirror', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  runMirrorBackup: (body: { target_dir?: string; keep_last?: number; include_markdown?: boolean } = {}) =>
+    reqJson<{ ok: boolean; name: string; path: string; bytes: number; sha256: string; pruned: string[] }>(
+      '/api/admin/sync-bridge/mirror/run',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  rotateIcalToken: () =>
+    reqJson<{ ok: boolean; token: string; feed_path: string }>('/api/admin/sync-bridge/ical/rotate', {
+      method: 'POST',
+    }),
+  saveAiBudget: (body: {
+    monthly_token_limit: number;
+    warn_threshold_pct?: number;
+    enforce_hard_cap?: boolean;
+  }) =>
+    reqJson<{
+      month: string;
+      monthly_token_limit: number;
+      warn_threshold_pct: number;
+      enforce_hard_cap: boolean;
+      usage_pct: number;
+      is_warning: boolean;
+      is_exceeded: boolean;
+      usage: { total_tokens: number; call_count: number; by_provider: Record<string, number> };
+    }>('/api/admin/ai-budget', { method: 'PUT', body: JSON.stringify(body) }),
+  listStdJobs: (boardId?: string) =>
+    reqJson<{ jobs: Array<Record<string, unknown>> }>(
+      boardId ? `/api/std/jobs?board_id=${encodeURIComponent(boardId)}` : '/api/std/jobs'
+    ),
 };

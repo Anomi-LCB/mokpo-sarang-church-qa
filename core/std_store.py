@@ -1557,6 +1557,13 @@ class StandardizationStore:
                 """
                 INSERT INTO std_jobs(id, board_id, kind, status, total_count, done_count, error_count, meta_json, created_at, updated_at)
                 VALUES (?, ?, ?, 'running', ?, 0, 0, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    board_id = excluded.board_id,
+                    kind = excluded.kind,
+                    status = excluded.status,
+                    total_count = excluded.total_count,
+                    meta_json = excluded.meta_json,
+                    updated_at = excluded.updated_at
                 """,
                 (job_id, board_id, kind, max(0, int(total_count)), json.dumps(meta or {}, ensure_ascii=False), ts, ts),
             )
@@ -1591,6 +1598,129 @@ class StandardizationStore:
                 ),
             )
         return self.get_job(job_id)
+
+    def upsert_job_checkpoint(
+        self,
+        job_id: str,
+        *,
+        board_id: str = "",
+        job_type: str = "std_bulk",
+        status: str = "running",
+        stage: str = "",
+        progress_done: int = 0,
+        progress_total: int = 0,
+        error_count: int = 0,
+        message: str = "",
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        ts = _now_iso()
+        merged_meta = dict(meta or {})
+        if stage:
+            merged_meta["stage"] = stage
+        if message:
+            merged_meta["message"] = message
+        with self.write_tx() as conn:
+            existing = conn.execute("SELECT meta_json, board_id, kind FROM std_jobs WHERE id = ?", (job_id,)).fetchone()
+            if existing:
+                old_meta = json.loads(existing["meta_json"] or "{}")
+                old_meta.update(merged_meta)
+                conn.execute(
+                    """
+                    UPDATE std_jobs
+                    SET status = ?, total_count = ?, done_count = ?, error_count = ?, meta_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        status,
+                        max(0, int(progress_total)),
+                        max(0, int(progress_done)),
+                        max(0, int(error_count)),
+                        json.dumps(old_meta, ensure_ascii=False),
+                        ts,
+                        job_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO std_jobs(id, board_id, kind, status, total_count, done_count, error_count, meta_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        job_id,
+                        board_id,
+                        job_type,
+                        status,
+                        max(0, int(progress_total)),
+                        max(0, int(progress_done)),
+                        max(0, int(error_count)),
+                        json.dumps(merged_meta, ensure_ascii=False),
+                        ts,
+                        ts,
+                    ),
+                )
+
+    def _format_job_checkpoint(self, row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        meta = json.loads(d.pop("meta_json", "{}") or "{}")
+        total = int(d.get("total_count") or 0)
+        done = int(d.get("done_count") or 0)
+        pct = min(100, int((done / max(1, total)) * 100)) if total > 0 else (100 if d.get("status") == "done" else 0)
+        return {
+            "id": d["id"],
+            "board_id": d["board_id"],
+            "kind": d["kind"],
+            "status": d["status"],
+            "stage": str(meta.get("stage") or ""),
+            "progress": pct,
+            "processed": done,
+            "total": total,
+            "failed": int(d.get("error_count") or 0),
+            "message": str(meta.get("message") or ""),
+            "error": str(meta.get("error") or ""),
+            "meta": meta,
+            "persisted": True,
+            "created_at": d.get("created_at") or "",
+            "updated_at": d.get("updated_at") or "",
+        }
+
+    def get_job_checkpoint(self, job_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM std_jobs WHERE id = ?", (job_id,)).fetchone()
+            if not row:
+                return None
+            return self._format_job_checkpoint(row)
+
+    def list_recent_jobs(self, board_id: str | None = None, limit: int = 30) -> list[dict[str, Any]]:
+        lim = max(1, min(200, int(limit or 30)))
+        with self.connect() as conn:
+            if board_id:
+                rows = conn.execute(
+                    "SELECT * FROM std_jobs WHERE board_id = ? ORDER BY updated_at DESC LIMIT ?",
+                    (board_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM std_jobs ORDER BY updated_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            return [self._format_job_checkpoint(r) for r in rows]
+
+    def mark_interrupted_jobs_on_startup(self) -> int:
+        ts = _now_iso()
+        with self.write_tx() as conn:
+            rows = conn.execute(
+                "SELECT id, meta_json FROM std_jobs WHERE status IN ('running', 'queued')"
+            ).fetchall()
+            for r in rows:
+                meta = json.loads(r["meta_json"] or "{}")
+                meta["message"] = "서버 재시작으로 중단됨 — 이어서 다시 실행할 수 있습니다."
+                meta["interrupted_at"] = ts
+                conn.execute(
+                    "UPDATE std_jobs SET status = 'interrupted', meta_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(meta, ensure_ascii=False), ts, r["id"]),
+                )
+            return len(rows)
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:

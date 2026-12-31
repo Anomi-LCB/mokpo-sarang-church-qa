@@ -95,7 +95,8 @@ def test_launcher_rejects_foreign_app_on_loopback_and_picks_free_port() -> None:
         srv.server_close()
 
 
-def test_launcher_recognizes_existing_church_app_instance_and_restores_window() -> None:
+def test_launcher_recognizes_existing_church_app_instance_and_restores_window(monkeypatch) -> None:
+    monkeypatch.setattr(_LAUNCHER, "_activate_existing_win32_window", lambda: False)
     srv, our_port, show_calls = _start_dummy_http(APP_NAME, show_window_result=True)
     try:
         assert _is_our_server_healthy(our_port) is True
@@ -109,7 +110,8 @@ def test_launcher_recognizes_existing_church_app_instance_and_restores_window() 
         srv.server_close()
 
 
-def test_launcher_detects_headless_instance_requiring_new_native_window() -> None:
+def test_launcher_detects_headless_instance_requiring_new_native_window(monkeypatch) -> None:
+    monkeypatch.setattr(_LAUNCHER, "_activate_existing_win32_window", lambda: False)
     srv, our_port, show_calls = _start_dummy_http(APP_NAME, show_window_result=False)
     try:
         assert _notify_existing_show_window(our_port) is False

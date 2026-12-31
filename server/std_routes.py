@@ -121,11 +121,66 @@ class BulkAnalyzeSubsReq(BaseModel):
     use_ai: bool = True
 
 
+def _sync_job_checkpoint(store: StandardizationStore | None, job_state: dict[str, Any]) -> None:
+    if store is None:
+        return
+    try:
+        store.upsert_job_checkpoint(
+            str(job_state.get("id") or ""),
+            board_id=str(job_state.get("board_id") or ""),
+            job_type=str(job_state.get("kind") or "std_bulk"),
+            status=str(job_state.get("status") or "running"),
+            stage=str(job_state.get("stage") or ""),
+            progress_done=int(job_state.get("processed") or 0),
+            progress_total=int(job_state.get("total") or 0),
+            error_count=int(job_state.get("failed") or 0),
+            message=str(job_state.get("message") or ""),
+            meta={
+                "error": str(job_state.get("error") or ""),
+                "succeeded": int(job_state.get("succeeded") or 0),
+                "skipped_duplicates": int(job_state.get("skipped_duplicates") or 0),
+            },
+        )
+    except Exception:
+        pass
+
+
 def _put_app_job(request: Request, job_id: str, job_state: dict[str, Any]) -> None:
     jobs = request.app.state.jobs
     jobs[job_id] = job_state
     while len(jobs) > 100:
         jobs.popitem(last=False)
+    _sync_job_checkpoint(getattr(request.app.state, "std_store", None), job_state)
+
+
+@router.get("/jobs")
+def list_std_jobs_route(
+    request: Request,
+    board_id: str | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    user: AuthUser = Depends(require_user),
+) -> dict[str, Any]:
+    store: StandardizationStore = request.app.state.std_store
+    persisted = store.list_recent_jobs(board_id=board_id, limit=limit)
+    live_map: dict[str, dict[str, Any]] = dict(getattr(request.app.state, "jobs", {}) or {})
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for p in persisted:
+        jid = str(p.get("id") or "")
+        seen.add(jid)
+        live = live_map.get(jid)
+        if live:
+            merged.append({**p, **live, "persisted": True})
+        else:
+            merged.append(p)
+    for jid, live in live_map.items():
+        if jid in seen:
+            continue
+        if board_id and str(live.get("board_id") or "") != board_id:
+            continue
+        if str(live.get("kind") or "").startswith("std_"):
+            merged.append(live)
+    return {"jobs": merged[:limit]}
 
 
 class CrossMemoryActionReq(BaseModel):
@@ -1333,6 +1388,7 @@ async def bulk_analyze_submissions_route(
                     job_state["status"] = "cancelled"
                     job_state["current_file"] = ""
                     job_state["message"] = f"일괄 재분석 취소됨 ({job_state['processed']}건 처리)"
+                    _sync_job_checkpoint(store, job_state)
                     _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
                     return
                 job_state["succeeded"] = len(targets)
@@ -1345,6 +1401,7 @@ async def bulk_analyze_submissions_route(
                     f"최적화 AI 재분석 완료: {len(targets)}건 "
                     f"(계열 {opt_stats.get('canonical_count', len(targets))}개 · 토큰 절감 약 {saved_pct:.0f}%)"
                 )
+                _sync_job_checkpoint(store, job_state)
                 _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
                 return
 
@@ -1374,6 +1431,7 @@ async def bulk_analyze_submissions_route(
                 job_state["status"] = "cancelled"
                 job_state["current_file"] = ""
                 job_state["message"] = f"일괄 재분석 취소됨 ({job_state['succeeded']}건 완료)"
+                _sync_job_checkpoint(store, job_state)
                 _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
                 return
             job_state["progress"] = 100
@@ -1382,11 +1440,13 @@ async def bulk_analyze_submissions_route(
             job_state["message"] = f"일괄 재분석 완료: 성공 {job_state['succeeded']}건" + (
                 f", 실패 {job_state['failed']}건" if job_state["failed"] else ""
             )
+            _sync_job_checkpoint(store, job_state)
             _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
         except Exception as exc:
             job_state["status"] = "error"
             job_state["error"] = str(exc)
             job_state["message"] = f"일괄 재분석 오류: {exc}"
+            _sync_job_checkpoint(store, job_state)
 
     asyncio.create_task(_run_analyze_worker())
     return {"ok": True, "job_id": job_id, "total": len(targets)}
@@ -1740,6 +1800,7 @@ async def commit_upload_session_route(
                         job_state["processed"] += 1
                     job_state["progress"] = min(85 if use_ai else 99, int((job_state["processed"] / max(1, len(staged))) * (85 if use_ai else 100)))
                     job_state["message"] = f"파일 처리 중 ({job_state['processed']}/{len(staged)})"
+                    _sync_job_checkpoint(store, job_state)
 
             if use_ai and created_subs and not job_state.get("cancel_requested"):
                 from core.std_optimizer import analyze_submissions_batch_token_optimized
@@ -1767,11 +1828,13 @@ async def commit_upload_session_route(
                 + (f", 중복 제외 {job_state['skipped_duplicates']}건" if job_state["skipped_duplicates"] else "")
                 + (f", 실패 {job_state['failed']}건" if job_state["failed"] else "")
             )
+            _sync_job_checkpoint(store, job_state)
             _emit_std(request, board_id, group_id=board_gid, actor_label=actor_label)
         except Exception as exc:
             job_state["status"] = "error"
             job_state["error"] = str(exc)
             job_state["message"] = f"세션 처리 오류: {exc}"
+            _sync_job_checkpoint(store, job_state)
         finally:
             if sess_dir.exists():
                 shutil.rmtree(sess_dir, ignore_errors=True)

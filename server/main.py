@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -364,6 +364,10 @@ def create_app(
 
         app.state.db = db
         app.state.std_store = StandardizationStore(db_path=db.db_path)
+        try:
+            app.state.std_store.mark_interrupted_jobs_on_startup()
+        except Exception:
+            pass
         app.state.lecture_store = LectureStore(db_path=db.db_path)
         app.state.meeting_store = MeetingStore(db_path=db.db_path)
         app.state.auth = auth
@@ -1031,6 +1035,11 @@ def create_app(
     def get_job(job_id: str, request: Request, user: AuthUser = Depends(require_user)) -> dict[str, Any]:
         job = request.app.state.jobs.get(job_id)
         if not job:
+            std_store: StandardizationStore | None = getattr(request.app.state, "std_store", None)
+            if std_store is not None:
+                persisted = std_store.get_job_checkpoint(job_id)
+                if persisted:
+                    return persisted
             raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
         owner = str(job.get("owner_label") or "")
         if owner and user.role != "admin" and owner != user.label:
@@ -2934,6 +2943,143 @@ def create_app(
         neural_engine.invalidate_cache()
         db.log_audit("backup_restored", user.role, user.label, get_client_ip(request), f"복구: {name}")
         return {"ok": True, **res}
+
+    # ---- LV.20: Cloud Mirror Backup, Unified iCal Feed & AI Monthly Token Budget Guard ----
+    @app.get("/api/admin/sync-bridge")
+    def get_sync_bridge_route(request: Request, _: AuthUser = Depends(require_admin)) -> dict[str, Any]:
+        from core.ai_budget import get_ai_budget_status
+        from core.sync_bridge import get_mirror_config, get_or_create_ical_token
+
+        db: Database = request.app.state.db
+        tok = get_or_create_ical_token(db)
+        return {
+            "mirror": get_mirror_config(db),
+            "ical": {
+                "token": tok,
+                "feed_path": f"/api/calendar/feed.ics?token={tok}",
+            },
+            "ai_budget": get_ai_budget_status(db),
+        }
+
+    @app.put("/api/admin/sync-bridge/mirror")
+    def update_mirror_config_route(
+        request: Request,
+        body: dict[str, Any] = Body(...),
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.sync_bridge import save_mirror_config
+
+        db: Database = request.app.state.db
+        try:
+            cfg = save_mirror_config(
+                db,
+                enabled=body.get("enabled") if "enabled" in body else None,
+                target_dir=body.get("target_dir") if "target_dir" in body else None,
+                keep_last=body.get("keep_last") if "keep_last" in body else None,
+                include_markdown=body.get("include_markdown") if "include_markdown" in body else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        db.log_audit("mirror_config_updated", user.role, user.label, get_client_ip(request), str(cfg.get("target_dir") or ""))
+        return {"ok": True, "mirror": cfg}
+
+    @app.post("/api/admin/sync-bridge/mirror/run")
+    def run_mirror_backup_route(
+        request: Request,
+        body: dict[str, Any] = Body(default={}),
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.sync_bridge import run_cloud_mirror_backup
+
+        db: Database = request.app.state.db
+        try:
+            res = run_cloud_mirror_backup(
+                db,
+                target_dir=body.get("target_dir"),
+                keep_last=body.get("keep_last"),
+                include_markdown=body.get("include_markdown"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"미러 백업 실패: {exc}")
+        db.log_audit("mirror_backup_created", user.role, user.label, get_client_ip(request), str(res.get("name") or ""))
+        return res
+
+    @app.post("/api/admin/sync-bridge/ical/rotate")
+    def rotate_ical_token_route(request: Request, user: AuthUser = Depends(require_admin)) -> dict[str, Any]:
+        from core.sync_bridge import rotate_ical_token
+
+        db: Database = request.app.state.db
+        tok = rotate_ical_token(db)
+        db.log_audit("ical_token_rotated", user.role, user.label, get_client_ip(request), "통합 캘린더 토큰 재발급")
+        return {"ok": True, "token": tok, "feed_path": f"/api/calendar/feed.ics?token={tok}"}
+
+    @app.get("/api/calendar/feed.ics")
+    def get_unified_ical_feed_route(
+        request: Request,
+        token: str = Query(default=""),
+    ) -> Response:
+        import hmac
+
+        from core.sync_bridge import build_unified_ical_feed, get_or_create_ical_token
+
+        db: Database = request.app.state.db
+        expected = get_or_create_ical_token(db)
+        authed = False
+        if token and hmac.compare_digest(token.strip(), expected):
+            authed = True
+        else:
+            try:
+                user = request.app.state.auth.get_user_from_request(request)
+                if user is not None:
+                    authed = True
+            except Exception:
+                authed = False
+        if not authed:
+            raise HTTPException(status_code=401, detail="유효한 캘린더 구독 토큰 또는 로그인이 필요합니다.")
+
+        ics_text = build_unified_ical_feed(
+            db=db,
+            std_store=getattr(request.app.state, "std_store", None),
+            lecture_store=getattr(request.app.state, "lecture_store", None),
+            meeting_store=getattr(request.app.state, "meeting_store", None),
+        )
+        return Response(
+            content=ics_text.encode("utf-8"),
+            media_type="text/calendar; charset=utf-8",
+            headers={"Content-Disposition": 'inline; filename="lexia-church-calendar.ics"'},
+        )
+
+    @app.get("/api/admin/ai-budget")
+    def get_ai_budget_route(request: Request, _: AuthUser = Depends(require_admin)) -> dict[str, Any]:
+        from core.ai_budget import get_ai_budget_status
+
+        return get_ai_budget_status(request.app.state.db)
+
+    @app.put("/api/admin/ai-budget")
+    def update_ai_budget_route(
+        request: Request,
+        body: dict[str, Any] = Body(...),
+        user: AuthUser = Depends(require_admin),
+    ) -> dict[str, Any]:
+        from core.ai_budget import save_ai_budget_config
+
+        db: Database = request.app.state.db
+        status = save_ai_budget_config(
+            db,
+            monthly_token_limit=int(body.get("monthly_token_limit") or 0),
+            warn_threshold_pct=int(body.get("warn_threshold_pct") or 80),
+            enforce_hard_cap=bool(body.get("enforce_hard_cap", False)),
+        )
+        db.log_audit(
+            "ai_budget_updated",
+            user.role,
+            user.label,
+            get_client_ip(request),
+            f"한도 {status['monthly_token_limit']:,} 토큰",
+        )
+        return status
 
     # ---- Engine v4.0 Status, Local ONNX Neural Pack & Precision Re-Index ----
     @app.get("/api/engine/status")

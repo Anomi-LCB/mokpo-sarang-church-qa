@@ -20,6 +20,7 @@ from core.korean_nlp import (
     resolve_followup_query,
     tokenize_korean_morphemes,
 )
+from core.local_semantic import clear_local_semantic_cache, local_semantic_index
 from core.neural_engine import neural_engine
 
 _FORM_INTENT_WORDS = {
@@ -40,9 +41,10 @@ _INFLIGHT_EVENTS: dict[tuple[Any, ...], threading.Event] = {}
 
 
 def clear_retrieval_cache() -> None:
-    """Clear the in-memory LRU retrieval cache."""
+    """Clear the in-memory LRU retrieval cache and local semantic matrix cache."""
     with _RETRIEVAL_CACHE_LOCK:
         _RETRIEVAL_CACHE.clear()
+    clear_local_semantic_cache()
 _MUST_MATCH_SPECIFIC_TERMS: dict[str, tuple[str, ...]] = {
     "요금": ("요금", "주차료", "사용료", "이용료", "부담금"),
     "주차료": ("주차료", "요금", "사용료"),
@@ -826,6 +828,8 @@ def retrieve(
         all_clause_refs: list[str] = []
         wants_form = False
         used_dense = False
+        used_onnx_dense = False
+        dense_backend = "none"
 
         query_runs = [effective_query] + (
             [sq for sq in sub_queries if sq != effective_query] if len(sub_queries) > 1 else []
@@ -854,11 +858,13 @@ def retrieve(
                 if cid not in fused_candidates or item["lex_score"] > fused_candidates[cid].get("lex_score", 0.0):
                     fused_candidates[cid] = item
 
-            # Optional local ONNX Dense Vector channel (only on main query + sub-queries)
+            # Optional local ONNX Dense Vector channel, with always-on zero-dependency local semantic fallback
             if neural_engine.is_embed_installed():
                 dense_hits = neural_engine.search_dense(db, notebook_id, q_text, allowed_doc_ids, top_n=35)
                 if dense_hits:
                     used_dense = True
+                    used_onnx_dense = True
+                    dense_backend = "onnx"
                     missing_ids = [cid for cid, _ in dense_hits if cid not in fused_candidates]
                     if missing_ids:
                         q_syns = all_synonyms
@@ -889,6 +895,42 @@ def retrieve(
                             fused_candidates[cid]["dense_sim"] = max(
                                 float(fused_candidates[cid].get("dense_sim") or 0.0), round(cos_sim, 4)
                             )
+            else:
+                local_hits = local_semantic_index.search(
+                    db, q_text, notebook_id, doc_ids=allowed_doc_ids, top_k=32, min_score=0.22
+                )
+                if local_hits:
+                    used_dense = True
+                    dense_backend = "local_numpy_256d"
+                    missing_ids = [cid for cid, sim in local_hits if sim >= 0.30 and cid not in fused_candidates]
+                    if missing_ids:
+                        q_syns = all_synonyms
+                        for row in db.get_chunks_by_ids(missing_ids[:16]):
+                            did = row["doc_id"]
+                            if did not in doc_map:
+                                continue
+                            doc_info = doc_map[did]
+                            txt_l = f"{row.get('context_header') or ''} {row.get('heading') or ''} {row.get('section_path') or ''} {row.get('content') or ''}".lower()
+                            txt_ns = re.sub(r"\s+", "", txt_l)
+                            m_kws = [k for k in all_kw_list if (k in txt_l or k in txt_ns)]
+                            m_syns = [s for s in q_syns if (s in txt_l or s in txt_ns)]
+                            row["doc_title"] = doc_info["title"]
+                            row["doc_category"] = doc_info["category"]
+                            row["doc_priority"] = doc_info["priority"]
+                            row["lex_score"] = 0.0
+                            row["score"] = 0.0
+                            row["matched_keywords"] = m_kws
+                            row["matched_synonyms"] = m_syns
+                            row["kw_coverage"] = round(len(m_kws) / max(1, len(all_kw_list)), 3) if all_kw_list else 0.0
+                            row["bg_coverage"] = 0.0
+                            row["clause_hit"] = False
+                            fused_candidates[int(row["id"])] = row
+                    for rank, (cid, cos_sim) in enumerate(local_hits, start=1):
+                        if cid in fused_candidates and cos_sim >= 0.28:
+                            rrf_scores[cid] = rrf_scores.get(cid, 0.0) + weight * 0.65 * (1.0 / (_RRF_K + rank))
+                            fused_candidates[cid]["local_dense_sim"] = max(
+                                float(fused_candidates[cid].get("local_dense_sim") or 0.0), round(cos_sim, 4)
+                            )
 
         # Combine lexical relevance + magnitude-calibrated RRF fusion score
         ranked_pool: list[dict[str, Any]] = []
@@ -897,8 +939,10 @@ def retrieve(
         for cid, cand in fused_candidates.items():
             rrf_norm = (rrf_scores.get(cid, 0.0) / max(1e-9, max_rrf)) * rrf_ceiling
             dense_boost = max(0.0, (float(cand.get("dense_sim") or 0.0) - 0.74) * 14.0)
-            combined = float(cand.get("lex_score") or 0.0) * 0.72 + rrf_norm + dense_boost
+            local_boost = max(0.0, (float(cand.get("local_dense_sim") or 0.0) - 0.34) * 3.2) if not used_onnx_dense else 0.0
+            combined = float(cand.get("lex_score") or 0.0) * 0.72 + rrf_norm + dense_boost + local_boost
             cand["score"] = round(combined, 4)
+            cand["dense_backend"] = dense_backend
             ranked_pool.append(cand)
 
         ranked_pool.sort(key=lambda x: x["score"], reverse=True)
@@ -924,6 +968,25 @@ def retrieve(
                     item["rerank_prob"] = round(float(prob), 4)
                     item["score"] = round(fused * scale_ref, 4)
                 ranked_pool[:16] = sorted(top_n, key=lambda x: x["score"], reverse=True)
+        elif len(ranked_pool) >= 4:
+            top_n = ranked_pool[:16]
+            sem_pairs = dict(local_semantic_index.rescore_candidates(effective_query, top_n))
+            h_vals = [float(x["score"]) for x in top_n]
+            h_min, h_max = min(h_vals), max(h_vals)
+            h_span = max(1e-6, h_max - h_min)
+            scale_ref = max(h_max, 1.0)
+            for item in top_n:
+                cid = int(item["id"])
+                sem_norm = float(sem_pairs.get(cid, 0.5))
+                h_norm = (float(item["score"]) - h_min) / h_span if h_max > h_min else 1.0
+                if item.get("clause_hit"):
+                    # Preserve exact article-number matches while recording semantic score
+                    item["local_rescore"] = round(sem_norm, 4)
+                    continue
+                fused = 0.80 * h_norm + 0.20 * sem_norm
+                item["local_rescore"] = round(sem_norm, 4)
+                item["score"] = round(fused * scale_ref, 4)
+            ranked_pool[:16] = sorted(top_n, key=lambda x: x["score"], reverse=True)
 
         # Select diverse top-K (deduplicating multiple child chunks of the same parent article!)
         selected: list[dict[str, Any]] = []
@@ -1022,7 +1085,7 @@ def retrieve(
             has_evidence = True
             confidence = 0.65
         elif best is not None:
-            neural_strong = (
+            neural_strong = used_onnx_dense and (
                 (best_rerank >= 0.62 and best_dense >= 0.80)
                 or (best_dense >= 0.85 and best_kw_cnt >= 1)
                 or (best_dense >= 0.88 and not used_reranker)

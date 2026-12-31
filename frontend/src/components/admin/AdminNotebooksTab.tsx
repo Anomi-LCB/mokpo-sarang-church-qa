@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, triggerTicketDownload } from '../../api';
+import { SyncBridgeCard } from './SyncBridgeCard';
 import type { BackupItem, Notebook } from '../../types';
 
 type StorageAuditData = Awaited<ReturnType<typeof api.getStorageAudit>>;
@@ -429,6 +430,8 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
           )}
         </div>
       </div>
+
+      <SyncBridgeCard />
     </div>
   );
 };

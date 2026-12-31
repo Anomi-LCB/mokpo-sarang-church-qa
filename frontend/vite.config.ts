@@ -25,6 +25,16 @@ export default defineConfig({
           if (id.includes('node_modules/lucide-react/')) {
             return 'vendor-icons';
           }
+          if (
+            id.includes('/components/studio/') ||
+            id.includes('/StudioArtifactViewerModal') ||
+            id.includes('/StudioCustomizeModal')
+          ) {
+            return 'studio-viewers';
+          }
+          if (id.includes('/components/admin/') || id.includes('/AdminModal')) {
+            return 'admin-panel';
+          }
           return undefined;
         },
       },

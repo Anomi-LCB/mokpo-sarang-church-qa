@@ -10,6 +10,7 @@ from core.answer_cache import TwoLayerAnswerCache
 from core.config import APP_NAME, APP_VERSION
 from core.database import Database
 from core.db_pool import shared_pool
+from core.neural_engine import neural_engine
 from server.auth import PinAuthManager
 from server.queue_manager import QueryQueueManager
 
@@ -81,6 +82,7 @@ def readiness(request: Request) -> dict[str, Any]:
     return {
         "status": "ready",
         "version": APP_VERSION,
+        "semantic_engine": "onnx" if neural_engine.is_embed_installed() else "local_numpy_256d",
         "checks": checks,
     }
 
