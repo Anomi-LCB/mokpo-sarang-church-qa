@@ -536,7 +536,93 @@ _STOPWORDS_KO = {
     "그리고", "하지만", "그러나", "따라서", "그러므로", "때문에", "위해서", "통해서", "대한", "있는", "없는",
     "하는", "되는", "같은", "이런", "저런", "우리", "자신", "모든", "어떤", "가장", "함께", "오늘", "바로",
     "이것", "그것", "여기", "거기", "매우", "정말", "항상", "다시", "먼저", "다음", "또한", "부분", "경우",
+    "핵심", "요약", "저자", "의도", "내용", "모두", "사람", "자체", "부분", "정도", "방식", "때문", "사이",
+    "안녕하세요", "반갑습니다", "감사합니다", "살펴보겠습니다", "보겠습니다", "알아보겠습니다", "정리합니다",
+    "고릅니다", "고르고", "나눕니다", "풀어주세요", "있을까요", "무엇일까요", "어떻게", "어디서", "언제나",
+    "떠오르", "되었는지", "이어진다고", "능력이나", "해보기", "보시죠", "합니다", "됩니다", "있습니다", "없습니다",
+    "그리스도인", "이야기", "중요한", "필요한", "새로운", "다양한", "구체적", "실천적", "기본적", "원래의",
 }
+
+_NON_NOUN_END_RE = re.compile(
+    r"(?:습니다|ㅂ니다|세요|까요|는지|도록|면서|하고|하며|해서|지만|인데|에도|에게|이나|다고|라고|처럼|보다|"
+    r"까지|부터|에서|으로|라는|되는|하는|있는|없는|했던|해보기|겠습니다|봅니다|냅니다|줍니다|드립니다|"
+    r"고르고|나눕니다|고릅니다|이라고|됩니다|합니다|있습니다|없습니다|입니다|하자고|되도록|되기도|하시고|"
+    r"하신|받은|주는|오는|가는|보는|쓰는|읽는|듣는|맞는|크게|작게|쉽게|깊게|바르게|함께|다시|특히|먼저|"
+    r"니다|세요|네요|군요|어요|아요|해요|돼요|면서|으나|거나|든지|마다|조차|마저|밖에|대로|만큼|"
+    r"이냐|냐고|자고|으며|으면|려면|하기|되기|보기|쓰기|읽기|듣기|찾기|알기|살기|가기|오기|"
+    r"하다|되다|이다|오다|가다|보다|주다|나다|르다|누다|꾸다|놓다|지다|한다|된다|온다|간다|"
+    r"지면|지자|시면|하지|적인|로운|스러운)$"
+)
+
+_PARTICLE_END_RE = re.compile(
+    r"(?:에서부터|으로부터|이라는|라는|에서는|에서도|에게는|에게도|으로서|로써|로서|으로|에서|에게|부터|까지|처럼|보다|이며|이고|이다|의한|대한|은|는|이|가|을|를|의|에|로|와|과|도|만)$"
+)
+
+_STRUCTURAL_BLOCK_LABELS = (
+    "핵심 요약", "저자의 의도", "도입", "마무리", "결론", "서론", "본론", "개요", "질문", "적용", "실천", "비공개", "강사 메모",
+)
+
+
+def _clean_quote_line(raw: str) -> str:
+    """Strip leading bullets/list markers and collapse whitespace for clean devotional/card quotes."""
+    txt = str(raw or "").strip()
+    txt = re.sub(r"^(?:[•·\-*▪▸■□●○※◆◇]\s*)+", "", txt)
+    txt = re.sub(r"^\d+[.)]\s*", "", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    return txt
+
+
+def _detect_lecture_domain_theme(ctx: dict[str, Any]) -> str:
+    blob = " ".join([
+        ctx.get("plan_title", ""),
+        ctx.get("plan_subtitle", ""),
+        ctx.get("primary_doc_title", ""),
+        " ".join(str(b.get("title") or "") for b in ctx.get("public_blocks", [])[:6]),
+    ])
+    if any(k in blob for k in ("헌법", "노회", "당회", "정관", "세칙", "직분", "치리", "제직회", "공동의회", "규정", "장로", "집사")):
+        return "governance"
+    if any(k in blob for k in ("사랑", "신부", "신랑", "계시록", "회개", "회복", "처음", "이겨야", "은혜", "화해")):
+        return "love_renewal"
+    if any(k in blob for k in ("제자", "훈련", "리더", "성숙", "섬김", "사명", "소그룹", "양육")):
+        return "discipleship"
+    return "general_bible"
+
+
+def _is_valid_korean_concept_noun(word: str) -> bool:
+    w = (word or "").strip()
+    if not (2 <= len(w) <= 7):
+        return False
+    if w in _STOPWORDS_KO:
+        return False
+    if _NON_NOUN_END_RE.search(w):
+        return False
+    # Reject single-syllable-root + common verb suffixes leftover
+    if w.endswith(("하여", "되어", "하길", "되길", "하며", "되며", "했던", "됐던", "보던", "가던", "오던", "같아", "않아", "싶어")):
+        return False
+    return True
+
+
+def _pick_meaningful_qa_topic(heading: str, content: str, fallback_idx: int) -> str:
+    h = _clean_quote_line(heading)
+    is_generic = not h or any(lbl in h for lbl in _STRUCTURAL_BLOCK_LABELS)
+    if not is_generic and len(h) >= 3:
+        return h[:36]
+    # Pull concrete noun phrase or quoted phrase from body
+    cleaned = _clean_quote_line(content)
+    qm = re.search(r"['\"‘“]([^'\"’”]{2,26})['\"’”]", cleaned)
+    if qm:
+        return qm.group(1).strip()
+    nouns = []
+    for tok in re.findall(r"[가-힣]{2,9}", cleaned):
+        base = _PARTICLE_END_RE.sub("", tok)
+        if _is_valid_korean_concept_noun(base) and base not in nouns:
+            nouns.append(base)
+        if len(nouns) >= 2:
+            break
+    if nouns:
+        return " · ".join(nouns)
+    first_sent = re.split(r"(?<=[.!?다요])\s+", cleaned)[0]
+    return first_sent[:28].strip() or f"핵심 주제 {fallback_idx}"
 
 
 def lecture_studio_scope(plan_id: str) -> str:
@@ -723,7 +809,8 @@ def gather_lecture_studio_corpus(
         nb_id = str(plan.get("notebook_id") or "mokpo-sarang-church")
         q_str = topic.strip() or str(plan.get("title") or "핵심 내용")
         try:
-            hits = retrieve(db, nb_id, q_str, doc_ids=doc_ids, top_k=10)
+            res = retrieve(db, nb_id, q_str, doc_ids=doc_ids, top_k=10)
+            hits = getattr(res, "chunks", None) or []
             seen_keys = {(c["doc_id"], c["page_start"], c["content"][:40]) for c in chunks}
             for h in hits:
                 key = (h.get("doc_id", ""), int(h.get("page_start") or 1), str(h.get("content") or "")[:40])
@@ -782,35 +869,62 @@ def gather_lecture_studio_corpus(
     }
 
 
+def _extract_pure_nouns_kiwi(text: str) -> list[str]:
+    """Extract pure Korean nouns (NNG/NNP) via Kiwi when available, skipping all verbs/adjectives."""
+    try:
+        from core.korean_nlp import get_kiwi
+        kiwi = get_kiwi()
+        if kiwi is not None:
+            out: list[str] = []
+            for tok in kiwi.tokenize(text or ""):
+                if tok.tag in ("NNG", "NNP") and len(tok.form) >= 2:
+                    out.append(tok.form)
+            return out
+    except Exception:
+        pass
+    return []
+
+
 def _extract_cloze_target(sentence: str, used: set[str]) -> str | None:
-    """Pick a meaningful Korean concept noun (2-6 chars) for concept-driven cloze blanks."""
-    candidates: list[str] = []
-    # Quoted terms first
-    for m in re.findall(r"['\"‘“]([가-힣A-Za-z]{2,8})['\"’”]", sentence):
-        if m not in used and m not in _STOPWORDS_KO:
-            candidates.append(m)
-    # Korean words stripping common particles
-    for tok in re.findall(r"[가-힣]{2,9}", sentence):
-        base = re.sub(r"(은|는|이|가|을|를|의|에|에서|로|으로|와|과|도|만|부터|까지|처럼|보다|이며|이고|이다)$", "", tok)
-        if 2 <= len(base) <= 6 and base not in used and base not in _STOPWORDS_KO:
-            candidates.append(base)
+    """Pick a meaningful pure Korean concept noun (2-7 chars), filtering out verbs/greetings/particles."""
+    kiwi_nouns = _extract_pure_nouns_kiwi(sentence)
+    kiwi_set = set(kiwi_nouns)
+    candidates: list[tuple[int, str]] = []
+    # Quoted / bold terms first (highest signal!), verified against Kiwi when available
+    for m in re.findall(r"['\"‘“*]{1,2}([가-힣]{2,7})['\"’”*]{1,2}", sentence):
+        base = _PARTICLE_END_RE.sub("", m.strip())
+        if base not in used and _is_valid_korean_concept_noun(base):
+            if not kiwi_set or base in kiwi_set:
+                candidates.append((0, base))
+    # Kiwi strict NNG/NNP nouns (zero verbs/adjectives!)
+    for noun in kiwi_nouns:
+        if noun not in used and _is_valid_korean_concept_noun(noun):
+            candidates.append((1 if 3 <= len(noun) <= 5 else 2, noun))
+    # Regex fallback only when Kiwi returns no nouns
+    if not candidates and not kiwi_nouns:
+        for tok in re.findall(r"[가-힣]{2,9}", sentence):
+            base = _PARTICLE_END_RE.sub("", tok)
+            if base not in used and _is_valid_korean_concept_noun(base):
+                candidates.append((3 if 3 <= len(base) <= 5 else 4, base))
     if not candidates:
         return None
-    # Prefer longer, conceptually dense nouns (3-5 chars)
-    candidates.sort(key=lambda w: (0 if 3 <= len(w) <= 5 else 1, -len(w)))
-    return candidates[0]
+    candidates.sort(key=lambda pair: (pair[0], -len(pair[1])))
+    return candidates[0][1]
 
 
 def _pick_distractors(answers: list[str], extra_text: str) -> list[str]:
     pool: list[str] = []
     ans_set = set(answers)
-    for tok in re.findall(r"[가-힣]{2,7}", extra_text):
-        base = re.sub(r"(은|는|이|가|을|를|의|에|에서|로|으로|와|과|도|만)$", "", tok)
-        if 2 <= len(base) <= 5 and base not in ans_set and base not in _STOPWORDS_KO and base not in pool:
+    toks = _extract_pure_nouns_kiwi(extra_text) or [
+        _PARTICLE_END_RE.sub("", t) for t in re.findall(r"[가-힣]{2,7}", extra_text)
+    ]
+    for tok in toks:
+        base = tok.strip()
+        if base not in ans_set and base not in pool and _is_valid_korean_concept_noun(base):
             pool.append(base)
-        if len(pool) >= 3:
+        if len(pool) >= 4:
             break
-    fallbacks = ["기복주의", "형식주의", "개인주의"]
+    fallbacks = ["기복주의", "형식주의", "율법주의", "개인주의"]
     for fb in fallbacks:
         if len(pool) >= 2:
             break
@@ -1909,8 +2023,8 @@ def _build_lecture_devotional(ctx: dict[str, Any], opts: dict[str, Any]) -> tupl
         b = pool[di % len(pool)]
         btitle = str(b.get("title") or arc_themes[di]).strip()
         raw_txt = " ".join(x for x in (str(b.get("quote") or ""), str(b.get("body") or "")) if x).strip() or btitle
-        hl_txt = str(highlights[di % len(highlights)]["text"]).strip() if highlights else ""
-        focus_quote = _clean_snippet(hl_txt if (di == 0 and hl_txt) else (str(b.get("quote") or "") or raw_txt), 120)
+        hl_txt = _clean_quote_line(str(highlights[di % len(highlights)]["text"])) if highlights else ""
+        focus_quote = _clean_quote_line(_clean_snippet(hl_txt if (di == 0 and hl_txt) else (str(b.get("quote") or "") or raw_txt), 120))
         sref = ctx["scripture_refs"][di % len(ctx["scripture_refs"])] if ctx["scripture_refs"] else ctx["primary_doc_title"]
         cites = b.get("citations") or []
         c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
@@ -2000,9 +2114,34 @@ def _build_lecture_illustration(ctx: dict[str, Any], opts: dict[str, Any]) -> tu
     items: list[dict[str, Any]] = []
     target_blocks = [b for b in blocks if b.get("type") in ("thesis", "illustration", "scripture", "application")] or blocks
 
+    domain = _detect_lecture_domain_theme(ctx)
+    domain_analogies: dict[str, list[tuple[str, str]]] = {
+        "governance": [
+            ("오케스트라의 악보와 지휘", "악보가 있어도 각자가 자기 박자대로 연주하면 불협화음이 나듯, 교회 직분과 회의 질서도 성도와 공동체를 살리기 위해 세워진 약속입니다."),
+            ("건축 설계도와 안전 점검표", "건물이 오래 버티는 비결은 화려한 외장이 아니라 보이지 않는 기초 설계와 정직한 점검 절차에 있습니다."),
+            ("도로 위의 신호등과 차선", "신호등은 운전을 막는 족쇄가 아니라 모두가 안전하게 목적지에 닿도록 지켜주는 신뢰의 장치입니다."),
+        ],
+        "love_renewal": [
+            ("오래 간직한 첫 편지", "바쁜 일상에 밀려 서랍 깊숙이 넣어 둔 편지를 다시 펼칠 때, 잊고 지냈던 처음 마음과 온기가 되살아납니다."),
+            ("어두운 밤바다를 비추는 등대", "거센 풍랑 속에서도 항구를 잃지 않는 배는 언제나 흔들리지 않는 등대의 불빛을 기준으로 방향을 잡습니다."),
+            ("화로 안에서 함께 타오르는 숯불", "숯 하나는 금세 식어 버리지만 함께 모여 있을 때는 밤새 꺼지지 않고 주변을 따뜻하게 데웁니다."),
+        ],
+        "discipleship": [
+            ("오래된 나무의 깊은 뿌리와 나이테", "열매는 한순간에 열리지 않고 보이지 않는 땅속에서 매일 물을 길어 올린 시간의 나이테 위에 맺힙니다."),
+            ("산길의 나침반과 등반 로프", "익숙한 길처럼 보여도 안개가 끼는 순간 나침반과 서로를 묶은 로프가 길을 잃지 않게 지켜줍니다."),
+            ("매일 조율하는 바이올린 현", "아무리 좋은 악기도 연주 전 조율을 거치지 않으면 제 소리를 내지 못합니다."),
+        ],
+        "general_bible": [
+            ("오래된 지도와 나침반", "시대가 바뀌어도 북쪽을 가리키는 나침반처럼, 본문의 핵심 원리는 오늘 우리의 선택에도 분명한 방향을 제시합니다."),
+            ("거울 앞에 선 아침", "거울은 흠을 꾸짖기 위해서가 아니라 얼굴을 단정히 정돈하고 하루를 시작하게 돕는 도구입니다."),
+            ("맑은 물길을 여는 수로", "물이 흐르지 않으면 고이지만, 작은 막힘을 걷어 내는 순간 다시 생기가 공동체 전체로 퍼져 나갑니다."),
+        ],
+    }
+    analogies = domain_analogies[domain]
+
     for idx, b in enumerate(target_blocks[:limit], 1):
         btitle = str(b.get("title") or f"핵심 대지 {idx}").strip()
-        raw_txt = " ".join(x for x in (str(b.get("quote") or ""), str(b.get("body") or "")) if x).strip() or btitle
+        raw_txt = _clean_quote_line(" ".join(x for x in (str(b.get("quote") or ""), str(b.get("body") or "")) if x).strip() or btitle)
         cat = categories[(idx - 1) % len(categories)]
         cites = b.get("citations") or []
         c0 = cites[0] if cites and isinstance(cites[0], dict) else {}
@@ -2014,21 +2153,22 @@ def _build_lecture_illustration(ctx: dict[str, Any], opts: dict[str, Any]) -> tu
             "section_path": "예화·비유", "page_start": cpage, "page_end": cpage, "content": raw_txt,
         }, idx))
 
+        an_title, an_story = analogies[(idx - 1) % len(analogies)]
         if b.get("type") == "illustration" and str(b.get("body") or "").strip():
             story = _clean_snippet(str(b["body"]), 220)
             hook = f"잠시 한 장면을 떠올려 보시죠. {btitle}."
         elif cat == "일상 비유":
-            hook = f"우리가 매일 겪는 익숙한 장면 속에서 '{btitle}'의 원리를 볼 수 있습니다."
-            story = f"스마트폰 배터리가 충전기 없이 오래 버티기 어렵듯, 겉모습만 바쁘다고 속이 채워지지는 않습니다. {_clean_snippet(raw_txt, 140)} 이 장면이 오늘 본문이 말하는 중심을 선명하게 비춰줍니다."
+            hook = f"'{an_title}' 장면을 떠올리면 '{btitle}'의 핵심이 쉽게 와닿습니다."
+            story = f"{an_story} {_clean_snippet(raw_txt, 140)}"
         elif cat == "역사·고전":
-            hook = f"오랜 세월 검증된 지혜는 '{btitle}'을(를) 한결같이 증언합니다."
-            story = f"역사 속 공동체가 위기를 맞을 때마다 무너진 곳은 제도가 아니라 처음의 마음과 중심이었습니다. {_clean_snippet(raw_txt, 140)} 본문 역시 같은 핵심을 정면으로 짚고 있습니다."
+            hook = f"공동체의 역사가 반복해 증언하는 지혜는 '{btitle}'과(와) 맞닿아 있습니다."
+            story = f"{an_story} {_clean_snippet(raw_txt, 140)}"
         elif cat == "현장 사례":
-            hook = f"직장과 가정에서 자주 마주하는 선택의 순간을 생각해 보세요."
-            story = f"중요한 결정을 앞두었을 때 당장 편한 길과 바른 길 사이에서 흔들리곤 합니다. {_clean_snippet(raw_txt, 140)} 작은 선택 하나가 결국 방향 전체를 바꿉니다."
+            hook = f"오늘 우리가 교회·가정·직장에서 실제로 마주하는 장면으로 옮겨 보겠습니다."
+            story = f"{an_story} {_clean_snippet(raw_txt, 140)}"
         else:
-            hook = f"만약 여러분이 오늘 '{btitle}'을(를) 단 한 문장으로 증명해야 한다면 어떻게 말하시겠습니까?"
-            story = f"질문을 먼저 던지면 청중의 귀가 열립니다. {_clean_snippet(raw_txt, 140)} 잠시 3초의 침묵을 둔 뒤 핵심 문장으로 자연스럽게 이어가 보세요."
+            hook = f"청중에게 질문 하나로 먼저 문을 열어보세요: \"{btitle}, 지금 우리에게는 어떤 모습입니까?\""
+            story = f"질문 직후 3초간 여운을 둔 뒤 다음 핵심 문장으로 이어가면 집중도가 높아집니다. {_clean_snippet(raw_txt, 140)}"
 
         items.append({
             "no": idx,
@@ -2082,8 +2222,8 @@ def _build_lecture_qa_prep(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[s
     for idx, ch in enumerate(chunks[:limit], 1):
         cit = _make_citation(ch, idx)
         citations.append(cit)
-        head = str(ch.get("heading") or f"핵심 주제 {idx}").strip()
-        snip = _clean_snippet(str(ch.get("content") or head), 155)
+        head = _pick_meaningful_qa_topic(str(ch.get("heading") or ""), str(ch.get("content") or ""), idx)
+        snip = _clean_quote_line(_clean_snippet(str(ch.get("content") or head), 155))
         diff = diffs[(idx - 1) % len(diffs)]
         cat = cats[(idx - 1) % len(cats)]
         if diff == "반론":
@@ -2214,9 +2354,10 @@ def _build_lecture_liturgy(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[s
     main_title = ctx["plan_title"]
     key_theme = str(blocks[0].get("title") or main_title).strip() if blocks else main_title
 
+    domain = _detect_lecture_domain_theme(ctx)
     if fmt_id == "seminar_opening":
         hymns = [
-            {"slot": "개회 찬송", "title": "내 구주 예수를 더욱 사랑", "style": "찬송가", "reason": "섬김과 배움의 시작을 겸손한 고백으로 엽니다.", "key_lyric_focus": "변함없는 헌신과 사랑의 중심 회복"},
+            {"slot": "개회 찬송", "title": "내 구주 예수를 더욱 사랑" if domain != "governance" else "주님의 뜻을 이루소서", "style": "찬송가", "reason": "섬김과 배움의 시작을 겸손한 고백으로 엽니다.", "key_lyric_focus": "변함없는 헌신과 질서 있는 순종"},
             {"slot": "폐회 결단", "title": "주님 다시 오실 때까지", "style": "찬송가", "reason": "배운 내용을 현장 사역과 일상의 소명으로 잇습니다.", "key_lyric_focus": "맡겨진 자리에서의 신실한 동행"},
         ]
     elif fmt_id == "small_worship":
@@ -2225,25 +2366,44 @@ def _build_lecture_liturgy(ctx: dict[str, Any], opts: dict[str, Any]) -> tuple[s
             {"slot": "말씀 전", "title": "주님 말씀하시면", "style": "CCM", "reason": "오늘 주제에 대한 열린 순종의 마음을 준비합니다.", "key_lyric_focus": "듣는 자리에서 순종의 자리로"},
             {"slot": "파송 · 기도", "title": "삶으로", "style": "CCM", "reason": "나눈 고백을 주중의 작은 실천으로 연결합니다.", "key_lyric_focus": "말뿐인 신앙을 넘어선 살아있는 예배"},
         ]
+    elif domain == "governance":
+        hymns = [
+            {"slot": "여는 찬양", "title": "내 주의 나라는 (찬송가 208장)", "style": "찬송가", "reason": "주님의 몸 된 교회의 질서와 하나 됨을 고백합니다.", "key_lyric_focus": "교회를 향한 사랑과 충성된 직분"},
+            {"slot": "말씀 전 찬양", "title": "주님의 뜻을 이루소서 (찬송가 425장)", "style": "찬송가", "reason": f"'{key_theme}' 교훈 앞에 겸손한 분별의 지혜를 구합니다.", "key_lyric_focus": "내 뜻보다 하나님 질서와 말씀 우선"},
+            {"slot": "결단 찬양", "title": "형제여 우리 모두 다 함께", "style": "찬송가", "reason": "각 직분과 공동체가 화평 가운데 협력할 것을 다짐합니다.", "key_lyric_focus": "서로를 세우는 동역과 책임"},
+            {"slot": "파송 찬양", "title": "부름받아 나선 이 몸 (찬송가 323장)", "style": "찬송가", "reason": "배운 원칙을 실제 섬김의 자리로 이어갑니다.", "key_lyric_focus": "충성스러운 청지기의 걸음"},
+        ]
     else:
         hymns = [
             {"slot": "여는 찬양", "title": "만복의 근원 하나님", "style": "찬송가", "reason": "온 회중이 한마음으로 경외와 감사의 예배를 엽니다.", "key_lyric_focus": "은혜의 근원 되시는 하나님 찬양"},
-            {"slot": "말씀 전 찬양", "title": "나의 마음을 정금과 같이", "style": "CCM", "reason": f"'{key_theme}' 말씀 앞에 마음을 정결하게 준비합니다.", "key_lyric_focus": "처음 사랑과 진실한 중심 회복"},
+            {"slot": "말씀 전 찬양", "title": "나의 마음을 정금과 같이", "style": "CCM", "reason": f"'{key_theme}' 말씀 앞에 마음을 정결하게 준비합니다.", "key_lyric_focus": "진실한 중심과 말씀 앞의 열린 태도"},
             {"slot": "결단 찬양", "title": "내 영혼이 은총 입어", "style": "찬송가", "reason": "말씀의 위로를 기쁨과 감사의 고백으로 화답합니다.", "key_lyric_focus": "회복된 기쁨과 담대한 소망"},
-            {"slot": "파송 찬양", "title": "하나님의 나팔 소리 / 사명", "style": "찬송가/CCM", "reason": "오늘 들은 진리를 가정과 일터로 들고 나갑니다.", "key_lyric_focus": "일상 속 선교적 삶의 결단"},
+            {"slot": "파송 찬양", "title": "사명", "style": "CCM", "reason": "오늘 들은 진리를 가정과 일터로 들고 나갑니다.", "key_lyric_focus": "일상 속 선교적 삶의 결단"},
         ]
 
-    opening_prayer = (
-        f"사랑과 은혜가 풍성하신 하나님, 한 주간 분주한 삶 속에서도 저희를 이 자리에 모아 주셔서 감사합니다. "
-        f"오늘 '{main_title}' 말씀을 대할 때 익숙한 지식에 기대지 않고 처음 듣는 마음으로 귀를 열게 하옵소서. "
-        f"전하는 이와 듣는 이 모두가 {verse_ref} 말씀 안에서 방향을 다시 점검하고, "
-        f"오늘 깨달은 한 가지 진리를 삶의 자리에서 기쁨으로 살아내게 인도하여 주옵소서. 예수님의 이름으로 기도드립니다. 아멘."
-    )
-    responsive_reading = [
-        {"leader": f"오늘 우리에게 주시는 주제는 '{main_title}'입니다.", "people": "주님, 우리의 마음과 귀를 열어 진리를 보게 하소서."},
-        {"leader": "형식에 머무르지 않고 본질로 돌아가는 공동체가 됩시다.", "people": "처음 사랑과 진실한 순종을 다시 회복하겠습니다."},
-        {"leader": "들은 말씀을 가정과 일터, 소그룹의 사랑으로 이어갑시다.", "people": "아멘, 오늘부터 작은 순종으로 응답하겠습니다."},
-    ]
+    if domain == "governance":
+        opening_prayer = (
+            f"교회의 머리 되시는 주님, 오늘 '{main_title}' 배움과 나눔의 자리를 허락하시니 감사합니다. "
+            f"우리가 맡은 직분과 제도가 권위가 아니라 섬김과 화평의 통로가 되게 하시고, "
+            f"{verse_ref} 기준 안에서 정직하고 지혜롭게 공동체를 세우게 인도하여 주옵소서. 예수님의 이름으로 기도드립니다. 아멘."
+        )
+        responsive_reading = [
+            {"leader": f"오늘 함께 살펴볼 주제는 '{main_title}'입니다.", "people": "주님, 교회를 바르게 세우는 지혜와 겸손한 마음을 주소서."},
+            {"leader": "모든 질서와 직분은 한 몸 된 교회를 섬기기 위해 주어졌습니다.", "people": "말씀과 질서 안에서 화평과 책임을 다하겠습니다."},
+            {"leader": "배운 기준을 실제 사역과 회의, 돌봄의 자리에 적용합시다.", "people": "아멘, 충성된 청지기로 응답하겠습니다."},
+        ]
+    else:
+        opening_prayer = (
+            f"사랑과 은혜가 풍성하신 하나님, 한 주간 분주한 삶 속에서도 저희를 이 자리에 모아 주셔서 감사합니다. "
+            f"오늘 '{main_title}' 말씀을 대할 때 익숙한 지식에 기대지 않고 처음 듣는 마음으로 귀를 열게 하옵소서. "
+            f"전하는 이와 듣는 이 모두가 {verse_ref} 말씀 안에서 방향을 다시 점검하고, "
+            f"오늘 깨달은 한 가지 진리를 삶의 자리에서 기쁨으로 살아내게 인도하여 주옵소서. 예수님의 이름으로 기도드립니다. 아멘."
+        )
+        responsive_reading = [
+            {"leader": f"오늘 우리에게 주시는 주제는 '{main_title}'입니다.", "people": "주님, 우리의 마음과 귀를 열어 진리를 보게 하소서."},
+            {"leader": "형식에 머무르지 않고 본질로 돌아가는 공동체가 됩시다.", "people": "처음 사랑과 진실한 순종을 다시 회복하겠습니다."},
+            {"leader": "들은 말씀을 가정과 일터, 소그룹의 사랑으로 이어갑시다.", "people": "아멘, 오늘부터 작은 순종으로 응답하겠습니다."},
+        ]
     benediction_call = f"이제 '{key_theme}'의 말씀을 가슴에 품고 여러분의 가정과 일터로 나아가십시오. 작은 한 걸음의 순종 위에 주님의 평강과 지혜가 가득하기를 축복합니다."
     order_of_service = [
         {"order": 1, "item": "환영 · 여는 찬양", "minutes": 8, "note": hymns[0]["title"]},

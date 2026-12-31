@@ -71,7 +71,7 @@ def test_expand_zip_unlimited_and_bomb_guard(tmp_path: Path) -> None:
 
 
 def test_std_capacity_and_streaming_upload_session_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CHURCH_QA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CHURCH_SEARCH_DATA_DIR", str(tmp_path))
     app = create_app()
     app.dependency_overrides[require_user] = lambda: AuthUser(role="admin", label="관리자", owner_id="adm_1")
 

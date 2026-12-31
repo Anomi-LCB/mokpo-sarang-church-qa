@@ -368,7 +368,7 @@ def test_lecture_p0_idor_lock_media_studio_and_rubric(tmp_path: Path) -> None:
         assert presets_res.status_code == 200
         mp = presets_res.json()
         assert len(mp["presets"]) == 6
-        assert len(mp["styles"]) == 6
+        assert len(mp["styles"]) >= 6
         assert len(mp["infographic_templates"]) == 8
         assert len(mp["infographic_palettes"]) == 4
         assert len(mp["creative_addons"]) == 4

@@ -1535,6 +1535,10 @@ async def _try_generate_ai_background_ex(
                                 b64 = inline.get("data") or ""
                                 if b64:
                                     return base64.b64decode(b64), f"gemini:{model_name}", ""
+                        for pred in data.get("predictions") or []:
+                            b64 = pred.get("bytesBase64Encoded") or ""
+                            if b64:
+                                return base64.b64decode(b64), f"gemini:{model_name}", ""
                         errors.append(f"Gemini {model_name} 응답에 이미지 데이터가 비어 있습니다.")
                         break
                     if r.status_code == 400 and include_cfg and "imageConfig" in r.text:

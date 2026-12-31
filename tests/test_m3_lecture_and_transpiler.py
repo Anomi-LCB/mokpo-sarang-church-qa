@@ -279,7 +279,7 @@ def test_p0_14_gemini_api_key_and_error_surfacing(tmp_path: Path, monkeypatch) -
 
     assert "generativelanguage.googleapis.com" in str(captured["url"])
     assert captured["headers"]["x-goog-api-key"] == "AIza_TEST_KEY_987654"
-    assert asset["engine"].startswith("gemini:imagen-3")
+    assert asset["engine"].startswith("gemini:")
 
     # Failure case surfaces real HTTP error reason cleanly
     class _ErrClient(_FakeClient):

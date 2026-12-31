@@ -73,11 +73,20 @@ def register_platform_middleware(app: FastAPI, is_same_origin_fn: Any) -> None:
 
         # CSRF defense-in-depth for cookie-authenticated API mutations
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path.startswith("/api/"):
-            origin = request.headers.get("origin") or ""
-            if origin and not is_same_origin_fn(origin, request):
+            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            origin = (request.headers.get("origin") or "").strip()
+            referer = (request.headers.get("referer") or "").strip()
+            csrf_blocked_msg = ""
+            if sec_fetch_site == "cross-site":
+                csrf_blocked_msg = "허용되지 않은 교차 사이트(Sec-Fetch-Site) 요청입니다."
+            elif origin and not is_same_origin_fn(origin, request):
+                csrf_blocked_msg = "허용되지 않은 교차 출처(Origin) 요청입니다."
+            elif not origin and referer and not is_same_origin_fn(referer, request):
+                csrf_blocked_msg = "허용되지 않은 참조 출처(Referer) 요청입니다."
+            if csrf_blocked_msg:
                 res = JSONResponse(
                     status_code=403,
-                    content={"detail": "허용되지 않은 교차 출처(Origin) 요청입니다."},
+                    content={"detail": csrf_blocked_msg},
                 )
                 res.headers["X-Request-Id"] = req_id
                 return res

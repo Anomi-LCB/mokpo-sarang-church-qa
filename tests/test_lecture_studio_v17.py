@@ -298,7 +298,7 @@ def test_lecture_cuecard_strips_private_for_non_owner(tmp_path: Path) -> None:
 
 def test_lecture_studio_api_endpoints_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db_file = tmp_path / "api_lec_studio.db"
-    monkeypatch.setenv("CHURCH_QA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CHURCH_SEARCH_DATA_DIR", str(tmp_path))
     app = create_app()
     fake_user = AuthUser(role="admin", label="테스트관리자", owner_id="admin_1")
     app.dependency_overrides[require_user] = lambda: fake_user

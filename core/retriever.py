@@ -353,9 +353,11 @@ def _expand_cross_references(
         return selected, 0
 
     seen_ids = {int(c["id"]) for c in selected}
+    selected_by_id = {int(c["id"]): c for c in selected}
     seen_parent_keys = {(c["doc_id"], c.get("parent_key") or "") for c in selected if c.get("parent_key")}
     visited_refs: set[tuple[str, str]] = set()
     added: list[dict[str, Any]] = []
+    linked_count = 0
     frontier_ids = [int(c["id"]) for c in selected[:3]]
 
     with db.connect() as conn:
@@ -406,6 +408,14 @@ def _expand_cross_references(
                         break
                     d = dict(row)
                     if d["id"] in seen_ids:
+                        existing = selected_by_id.get(int(d["id"]))
+                        if (
+                            existing is not None
+                            and int(d["id"]) != int(ref["source_chunk_id"])
+                            and not existing.get("via_xref")
+                        ):
+                            existing["via_xref"] = f"교차참조({target})"
+                            linked_count += 1
                         continue
                     pk = (d["doc_id"], d.get("parent_key") or "")
                     if pk[1] and pk in seen_parent_keys and d.get("chunk_type") != "proviso":
@@ -428,7 +438,7 @@ def _expand_cross_references(
                     next_frontier.append(int(d["id"]))
             frontier_ids = next_frontier
 
-    return [*selected, *added], len(added)
+    return [*selected, *added], len(added) + linked_count
 
 
 def _expand_parent_and_adjacent_context(db: Database, selected: list[dict[str, Any]]) -> list[dict[str, Any]]:
