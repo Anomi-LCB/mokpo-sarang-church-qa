@@ -313,6 +313,25 @@ export const LibraryFolderManager: React.FC<Props> = ({
   const [showGraphModal, setShowGraphModal] = useState(false);
   const [graphData, setGraphData] = useState<TripleContextGraph | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
+  const [graphError, setGraphError] = useState('');
+
+  useEffect(() => {
+    if (!showMdMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement | null)?.closest('[data-md-menu="true"]')) {
+        setShowMdMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMdMenu(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showMdMenu]);
   const [tagEditDoc, setTagEditDoc] = useState<DocumentItem | null>(null);
   const [tagInputText, setTagInputText] = useState('');
   const [savingTags, setSavingTags] = useState(false);
@@ -730,8 +749,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
               replaced += 1;
               break;
             }
-            if (st.status === 'error') {
-              throw new Error(st.error || `${target.title} 교체 오류`);
+            if (st.status === 'error' || st.status === 'cancelled' || st.status === 'interrupted') {
+              throw new Error(st.error || `${target.title} 교체 중단(${st.status})`);
             }
           }
         }
@@ -867,8 +886,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
     }
   };
 
-  const handleSaveRules = async () => {
-    if (!selectedFolder || !isAdmin) return;
+  const handleSaveRules = async (): Promise<boolean> => {
+    if (!selectedFolder || !isAdmin) return false;
     setSavingRules(true);
     setErr('');
     try {
@@ -888,8 +907,10 @@ export const LibraryFolderManager: React.FC<Props> = ({
       });
       await loadFolders();
       flash('폴더 재귀 설정을 저장했습니다.');
+      return true;
     } catch (e) {
       setErr(e instanceof Error ? e.message : '폴더 설정 저장 실패');
+      return false;
     } finally {
       setSavingRules(false);
     }
@@ -900,7 +921,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
     setSavingRules(true);
     setErr('');
     try {
-      await handleSaveRules();
+      const saved = await handleSaveRules();
+      if (!saved) return;
       const res = await api.applyFolderRulesRecursive(
         selectedFolder.id,
         ruleDraft.recursive_include,
@@ -1132,8 +1154,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
         window.setTimeout(() => setUploadState({ running: false, progress: 0, message: '' }), 2200);
         break;
       }
-      if (st.status === 'error') {
-        setErr(st.error || '색인 중 오류가 발생했습니다.');
+      if (st.status === 'error' || st.status === 'cancelled' || st.status === 'interrupted') {
+        setErr(st.error || `색인이 중단되었습니다 (${st.status}).`);
         setUploadState({ running: false, progress: 0, message: '' });
         break;
       }
@@ -1450,7 +1472,15 @@ export const LibraryFolderManager: React.FC<Props> = ({
                           autoFocus
                           value={renameText}
                           onChange={(e) => setRenameText(e.target.value)}
-                          className="min-w-0 flex-1 rounded border border-lx-ink bg-white px-1.5 py-0.5 text-[12px] lx-focus-ring"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setRenamingFolderId(null);
+                            } else if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                              e.preventDefault();
+                            }
+                          }}
+                          className="min-w-0 flex-1 rounded border border-lx-ink bg-lx-surface px-1.5 py-0.5 text-[12px] lx-focus-ring"
                         />
                         <button type="submit" className="text-[11.5px] font-semibold text-lx-ink">
                           저장
@@ -1478,7 +1508,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                     </span>
 
                     {isAdmin && renamingFolderId !== f.id && (
-                      <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                      <div className="mac-hover-reveal flex shrink-0 items-center gap-0.5">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1737,11 +1767,13 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 onClick={async () => {
                   setShowGraphModal(true);
                   setGraphLoading(true);
+                  setGraphError('');
                   try {
                     const g = await api.getLibraryGraph(notebookId);
                     setGraphData(g);
-                  } catch {
-                    setGraphData({ nodes: [], edges: [] });
+                  } catch (e) {
+                    setGraphData(null);
+                    setGraphError(e instanceof Error ? e.message : '지식 그래프를 불러오지 못했습니다.');
                   } finally {
                     setGraphLoading(false);
                   }
@@ -1751,7 +1783,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
               </IconTipBtn>
 
               {/* Native PDF -> Markdown (.md) Archive & Converter Menu */}
-              <div className="relative">
+              <div className="relative" data-md-menu="true">
                 <input
                   ref={externalPdfMdRef}
                   type="file"
@@ -2401,7 +2433,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       }
                       toggleDocCheck(doc.id, idx, e.shiftKey);
                     }}
-                    className={`cv-auto group relative flex items-center justify-between gap-2 rounded-md px-2 py-2 transition ${
+                    className={`${isMenuOpen ? '' : 'cv-auto '}group relative flex items-center justify-between gap-2 rounded-md px-2 py-2 transition ${
                       isAdmin ? 'cursor-pointer select-none' : ''
                     } ${
                       isDraggingThis
@@ -2641,7 +2673,11 @@ export const LibraryFolderManager: React.FC<Props> = ({
                         </button>
 
                         {isMenuOpen && (
-                          <div className="absolute top-full right-0 z-50 mt-1 w-44 rounded-lg border border-lx-border bg-white p-1 shadow-xl">
+                          <div className={`absolute right-0 z-50 w-44 rounded-lg border border-lx-border bg-lx-elevated p-1 shadow-xl ${
+                            idx >= filtered.length - 2 && filtered.length >= 3
+                              ? 'bottom-full mb-1'
+                              : 'top-full mt-1'
+                          }`}>
                             {isAdmin && (
                               <button
                                 type="button"
@@ -3002,6 +3038,14 @@ export const LibraryFolderManager: React.FC<Props> = ({
               type="text"
               value={tagInputText}
               onChange={(e) => setTagInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setTagEditDoc(null);
+                } else if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                  e.preventDefault();
+                }
+              }}
               placeholder="예: 당회, 재정, 2026개정"
               className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-2 text-xs text-lx-ink"
             />
@@ -3027,6 +3071,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
                     setTagEditDoc(null);
                     onRefresh();
                     flash('문서 태그를 저장했습니다.');
+                  } catch (e) {
+                    setErr(e instanceof Error ? e.message : '태그 저장에 실패했습니다.');
                   } finally {
                     setSavingTags(false);
                   }
@@ -3074,6 +3120,10 @@ export const LibraryFolderManager: React.FC<Props> = ({
                 <div className="space-y-2.5 py-4" aria-label="서고 연결망 그래프 분석 중">
                   <LxSkeleton className="h-12 w-full rounded-xl" />
                   <LxSkeleton className="h-24 w-full rounded-xl" />
+                </div>
+              ) : graphError ? (
+                <div className="rounded-xl border border-lx-danger-ink/30 bg-lx-danger-bg px-4 py-3 text-xs text-lx-danger-ink">
+                  {graphError}
                 </div>
               ) : !graphData || graphData.nodes.length === 0 ? (
                 <LxEmptyState

@@ -28,7 +28,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { api, triggerTicketDownload } from '../api';
+import { api, copyTextSafe, triggerTicketDownload } from '../api';
 import type { AnswerMode, ChatMessage, ChatSession, Citation, FormItem, KeyCiteStatus, Notebook } from '../types';
 import { MarkdownView } from './MarkdownView';
 import { CodexAbstention } from './ui/CodexGraphics';
@@ -118,6 +118,7 @@ const ChatComposer = memo<{
   busy: boolean;
   instantMode: boolean;
   tokenSaverMode: boolean;
+  isOfflineMode: boolean;
   doubleVerify: boolean;
   selectedDocCount: number;
   onModeChange: (m: AnswerMode) => void;
@@ -126,7 +127,7 @@ const ChatComposer = memo<{
   onDoubleVerifyToggle: (v: boolean) => void;
   onSend: (query: string) => void;
   onStopStream?: () => void;
-}>(({ mode, busy, instantMode, tokenSaverMode, doubleVerify, selectedDocCount, onModeChange, onInstantToggle, onTokenSaverToggle, onDoubleVerifyToggle, onSend, onStopStream }) => {
+}>(({ mode, busy, instantMode, tokenSaverMode, isOfflineMode, doubleVerify, selectedDocCount, onModeChange, onInstantToggle, onTokenSaverToggle, onDoubleVerifyToggle, onSend, onStopStream }) => {
   const [input, setInput] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -180,9 +181,10 @@ const ChatComposer = memo<{
                     <button
                       key={opt.id}
                       type="button"
-                      title={opt.desc}
+                      disabled={isOfflineMode}
+                      title={isOfflineMode ? '오프라인 모드에서는 로컬 즉시 검색만 지원됩니다.' : opt.desc}
                       onClick={() => onModeChange(opt.id)}
-                      className={`chip-nowrap rounded-[6px] px-2.5 py-0.5 text-[11.5px] transition ${
+                      className={`chip-nowrap rounded-[6px] px-2.5 py-0.5 text-[11.5px] transition disabled:cursor-not-allowed disabled:opacity-45 ${
                         mode === opt.id && !instantMode
                           ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
                           : 'font-medium text-lx-muted hover:text-lx-ink'
@@ -195,6 +197,7 @@ const ChatComposer = memo<{
 
                 <button
                   type="button"
+                  disabled={isOfflineMode}
                   onClick={() => {
                     if (tokenSaverMode && onTokenSaverToggle) {
                       onTokenSaverToggle(false);
@@ -202,18 +205,18 @@ const ChatComposer = memo<{
                       onInstantToggle(!instantMode);
                     }
                   }}
-                  title="토큰 0원으로 0.04초 만에 원문 조항을 먼저 찾고, 필요할 때만 AI로 정리할 수 있습니다"
-                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium transition ${
-                    instantMode || tokenSaverMode
+                  title={isOfflineMode ? '오프라인 모드에서는 항상 로컬 원문 검색으로 동작합니다.' : '토큰 0원으로 0.04초 만에 원문 조항을 먼저 찾고, 필요할 때만 AI로 정리할 수 있습니다'}
+                  className={`chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium transition disabled:opacity-60 ${
+                    instantMode || tokenSaverMode || isOfflineMode
                       ? 'bg-lx-positive-bg text-lx-positive-ink ring-1 ring-emerald-500/25'
                       : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
                   }`}
                 >
                   <Zap className="h-3 w-3" />
-                  <span>{tokenSaverMode ? '토큰 절약' : '즉시 원문'}</span>
+                  <span>{isOfflineMode ? '오프라인 검색' : tokenSaverMode ? '토큰 절약' : '즉시 원문'}</span>
                 </button>
 
-                {!instantMode && !tokenSaverMode && (
+                {!instantMode && !tokenSaverMode && !isOfflineMode && (
                   <button
                     type="button"
                     onClick={() => onDoubleVerifyToggle(!doubleVerify)}
@@ -724,10 +727,10 @@ const MessageRow = memo<MessageRowProps>(({
                 {msg.hasEvidence !== false && (
                   <button
                     type="button"
-                    disabled={isExporting}
+                    disabled={isExporting || isOfflineMode}
                     onClick={() => onExportReport(msg, prevUserQuery || '법규·행정 검토 질의')}
-                    title="당회·제직회 보고용 Word(.docx) 문서로 내보내기"
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-50"
+                    title={isOfflineMode ? '오프라인 모드에서는 DOCX 보고서 생성을 지원하지 않습니다.' : '당회·제직회 보고용 Word(.docx) 문서로 내보내기'}
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {isExporting ? (
                       <span className="h-2 w-2 rounded-full bg-current opacity-75" />
@@ -979,8 +982,14 @@ export const ChatPanel: React.FC<Props> = memo(({
   const [popupCitesMsg, setPopupCitesMsg] = useState<ChatMessage | null>(null);
   const [copiedId, setCopiedId] = useState<string>('');
   const [exportingId, setExportingId] = useState<string>('');
+  const [actionError, setActionError] = useState<string>('');
   const copyTimerRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setPopupCitesMsg(null);
+    setActionError('');
+  }, [activeSession?.id]);
 
   useEffect(() => {
     return () => {
@@ -1015,15 +1024,22 @@ export const ChatPanel: React.FC<Props> = memo(({
   }, [citationDisplayMode]);
 
   const copyMessage = useCallback((msgId: string, content: string) => {
-    navigator.clipboard?.writeText(content).catch(() => {});
-    setCopiedId(msgId);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedId(''), 1800);
+    void copyTextSafe(content).then((ok) => {
+      if (!ok) {
+        setActionError('클립보드에 복사하지 못했습니다. 브라우저 권한을 확인하거나 텍스트를 직접 선택해 주세요.');
+        return;
+      }
+      setActionError('');
+      setCopiedId(msgId);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedId(''), 1800);
+    });
   }, []);
 
   const handleExportReport = useCallback(async (msg: ChatMessage, question: string) => {
-    if (exportingId) return;
+    if (exportingId || isOfflineMode) return;
     setExportingId(msg.id);
+    setActionError('');
     try {
       const res = await api.exportReportDocx({
         notebook_name: notebook?.name || 'LEXIA (렉시아)',
@@ -1034,12 +1050,12 @@ export const ChatPanel: React.FC<Props> = memo(({
         verification: msg.verification,
       });
       await triggerTicketDownload(res.download_url, res.filename);
-    } catch {
-      // ignore
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '보고서 DOCX를 생성하지 못했습니다.');
     } finally {
       setExportingId('');
     }
-  }, [exportingId, notebook?.name]);
+  }, [exportingId, isOfflineMode, notebook?.name]);
 
   const exportThread = useCallback(() => {
     if (messages.length === 0) return;
@@ -1084,9 +1100,10 @@ export const ChatPanel: React.FC<Props> = memo(({
             <button
               key={opt.id}
               type="button"
-              title={opt.desc}
+              disabled={isOfflineMode}
+              title={isOfflineMode ? '오프라인 모드에서는 로컬 즉시 검색만 지원됩니다.' : opt.desc}
               onClick={() => onModeChange(opt.id)}
-              className={`chip-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
+              className={`chip-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition disabled:opacity-45 ${
                 mode === opt.id && !instantMode ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)]' : 'text-lx-muted'
               }`}
             >
@@ -1098,6 +1115,15 @@ export const ChatPanel: React.FC<Props> = memo(({
           {selectedDocCount}/{totalDocCount}
         </span>
       </div>
+
+      {actionError && (
+        <div className="flex items-center justify-between gap-2 border-b border-lx-danger-ink/30 bg-lx-danger-bg px-4 py-1.5 text-[11.5px] font-medium text-lx-danger-ink">
+          <span className="min-w-0 flex-1">{actionError}</span>
+          <button type="button" onClick={() => setActionError('')} aria-label="오류 닫기" className="shrink-0">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Group Collaborative Chat Banner */}
       {activeSession && isSharedSession && (
@@ -1243,6 +1269,7 @@ export const ChatPanel: React.FC<Props> = memo(({
         busy={busy}
         instantMode={instantMode}
         tokenSaverMode={tokenSaverMode}
+        isOfflineMode={isOfflineMode}
         doubleVerify={doubleVerify}
         selectedDocCount={selectedDocCount}
         onModeChange={onModeChange}

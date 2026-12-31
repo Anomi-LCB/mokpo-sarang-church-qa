@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Calendar, Check, Cloud, Copy, Download, Gauge, RefreshCw, Save } from 'lucide-react';
-import { api } from '../../api';
+import { api, copyTextSafe } from '../../api';
+import { ConfirmModal } from '../ConfirmModal';
 
 interface SyncBridgeState {
   mirror: {
@@ -34,31 +35,37 @@ interface SyncBridgeState {
 export const SyncBridgeCard: React.FC = () => {
   const [data, setData] = useState<SyncBridgeState | null>(null);
   const [mirrorDir, setMirrorDir] = useState('');
-  const [keepLast, setKeepLast] = useState(7);
+  const [keepLastDraft, setKeepLastDraft] = useState('7');
   const [includeMd, setIncludeMd] = useState(true);
-  const [tokenLimit, setTokenLimit] = useState(0);
+  const [tokenLimitDraft, setTokenLimitDraft] = useState('0');
   const [hardCap, setHardCap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [copiedIcal, setCopiedIcal] = useState(false);
+  const [confirmRotateIcal, setConfirmRotateIcal] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const res = await api.getSyncBridgeStatus();
       setData(res);
       setMirrorDir(res.mirror.target_dir || '');
-      setKeepLast(res.mirror.keep_last || 7);
+      setKeepLastDraft(String(res.mirror.keep_last || 7));
       setIncludeMd(Boolean(res.mirror.include_markdown));
-      setTokenLimit(res.ai_budget.monthly_token_limit || 0);
+      setTokenLimitDraft(String(res.ai_budget.monthly_token_limit || 0));
       setHardCap(Boolean(res.ai_budget.enforce_hard_cap));
-    } catch {
-      /* ignore silent load errors on older backends */
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : '동기화 설정 상태를 불러오지 못했습니다.');
     }
   }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const parsedKeepLast = Math.max(1, Math.min(50, Number(keepLastDraft) || 7));
+  const parsedTokenLimit = Math.max(0, Number(tokenLimitDraft) || 0);
 
   const handleSaveMirror = async () => {
     setBusy(true);
@@ -67,7 +74,7 @@ export const SyncBridgeCard: React.FC = () => {
       await api.saveMirrorConfig({
         enabled: Boolean(mirrorDir.trim()),
         target_dir: mirrorDir.trim(),
-        keep_last: keepLast,
+        keep_last: parsedKeepLast,
         include_markdown: includeMd,
       });
       await load();
@@ -85,7 +92,7 @@ export const SyncBridgeCard: React.FC = () => {
     try {
       const res = await api.runMirrorBackup({
         target_dir: mirrorDir.trim() || undefined,
-        keep_last: keepLast,
+        keep_last: parsedKeepLast,
         include_markdown: includeMd,
       });
       await load();
@@ -100,11 +107,11 @@ export const SyncBridgeCard: React.FC = () => {
   const handleCopyIcal = async () => {
     if (!data?.ical.feed_path) return;
     const absUrl = `${window.location.origin}${data.ical.feed_path}`;
-    try {
-      await navigator.clipboard.writeText(absUrl);
+    const ok = await copyTextSafe(absUrl);
+    if (ok) {
       setCopiedIcal(true);
       window.setTimeout(() => setCopiedIcal(false), 1800);
-    } catch {
+    } else {
       setMsg(absUrl);
     }
   };
@@ -127,7 +134,7 @@ export const SyncBridgeCard: React.FC = () => {
     setMsg('');
     try {
       await api.saveAiBudget({
-        monthly_token_limit: Math.max(0, Number(tokenLimit) || 0),
+        monthly_token_limit: parsedTokenLimit,
         enforce_hard_cap: hardCap,
       });
       await load();
@@ -161,6 +168,25 @@ export const SyncBridgeCard: React.FC = () => {
         </button>
       </div>
 
+      {loadError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-[11.5px] text-lx-danger-ink">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="chip-nowrap rounded border border-lx-danger-ink/30 bg-lx-surface px-2 py-0.5 font-semibold hover:bg-lx-hover"
+          >
+            다시 시도
+          </button>
+        </div>
+      )}
+
+      {data?.mirror.last_error && (
+        <p className="rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-1.5 text-[11.5px] font-medium text-lx-danger-ink">
+          최근 미러 백업 오류: {data.mirror.last_error}
+        </p>
+      )}
+
       {msg && (
         <p className="rounded-lg bg-lx-accent-soft px-3 py-1.5 text-[11.5px] font-medium text-lx-accent">
           {msg}
@@ -192,8 +218,9 @@ export const SyncBridgeCard: React.FC = () => {
                 type="number"
                 min={1}
                 max={50}
-                value={keepLast}
-                onChange={(e) => setKeepLast(Math.max(1, Math.min(50, Number(e.target.value) || 7)))}
+                value={keepLastDraft}
+                onChange={(e) => setKeepLastDraft(e.target.value)}
+                onBlur={() => setKeepLastDraft(String(parsedKeepLast))}
                 className="w-14 rounded border border-black/[0.12] bg-lx-surface px-1.5 py-0.5 text-center text-[11.5px]"
               />
               <span>건</span>
@@ -259,7 +286,7 @@ export const SyncBridgeCard: React.FC = () => {
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleRotateIcal()}
+            onClick={() => setConfirmRotateIcal(true)}
             className="chip-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
           >
             재발급
@@ -275,10 +302,10 @@ export const SyncBridgeCard: React.FC = () => {
             <span>AI 월간 토큰 한도 ({data?.ai_budget.month || '-'})</span>
           </span>
           <span className="tabular-nums text-lx-ink-2">
-            {usedTok.toLocaleString()} / {tokenLimit > 0 ? tokenLimit.toLocaleString() : '무제한'}
+            {usedTok.toLocaleString()} / {parsedTokenLimit > 0 ? parsedTokenLimit.toLocaleString() : '무제한'}
           </span>
         </div>
-        {tokenLimit > 0 && (
+        {parsedTokenLimit > 0 && (
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08]">
             <div
               className={`h-full rounded-full transition-all ${
@@ -300,8 +327,9 @@ export const SyncBridgeCard: React.FC = () => {
                 type="number"
                 min={0}
                 step={50000}
-                value={tokenLimit}
-                onChange={(e) => setTokenLimit(Math.max(0, Number(e.target.value) || 0))}
+                value={tokenLimitDraft}
+                onChange={(e) => setTokenLimitDraft(e.target.value)}
+                onBlur={() => setTokenLimitDraft(String(parsedTokenLimit))}
                 className="w-28 rounded border border-black/[0.12] bg-lx-surface px-2 py-0.5 text-right text-[11.5px] tabular-nums"
               />
               <span>토큰</span>
@@ -326,6 +354,19 @@ export const SyncBridgeCard: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirmRotateIcal}
+        title="캘린더 구독 토큰 재발급"
+        description="새 토큰을 발급하면 기존 스마트폰·PC 캘린더에 등록된 구독 주소는 더 이상 동기화되지 않습니다. 계속하시겠습니까?"
+        confirmLabel="재발급"
+        tone="warning"
+        onCancel={() => setConfirmRotateIcal(false)}
+        onConfirm={async () => {
+          setConfirmRotateIcal(false);
+          await handleRotateIcal();
+        }}
+      />
     </div>
   );
 };

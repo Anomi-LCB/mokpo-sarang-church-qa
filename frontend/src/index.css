@@ -443,7 +443,7 @@ html.dark .lx-paper-grain {
   opacity: 1;
   transition: opacity 140ms var(--lx-ease-out);
 }
-@media (min-width: 1024px) {
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
   .mac-hover-reveal {
     opacity: 0;
   }
@@ -854,6 +854,20 @@ html.dark textarea::placeholder {
   td {
     border-color: #9ca3af;
     color: #111827;
+  }
+
+  [data-modal="studio-artifact"] {
+    position: static;
+    background: #ffffff;
+    padding: 0;
+  }
+  [data-modal="studio-artifact"] > div {
+    position: static;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    border: none;
+    box-shadow: none;
   }
 }
 

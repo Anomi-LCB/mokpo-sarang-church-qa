@@ -7,6 +7,7 @@ import {
   FileText,
   Search,
   Table,
+  X,
 } from 'lucide-react';
 import { triggerTicketDownload } from '../api';
 import type { FormItem } from '../types';
@@ -200,6 +201,12 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
     return Array.from(set);
   }, [forms]);
 
+  useEffect(() => {
+    if (category !== '전체' && !categories.includes(category)) {
+      setCategory('전체');
+    }
+  }, [categories, category]);
+
   const filtered = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
     return forms.filter((f) => {
@@ -242,8 +249,18 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="서식 검색..."
-            className="w-full rounded-lg border border-lx-border bg-lx-elevated py-1.5 pr-3 pl-8 text-[16px] text-lx-ink placeholder:text-lx-faint lx-focus-ring transition focus:border-lx-accent-border lg:text-xs"
+            className="w-full rounded-lg border border-lx-border bg-lx-elevated py-1.5 pr-8 pl-8 text-[16px] text-lx-ink placeholder:text-lx-faint lx-focus-ring transition focus:border-lx-accent-border lg:text-xs"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="검색어 지우기"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-lx-faint hover:bg-lx-hover hover:text-lx-ink"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="scroll-fade-r flex gap-1 overflow-x-auto pb-0.5">

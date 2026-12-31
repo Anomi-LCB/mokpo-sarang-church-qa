@@ -196,6 +196,37 @@ async function deliverBlobOnDevice(blob: Blob, filename: string): Promise<void> 
   setTimeout(() => URL.revokeObjectURL(objUrl), 60_000);
 }
 
+/** Copy text safely on both HTTPS/localhost and plain HTTP church LAN origins. */
+export async function copyTextSafe(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to execCommand fallback
+  }
+  try {
+    if (typeof document === 'undefined') return false;
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', 'true');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Smart download handler:
  * - On iOS/Safari/PWA: fetches blob + opens native iOS Share Sheet ("파일에 저장 / 프린트 / AirDrop") & caches PDFs offline!
@@ -206,17 +237,20 @@ export async function triggerTicketDownload(path: string, fallbackName = 'docume
   const formPdfMatch = path.match(/\/api\/forms\/([^/]+)\/download\/pdf/i);
   const formId = formPdfMatch ? decodeURIComponent(formPdfMatch[1]) : '';
 
-  // Serve cached PDF immediately if offline
-  if (formId && typeof navigator !== 'undefined' && !navigator.onLine) {
-    const cached = await getCachedFormPdf(formId);
-    if (cached) {
-      await deliverBlobOnDevice(cached.blob, cached.filename);
-      return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (formId) {
+      const cached = await getCachedFormPdf(formId);
+      if (cached) {
+        await deliverBlobOnDevice(cached.blob, cached.filename);
+        return;
+      }
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('lexia:notice', {
-          detail: '오프라인 상태이며 이 서식 PDF가 아직 기기에 저장되지 않았습니다. 온라인 연결 시 [설정 → 오프라인 서식 저장]을 눌러두면 오프라인에서도 열 수 있습니다.',
+          detail: formId
+            ? '오프라인 상태이며 이 서식 PDF가 아직 기기에 저장되지 않았습니다. 온라인 연결 시 [설정 → 오프라인 서식 저장]을 눌러두면 오프라인에서도 열 수 있습니다.'
+            : '오프라인 상태에서는 이 파일 내보내기를 사용할 수 없습니다. 온라인 연결 후 다시 시도해 주세요.',
         })
       );
     }
@@ -260,7 +294,13 @@ export async function triggerTicketDownload(path: string, fallbackName = 'docume
         return;
       }
     }
-    window.location.href = path;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('lexia:notice', {
+          detail: '파일 다운로드 티켓 발급에 실패했습니다. 잠시 후 다시 시도하거나 로그인 상태를 확인해 주세요.',
+        })
+      );
+    }
   }
 }
 
@@ -1861,7 +1901,13 @@ export const api = {
       `/api/std/publications/compare?left_id=${encodeURIComponent(leftId)}&right_id=${encodeURIComponent(rightId)}`
     ),
   stdRetryFailedJob: (jobId: string) =>
-    reqJson<{ ok: boolean; job_id: string }>(`/api/std/jobs/${encodeURIComponent(jobId)}/retry-failed`, {
+    reqJson<{
+      ok: boolean;
+      retried: number;
+      succeeded: number;
+      failed: number;
+      job?: Record<string, unknown>;
+    }>(`/api/std/jobs/${encodeURIComponent(jobId)}/retry-failed`, {
       method: 'POST',
     }),
 

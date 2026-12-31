@@ -21,8 +21,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { api } from '../../api';
+import { api, copyTextSafe } from '../../api';
 import { ConfirmModal } from '../ConfirmModal';
+import { AuthImg } from '../ui/AuthImg';
 import type {
   BookBlueprint,
   CollabGroup,
@@ -152,6 +153,10 @@ export const LecternViewModal: React.FC<{
     : showPrivate
       ? blocks
       : audienceSafeBlocks;
+
+  useEffect(() => {
+    setActiveBlockIdx((cur) => Math.max(0, Math.min(cur, Math.max(0, visibleBlocks.length - 1))));
+  }, [visibleBlocks.length]);
 
   const requestClose = useCallback(() => {
     if (running) setConfirmClose(true);
@@ -388,7 +393,7 @@ export const LecternViewModal: React.FC<{
                 setBlackScreen(nextBlack);
                 broadcastState(activeBlockIdx, nextBlack, pushedCitation);
               }}
-              className={`rounded border border-current/25 px-2 py-1 ${blackScreen ? 'bg-black font-bold text-white' : ''}`}
+              className={`rounded border border-current/25 px-2 py-1 ${blackScreen ? 'border-white/40 bg-zinc-900 font-bold text-white' : ''}`}
               title="청중 화면 블랙 스크린 전환"
             >
               암전
@@ -506,6 +511,18 @@ export const LecternViewModal: React.FC<{
                       “{b.quote}”
                     </blockquote>
                   )}
+                  {b.image_url && (
+                    <div className="mb-3 flex flex-col items-center gap-1.5">
+                      <AuthImg
+                        src={b.image_url}
+                        alt={b.image_caption || b.title || '강의 이미지'}
+                        className="max-h-72 rounded-lg object-contain shadow-sm"
+                      />
+                      {b.image_caption && (
+                        <span className="text-[12px] opacity-70">{b.image_caption}</span>
+                      )}
+                    </div>
+                  )}
                   <div className="whitespace-pre-wrap leading-[1.85]" style={{ fontSize }}>{b.body}</div>
                 </div>
               );
@@ -540,9 +557,11 @@ export const TocEditorModal: React.FC<{
 }> = ({ open, onClose, blueprint, isAdmin = true, onSaved }) => {
   const [rows, setRows] = useState<Array<{ title: string; page_start: number; page_end: number; part?: string }>>([]);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
     if (!open) return;
+    setSaveError('');
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -567,6 +586,7 @@ export const TocEditorModal: React.FC<{
 
   const save = async (resetAuto = false) => {
     setSaving(true);
+    setSaveError('');
     try {
       const res = await api.lectureUpdateToc(
         blueprint.doc_id,
@@ -574,6 +594,8 @@ export const TocEditorModal: React.FC<{
       );
       onSaved(res.blueprint);
       onClose();
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : '목차 저장에 실패했습니다.');
     } finally {
       setSaving(false);
     }
@@ -581,14 +603,19 @@ export const TocEditorModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="목차 보정" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[85vh] w-full max-w-[660px] flex-col rounded-[12px] border border-lx-border bg-white shadow-xl dark:border-white/12 bg-lx-subtle">
-        <div className="flex items-center justify-between border-b border-lx-border px-5 py-3.5 dark:border-white/10">
+      <div role="dialog" aria-modal="true" aria-label="목차 보정" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[85vh] w-full max-w-[660px] flex-col rounded-[12px] border border-lx-border bg-lx-elevated shadow-xl">
+        <div className="flex items-center justify-between border-b border-lx-border px-5 py-3.5">
           <div>
             <div className="text-[11.5px] text-lx-muted">4단 하이브리드 목차 보정 · 잠금 ({blueprint.toc_source})</div>
             <h3 className="text-[15px] font-bold">{blueprint.book_title}</h3>
           </div>
           <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
         </div>
+        {saveError && (
+          <div className="mx-5 mt-3 rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-1.5 text-[12px] text-lx-danger-ink">
+            {saveError}
+          </div>
+        )}
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
           {rows.map((r, i) => (
             <div key={i} className="flex items-center gap-2">
@@ -665,12 +692,16 @@ export const SnapshotsModal: React.FC<{
   const [snaps, setSnaps] = useState<LectureSnapshot[]>([]);
   const [label, setLabel] = useState('');
   const [loading, setLoading] = useState(false);
+  const [snapError, setSnapError] = useState('');
 
   const load = async () => {
     setLoading(true);
+    setSnapError('');
     try {
       const r = await api.lectureListSnapshots(planId);
       setSnaps(r.snapshots);
+    } catch (e) {
+      setSnapError(e instanceof Error ? e.message : '스냅샷 목록을 불러오지 못했습니다.');
     } finally {
       setLoading(false);
     }
@@ -693,27 +724,37 @@ export const SnapshotsModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="버전 스냅샷 복원" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[80vh] w-full max-w-[520px] flex-col rounded-[12px] border border-lx-border bg-white shadow-xl dark:border-white/12 bg-lx-subtle">
-        <div className="flex items-center justify-between border-b border-lx-border px-5 py-3.5 dark:border-white/10">
+      <div role="dialog" aria-modal="true" aria-label="버전 스냅샷 복원" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[80vh] w-full max-w-[520px] flex-col rounded-[12px] border border-lx-border bg-lx-elevated shadow-xl">
+        <div className="flex items-center justify-between border-b border-lx-border px-5 py-3.5">
           <h3 className="text-[15px] font-bold">버전 스냅샷 복원</h3>
           <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
         </div>
-        <div className="flex gap-2 border-b border-lx-border px-5 py-3 dark:border-white/10">
+        {snapError && (
+          <div className="mx-5 mt-3 rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-1.5 text-[12px] text-lx-danger-ink">
+            {snapError}
+          </div>
+        )}
+        <div className="flex gap-2 border-b border-lx-border px-5 py-3">
           <input
             type="text"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder="예: 주일 전 최종본"
-            className="h-8 flex-1 rounded border border-lx-border px-2.5 text-[12.5px] dark:border-white/12 bg-lx-surface"
+            className="h-8 flex-1 rounded border border-lx-border bg-lx-surface px-2.5 text-[12.5px]"
           />
           <button
             type="button"
             onClick={async () => {
-              await api.lectureCreateSnapshot(planId, label);
-              setLabel('');
-              await load();
+              setSnapError('');
+              try {
+                await api.lectureCreateSnapshot(planId, label);
+                setLabel('');
+                await load();
+              } catch (e) {
+                setSnapError(e instanceof Error ? e.message : '스냅샷 저장에 실패했습니다.');
+              }
             }}
-            className="rounded bg-lx-ink px-3 text-[12px] font-semibold text-lx-surface bg-lx-ink "
+            className="rounded bg-lx-ink px-3 text-[12px] font-semibold text-lx-surface"
           >
             현재 버전 저장
           </button>
@@ -725,7 +766,7 @@ export const SnapshotsModal: React.FC<{
             <div className="py-8 text-center text-[12px] text-lx-faint">저장된 스냅샷이 없습니다.</div>
           ) : (
             snaps.map((s) => (
-              <div key={s.id} className="flex items-center justify-between rounded-[8px] border border-lx-border p-2.5 dark:border-white/12">
+              <div key={s.id} className="flex items-center justify-between rounded-[8px] border border-lx-border p-2.5">
                 <div>
                   <div className="text-[13px] font-semibold">{s.label}</div>
                   <div className="text-[11.5px] text-lx-muted">
@@ -735,9 +776,14 @@ export const SnapshotsModal: React.FC<{
                 <button
                   type="button"
                   onClick={async () => {
-                    const r = await api.lectureRestoreSnapshot(planId, s.id);
-                    onRestored(r.plan);
-                    onClose();
+                    setSnapError('');
+                    try {
+                      const r = await api.lectureRestoreSnapshot(planId, s.id);
+                      onRestored(r.plan);
+                      onClose();
+                    } catch (e) {
+                      setSnapError(e instanceof Error ? e.message : '스냅샷 복원에 실패했습니다.');
+                    }
                   }}
                   className="rounded border border-lx-accent bg-lx-accent-soft px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent"
                 >
@@ -781,11 +827,20 @@ export const ExportPreviewModal: React.FC<{
     if (!open || !plan) return;
     setIllustMsg('');
     if (mode === 'worksheet') {
-      api.lectureGetHandoutHtml(plan.id, variant, wsTheme).then((r) => setHtml(r.html));
+      api
+        .lectureGetHandoutHtml(plan.id, variant, wsTheme)
+        .then((r) => setHtml(r.html))
+        .catch((e) => setIllustMsg(e instanceof Error ? e.message : '학습지 미리보기를 불러오지 못했습니다.'));
     } else if (mode === 'summary') {
-      api.lectureGetInfographicHtml(plan.id, sumTheme).then((r) => setHtml(r.html));
+      api
+        .lectureGetInfographicHtml(plan.id, sumTheme)
+        .then((r) => setHtml(r.html))
+        .catch((e) => setIllustMsg(e instanceof Error ? e.message : '요약 미리보기를 불러오지 못했습니다.'));
     } else {
-      api.lectureGetKakao(plan.id).then((r) => setKakao(r.kakao_cards));
+      api
+        .lectureGetKakao(plan.id)
+        .then((r) => setKakao(r.kakao_cards))
+        .catch((e) => setIllustMsg(e instanceof Error ? e.message : '카톡 안내 문구를 불러오지 못했습니다.'));
     }
   }, [open, plan, mode, variant, wsTheme, sumTheme]);
 
@@ -801,9 +856,14 @@ export const ExportPreviewModal: React.FC<{
   if (!open || !plan) return null;
 
   const copyText = (text: string, tag: string) => {
-    void navigator.clipboard.writeText(text);
-    setCopied(tag);
-    window.setTimeout(() => setCopied(''), 1800);
+    void copyTextSafe(text).then((ok) => {
+      if (ok) {
+        setCopied(tag);
+        window.setTimeout(() => setCopied(''), 1800);
+      } else {
+        setIllustMsg('클립보드 복사에 실패했습니다. 텍스트를 직접 선택해 복사해 주세요.');
+      }
+    });
   };
 
   const runIllust = async () => {
@@ -825,8 +885,8 @@ export const ExportPreviewModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="출력물 미리보기" onClick={(e) => e.stopPropagation()} className="modal-enter flex h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-[12px] border border-lx-border bg-white shadow-2xl dark:border-white/12 bg-lx-subtle">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border px-5 py-3 dark:border-white/10">
+      <div role="dialog" aria-modal="true" aria-label="출력물 미리보기" onClick={(e) => e.stopPropagation()} className="modal-enter flex h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-[12px] border border-lx-border bg-lx-elevated shadow-2xl">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-bold">
               {mode === 'worksheet' ? 'A4 학습지 · 출력물 미리보기' : mode === 'summary' ? '1장 핵심 요약 시각화' : '카톡 예습 · 복습 안내 복사'}
@@ -842,7 +902,7 @@ export const ExportPreviewModal: React.FC<{
                 <select
                   value={variant}
                   onChange={(e) => setVariant(e.target.value)}
-                  className="h-7 rounded border border-lx-border-strong bg-white px-2 text-[11.5px] font-semibold lx-focus-ring dark:border-white/12 bg-lx-surface"
+                  className="h-7 rounded border border-lx-border-strong bg-lx-surface px-2 text-[11.5px] font-semibold lx-focus-ring"
                 >
                   {HANDOUT_VARIANTS.map((v) => (
                     <option key={v.id} value={v.id}>{v.label}</option>
@@ -901,11 +961,11 @@ export const ExportPreviewModal: React.FC<{
             <button type="button" onClick={onClose} className="rounded p-1 hover:bg-lx-hover"><X className="h-4 w-4" /></button>
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto bg-lx-subtle p-4 bg-lx-subtle">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-lx-subtle p-4">
           {mode === 'kakao' ? (
             <div className="mx-auto grid max-w-[780px] gap-4 md:grid-cols-2">
               {(['pre_notice', 'post_review'] as const).map((k) => (
-                <div key={k} className="rounded-[10px] border border-lx-border bg-white p-4 dark:border-white/10 bg-lx-subtle">
+                <div key={k} className="rounded-[10px] border border-lx-border bg-lx-elevated p-4">
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-[13px] font-bold">{k === 'pre_notice' ? '예습 안내 문구' : '복습 · 실천 안내 문구'}</span>
                     <button
@@ -978,7 +1038,7 @@ export const BookBlueprintModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="도서 저자 의도 지도" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[88vh] w-full max-w-[780px] flex-col overflow-hidden rounded-[12px] border border-lx-border bg-white shadow-2xl dark:border-white/12 bg-lx-subtle">
+      <div role="dialog" aria-modal="true" aria-label="도서 저자 의도 지도" onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[88vh] w-full max-w-[780px] flex-col overflow-hidden rounded-[12px] border border-lx-border bg-lx-elevated shadow-2xl">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-border px-5 py-3.5 dark:border-white/10">
           <div>
             <div className="text-[11.5px] text-lx-muted">
@@ -1101,8 +1161,16 @@ export const CreateStudioModal: React.FC<{
   const [groupId, setGroupId] = useState('');
   const [isShared, setIsShared] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   useEffect(() => {
+    if (!open) return;
+    setSubmitError('');
+    setFolderFilter('');
+    setChapterIdx('');
+    setExtraDocIds([]);
+    setTitle('');
+    setFocus('');
     if (defaultDocId) setPrimaryDocId(defaultDocId);
     else if (books[0]?.doc_id) setPrimaryDocId(books[0].doc_id);
   }, [defaultDocId, books, open]);
@@ -1110,11 +1178,11 @@ export const CreateStudioModal: React.FC<{
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busy) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, busy, onClose]);
 
   useEffect(() => {
     if (!open || !primaryDocId) return;
@@ -1124,13 +1192,22 @@ export const CreateStudioModal: React.FC<{
       .catch(() => setChapters([]));
   }, [open, primaryDocId]);
 
-  if (!open) return null;
-
   const filteredBooks = folderFilter ? books.filter((b) => b.folder_id === folderFilter) : books;
 
+  useEffect(() => {
+    if (!open) return;
+    if (filteredBooks.length > 0 && !filteredBooks.some((b) => b.doc_id === primaryDocId)) {
+      setPrimaryDocId(filteredBooks[0].doc_id);
+      setChapterIdx('');
+    }
+  }, [folderFilter, filteredBooks, primaryDocId, open]);
+
+  if (!open) return null;
+
   const submit = async () => {
-    if (!primaryDocId) return;
+    if (!primaryDocId || busy) return;
     setBusy(true);
+    setSubmitError('');
     try {
       const boundIds = Array.from(new Set([primaryDocId, ...extraDocIds]));
       if (kind === 'lecture') {
@@ -1165,17 +1242,19 @@ export const CreateStudioModal: React.FC<{
         onCreatedCourse(res.course.id);
       }
       onClose();
+    } catch (e) {
+      setSubmitError(e instanceof Error ? e.message : '생성에 실패했습니다. 잠시 후 다시 시도해 주세요.');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={kind === 'lecture' ? '새 강의안 만들기' : '새 시리즈 만들기'} onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[88vh] w-full max-w-[580px] flex-col rounded-[12px] border border-lx-border bg-white shadow-2xl dark:border-white/12 bg-lx-subtle">
-        <div className="flex items-center justify-between border-b border-lx-border px-5 py-3.5 dark:border-white/10">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={() => { if (!busy) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label={kind === 'lecture' ? '새 강의안 만들기' : '새 시리즈 만들기'} onClick={(e) => e.stopPropagation()} className="modal-enter flex max-h-[88vh] w-full max-w-[580px] flex-col rounded-[12px] border border-lx-border bg-lx-elevated shadow-2xl">
+        <div className="flex items-center justify-between border-b border-lx-border px-5 py-3.5">
           <h3 className="text-[15px] font-bold">{kind === 'lecture' ? '새 강의안 만들기' : '새 다중 교재 시리즈 만들기'}</h3>
-          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+          <button type="button" disabled={busy} onClick={onClose} className="disabled:opacity-40"><X className="h-4 w-4" /></button>
         </div>
         <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-[12.5px]">
           <div className="grid grid-cols-2 gap-2">
@@ -1263,9 +1342,9 @@ export const CreateStudioModal: React.FC<{
           {kind === 'lecture' ? (
             <div>
               <label className="mb-1 block font-semibold text-lx-muted">생성 깊이</label>
-              <div className="flex rounded border border-lx-border bg-lx-subtle p-0.5 dark:border-white/12 bg-lx-rail">
-                <button type="button" onClick={() => setGenMode('fast_draft')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'fast_draft' ? 'bg-white shadow-sm bg-lx-subtle' : 'text-lx-muted'}`}>빠른 초안</button>
-                <button type="button" onClick={() => setGenMode('deep_write')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'deep_write' ? 'bg-white shadow-sm bg-lx-subtle' : 'text-lx-muted'}`}>심층 집필</button>
+              <div className="flex rounded border border-lx-border bg-lx-rail p-0.5">
+                <button type="button" onClick={() => setGenMode('fast_draft')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'fast_draft' ? 'bg-lx-elevated text-lx-ink shadow-sm' : 'text-lx-muted'}`}>빠른 초안</button>
+                <button type="button" onClick={() => setGenMode('deep_write')} className={`flex-1 rounded py-1 text-[11.5px] font-semibold ${genMode === 'deep_write' ? 'bg-lx-elevated text-lx-ink shadow-sm' : 'text-lx-muted'}`}>심층 집필</button>
               </div>
             </div>
           ) : (
@@ -1288,13 +1367,13 @@ export const CreateStudioModal: React.FC<{
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-lx-subtle px-3 py-2 bg-lx-rail">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-lx-rail px-3 py-2">
             <label className="flex items-center gap-2 text-[12px]">
               <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
               AI 심층 초안 사용 (끄면 원문 발췌 뼈대 즉시 생성)
             </label>
             <div className="flex items-center gap-2">
-              <select value={groupId} onChange={(e) => setGroupId(e.target.value)} className="rounded border border-lx-border bg-white px-2 py-0.5 text-[11.5px] dark:border-white/12 bg-lx-subtle">
+              <select value={groupId} onChange={(e) => setGroupId(e.target.value)} className="rounded border border-lx-border bg-lx-surface px-2 py-0.5 text-[11.5px]">
                 <option value="">그룹 없음</option>
                 {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
@@ -1303,9 +1382,14 @@ export const CreateStudioModal: React.FC<{
               </label>
             </div>
           </div>
+          {submitError && (
+            <div className="rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-[12px] font-medium text-lx-danger-ink">
+              {submitError}
+            </div>
+          )}
         </div>
-        <div className="flex justify-end gap-2 border-t border-lx-border px-5 py-3 dark:border-white/10">
-          <button type="button" onClick={onClose} className="rounded border border-lx-border-strong px-3 py-1.5 text-[12px]">취소</button>
+        <div className="flex justify-end gap-2 border-t border-lx-border px-5 py-3">
+          <button type="button" disabled={busy} onClick={onClose} className="rounded border border-lx-border-strong px-3 py-1.5 text-[12px] disabled:opacity-40">취소</button>
           <button
             type="button"
             disabled={busy || !primaryDocId}

@@ -14,40 +14,40 @@ export const HIGHLIGHTER_COLORS: HighlighterColorMeta[] = [
     id: 'amber',
     label: '노랑',
     dotClass: 'bg-amber-400',
-    markClass: 'bg-amber-200/80 text-lx-ink',
-    cardClass: 'border-amber-300/80 bg-amber-100/55',
+    markClass: 'bg-amber-200/85 text-slate-900 dark:bg-amber-400/30 dark:text-amber-50',
+    cardClass: 'border-amber-300/80 bg-amber-100/55 dark:border-amber-500/40 dark:bg-amber-500/15',
     pdfFillClass: 'bg-amber-300/45 border-amber-500/70',
   },
   {
     id: 'emerald',
     label: '초록',
     dotClass: 'bg-emerald-400',
-    markClass: 'bg-emerald-200/80 text-lx-ink',
-    cardClass: 'border-emerald-300/80 bg-emerald-100/55',
+    markClass: 'bg-emerald-200/85 text-slate-900 dark:bg-emerald-400/30 dark:text-emerald-50',
+    cardClass: 'border-emerald-300/80 bg-emerald-100/55 dark:border-emerald-500/40 dark:bg-emerald-500/15',
     pdfFillClass: 'bg-emerald-300/45 border-emerald-500/70',
   },
   {
     id: 'sky',
     label: '파랑',
     dotClass: 'bg-sky-400',
-    markClass: 'bg-sky-200/80 text-lx-ink',
-    cardClass: 'border-sky-300/80 bg-sky-100/55',
+    markClass: 'bg-sky-200/85 text-slate-900 dark:bg-sky-400/30 dark:text-sky-50',
+    cardClass: 'border-sky-300/80 bg-sky-100/55 dark:border-sky-500/40 dark:bg-sky-500/15',
     pdfFillClass: 'bg-sky-300/45 border-sky-500/70',
   },
   {
     id: 'rose',
     label: '분홍',
     dotClass: 'bg-rose-400',
-    markClass: 'bg-rose-200/80 text-lx-ink',
-    cardClass: 'border-rose-300/80 bg-rose-100/55',
+    markClass: 'bg-rose-200/85 text-slate-900 dark:bg-rose-400/30 dark:text-rose-50',
+    cardClass: 'border-rose-300/80 bg-rose-100/55 dark:border-rose-500/40 dark:bg-rose-500/15',
     pdfFillClass: 'bg-rose-300/45 border-rose-500/70',
   },
   {
     id: 'violet',
     label: '보라',
     dotClass: 'bg-violet-400',
-    markClass: 'bg-violet-200/80 text-lx-ink',
-    cardClass: 'border-violet-300/80 bg-violet-100/55',
+    markClass: 'bg-violet-200/85 text-slate-900 dark:bg-violet-400/30 dark:text-violet-50',
+    cardClass: 'border-violet-300/80 bg-violet-100/55 dark:border-violet-500/40 dark:bg-violet-500/15',
     pdfFillClass: 'bg-violet-300/45 border-violet-500/70',
   },
 ];
@@ -108,6 +108,10 @@ export interface HighlightSegment {
   highlight?: { id: string; color: string };
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function splitTextByHighlights(
   text: string,
   highlights: Array<{ id: string; quote: string; color: string }>
@@ -116,14 +120,24 @@ export function splitTextByHighlights(
 
   const matches: Array<{ start: number; end: number; id: string; color: string; len: number }> = [];
   for (const hl of highlights) {
-    const q = (hl.quote || '').trim();
-    if (q.length < 2) continue;
-    let searchFrom = 0;
-    while (searchFrom < text.length) {
-      const idx = text.indexOf(q, searchFrom);
-      if (idx === -1) break;
-      matches.push({ start: idx, end: idx + q.length, id: hl.id, color: hl.color, len: q.length });
-      searchFrom = idx + q.length;
+    const tokens = (hl.quote || '').trim().split(/\s+/).filter(Boolean);
+    const joinedLen = tokens.join(' ').length;
+    if (joinedLen < 2) continue;
+    const pattern = tokens.map(escapeRegExp).join('\\s+');
+    let rx: RegExp;
+    try {
+      rx = new RegExp(pattern, 'g');
+    } catch {
+      continue;
+    }
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(text)) !== null) {
+      if (m[0].length === 0) {
+        rx.lastIndex += 1;
+        continue;
+      }
+      matches.push({ start: m.index, end: m.index + m[0].length, id: hl.id, color: hl.color, len: m[0].length });
+      if (matches.length > 200) break;
     }
   }
 

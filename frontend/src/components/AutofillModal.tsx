@@ -15,7 +15,8 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import { api, safeAssetUrl, triggerTicketDownload } from '../api';
+import { api, triggerTicketDownload } from '../api';
+import { AuthImg } from './ui/AuthImg';
 import {
   createYearlyDepartmentEntry,
   hasSavedProfile,
@@ -77,6 +78,10 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
     setProfile(p);
     setDraft(buildInitialDraft(form, p, churchName));
     setBodyText('');
+    setAiPrompt('');
+    setError('');
+    setStatusNotice('');
+    setPreviewTab('draft');
     setImgError(false);
   }, [form, churchName]);
 
@@ -579,6 +584,16 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
                     className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
                   />
                 </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[11.5px] font-medium text-lx-muted">수신처</label>
+                  <input
+                    type="text"
+                    value={draft.recipient_line}
+                    onChange={(e) => setDraft({ ...draft, recipient_line: e.target.value })}
+                    placeholder="예: 목포사랑의교회 당회장 귀하"
+                    className="w-full rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs text-lx-ink lx-focus-ring focus:border-lx-accent"
+                  />
+                </div>
               </div>
 
               <div>
@@ -731,8 +746,8 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
             ) : (
               <div className="mx-auto w-full max-w-[560px] rounded-xl border border-black/[0.08] bg-white p-3 shadow-xs">
                 {!imgError ? (
-                  <img
-                    src={safeAssetUrl(`/api/documents/${encodeURIComponent(form.doc_id)}/page/${form.page_start}.png?dpi=160`)}
+                  <AuthImg
+                    src={`/api/documents/${encodeURIComponent(form.doc_id)}/page/${form.page_start}.png?dpi=160`}
                     alt={`${form.title} 원본 페이지`}
                     onError={() => setImgError(true)}
                     className="w-full rounded border border-black/[0.06] bg-white"
@@ -749,6 +764,25 @@ export const AutofillModal: React.FC<Props> = ({ form, churchName, onClose }) =>
         </div>
 
         {/* Sticky Studio Footer */}
+        {(statusNotice || error) && (
+          <div className="border-t border-black/[0.06] bg-white px-4 py-2 sm:px-5">
+            {error ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11.5px] font-medium text-red-700">
+                <span>{error}</span>
+                <button type="button" onClick={() => setError('')} aria-label="오류 닫기" className="shrink-0">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11.5px] font-medium text-emerald-800">
+                <span>{statusNotice}</span>
+                <button type="button" onClick={() => setStatusNotice('')} aria-label="알림 닫기" className="shrink-0">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.07] bg-white px-4 py-3 sm:px-5">
           <span className="text-[11.5px] text-lx-muted">
             미리보기에 표시된 내용 그대로 깔끔한 A4 맑은 고딕 Word(.docx) 파일로 저장됩니다

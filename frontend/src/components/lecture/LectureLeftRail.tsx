@@ -148,7 +148,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
               <button
                 type="button"
                 onClick={onOpenNewSeries}
-                className="flex flex-1 items-center justify-center gap-1 rounded-[6px] border border-lx-border-strong bg-white px-2 py-1.5 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover border-lx-border bg-lx-surface text-lx-ink"
+                className="flex flex-1 items-center justify-center gap-1 rounded-[6px] border border-lx-border bg-lx-surface px-2 py-1.5 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover"
               >
                 <Plus className="h-3.5 w-3.5" /> 새 시리즈
               </button>
@@ -177,8 +177,8 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                           onClick={() => onSelectCourse(c.id)}
                           className={`group flex cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 transition ${
                             activeCourseId === c.id
-                              ? 'bg-white shadow-sm ring-1 ring-lx-border bg-lx-surface ring-lx-border'
-                              : 'hover:bg-lx-hover dark:hover:bg-white/6'
+                              ? 'bg-lx-surface shadow-sm ring-1 ring-lx-border'
+                              : 'hover:bg-lx-hover'
                           }`}
                         >
                           <div className="min-w-0">
@@ -231,8 +231,8 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                           onClick={() => onSelectPlan(p.id)}
                           className={`group flex cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 transition ${
                             activePlanId === p.id && !activeCourseId
-                              ? 'bg-white shadow-sm ring-1 ring-lx-border bg-lx-surface ring-lx-border'
-                              : 'hover:bg-lx-hover dark:hover:bg-white/6'
+                              ? 'bg-lx-surface shadow-sm ring-1 ring-lx-border'
+                              : 'hover:bg-lx-hover'
                           }`}
                         >
                           <div className="min-w-0 flex-1 pr-1">
@@ -378,7 +378,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
               <select
                 value={selectedFolderId}
                 onChange={(e) => onSelectFolderId(e.target.value)}
-                className="w-full rounded-[6px] border border-lx-border bg-white px-2 py-1 text-[12px] text-lx-ink lx-focus-ring dark:border-white/12 bg-lx-surface text-lx-ink"
+                className="w-full rounded-[6px] border border-lx-border bg-lx-surface px-2 py-1 text-[12px] text-lx-ink lx-focus-ring"
               >
                 <option value="">전체 서고 ({totalBookCount}권)</option>
                 {folders.map((f) => (
@@ -419,7 +419,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                 ))}
               </div>
               {showBindPicker && (
-                <div className="mt-2 max-h-44 overflow-y-auto rounded-[6px] border border-lx-border bg-white p-1.5 dark:border-white/12 bg-lx-subtle">
+                <div className="mt-2 max-h-44 overflow-y-auto rounded-[6px] border border-lx-border bg-lx-subtle p-1.5">
                   {books.map((b) => (
                     <label
                       key={b.doc_id}
@@ -456,8 +456,9 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                   </button>
                   <button
                     type="button"
+                    disabled={!blueprint}
                     onClick={onOpenTocEditor}
-                    className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-lx-muted hover:underline text-lx-muted"
+                    className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-lx-muted hover:underline disabled:opacity-40"
                   >
                     <Settings2 className="h-3 w-3" /> 보정
                   </button>
@@ -473,8 +474,8 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                       onClick={() => onJumpToChapter(ch.page_start, activeBookId)}
                       className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left text-[12px] transition ${
                         isActive
-                          ? 'bg-white font-semibold text-lx-ink shadow-sm bg-lx-surface text-lx-ink'
-                          : 'text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink text-lx-muted dark:hover:bg-white/6'
+                          ? 'bg-lx-surface font-semibold text-lx-ink shadow-sm'
+                          : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
                       }`}
                     >
                       <span className="truncate">

@@ -244,7 +244,7 @@ PPT_THEMES: dict[str, dict[str, str]] = {
 THEME_LAYOUT_BLUEPRINTS: dict[str, dict[str, list[str]]] = {
     "sanctuary_parchment": {
         "short": ["pull_quote", "contrast_duet", "hierarchy_tree"],
-        "medium": ["pull_quote", "hierarchy_tree", "asymmetric_split", "contrast_duet", "comparison_matrix", "section_breather"],
+        "medium": ["pull_quote", "hierarchy_tree", "asymmetric_split", "image_spotlight", "comparison_matrix", "section_breather"],
         "long": ["pull_quote", "hierarchy_tree", "asymmetric_split", "contrast_duet", "image_spotlight", "comparison_matrix", "process_rail", "section_breather", "stat_trio"],
     },
     "keynote_ivory": {
@@ -254,22 +254,22 @@ THEME_LAYOUT_BLUEPRINTS: dict[str, dict[str, list[str]]] = {
     },
     "dark_keynote": {
         "short": ["hero_metric", "image_spotlight", "stat_trio"],
-        "medium": ["hero_metric", "stat_trio", "image_spotlight", "section_breather", "pull_quote", "decision_flow"],
+        "medium": ["hero_metric", "stat_trio", "image_spotlight", "section_breather", "comparison_matrix", "pull_quote"],
         "long": ["hero_metric", "image_spotlight", "stat_trio", "section_breather", "visual_bar_chart", "donut_composition", "pull_quote", "decision_flow", "contrast_duet"],
     },
     "executive_navy": {
         "short": ["stat_trio", "comparison_matrix", "visual_bar_chart"],
-        "medium": ["stat_trio", "comparison_matrix", "visual_bar_chart", "donut_composition", "decision_flow", "quadrant_matrix"],
+        "medium": ["stat_trio", "comparison_matrix", "visual_bar_chart", "donut_composition", "decision_flow", "image_spotlight"],
         "long": ["stat_trio", "comparison_matrix", "visual_bar_chart", "donut_composition", "hierarchy_tree", "decision_flow", "quadrant_matrix", "process_rail", "image_spotlight"],
     },
     "kinfolk_sage": {
         "short": ["image_spotlight", "pull_quote", "process_rail"],
-        "medium": ["image_spotlight", "pull_quote", "section_breather", "asymmetric_split", "contrast_duet", "process_rail"],
+        "medium": ["image_spotlight", "pull_quote", "section_breather", "asymmetric_split", "comparison_matrix", "process_rail"],
         "long": ["image_spotlight", "pull_quote", "section_breather", "asymmetric_split", "contrast_duet", "process_rail", "donut_composition", "hierarchy_tree", "comparison_matrix"],
     },
     "swiss_vermilion": {
         "short": ["quadrant_matrix", "process_rail", "hero_metric"],
-        "medium": ["quadrant_matrix", "process_rail", "hero_metric", "comparison_matrix", "hierarchy_tree", "visual_bar_chart"],
+        "medium": ["quadrant_matrix", "process_rail", "hero_metric", "comparison_matrix", "hierarchy_tree", "image_spotlight"],
         "long": ["quadrant_matrix", "process_rail", "hero_metric", "comparison_matrix", "hierarchy_tree", "visual_bar_chart", "donut_composition", "decision_flow", "image_spotlight"],
     },
 }
@@ -924,6 +924,7 @@ def build_flagship_deck(
 
     o = opts or {}
     req_theme = str(o.get("format_id") or "").strip()
+    format_explicit = bool(o.get("format_explicit")) if "format_explicit" in o else bool(req_theme)
     tone = str(o.get("tone") or "정중한 공식체")
     length = str(o.get("length") or "기본값")
     scale = "short" if length == "간결" else ("long" if length == "상세" else "medium")
@@ -937,7 +938,7 @@ def build_flagship_deck(
     combined_text = " ".join(c.get("content") or "" for c in chunks[:14])
     archetype = detect_deck_archetype(combined_text, topic, [str(d.get("category") or "") for d in docs])
 
-    theme_id = req_theme if req_theme in PPT_THEMES else archetype["default_theme"]
+    theme_id = req_theme if (format_explicit and req_theme in PPT_THEMES) else archetype["default_theme"]
     theme = PPT_THEMES[theme_id]
 
     max_cites = 12 if scale == "long" else (8 if scale == "short" else 10)
@@ -1290,7 +1291,7 @@ def build_flagship_deck(
 
     # Theme-driven structural rhythm when user explicitly picks a presentation style
     arch_id = archetype["id"]
-    if req_theme in THEME_LAYOUT_BLUEPRINTS:
+    if format_explicit and req_theme in THEME_LAYOUT_BLUEPRINTS:
         seq = THEME_LAYOUT_BLUEPRINTS[req_theme][scale]
         for sidx, lkey in enumerate(seq, 1):
             bfn = _builder_map.get(lkey, _mk_asymmetric_slide)

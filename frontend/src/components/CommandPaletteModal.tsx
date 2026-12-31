@@ -116,12 +116,13 @@ export const CommandPaletteModal: React.FC<Props> = ({
   }, [isDark, query]);
 
   const flatItems = useMemo<FlatItem[]>(() => {
-    if (!res) return [];
     const out: FlatItem[] = [];
-    for (const d of res.documents) out.push({ kind: 'doc', key: `doc:${d.id}`, item: d });
-    for (const f of res.forms) out.push({ kind: 'form', key: `form:${f.id}`, item: f });
-    for (const s of res.sessions) out.push({ kind: 'session', key: `sess:${s.id}`, item: s });
-    for (const b of res.boards) out.push({ kind: 'board', key: `board:${b.id}`, item: b });
+    if (res) {
+      for (const d of res.documents) out.push({ kind: 'doc', key: `doc:${d.id}`, item: d });
+      for (const f of res.forms) out.push({ kind: 'form', key: `form:${f.id}`, item: f });
+      for (const s of res.sessions) out.push({ kind: 'session', key: `sess:${s.id}`, item: s });
+      for (const b of res.boards) out.push({ kind: 'board', key: `board:${b.id}`, item: b });
+    }
     return out;
   }, [res]);
 
@@ -153,16 +154,21 @@ export const CommandPaletteModal: React.FC<Props> = ({
         e.preventDefault();
         setActiveIndex((idx) => (idx - 1 + flatItems.length) % flatItems.length);
       } else if (e.key === 'Enter') {
+        if (loading) return;
         const current = flatItems[activeIndex];
         if (current) {
           e.preventDefault();
           triggerFlatItem(current);
+        } else if (quickActions.length > 0 && query.trim()) {
+          e.preventDefault();
+          onQuickAction(quickActions[0].id);
+          onClose();
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, flatItems, activeIndex]);
+  }, [onClose, flatItems, activeIndex, loading, quickActions, query, onQuickAction]);
 
   const hasAny = flatItems.length > 0;
   let runningIdx = 0;

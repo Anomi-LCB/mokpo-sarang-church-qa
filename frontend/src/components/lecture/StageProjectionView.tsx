@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Maximize2, Minimize2, Moon, Sun } from 'lucide-react';
 import { api, authHeaders } from '../../api';
 import type { LecternBroadcastState, LectureBlock, LecturePlan } from '../../types';
+import { AuthImg } from '../ui/AuthImg';
 
 interface Props {
   planId: string;
@@ -141,6 +142,9 @@ export const StageProjectionView: React.FC<Props> = ({ planId }) => {
         else void document.documentElement.requestFullscreen?.().catch(() => {});
       } else if (e.key.toLowerCase() === 'b') {
         setBlackScreen((v) => !v);
+      } else if (e.key === 'Escape') {
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        else if (blackScreen) setBlackScreen(false);
       }
     };
     document.addEventListener('fullscreenchange', onFs);
@@ -149,7 +153,7 @@ export const StageProjectionView: React.FC<Props> = ({ planId }) => {
       document.removeEventListener('fullscreenchange', onFs);
       window.removeEventListener('keydown', onKey);
     };
-  }, []);
+  }, [blackScreen]);
 
   if (blackScreen) {
     return (
@@ -222,6 +226,18 @@ export const StageProjectionView: React.FC<Props> = ({ planId }) => {
               <blockquote className="border-l-4 border-current/50 pl-6 font-serif text-2xl leading-relaxed opacity-90 sm:text-3xl">
                 “{curBlock.quote}”
               </blockquote>
+            )}
+            {curBlock.image_url && (
+              <div className="flex flex-col items-center gap-2">
+                <AuthImg
+                  src={curBlock.image_url}
+                  alt={curBlock.image_caption || curBlock.title || '강의 이미지'}
+                  className="max-h-[42vh] rounded-xl object-contain shadow-xl"
+                />
+                {curBlock.image_caption && (
+                  <p className="text-base opacity-70">{curBlock.image_caption}</p>
+                )}
+              </div>
             )}
             {curBlock.body && (
               <p className="whitespace-pre-wrap text-xl leading-[1.7] opacity-85 sm:text-2xl">

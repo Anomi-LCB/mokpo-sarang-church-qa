@@ -150,7 +150,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
       ) : (
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
         {/* Focused Block AI Co-Author */}
-        <div className="rounded-[8px] border border-lx-border bg-white p-2.5 dark:border-white/10 bg-lx-subtle">
+        <div className="rounded-[8px] border border-lx-border bg-lx-subtle p-2.5">
           <div className="text-[11.5px] font-semibold text-lx-faint">현재 선택된 블록</div>
           <div className="mt-0.5 truncate text-[12.5px] font-bold text-lx-ink">
             {focusedBlock ? focusedBlock.title || '(제목 없음)' : '블록을 선택하세요'}
@@ -183,7 +183,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                   value={customPrompt}
                   onChange={(e) => setCustomPrompt(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && customPrompt.trim()) {
+                    if (e.key === 'Enter' && customPrompt.trim() && !aiBusy) {
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       onTriggerBlockAi(focusedBlock.id, 'custom', customPrompt.trim());
                       setCustomPrompt('');
@@ -219,8 +219,8 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               }}
               className={`flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[11.5px] font-semibold transition ${
                 searchMode === 'cross'
-                  ? 'bg-white text-lx-ink shadow-xs bg-lx-canvas text-lx-ink'
-                  : 'text-lx-muted hover:text-lx-ink text-lx-muted'
+                  ? 'bg-lx-canvas text-lx-ink shadow-xs'
+                  : 'text-lx-muted hover:text-lx-ink'
               }`}
             >
               <Search className="h-3 w-3" />
@@ -234,8 +234,8 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               }}
               className={`flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[11.5px] font-semibold transition ${
                 searchMode === 'scripture'
-                  ? 'bg-white text-lx-ink shadow-xs bg-lx-canvas text-lx-ink'
-                  : 'text-lx-muted hover:text-lx-ink text-lx-muted'
+                  ? 'bg-lx-canvas text-lx-ink shadow-xs'
+                  : 'text-lx-muted hover:text-lx-ink'
               }`}
             >
               <BookOpen className="h-3 w-3" />
@@ -271,7 +271,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                     ? '예: 요 3:16, 시편 23:1-6, 창 1장'
                     : '키워드·성경구절 검색...'
                 }
-                className="h-8 w-full rounded-[6px] border border-lx-border bg-white pl-7 pr-2 text-[12px] lx-focus-ring dark:border-white/12 bg-lx-subtle"
+                className="h-8 w-full rounded-[6px] border border-lx-border bg-lx-subtle pl-7 pr-2 text-[12px] lx-focus-ring"
               />
             </div>
             <button
@@ -305,7 +305,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               {(scriptureRes?.hits || []).map((h, i) => (
                 <div
                   key={`${h.doc_id}-${h.page_start}-${i}`}
-                  className="rounded-[8px] border border-lx-border bg-white p-2.5 dark:border-white/10 bg-lx-subtle"
+                  className="rounded-[8px] border border-lx-border bg-lx-subtle p-2.5"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <button
@@ -366,7 +366,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
               {hits.map((h, i) => (
                 <div
                   key={`${h.doc_id}-${h.page}-${i}`}
-                  className="rounded-[8px] border border-lx-border bg-white p-2.5 dark:border-white/10 bg-lx-subtle"
+                  className="rounded-[8px] border border-lx-border bg-lx-subtle p-2.5"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <button

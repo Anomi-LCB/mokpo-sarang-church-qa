@@ -14,15 +14,17 @@ const fmtBytes = (b?: number) => {
 
 export const SmartVaultCard: React.FC = () => {
   const [status, setStatus] = useState<VaultStatus | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const res = await api.getSmartVaultStatus();
       setStatus(res);
-    } catch {
-      /* ignore older backends */
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : '스마트 볼트 상태를 불러오지 못했습니다.');
     }
   }, []);
 
@@ -111,10 +113,22 @@ export const SmartVaultCard: React.FC = () => {
         </button>
       </div>
 
-      {status && (
+      {loadError && !status ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-[11.5px] text-lx-danger-ink">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="chip-nowrap rounded border border-lx-danger-ink/30 bg-lx-surface px-2 py-0.5 font-semibold hover:bg-lx-hover"
+          >
+            다시 시도
+          </button>
+        </div>
+      ) : status ? (
+        <>
         <div className="grid grid-cols-2 gap-2 text-[11.5px]">
           <div className="rounded-lg bg-lx-subtle px-3 py-2">
-            <span className="text-lx-muted">CAS 중복 제거 절감</span>
+            <span className="text-lx-muted">중복 파일 정리 절감</span>
             <p className="mt-0.5 font-semibold tabular-nums text-lx-ink">
               {fmtBytes(status.cas_saved_bytes)}{' '}
               <span className="font-normal text-lx-muted">({status.cas_blobs_count} 블롭)</span>
@@ -150,13 +164,12 @@ export const SmartVaultCard: React.FC = () => {
             </p>
           </div>
         </div>
-      )}
 
       <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-black/[0.06] pt-2.5 text-[11.5px] text-lx-ink-2">
         <label className="inline-flex cursor-pointer items-center gap-1.5">
           <input
             type="checkbox"
-            checked={Boolean(pol.strict_lossless ?? true)}
+            checked={Boolean(pol.strict_lossless)}
             disabled={busy}
             onChange={(e) => void togglePolicy('strict_lossless', e.target.checked)}
           />
@@ -165,16 +178,16 @@ export const SmartVaultCard: React.FC = () => {
         <label className="inline-flex cursor-pointer items-center gap-1.5">
           <input
             type="checkbox"
-            checked={Boolean(pol.cas_dedup_enabled ?? true)}
+            checked={Boolean(pol.cas_dedup_enabled)}
             disabled={busy}
             onChange={(e) => void togglePolicy('cas_dedup_enabled', e.target.checked)}
           />
-          <span>CAS 중복 제거</span>
+          <span>중복 파일 자동 제거</span>
         </label>
         <label className="inline-flex cursor-pointer items-center gap-1.5">
           <input
             type="checkbox"
-            checked={Boolean(pol.auto_optimize_enabled ?? true)}
+            checked={Boolean(pol.auto_optimize_enabled)}
             disabled={busy}
             onChange={(e) => void togglePolicy('auto_optimize_enabled', e.target.checked)}
           />
@@ -183,13 +196,17 @@ export const SmartVaultCard: React.FC = () => {
         <label className="inline-flex cursor-pointer items-center gap-1.5">
           <input
             type="checkbox"
-            checked={Boolean(pol.auto_mirror_on_optimize ?? true)}
+            checked={Boolean(pol.auto_mirror_on_optimize)}
             disabled={busy}
             onChange={(e) => void togglePolicy('auto_mirror_on_optimize', e.target.checked)}
           />
           <span>최적화 후 클라우드 미러</span>
         </label>
       </div>
+        </>
+      ) : (
+        <p className="text-[11.5px] text-lx-muted">볼트 상태를 불러오는 중...</p>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <button

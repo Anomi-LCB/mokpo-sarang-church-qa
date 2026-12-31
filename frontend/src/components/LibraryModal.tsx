@@ -151,7 +151,7 @@ export const LibraryModal: React.FC<Props> = ({
             error: st.error || '',
             results,
           });
-          if (st.status === 'done' || st.status === 'error') {
+          if (st.status === 'done' || st.status === 'error' || st.status === 'cancelled' || st.status === 'interrupted') {
             if (results.some((r) => r.status === 'ok')) {
               onRefresh();
             }
@@ -279,8 +279,8 @@ export const LibraryModal: React.FC<Props> = ({
     try {
       await api.dismissPendingPdfPacks();
       setCatalogData((prev) => (prev ? { ...prev, pending_installer_request: null } : prev));
-    } catch {
-      // ignore
+    } catch (e) {
+      setCatalogError(e instanceof Error ? e.message : '요청 안내를 닫지 못했습니다.');
     }
   };
 
@@ -377,6 +377,7 @@ export const LibraryModal: React.FC<Props> = ({
   }, [packJob.results]);
 
   return (
+    <>
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
       onClick={() => {
@@ -409,9 +410,10 @@ export const LibraryModal: React.FC<Props> = ({
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              disabled={packJob.running || pubBusy}
               onClick={onClose}
               aria-label="닫기"
-              className="rounded-md p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+              className="rounded-md p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
             >
               <X className="h-4 w-4" />
             </button>
@@ -996,6 +998,7 @@ export const LibraryModal: React.FC<Props> = ({
           </div>
         )}
       </div>
+    </div>
 
       <Suspense fallback={null}>
         {updateTarget && (
@@ -1036,6 +1039,6 @@ export const LibraryModal: React.FC<Props> = ({
         onCancel={() => setDeleteHostedTarget(null)}
         onConfirm={confirmDeleteHosted}
       />
-    </div>
+    </>
   );
 };

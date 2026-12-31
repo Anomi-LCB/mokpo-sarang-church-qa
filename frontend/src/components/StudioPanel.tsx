@@ -73,22 +73,49 @@ export const StudioPanel: React.FC<Props> = memo(({
   const [activeArtifact, setActiveArtifact] = useState<StudioArtifactDetail | null>(null);
   const [customizeType, setCustomizeType] = useState<StudioArtifactType | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string>('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
+  const [generateError, setGenerateError] = useState('');
 
   const loadList = useCallback(async () => {
     if (!notebookId) return;
     try {
       const res = await api.listStudioArtifacts(notebookId);
       setItems(res.items || []);
-    } catch {
-      /* ignore transient fetch errors */
+    } catch (err) {
+      setNotice({
+        text: err instanceof Error ? err.message : '생성된 자료 목록을 불러오지 못했습니다.',
+        tone: 'error',
+      });
     }
   }, [notebookId]);
 
   useEffect(() => {
     setTypeFilter('all');
+    setConfirmDeleteId('');
+    setNotice(null);
+    setGenerateError('');
+    setTopic('');
+    setActiveArtifact(null);
+    setCustomizeType(null);
     void loadList();
   }, [loadList]);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmDeleteId('');
+    };
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (!el?.closest('[data-studio-del-confirm="true"]')) setConfirmDeleteId('');
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
+  }, [confirmDeleteId]);
 
   useEffect(() => {
     if (typeFilter !== 'all' && items.length > 0 && !items.some((it) => it.artifact_type === typeFilter)) {
@@ -109,7 +136,8 @@ export const StudioPanel: React.FC<Props> = memo(({
     const ids = docIds && docIds.length > 0 ? docIds : selectedDocIds;
     if (ids.length === 0 || generatingType || batchBusy) return;
     setGeneratingType(atype);
-    setNotice('');
+    setNotice(null);
+    setGenerateError('');
     try {
       const res = await api.generateStudioArtifact({
         notebook_id: notebookId,
@@ -123,7 +151,9 @@ export const StudioPanel: React.FC<Props> = memo(({
       setActiveArtifact(res.artifact);
       await loadList();
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : '자료 생성 실패');
+      const msg = err instanceof Error ? err.message : '자료 생성 실패';
+      setGenerateError(msg);
+      setNotice({ text: msg, tone: 'error' });
     } finally {
       setGeneratingType('');
     }
@@ -132,7 +162,7 @@ export const StudioPanel: React.FC<Props> = memo(({
   const handleBatchPack = async () => {
     if (selectedDocIds.length === 0 || generatingType || batchBusy) return;
     setBatchBusy(true);
-    setNotice('');
+    setNotice(null);
     try {
       const res = await api.generateStudioBatch({
         notebook_id: notebookId,
@@ -143,10 +173,10 @@ export const StudioPanel: React.FC<Props> = memo(({
       await loadList();
       if (res.artifacts?.length) {
         setActiveArtifact(res.artifacts[0]);
-        setNotice(`4종 종합 팩(${res.artifacts.length}건)이 즉시 생성되었습니다.`);
+        setNotice({ text: `4종 종합 팩(${res.artifacts.length}건)이 즉시 생성되었습니다.`, tone: 'info' });
       }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : '팩 생성 실패');
+      setNotice({ text: err instanceof Error ? err.message : '팩 생성 실패', tone: 'error' });
     } finally {
       setBatchBusy(false);
     }
@@ -157,7 +187,7 @@ export const StudioPanel: React.FC<Props> = memo(({
       const res = await api.getStudioArtifact(id);
       setActiveArtifact(res.artifact);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : '자료를 불러오지 못했습니다.');
+      setNotice({ text: err instanceof Error ? err.message : '자료를 불러오지 못했습니다.', tone: 'error' });
     }
   };
 
@@ -165,8 +195,8 @@ export const StudioPanel: React.FC<Props> = memo(({
     try {
       await api.updateStudioArtifact(item.id, { pinned: !item.pinned });
       await loadList();
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setNotice({ text: err instanceof Error ? err.message : '고정 상태 변경 실패', tone: 'error' });
     }
   };
 
@@ -175,8 +205,8 @@ export const StudioPanel: React.FC<Props> = memo(({
       await api.deleteStudioArtifact(id);
       setConfirmDeleteId('');
       await loadList();
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setNotice({ text: err instanceof Error ? err.message : '자료 삭제 실패', tone: 'error' });
     }
   };
 
@@ -204,6 +234,12 @@ export const StudioPanel: React.FC<Props> = memo(({
           className="w-full rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[12px] text-lx-ink placeholder:text-lx-faint transition focus:border-lx-accent-border lx-focus-ring"
         />
 
+        {selectedDocIds.length === 0 && (
+          <p className="rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[11.5px] text-lx-muted">
+            좌측 [자료·대화]에서 문서를 1권 이상 체크하면 생성할 수 있습니다.
+          </p>
+        )}
+
         {/* 3x3 Clean One-Click Studio Grid */}
         <div className="grid grid-cols-3 gap-1.5">
           {STUDIO_CARDS.map(({ type, label, badge, icon: Icon }) => {
@@ -212,9 +248,18 @@ export const StudioPanel: React.FC<Props> = memo(({
               <button
                 key={type}
                 type="button"
-                title={badge ? `${label} (${badge})` : label}
+                title={
+                  selectedDocIds.length === 0
+                    ? '좌측에서 문서를 1권 이상 선택해 주세요'
+                    : badge
+                      ? `${label} (${badge})`
+                      : label
+                }
                 disabled={selectedDocIds.length === 0 || Boolean(generatingType) || batchBusy}
-                onClick={() => setCustomizeType(type)}
+                onClick={() => {
+                  setGenerateError('');
+                  setCustomizeType(type);
+                }}
                 className="lx-focus-ring group flex flex-col items-center justify-center gap-1.5 rounded-xl border border-lx-border bg-lx-elevated px-2 py-2.5 text-center transition hover:border-lx-accent-border hover:bg-lx-accent-soft/40 disabled:opacity-45"
               >
                 {busy ? (
@@ -241,9 +286,23 @@ export const StudioPanel: React.FC<Props> = memo(({
         </button>
 
         {notice && (
-          <p className="rounded-lg bg-lx-accent-soft px-2.5 py-1.5 text-[11.5px] font-medium text-lx-accent">
-            {notice}
-          </p>
+          <div
+            className={`flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium ${
+              notice.tone === 'error'
+                ? 'bg-lx-danger-bg text-lx-danger-ink'
+                : 'bg-lx-accent-soft text-lx-accent'
+            }`}
+          >
+            <span className="min-w-0 flex-1">{notice.text}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="알림 닫기"
+              className="shrink-0 opacity-75 hover:opacity-100"
+            >
+              ×
+            </button>
+          </div>
         )}
       </div>
 
@@ -320,13 +379,22 @@ export const StudioPanel: React.FC<Props> = memo(({
                       {it.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
                     </button>
                     {confirmDeleteId === it.id ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(it.id)}
-                        className="chip-nowrap rounded bg-lx-danger-bg px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-danger-ink"
-                      >
-                        삭제확인
-                      </button>
+                      <span data-studio-del-confirm="true" className="inline-flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(it.id)}
+                          className="chip-nowrap rounded bg-lx-danger-bg px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-danger-ink"
+                        >
+                          삭제확인
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId('')}
+                          className="chip-nowrap rounded px-1 py-0.5 text-[11.5px] text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+                        >
+                          취소
+                        </button>
+                      </span>
                     ) : (
                       <button
                         type="button"
@@ -358,8 +426,12 @@ export const StudioPanel: React.FC<Props> = memo(({
             initialDocIds={selectedDocIds}
             initialTopic={topic}
             busy={generatingType === customizeType}
+            error={generateError}
             onClose={() => {
-              if (!generatingType) setCustomizeType(null);
+              if (!generatingType) {
+                setGenerateError('');
+                setCustomizeType(null);
+              }
             }}
             onGenerate={(docIds, opts) => void handleGenerate(customizeType, docIds, opts)}
           />

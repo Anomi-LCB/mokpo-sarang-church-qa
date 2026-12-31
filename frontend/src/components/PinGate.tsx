@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Delete, KeyRound, Lock, QrCode, User, WifiOff } from 'lucide-react';
+import { Delete, Eye, EyeOff, KeyRound, Lock, QrCode, Server, User, WifiOff } from 'lucide-react';
 import { api } from '../api';
 import { LexiaLogo } from './LexiaLogo';
 
@@ -17,6 +17,7 @@ export const PinGate: React.FC<Props> = ({ hasOfflineCache = false, onEnterOffli
   const [deviceName, setDeviceName] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showPin, setShowPin] = useState(false);
 
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -43,8 +44,11 @@ export const PinGate: React.FC<Props> = ({ hasOfflineCache = false, onEnterOffli
       const res = await api.login(pin.trim(), label.trim());
       onSuccess(res.role, res.label, res.owner_id, res.is_default_pin);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
-      setPin('');
+      const msg = err instanceof Error ? err.message : '로그인에 실패했습니다.';
+      setError(msg);
+      if (msg.includes('PIN') || msg.includes('비밀번호') || msg.includes('일치') || msg.includes('401')) {
+        setPin('');
+      }
     } finally {
       setLoading(false);
     }
@@ -151,17 +155,27 @@ export const PinGate: React.FC<Props> = ({ hasOfflineCache = false, onEnterOffli
                   <KeyRound className="h-3.5 w-3.5 text-lx-faint" />
                   <span>PIN 또는 비밀번호</span>
                 </label>
-                <input
-                  type="password"
-                  value={pin}
-                  onChange={(e) => {
-                    setPin(e.target.value);
-                    setError('');
-                  }}
-                  placeholder="PIN / 비밀번호 입력"
-                  autoFocus
-                  className="lx-focus-ring w-full rounded-xl border border-lx-border-strong bg-lx-surface px-3.5 py-2.5 text-center text-base font-semibold tracking-[0.25em] text-lx-ink focus:border-lx-accent-border"
-                />
+                <div className="relative">
+                  <input
+                    type={showPin ? 'text' : 'password'}
+                    value={pin}
+                    onChange={(e) => {
+                      setPin(e.target.value);
+                      setError('');
+                    }}
+                    placeholder="PIN / 비밀번호 입력"
+                    autoFocus
+                    className="lx-focus-ring w-full rounded-xl border border-lx-border-strong bg-lx-surface px-10 py-2.5 text-center text-base font-semibold tracking-[0.25em] text-lx-ink focus:border-lx-accent-border"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPin((v) => !v)}
+                    aria-label={showPin ? '비밀번호 숨기기' : '비밀번호 보기'}
+                    className="lx-focus-ring absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-lx-muted hover:text-lx-ink"
+                  >
+                    {showPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-1.5 pt-0.5">
@@ -226,6 +240,20 @@ export const PinGate: React.FC<Props> = ({ hasOfflineCache = false, onEnterOffli
               <span>저장된 오프라인 자료로 바로 검색</span>
             </button>
           )}
+
+          {typeof window !== 'undefined' &&
+            Boolean((window as unknown as { AndroidApp?: { openServerSettings?: () => void } }).AndroidApp?.openServerSettings) && (
+              <button
+                type="button"
+                onClick={() =>
+                  (window as unknown as { AndroidApp?: { openServerSettings?: () => void } }).AndroidApp?.openServerSettings?.()
+                }
+                className="chip-nowrap flex w-full items-center justify-center gap-1.5 rounded-xl border border-lx-border bg-transparent py-2 text-xs font-medium text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
+              >
+                <Server className="h-3.5 w-3.5" />
+                <span>서버 주소 변경</span>
+              </button>
+            )}
         </form>
       </div>
     </div>

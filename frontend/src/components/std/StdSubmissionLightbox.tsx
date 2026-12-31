@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Download, X } from 'lucide-react';
-import { safeAssetUrl, triggerTicketDownload } from '../../api';
+import { triggerTicketDownload } from '../../api';
 import type { StdSubmission } from '../../types';
+import { AuthImg } from '../ui/AuthImg';
 import { formatFileSize } from './stdHelpers';
 
 interface StdSubmissionLightboxProps {
@@ -13,6 +14,14 @@ export const StdSubmissionLightbox: React.FC<StdSubmissionLightboxProps> = ({
   submission,
   onClose,
 }) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
@@ -61,8 +70,8 @@ export const StdSubmissionLightbox: React.FC<StdSubmissionLightboxProps> = ({
         </div>
         <div className="grid flex-1 grid-cols-1 overflow-y-auto md:grid-cols-12">
           <div className="flex items-center justify-center bg-lx-subtle p-4 md:col-span-8">
-            <img
-              src={safeAssetUrl(`/api/std/submissions/${encodeURIComponent(submission.id)}/file`)}
+            <AuthImg
+              src={`/api/std/submissions/${encodeURIComponent(submission.id)}/file`}
               alt={submission.title}
               className="max-h-[68dvh] max-w-full rounded-lg border border-black/[0.08] bg-white object-contain shadow-sm"
             />

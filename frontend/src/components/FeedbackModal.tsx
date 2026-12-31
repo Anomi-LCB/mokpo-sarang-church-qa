@@ -80,11 +80,11 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busy) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [busy, onClose]);
 
   return (
     <div
@@ -92,7 +92,7 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
       aria-modal="true"
       aria-label="버그 및 개선 제보"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
-      onClick={onClose}
+      onClick={() => { if (!busy) onClose(); }}
     >
       <div
         className="modal-enter w-full max-w-[480px] overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
@@ -107,9 +107,10 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1 text-lx-muted hover:bg-black/[0.05] hover:text-lx-ink"
+            className="rounded-lg p-1 text-lx-muted hover:bg-black/[0.05] hover:text-lx-ink disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -212,10 +213,16 @@ export const FeedbackModal: React.FC<Props> = ({ contextInfo, isOfflineMode = fa
               </button>
 
               <div className="flex items-center gap-2">
+                {!isOfflineMode && (title.trim().length < 2 || description.trim().length < 4) && (
+                  <span className="hidden text-[11.5px] text-lx-faint sm:inline">
+                    제목 2자·내용 4자 이상
+                  </span>
+                )}
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={onClose}
-                  className="chip-nowrap rounded-lg px-3 py-2 text-xs font-medium text-lx-muted hover:bg-black/[0.04]"
+                  className="chip-nowrap rounded-lg px-3 py-2 text-xs font-medium text-lx-muted hover:bg-black/[0.04] disabled:opacity-40"
                 >
                   취소
                 </button>

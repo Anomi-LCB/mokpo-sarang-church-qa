@@ -320,6 +320,7 @@ interface StudioCustomizeModalProps {
   initialDocIds: string[];
   initialTopic: string;
   busy: boolean;
+  error?: string;
   onClose: () => void;
   onGenerate: (docIds: string[], options: StudioGenerateOptions) => void | Promise<void>;
 }
@@ -334,11 +335,14 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
   initialDocIds,
   initialTopic,
   busy,
+  error = '',
   onClose,
   onGenerate,
 }) => {
   const [meta, setMeta] = useState<StudioCustomizeMeta | null>(null);
   const [loading, setLoading] = useState(false);
+  const [metaError, setMetaError] = useState('');
+  const [metaReloadTick, setMetaReloadTick] = useState(0);
   const [formatId, setFormatId] = useState('');
   const [tone, setTone] = useState('정중한 공식체');
   const [length, setLength] = useState('기본값');
@@ -353,6 +357,7 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
     setSelectedIds(initialDocIds);
     setShowSources(false);
     setLoading(true);
+    setMetaError('');
     const req = planId
       ? api.lectureStudioCustomizeMeta(planId, artifactType)
       : api.getStudioCustomizeMeta(notebookId, artifactType, initialDocIds);
@@ -366,11 +371,12 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
         if (pre.length > 0) setSelectedIds(pre);
         setUseAi(Boolean(res.ai_status?.configured));
       })
-      .catch(() => {
+      .catch((err) => {
         setMeta(null);
+        setMetaError(err instanceof Error ? err.message : '맞춤설정을 불러오지 못했습니다.');
       })
       .finally(() => setLoading(false));
-  }, [open, notebookId, planId, artifactType]);
+  }, [open, notebookId, planId, artifactType, metaReloadTick]);
 
   useEffect(() => {
     if (!open) return;
@@ -439,11 +445,24 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
 
         {/* Body */}
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5 pt-2">
-          {loading || !meta ? (
+          {loading ? (
             <div className="space-y-4 py-4">
               <LxSkeleton className="h-24 w-full rounded-2xl" />
               <LxSkeleton className="h-10 w-72 rounded-full" />
               <LxSkeleton className="h-28 w-full rounded-2xl" />
+            </div>
+          ) : !meta ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-lx-border bg-lx-surface px-5 py-10 text-center">
+              <p className="text-[13px] font-semibold text-lx-danger-ink">
+                {metaError || '설정 정보를 불러오지 못했습니다. 오프라인이거나 서버 연결이 끊어졌을 수 있습니다.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setMetaReloadTick((t) => t + 1)}
+                className="lx-focus-ring rounded-lg border border-lx-border-strong bg-lx-elevated px-3.5 py-1.5 text-[12px] font-semibold text-lx-ink hover:bg-lx-hover"
+              >
+                다시 불러오기
+              </button>
             </div>
           ) : (
             <div className="space-y-5">
@@ -676,16 +695,29 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
           )}
         </div>
 
+        {error && (
+          <div className="shrink-0 border-t border-lx-danger-ink/25 bg-lx-danger-bg px-6 py-2 text-[12px] font-medium text-lx-danger-ink">
+            {error}
+          </div>
+        )}
+
         {/* Bottom Action Bar — AI Usage Meter & Generate Trigger */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-lx-border bg-lx-rail/70 px-6 py-3.5">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <label
-              title="연결된 AI 엔진으로 심층 생성합니다 (미연결 시 오프라인 정밀 엔진 자동 폴백)"
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-lx-ink-2"
+              title={
+                aiStatus?.configured
+                  ? '연결된 AI 엔진으로 심층 생성합니다 (실패 시 오프라인 정밀 엔진 자동 폴백)'
+                  : 'AI 미연결 — 무료 오프라인 정밀 엔진으로 생성됩니다 (설정에서 AI 연결 가능)'
+              }
+              className={`inline-flex shrink-0 items-center gap-1.5 text-[12px] font-semibold text-lx-ink-2 ${
+                aiStatus?.configured ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
+              }`}
             >
               <input
                 type="checkbox"
-                checked={useAi}
+                checked={useAi && Boolean(aiStatus?.configured)}
+                disabled={!aiStatus?.configured}
                 onChange={(e) => setUseAi(e.target.checked)}
                 className="accent-[var(--lx-accent)]"
               />
@@ -719,14 +751,21 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={busy || selectedIds.length === 0}
+              disabled={busy || loading || !meta || (!planId && selectedIds.length === 0)}
+              title={
+                loading || !meta
+                  ? '설정을 불러오는 중입니다'
+                  : !planId && selectedIds.length === 0
+                    ? '최소 1권 이상의 소스를 선택해 주세요'
+                    : undefined
+              }
               onClick={() =>
                 void onGenerate(selectedIds, {
                   format_id: formatId || undefined,
                   tone,
                   length,
                   focus_prompt: focusPrompt.trim() || undefined,
-                  use_ai: useAi,
+                  use_ai: useAi && Boolean(aiStatus?.configured),
                 })
               }
               className="lx-focus-ring inline-flex items-center gap-1.5 rounded-full bg-lx-ink px-5 py-2 text-[12.5px] font-bold text-lx-elevated transition hover:opacity-90 disabled:opacity-45"

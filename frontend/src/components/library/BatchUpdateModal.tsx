@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Loader2, Pencil, Upload, X } from 'lucide-react';
 import type { LibraryFolder } from '../../types';
 
@@ -67,6 +67,14 @@ export const BatchUpdateModal: React.FC<BatchUpdateModalProps> = ({
   onRunBatchUpdate,
   onClose,
 }) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !batchBusy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [batchBusy, onClose]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"

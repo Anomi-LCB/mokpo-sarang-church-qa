@@ -5,6 +5,19 @@ import { authHeaders } from '../../api';
 const MAX_BLOB_CACHE = 60;
 const blobUrlCache = new Map<string, string>();
 
+/** Revoke a single cached blob URL (e.g. right after deleting a visual asset). */
+export function evictAuthImgCache(src: string): void {
+  const prev = blobUrlCache.get(src);
+  if (prev) {
+    try {
+      URL.revokeObjectURL(prev);
+    } catch {
+      // ignore
+    }
+    blobUrlCache.delete(src);
+  }
+}
+
 /** Revoke all cached blob URLs (call on logout to prevent memory retention). */
 export function clearAuthImgCache(): void {
   for (const url of blobUrlCache.values()) {
@@ -68,6 +81,16 @@ export const AuthImg: React.FC<AuthImgProps> = ({
   });
   const [failed, setFailed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+
+  useEffect(() => {
+    setRetryTick(0);
+    setFailed(false);
+    if (!isApiPath) {
+      setResolved(src);
+      return;
+    }
+    setResolved(blobUrlCache.get(src) || '');
+  }, [src, isApiPath]);
 
   useEffect(() => {
     if (!isApiPath) {

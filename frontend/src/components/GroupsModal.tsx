@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, copyTextSafe } from '../api';
 import { ConfirmModal } from './ConfirmModal';
 import { LxSkeleton } from './ui/LxPrimitives';
 import type { CollabGroup, MemberDirectoryItem } from '../types';
@@ -55,6 +55,13 @@ export const GroupsModal: React.FC<Props> = ({
   const [inviteSelectMap, setInviteSelectMap] = useState<Record<string, string>>({});
   const [qrMap, setQrMap] = useState<Record<string, { join_url: string; qr_data_url: string }>>({});
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone: 'warning' | 'danger';
+    action: () => Promise<void>;
+  } | null>(null);
 
   // Personal Recovery Code
   const [newRecovery, setNewRecovery] = useState('');
@@ -85,9 +92,14 @@ export const GroupsModal: React.FC<Props> = ({
   }, []);
 
   const copyText = (key: string, val: string) => {
-    navigator.clipboard?.writeText(val).catch(() => {});
-    setCopiedId(key);
-    setTimeout(() => setCopiedId(''), 1800);
+    void copyTextSafe(val).then((ok) => {
+      if (ok) {
+        setCopiedId(key);
+        setTimeout(() => setCopiedId(''), 1800);
+      } else {
+        setErr('클립보드 복사에 실패했습니다. 직접 선택해 복사해 주세요.');
+      }
+    });
   };
 
   const handleJoin = async (e: React.FormEvent) => {
@@ -223,6 +235,7 @@ export const GroupsModal: React.FC<Props> = ({
   }, [onClose]);
 
   return (
+    <>
     <div
       role="dialog"
       aria-modal="true"
@@ -448,7 +461,28 @@ export const GroupsModal: React.FC<Props> = ({
                                   type="button"
                                   disabled={busy}
                                   onClick={() =>
-                                    void api.regenerateGroupCode(g.id).then(() => loadAll())
+                                    setConfirmAction({
+                                      title: '초대 코드 재발급',
+                                      description: `"${g.name}" 그룹의 초대 코드를 새로 발급하면 기존 초대 링크와 QR은 즉시 만료됩니다.`,
+                                      confirmLabel: '재발급',
+                                      tone: 'warning',
+                                      action: async () => {
+                                        try {
+                                          await api.regenerateGroupCode(g.id);
+                                          await loadAll();
+                                          if (qrMap[g.id]) {
+                                            const refreshed = await api.getGroupInviteQr(g.id);
+                                            setQrMap((prev) => ({
+                                              ...prev,
+                                              [g.id]: { join_url: refreshed.join_url, qr_data_url: refreshed.qr_data_url },
+                                            }));
+                                          }
+                                          setMsg('초대 코드를 새로 발급했습니다.');
+                                        } catch (e) {
+                                          setErr(e instanceof Error ? e.message : '초대 코드 재발급에 실패했습니다.');
+                                        }
+                                      },
+                                    })
                                   }
                                   title="초대 코드 재발급"
                                   className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.1] bg-white text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
@@ -508,12 +542,26 @@ export const GroupsModal: React.FC<Props> = ({
                               {(isLeaderOrAdmin || m.owner_id === currentOwnerId) && m.role !== 'leader' && (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    void api.removeGroupMember(g.id, m.owner_id).then(() => {
-                                      void loadAll();
-                                      onGroupsChanged();
-                                    })
-                                  }
+                                  onClick={() => {
+                                    const isSelf = m.owner_id === currentOwnerId;
+                                    setConfirmAction({
+                                      title: isSelf ? '그룹 나가기' : '멤버 제외',
+                                      description: isSelf
+                                        ? `"${g.name}" 그룹에서 나가시겠습니까?`
+                                        : `"${m.member_label}" 멤버를 "${g.name}" 그룹에서 제외하시겠습니까?`,
+                                      confirmLabel: isSelf ? '나가기' : '제외',
+                                      tone: 'danger',
+                                      action: async () => {
+                                        try {
+                                          await api.removeGroupMember(g.id, m.owner_id);
+                                          await loadAll();
+                                          onGroupsChanged();
+                                        } catch (e) {
+                                          setErr(e instanceof Error ? e.message : '멤버 처리에 실패했습니다.');
+                                        }
+                                      },
+                                    });
+                                  }}
                                   title={m.owner_id === currentOwnerId ? '그룹 나가기' : '멤버 제외'}
                                   className="text-lx-faint hover:text-red-600"
                                 >
@@ -625,6 +673,11 @@ export const GroupsModal: React.FC<Props> = ({
                     type="password"
                     value={newRecovery}
                     onChange={(e) => setNewRecovery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                        void handleSetRecovery();
+                      }
+                    }}
                     placeholder="나만의 복구 코드 입력 (4~32자)"
                     className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] sm:text-xs"
                   />
@@ -646,6 +699,11 @@ export const GroupsModal: React.FC<Props> = ({
                     type="password"
                     value={claimRecovery}
                     onChange={(e) => setClaimRecovery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                        void handleClaimRecovery();
+                      }
+                    }}
                     placeholder="기존 기기에서 정해둔 복구 코드 입력"
                     className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-3 py-2 text-[16px] sm:text-xs"
                   />
@@ -663,6 +721,7 @@ export const GroupsModal: React.FC<Props> = ({
           )}
         </div>
       </div>
+    </div>
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
@@ -685,6 +744,20 @@ export const GroupsModal: React.FC<Props> = ({
           }
         }}
       />
-    </div>
+
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title || ''}
+        description={confirmAction?.description || ''}
+        confirmLabel={confirmAction?.confirmLabel || '확인'}
+        tone={confirmAction?.tone || 'warning'}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={async () => {
+          const fn = confirmAction?.action;
+          setConfirmAction(null);
+          if (fn) await fn();
+        }}
+      />
+    </>
   );
 };

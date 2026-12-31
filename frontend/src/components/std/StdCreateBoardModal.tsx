@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import type { CollabGroup, StdConfig } from '../../types';
 import { DEFAULT_CATEGORY_NAMES, DEFAULT_WORK_TYPE_NAMES } from './stdHelpers';
@@ -66,6 +66,14 @@ export const StdCreateBoardModal: React.FC<StdCreateBoardModalProps> = ({
   onOpenConfig,
   onClose,
 }) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onClose]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"

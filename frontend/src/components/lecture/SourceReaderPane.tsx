@@ -32,6 +32,8 @@ interface SourceReaderPaneProps {
   pageNo: number;
   onPageChange: (page: number) => void;
   pulsedExcerpt?: string;
+  readOnly?: boolean;
+  onToast?: (msg: string) => void;
   onInsertQuote: (para: LecturePageParagraph, bookTitle: string, docId: string) => void;
   onOpenViewer?: (docId: string, pageNo: number, highlightText?: string) => void;
 }
@@ -55,6 +57,8 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
   pageNo,
   onPageChange,
   pulsedExcerpt,
+  readOnly = false,
+  onToast,
   onInsertQuote,
   onOpenViewer,
 }) => {
@@ -140,7 +144,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
     color: string = activeHlColor,
     note: string = ''
   ) => {
-    if (!planId || !activeBookId || !quoteText.trim() || hlBusy) return;
+    if (!planId || readOnly || !activeBookId || !quoteText.trim() || hlBusy) return;
     setHlBusy(true);
     try {
       const res = await api.lectureCreateHighlight(planId, {
@@ -151,8 +155,8 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
         color,
       });
       if (res.highlight) setHighlights((prev) => [...prev, res.highlight]);
-    } catch {
-      // ignore
+    } catch (e) {
+      onToast?.(e instanceof Error ? e.message : '형광펜 저장에 실패했습니다.');
     } finally {
       setHlBusy(false);
     }
@@ -166,9 +170,11 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
     );
 
   const handleTextMouseUp = () => {
-    if (!planId || !activeBookId || typeof window === 'undefined') return;
+    if (!planId || readOnly || !activeBookId || typeof window === 'undefined') return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) return;
+    const anchorEl = (sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement) as HTMLElement | null;
+    if (anchorEl?.closest?.('[data-hl-list="true"]')) return;
     const picked = sel.toString().replace(/\s+/g, ' ').trim();
     if (picked.length < 2) return;
     const container = readingBodyRef.current;
@@ -262,12 +268,12 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
   };
 
   const handleRemoveHighlight = async (hid: string) => {
-    if (!planId) return;
+    if (!planId || readOnly) return;
     try {
       await api.lectureDeleteHighlight(planId, hid);
       setHighlights((prev) => prev.filter((h) => h.id !== hid));
-    } catch {
-      // ignore
+    } catch (e) {
+      onToast?.(e instanceof Error ? e.message : '형광펜 삭제에 실패했습니다.');
     }
   };
   const [viewMode, setViewMode] = useState<'text' | 'image'>('text');
@@ -619,7 +625,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
             </>
           )}
 
-          {planId && activeBookId && (
+          {planId && !readOnly && activeBookId && (
             <>
               <span className="mx-1 h-4 w-px bg-lx-border" aria-hidden="true" />
               <div
@@ -679,8 +685,13 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
       </div>
 
       {/* Body */}
-      <div className="relative min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
-        {highlightMode && planId && activeBookId && (
+      <div
+        onScroll={() => {
+          if (selectionPopup) setSelectionPopup(null);
+        }}
+        className="relative min-h-0 flex-1 overflow-y-auto p-4 sm:p-5"
+      >
+        {highlightMode && planId && !readOnly && activeBookId && (
           <div className="mx-auto mb-3 flex max-w-[760px] items-center justify-between gap-2 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[11.5px] text-lx-ink-2 shadow-[var(--lx-shadow-xs)]">
             <span className="inline-flex items-center gap-2">
               <span
@@ -743,11 +754,13 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                 <div>PDF 페이지 렌더링 중...</div>
               </div>
             ) : imgUrl ? (
+              <div className="flex w-full flex-col items-center gap-4">
               <div
                 ref={pdfWrapRef}
                 onPointerDown={handlePdfPointerDown}
                 onPointerMove={handlePdfPointerMove}
                 onPointerUp={handlePdfPointerUp}
+                onPointerCancel={() => setPdfDragRect(null)}
                 className={`relative inline-block select-none overflow-hidden rounded-xl border border-lx-border bg-white shadow-sm ${
                   highlightMode ? 'cursor-crosshair touch-none' : ''
                 }`}
@@ -771,18 +784,20 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                       }}
                       className={`group/hl absolute rounded-[3px] border mix-blend-multiply ${meta.pdfFillClass}`}
                     >
-                      <button
-                        type="button"
-                        aria-label="PDF 형광펜 삭제"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleRemoveHighlight(hl.id);
-                        }}
-                        className="absolute -right-2 -top-2 hidden h-4 w-4 items-center justify-center rounded-full bg-lx-ink text-[11.5px] leading-none text-lx-surface shadow group-hover/hl:flex"
-                      >
-                        ×
-                      </button>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          aria-label="PDF 형광펜 삭제"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleRemoveHighlight(hl.id);
+                          }}
+                          className="absolute right-0.5 top-0.5 hidden h-4 w-4 items-center justify-center rounded-full bg-lx-ink text-[11.5px] leading-none text-lx-surface shadow group-hover/hl:flex"
+                        >
+                          ×
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -799,6 +814,42 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                     }`}
                   />
                 )}
+              </div>
+              {pdfHighlights.length > 0 && (
+                <div
+                  data-hl-list="true"
+                  className="w-full max-w-[680px] space-y-1.5 rounded-xl border border-lx-border bg-lx-rail p-3"
+                >
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-lx-ink">
+                    <Highlighter className="h-3.5 w-3.5 text-lx-muted" />
+                    <span>이 페이지 PDF 형광펜 ({pdfHighlights.length})</span>
+                  </div>
+                  {pdfHighlights.map(({ hl }) => {
+                    const meta = getHighlighterMeta(hl.color);
+                    return (
+                      <div
+                        key={hl.id}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px] ${meta.cardClass}`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${meta.dotClass}`} aria-hidden="true" />
+                          <span className="truncate text-lx-ink">{meta.label} 영역 표시</span>
+                        </div>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveHighlight(hl.id)}
+                            aria-label="PDF 형광펜 삭제"
+                            className="shrink-0 rounded p-0.5 text-lx-muted hover:text-lx-danger-ink"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               </div>
             ) : (
               <div className="py-16 text-[12.5px] text-lx-faint">PDF 원본 이미지를 표시할 수 없습니다.</div>
@@ -901,21 +952,24 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                           </span>
                           <button
                             type="button"
+                            disabled={!planId || readOnly}
+                            title={!planId ? '강의안을 열거나 만든 뒤 인용을 넣을 수 있습니다.' : readOnly ? '읽기 전용 공유 강의안은 복제 후 편집하세요.' : '현재 강의안에 인용 블록 추가'}
                             onClick={(e) => {
                               e.stopPropagation();
                               onInsertQuote(para, activeBookTitle, activeBookId);
                             }}
-                            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-accent-border bg-lx-accent-soft px-2.5 py-0.5 text-[11.5px] font-semibold text-lx-accent transition hover:bg-lx-accent hover:text-lx-accent-ink"
+                            className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-accent-border bg-lx-accent-soft px-2.5 py-0.5 text-[11.5px] font-semibold text-lx-accent transition hover:bg-lx-accent hover:text-lx-accent-ink disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             <Plus className="h-3 w-3" /> 인용 넣기
                           </button>
-                          {planId && (
+                          {planId && !readOnly && (
                             <button
                               type="button"
                               disabled={hlBusy}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void handleSaveHighlight(para.text, activeHlColor);
+                                const targetText = para.kind === 'verse' ? para.text : reflowKoreanPdfText(para.text);
+                                void handleSaveHighlight(targetText, activeHlColor);
                               }}
                               title={`선택한 색상(${getHighlighterMeta(activeHlColor).label})으로 문단 형광펜 저장`}
                               className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 transition hover:border-lx-border-strong hover:bg-lx-hover hover:text-lx-ink disabled:opacity-50"
@@ -932,7 +986,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                     );
                   })}
                   {highlights.length > 0 && (
-                    <div className="mt-4 space-y-1.5 rounded-xl border border-lx-border bg-lx-rail p-3">
+                    <div data-hl-list="true" className="mt-4 space-y-1.5 rounded-xl border border-lx-border bg-lx-rail p-3">
                       <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-lx-ink">
                         <Highlighter className="h-3.5 w-3.5 text-lx-muted" />
                         <span>이 페이지 하이라이트 ({highlights.length})</span>

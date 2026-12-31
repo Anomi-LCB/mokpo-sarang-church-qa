@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { triggerTicketDownload } from '../api';
+import { copyTextSafe, triggerTicketDownload } from '../api';
 import { AudioOverviewViewer } from './studio/AudioOverviewViewer';
 import { GovernanceBriefViewer } from './studio/GovernanceBriefViewer';
 import {
@@ -34,7 +34,7 @@ import type { StudioArtifactDetail, StudioArtifactType } from '../types';
 interface Props {
   artifact: StudioArtifactDetail;
   onOpenViewer: (docId: string, pageNo: number, highlightText?: string) => void;
-  onAskInChat: (query: string) => void;
+  onAskInChat?: (query: string) => void;
   onInsertIllustrationBlock?: (title: string, body: string) => void;
   onClose: () => void;
 }
@@ -137,6 +137,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSlideFullscreen) {
+        if (document.querySelector('[data-modal="page-viewer"]')) return;
         onClose();
       }
     };
@@ -150,12 +151,12 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
   }, [onClose, isSlideFullscreen]);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(liveArtifact.markdown_text || liveArtifact.title);
+    const ok = await copyTextSafe(liveArtifact.markdown_text || liveArtifact.title);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      /* ignore clipboard denial */
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('lexia:notice', { detail: '클립보드 복사에 실패했습니다.' }));
     }
   };
 
@@ -520,6 +521,7 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
 
   return (
     <div
+      data-modal="studio-artifact"
       className="fixed inset-0 z-[65] flex items-center justify-center bg-black/45 p-2.5 backdrop-blur-[2px] sm:p-5"
       onClick={onClose}
     >
@@ -527,12 +529,14 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
         role="dialog"
         aria-modal="true"
         aria-label={artifact.title}
-        data-modal="studio-artifact"
         className="modal-enter flex h-[min(90dvh,860px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-lx-border bg-lx-rail px-5 py-3.5">
+        <div
+          data-no-print="true"
+          className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-lx-border bg-lx-rail px-5 py-3.5"
+        >
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="chip-nowrap rounded-md bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
@@ -593,7 +597,10 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
         </div>
 
         {/* Footer Export Rail */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-lx-border bg-lx-rail px-5 py-3">
+        <div
+          data-no-print="true"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-lx-border bg-lx-rail px-5 py-3"
+        >
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[11.5px] font-medium text-lx-muted">내보내기</span>
             {exportsList.map((fmt) => (
@@ -608,17 +615,19 @@ export const StudioArtifactViewerModal: React.FC<Props> = ({
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              onAskInChat(`"${artifact.title}" 내용을 바탕으로 실무 적용 시 주의할 예외 조항과 절차를 정리해줘`);
-              onClose();
-            }}
-            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-[12px] font-semibold text-lx-accent-ink transition hover:opacity-90"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>Q&A로 심화 질문</span>
-          </button>
+          {onAskInChat && (
+            <button
+              type="button"
+              onClick={() => {
+                onAskInChat(`"${artifact.title}" 내용을 바탕으로 실무 적용 시 주의할 예외 조항과 절차를 정리해줘`);
+                onClose();
+              }}
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-3 py-1.5 text-[12px] font-semibold text-lx-accent-ink transition hover:opacity-90"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>Q&A로 심화 질문</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

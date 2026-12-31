@@ -1,5 +1,6 @@
-import React from 'react';
-import { ArrowDown, ArrowUp, Copy, Merge, Split, Trash2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowDown, ArrowUp, Copy, Loader2, Merge, Plus, Split, Trash2, X } from 'lucide-react';
+import { ConfirmModal } from '../ConfirmModal';
 import type { CollabGroup, LectureCourse, LectureCourseWeek, LecturePlanStatus } from '../../types';
 import { STATUS_META } from './constants';
 
@@ -7,6 +8,8 @@ interface SeriesCurriculumViewProps {
   course: LectureCourse;
   groups: CollabGroup[];
   isReadOnly?: boolean;
+  generatingWeekNo?: number | null;
+  onClose?: () => void;
   onUpdateCurriculum: (next: LectureCourseWeek[], extra?: Record<string, unknown>) => void;
   onOpenWeekPlan: (week: LectureCourseWeek) => void;
   onGenerateWeekPlan: (week: LectureCourseWeek) => void;
@@ -17,11 +20,14 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
   course,
   groups,
   isReadOnly = false,
+  generatingWeekNo = null,
+  onClose,
   onUpdateCurriculum,
   onOpenWeekPlan,
   onGenerateWeekPlan,
   onForkCourse,
 }) => {
+  const [deleteWeekIdx, setDeleteWeekIdx] = useState<number | null>(null);
   const weeks = course.curriculum || [];
   const completedCount = weeks.filter((w) => w.status === 'completed').length;
   const pct = weeks.length ? Math.round((completedCount / weeks.length) * 100) : 0;
@@ -87,10 +93,29 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
     onUpdateCurriculum(next);
   };
 
+  const addWeek = () => {
+    const last = weeks[weeks.length - 1];
+    const nextStart = last ? Math.max(1, last.page_end + 1) : 1;
+    const nw: LectureCourseWeek = {
+      week_no: weeks.length + 1,
+      title: `${weeks.length + 1}주차 강의`,
+      scheduled_date: '',
+      core_goal: '',
+      prev_recap: '',
+      next_preview: '',
+      page_start: nextStart,
+      page_end: nextStart + 10,
+      chapter_refs: [],
+      plan_id: '',
+      status: 'unwritten',
+    };
+    onUpdateCurriculum(renumber([...weeks, nw]));
+  };
+
   return (
-    <div className="h-full flex-1 overflow-y-auto bg-white px-8 py-7 pb-24 bg-lx-subtle">
+    <div className="h-full flex-1 overflow-y-auto bg-lx-subtle px-8 py-7 pb-24">
       <div className="mx-auto max-w-[920px]">
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-lx-border pb-5 dark:border-white/10">
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-lx-border pb-5">
           <div>
             <div className="mb-1 text-[11.5px] font-semibold text-lx-muted">
               시리즈 과정 · 연결 교재 {(course.bound_docs || []).map((b) => b.title).join(', ') || course.doc_title}
@@ -150,10 +175,19 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
             <button
               type="button"
               onClick={onForkCourse}
-              className="inline-flex items-center gap-1.5 rounded-[7px] border border-lx-border-strong bg-white px-3 py-1.5 text-[12px] font-semibold text-lx-ink hover:bg-lx-hover border-lx-border bg-lx-surface text-lx-ink"
+              className="inline-flex items-center gap-1.5 rounded-[7px] border border-lx-border bg-lx-surface px-3 py-1.5 text-[12px] font-semibold text-lx-ink hover:bg-lx-hover"
             >
               <Copy className="h-3.5 w-3.5" /> 내 작업실로 복제
             </button>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1 rounded-[7px] border border-lx-border bg-lx-surface px-2.5 py-1.5 text-[12px] font-medium text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+              >
+                <X className="h-3.5 w-3.5" /> 닫기
+              </button>
+            )}
           </div>
         </div>
 
@@ -163,7 +197,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
             return (
               <div
                 key={`${wk.week_no}-${idx}`}
-                className="group flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-lx-border bg-lx-surface px-4 py-3 transition hover:bg-white hover:shadow-sm dark:border-white/10 bg-lx-subtle hover:bg-lx-hover"
+                className="group flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-lx-border bg-lx-surface px-4 py-3 transition hover:bg-lx-hover hover:shadow-sm"
               >
                 <div className="min-w-[240px] flex-1">
                   <div className="flex items-center gap-2">
@@ -215,7 +249,7 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onUpdateCurriculum(renumber(weeks.filter((_, i) => i !== idx)))}
+                        onClick={() => setDeleteWeekIdx(idx)}
                         className="rounded border border-lx-border bg-lx-surface p-1 text-lx-muted hover:text-lx-danger-ink"
                         title="주차 삭제"
                         aria-label="주차 삭제"
@@ -236,11 +270,12 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
                   ) : (
                     <button
                       type="button"
-                      disabled={isReadOnly}
-                      onClick={() => { if (!isReadOnly) onGenerateWeekPlan(wk); }}
-                      className="rounded-[6px] border border-lx-accent-border bg-lx-accent-soft px-3 py-1.5 text-[12px] font-semibold text-lx-accent hover:opacity-90 disabled:opacity-45"
+                      disabled={isReadOnly || generatingWeekNo !== null}
+                      onClick={() => { if (!isReadOnly && generatingWeekNo === null) onGenerateWeekPlan(wk); }}
+                      className="inline-flex items-center gap-1 rounded-[6px] border border-lx-accent-border bg-lx-accent-soft px-3 py-1.5 text-[12px] font-semibold text-lx-accent hover:opacity-90 disabled:opacity-45"
                     >
-                      초안 생성
+                      {generatingWeekNo === wk.week_no && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span>{generatingWeekNo === wk.week_no ? '생성 중…' : '초안 생성'}</span>
                     </button>
                   )}
                 </div>
@@ -248,7 +283,37 @@ export const SeriesCurriculumView: React.FC<SeriesCurriculumViewProps> = ({
             );
           })}
         </div>
+
+        {!isReadOnly && (
+          <button
+            type="button"
+            onClick={addWeek}
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-lx-border-strong py-2.5 text-[12px] font-semibold text-lx-muted transition hover:border-lx-accent-border hover:bg-lx-hover hover:text-lx-accent"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>주차 추가</span>
+          </button>
+        )}
       </div>
+
+      <ConfirmModal
+        open={deleteWeekIdx !== null}
+        title="주차 삭제"
+        description={
+          deleteWeekIdx !== null && weeks[deleteWeekIdx]
+            ? `${weeks[deleteWeekIdx].week_no}주차('${weeks[deleteWeekIdx].title}') 항목을 커리큘럼에서 삭제하시겠습니까?`
+            : ''
+        }
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setDeleteWeekIdx(null)}
+        onConfirm={() => {
+          if (deleteWeekIdx !== null) {
+            onUpdateCurriculum(renumber(weeks.filter((_, i) => i !== deleteWeekIdx)));
+          }
+          setDeleteWeekIdx(null);
+        }}
+      />
     </div>
   );
 };

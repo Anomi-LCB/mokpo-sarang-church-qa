@@ -119,6 +119,11 @@ export const TriPillarGraphDrawer: React.FC<Props> = ({
               type="text"
               value={refInput}
               onChange={(e) => setRefInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                  e.preventDefault();
+                }
+              }}
               placeholder="예: 요 3:16, 롬 12:1, 당회 정족수, 제12조..."
               className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-rail py-1.5 pr-3 pl-8 text-xs text-lx-ink"
             />

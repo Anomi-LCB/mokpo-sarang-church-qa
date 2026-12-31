@@ -96,10 +96,24 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
       try {
         const res = await api.lectureStudioListArtifacts(planId);
         setItems(res.items || []);
-      } catch {
-        /* ignore transient fetch errors */
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : '생성된 자료 목록을 불러오지 못했습니다.');
       }
     }, [planId]);
+
+    useEffect(() => {
+      if (!confirmDeleteId) return;
+      const onDown = () => setConfirmDeleteId('');
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') setConfirmDeleteId('');
+      };
+      window.addEventListener('click', onDown);
+      window.addEventListener('keydown', onKey);
+      return () => {
+        window.removeEventListener('click', onDown);
+        window.removeEventListener('keydown', onKey);
+      };
+    }, [confirmDeleteId]);
 
     useEffect(() => {
       setTopic('');
@@ -192,8 +206,8 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
       try {
         await api.updateStudioArtifact(item.id, { pinned: !item.pinned });
         await loadList();
-      } catch {
-        /* ignore */
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : '고정 상태를 변경하지 못했습니다.');
       }
     };
 
@@ -202,8 +216,9 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
         await api.deleteStudioArtifact(id);
         setConfirmDeleteId('');
         await loadList();
-      } catch {
-        /* ignore */
+      } catch (err) {
+        setConfirmDeleteId('');
+        setNotice(err instanceof Error ? err.message : '자료를 삭제하지 못했습니다.');
       }
     };
 
@@ -351,13 +366,22 @@ export const LectureStudioPanel: React.FC<LectureStudioPanelProps> = memo(
                           )}
                         </button>
                         {confirmDeleteId === it.id ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleDelete(it.id)}
-                            className="rounded bg-red-600 px-1.5 py-0.5 text-[11.5px] font-semibold text-white"
-                          >
-                            삭제
-                          </button>
+                          <span className="inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(it.id)}
+                              className="rounded bg-red-600 px-1.5 py-0.5 text-[11.5px] font-semibold text-white"
+                            >
+                              확인
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId('')}
+                              className="rounded border border-lx-border px-1.5 py-0.5 text-[11.5px] text-lx-muted hover:text-lx-ink"
+                            >
+                              취소
+                            </button>
+                          </span>
                         ) : (
                           <button
                             type="button"

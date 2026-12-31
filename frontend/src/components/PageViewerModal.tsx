@@ -19,10 +19,11 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { api, safeAssetUrl, triggerTicketDownload } from '../api';
+import { api, authHeaders, copyTextSafe, triggerTicketDownload } from '../api';
 import { getOfflinePageText, type OfflineBundle } from '../offlineStore';
 import type { AnnotationItem, DocVersionItem, KeyCiteStatus, OcrBbox } from '../types';
 import { MarkdownView } from './MarkdownView';
+import { AuthImg } from './ui/AuthImg';
 import { LxSkeleton } from './ui/LxPrimitives';
 
 interface Props {
@@ -152,10 +153,17 @@ export const PageViewerModal: React.FC<Props> = ({
   const [newAnnQuote, setNewAnnQuote] = useState('');
   const [newAnnColor, setNewAnnColor] = useState<'brass' | 'prussian' | 'rose'>('brass');
   const [savingAnn, setSavingAnn] = useState(false);
+  const [sideError, setSideError] = useState('');
+  const [pageError, setPageError] = useState('');
+
+  useEffect(() => {
+    setPageNo(initialPage);
+  }, [docId, initialPage]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setPageError('');
     if (isOfflineMode && offlineBundle) {
       const localMeta = getOfflinePageText(offlineBundle, docId, pageNo);
       setMeta(localMeta);
@@ -177,18 +185,22 @@ export const PageViewerModal: React.FC<Props> = ({
         };
         setMeta(merged);
         if (res.has_original === false) {
-          setViewMode(hasHighlight ? 'text' : 'markdown');
+          setViewMode((prev) => (prev === 'image' ? (hasHighlight ? 'text' : 'markdown') : prev));
         } else if (res.file_type !== 'pdf') {
           setViewMode('text');
         }
       })
-      .catch(() => {
-        if (!active || !offlineBundle) return;
-        const localMeta = getOfflinePageText(offlineBundle, docId, pageNo);
-        if (localMeta) {
-          setMeta(localMeta);
-          setViewMode('text');
+      .catch((err) => {
+        if (!active) return;
+        if (offlineBundle) {
+          const localMeta = getOfflinePageText(offlineBundle, docId, pageNo);
+          if (localMeta) {
+            setMeta(localMeta);
+            setViewMode('text');
+            return;
+          }
         }
+        setPageError(err instanceof Error ? err.message : '페이지 내용을 불러오지 못했습니다.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -200,10 +212,23 @@ export const PageViewerModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (isOfflineMode || sideTab === 'none') return;
+    setSideError('');
     if (sideTab === 'annotations') {
-      api.listDocAnnotations(docId).then((r) => setAnnotations(r.annotations || [])).catch(() => setAnnotations([]));
+      api
+        .listDocAnnotations(docId)
+        .then((r) => setAnnotations(r.annotations || []))
+        .catch(() => {
+          setAnnotations([]);
+          setSideError('주석 목록을 불러오지 못했습니다.');
+        });
     } else if (sideTab === 'versions') {
-      api.listDocVersions(docId).then((r) => setVersions(r.versions || [])).catch(() => setVersions([]));
+      api
+        .listDocVersions(docId)
+        .then((r) => setVersions(r.versions || []))
+        .catch(() => {
+          setVersions([]);
+          setSideError('문서 개정 이력을 불러오지 못했습니다.');
+        });
     }
   }, [docId, sideTab, isOfflineMode]);
 
@@ -450,7 +475,8 @@ export const PageViewerModal: React.FC<Props> = ({
     const timer = window.setTimeout(() => {
       for (const target of [pageNo + 1, pageNo - 1]) {
         if (target >= 1 && target <= pageCount) {
-          void fetch(safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${target}.png?dpi=180`), {
+          void fetch(`/api/documents/${encodeURIComponent(docId)}/page/${target}.png?dpi=180`, {
+            headers: authHeaders(),
             credentials: 'include',
             signal: controller.signal,
           }).catch(() => {});
@@ -466,6 +492,8 @@ export const PageViewerModal: React.FC<Props> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         onClose();
         return;
       }
@@ -474,8 +502,8 @@ export const PageViewerModal: React.FC<Props> = ({
       if (e.key === 'ArrowLeft') setPageNo((p) => Math.max(1, p - 1));
       else if (e.key === 'ArrowRight') setPageNo((p) => Math.min(pageCount, p + 1));
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose, pageCount]);
 
   const commitPageJump = () => {
@@ -493,6 +521,7 @@ export const PageViewerModal: React.FC<Props> = ({
     e.preventDefault();
     if (!newAnnNote.trim() || savingAnn) return;
     setSavingAnn(true);
+    setSideError('');
     try {
       const res = await api.createDocAnnotation(docId, {
         notebook_id: notebookId,
@@ -504,19 +533,20 @@ export const PageViewerModal: React.FC<Props> = ({
       setAnnotations((prev) => [res.annotation, ...prev]);
       setNewAnnNote('');
       setNewAnnQuote('');
-    } catch {
-      // ignore if endpoint unavailable
+    } catch (err) {
+      setSideError(err instanceof Error ? err.message : '주석을 저장하지 못했습니다.');
     } finally {
       setSavingAnn(false);
     }
   };
 
   const handleDeleteAnnotation = async (annId: string) => {
+    setSideError('');
     try {
       await api.deleteDocAnnotation(docId, annId);
       setAnnotations((prev) => prev.filter((a) => a.id !== annId));
-    } catch {
-      // ignore
+    } catch (err) {
+      setSideError(err instanceof Error ? err.message : '주석을 삭제하지 못했습니다.');
     }
   };
 
@@ -702,7 +732,7 @@ export const PageViewerModal: React.FC<Props> = ({
                 </p>
               </div>
             </div>
-            {meta?.file_type === 'pdf' && (
+            {meta?.file_type === 'pdf' && meta?.has_original !== false && !isOfflineMode && (
               <button
                 type="button"
                 onClick={() => setViewMode(viewMode === 'text' ? 'image' : 'text')}
@@ -734,6 +764,11 @@ export const PageViewerModal: React.FC<Props> = ({
             {imgNotice && (
               <div className="mx-auto mb-3 max-w-2xl rounded-lg border border-lx-border bg-lx-warn-bg px-3 py-1.5 text-center text-[11.5px] text-lx-warn-ink">
                 {imgNotice}
+              </div>
+            )}
+            {pageError && (
+              <div className="mx-auto mb-3 max-w-2xl rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-center text-[11.5px] font-medium text-lx-danger-ink">
+                {pageError}
               </div>
             )}
             {viewMode === 'markdown' ? (
@@ -787,9 +822,12 @@ export const PageViewerModal: React.FC<Props> = ({
                       disabled={!mdInfo?.content}
                       onClick={() => {
                         if (!mdInfo?.content) return;
-                        navigator.clipboard?.writeText(mdInfo.content).catch(() => {});
-                        setCopiedMd(true);
-                        window.setTimeout(() => setCopiedMd(false), 1600);
+                        void copyTextSafe(mdInfo.content).then((ok) => {
+                          if (ok) {
+                            setCopiedMd(true);
+                            window.setTimeout(() => setCopiedMd(false), 1600);
+                          }
+                        });
                       }}
                       className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
                     >
@@ -848,8 +886,8 @@ export const PageViewerModal: React.FC<Props> = ({
                   style={zoom === 100 ? undefined : { width: `${zoom}%`, maxWidth: 'none' }}
                   className={`relative ${zoom === 100 ? 'max-w-full' : ''} overflow-hidden rounded-lg border border-lx-border bg-white shadow-[0_6px_28px_rgba(17,24,39,0.12)]`}
                 >
-                  <img
-                    src={safeAssetUrl(`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}.png?dpi=180`)}
+                  <AuthImg
+                    src={`/api/documents/${encodeURIComponent(docId)}/page/${pageNo}.png?dpi=180`}
                     alt={`${meta.doc_title} ${pageNo}쪽`}
                     onLoad={() => {
                       setImgLoading(false);
@@ -917,9 +955,12 @@ export const PageViewerModal: React.FC<Props> = ({
                     disabled={!meta?.text}
                     onClick={() => {
                       if (!meta?.text) return;
-                      navigator.clipboard?.writeText(meta.text).catch(() => {});
-                      setCopiedPage(true);
-                      window.setTimeout(() => setCopiedPage(false), 1600);
+                      void copyTextSafe(meta.text).then((ok) => {
+                        if (ok) {
+                          setCopiedPage(true);
+                          window.setTimeout(() => setCopiedPage(false), 1600);
+                        }
+                      });
                     }}
                     className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
                   >
@@ -952,7 +993,15 @@ export const PageViewerModal: React.FC<Props> = ({
 
           {/* Annotations / Version History Side Drawer */}
           {sideTab !== 'none' && (
-            <aside className="w-72 shrink-0 overflow-y-auto border-l border-lx-border bg-lx-surface p-3.5 sm:w-80">
+            <aside className="absolute inset-y-0 right-0 z-30 w-[min(86vw,320px)] overflow-y-auto border-l border-lx-border bg-lx-surface p-3.5 shadow-xl md:static md:w-80 md:shrink-0 md:shadow-none">
+              {sideError && (
+                <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-2.5 py-1.5 text-[11.5px] text-lx-danger-ink">
+                  <span className="min-w-0 flex-1">{sideError}</span>
+                  <button type="button" onClick={() => setSideError('')} aria-label="오류 닫기" className="shrink-0">
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
               {sideTab === 'annotations' ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">

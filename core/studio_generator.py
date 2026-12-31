@@ -409,6 +409,7 @@ def _resolve_studio_options(artifact_type: str, options: dict[str, Any] | None) 
 
     return {
         "format_id": str(fmt_obj.get("id") or ""),
+        "format_explicit": bool(req_fmt),
         "format_label": str(fmt_obj.get("label") or ""),
         "tone": tone,
         "length": length,

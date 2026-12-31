@@ -615,10 +615,10 @@ export function App() {
         setShowCommandPalette((prev) => !prev);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b' && !e.shiftKey) {
         e.preventDefault();
-        setShowSidebar((prev) => !prev);
+        toggleActiveLeftRail();
       } else if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
         e.preventDefault();
-        setShowInspector((prev) => !prev);
+        toggleInspector();
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         setWorkspace('qa');
@@ -627,10 +627,10 @@ export function App() {
         if (e.key === '1') {
           e.preventDefault();
           setWorkspace('qa');
-        } else if (e.key === '2') {
+        } else if (e.key === '2' && !isOfflineMode) {
           e.preventDefault();
           setWorkspace('std');
-        } else if (e.key === '3') {
+        } else if (e.key === '3' && !isOfflineMode) {
           e.preventDefault();
           setWorkspace('lecture');
         }
@@ -1058,6 +1058,7 @@ export function App() {
     setActiveNbId(nbId);
     setMessages([]);
     setSessionId(null);
+    setSideEvidence(null);
     if (isOfflineMode) {
       const b = await loadOfflineBundle(nbId);
       if (b) enterOfflineModeWithBundle(b);
@@ -1236,7 +1237,7 @@ export function App() {
       });
     };
 
-    if ((isOfflineMode || (typeof navigator !== 'undefined' && !navigator.onLine)) && offlineBundle) {
+    if (isOfflineMode && offlineBundle) {
       runOfflineAnswer(offlineBundle);
       return;
     }
@@ -1481,11 +1482,12 @@ export function App() {
   }, []);
   const onStableOpenViewer = useCallback((docId: string, pageNo: number, highlightText?: string) => {
     setMobileDrawer('none');
-    // On desktop widescreen (>= 1280px) inside Q&A, open live side-by-side EvidenceReaderPane
+    // On desktop widescreen (>= 1280px) inside online Q&A, open live side-by-side EvidenceReaderPane
     if (
       typeof window !== 'undefined' &&
       window.innerWidth >= 1280 &&
-      !disableFormsPanel
+      !disableFormsPanel &&
+      !isOfflineMode
     ) {
       const matched = documents.find((d) => d.id === docId);
       const ref: EvidenceRefItem = {
@@ -1506,7 +1508,11 @@ export function App() {
       return;
     }
     setViewerTarget({ docId, pageNo, highlightText });
-  }, [disableFormsPanel, documents]);
+  }, [disableFormsPanel, documents, isOfflineMode]);
+  const onStableOpenModalViewer = useCallback((docId: string, pageNo: number, highlightText?: string) => {
+    setMobileDrawer('none');
+    setViewerTarget({ docId, pageNo, highlightText });
+  }, []);
   const onStableSelectSession = useCallback(
     (sid: string) => {
       chatAbortRef.current?.abort();
@@ -1944,13 +1950,13 @@ export function App() {
           {/* Slot 4: Right Inspector Toggle (far right edge) */}
           {workspace === 'qa' && !disableFormsPanel && (
             <ToolbarTip
-              label={inspectorVisible ? '오른쪽 서식·표 창 접기' : '오른쪽 서식·표 창 열기'}
+              label={inspectorVisible ? '스튜디오 · 서식 창 접기' : '스튜디오 · 서식 창 열기'}
               align="right"
             >
               <button
                 type="button"
                 onClick={toggleInspector}
-                aria-label={inspectorVisible ? '오른쪽 서식 창 접기' : '오른쪽 서식 창 열기'}
+                aria-label={inspectorVisible ? '스튜디오 · 서식 창 접기' : '스튜디오 · 서식 창 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
                   inspectorVisible ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
                 }`}
@@ -2264,8 +2270,12 @@ export function App() {
                   notebookId={activeNbId}
                   selectedDocIds={selectedDocIds}
                   totalDocCount={documents.length}
-                  onOpenViewer={onStableOpenViewer}
-                  onAskInChat={onStableSend}
+                  onOpenViewer={onStableOpenModalViewer}
+                  onAskInChat={(q) => {
+                    setMobileDrawer('none');
+                    setMobileTab('chat');
+                    onStableSend(q);
+                  }}
                 />
               ) : (
                 <FormsVault
@@ -2326,7 +2336,7 @@ export function App() {
           >
             {mobileTab === 'forms' && <span aria-hidden="true" className="absolute top-0 inset-x-6 h-[2px] rounded-full bg-lx-accent" />}
             <FileStack className="h-5 w-5" strokeWidth={1.75} />
-            <span>서식함</span>
+            <span>스튜디오·서식</span>
           </button>
         )}
       </nav>

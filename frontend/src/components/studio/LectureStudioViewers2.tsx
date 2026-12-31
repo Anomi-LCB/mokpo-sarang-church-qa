@@ -12,7 +12,7 @@ import {
   Search,
   ShieldQuestion,
 } from 'lucide-react';
-import { api, triggerTicketDownload } from '../../api';
+import { api, copyTextSafe, triggerTicketDownload } from '../../api';
 import type { StudioArtifactDetail } from '../../types';
 
 interface BaseProps {
@@ -46,12 +46,10 @@ export const LectureDevotionalViewer: React.FC<BaseProps> = ({ artifact, onOpenV
   const visibleDays = selectedDay === 0 ? days : days.filter((d) => d.day_no === selectedDay);
 
   const copyDaily = async (d: DevotionalDay) => {
-    try {
-      await navigator.clipboard.writeText(d.kakao_daily_text);
+    const ok = await copyTextSafe(d.kakao_daily_text);
+    if (ok) {
       setCopiedDay(d.day_no);
       setTimeout(() => setCopiedDay(null), 1800);
-    } catch {
-      /* ignore */
     }
   };
 
@@ -220,12 +218,10 @@ export const LectureIllustrationViewer: React.FC<
 
   const copyItem = async (it: IllustrationItem) => {
     const txt = `[${it.category}] ${it.target_block_title}\n도입: ${it.opening_hook}\n${it.story}\n연결: ${it.bridge_to_message}`;
-    try {
-      await navigator.clipboard.writeText(txt);
+    const ok = await copyTextSafe(txt);
+    if (ok) {
       setCopiedNo(it.no);
       setTimeout(() => setCopiedNo(null), 1600);
-    } catch {
-      /* ignore */
     }
   };
 
@@ -642,12 +638,10 @@ export const LectureLiturgyViewer: React.FC<BaseProps> = ({ artifact }) => {
   const [copiedPrayer, setCopiedPrayer] = useState(false);
 
   const copyPrayer = async () => {
-    try {
-      await navigator.clipboard.writeText(prayer);
+    const ok = await copyTextSafe(prayer);
+    if (ok) {
       setCopiedPrayer(true);
       setTimeout(() => setCopiedPrayer(false), 1800);
-    } catch {
-      /* ignore */
     }
   };
 

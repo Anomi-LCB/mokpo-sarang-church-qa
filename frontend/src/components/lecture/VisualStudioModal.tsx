@@ -27,7 +27,7 @@ import type {
   LectureVisualAsset,
 } from '../../types';
 import { ConfirmModal } from '../ConfirmModal';
-import { AuthImg } from '../ui/AuthImg';
+import { AuthImg, evictAuthImgCache } from '../ui/AuthImg';
 import { LxSkeleton } from '../ui/LxPrimitives';
 
 interface VisualStudioModalProps {
@@ -39,6 +39,8 @@ interface VisualStudioModalProps {
   canEdit: boolean;
   onInsertAssetToBlock: (asset: LectureVisualAsset, blockId: string | null) => void;
   onAssetsUpdated: (assets: LectureVisualAsset[]) => void;
+  onAssetDeleted?: (assetId: string) => void;
+  onFlushAutosave?: () => Promise<void>;
   onPlanUpdated: (plan: LecturePlan, addedBlock?: LectureBlock) => void;
   onToast: (msg: string) => void;
 }
@@ -353,6 +355,8 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
   canEdit,
   onInsertAssetToBlock,
   onAssetsUpdated,
+  onAssetDeleted,
+  onFlushAutosave,
   onPlanUpdated,
   onToast,
 }) => {
@@ -489,6 +493,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
     if (!plan || !canEdit || busyBatch || busyGen) return;
     setBusyBatch(true);
     try {
+      if (onFlushAutosave) await onFlushAutosave();
       const res = await api.lectureBatchGenerateAssets(plan.id, {
         style_id: styleId,
         use_ai: useAi,
@@ -532,9 +537,11 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
     if (!deleteTarget) return;
     try {
       await api.lectureDeleteAsset(plan.id, deleteTarget.id);
+      evictAuthImgCache(deleteTarget.url);
       const next = assets.filter((a) => a.id !== deleteTarget.id);
       setAssets(next);
       onAssetsUpdated(next);
+      onAssetDeleted?.(deleteTarget.id);
       onToast('이미지 자산을 삭제했습니다.');
     } catch {
       onToast('이미지 삭제에 실패했습니다.');
@@ -547,6 +554,7 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
     if (!canEdit) return;
     setAddonBusy(addonId);
     try {
+      if (onFlushAutosave) await onFlushAutosave();
       const res = await api.lectureAddCreativeAddon(plan.id, addonId, useAi);
       onPlanUpdated(res.plan, res.block);
       onToast(`'${label}' 블록을 강의안 맨 아래에 추가했습니다.`);
@@ -989,7 +997,9 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    void api.lectureDownloadExport(plan.id, { format: 'png', template: igTemplate, palette: igPalette })
+                    void api
+                      .lectureDownloadExport(plan.id, { format: 'png', template: igTemplate, palette: igPalette })
+                      .catch((e) => onToast(e instanceof Error ? e.message : 'PNG 저장에 실패했습니다.'))
                   }
                   className="inline-flex items-center gap-1 rounded-lg bg-lx-ink px-3 py-1.5 text-[11.5px] font-semibold text-lx-elevated hover:opacity-90"
                 >
@@ -998,11 +1008,13 @@ export const VisualStudioModal: React.FC<VisualStudioModalProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    void api.lectureDownloadExport(plan.id, {
-                      format: 'infographic_pdf',
-                      template: igTemplate,
-                      palette: igPalette,
-                    })
+                    void api
+                      .lectureDownloadExport(plan.id, {
+                        format: 'infographic_pdf',
+                        template: igTemplate,
+                        palette: igPalette,
+                      })
+                      .catch((e) => onToast(e instanceof Error ? e.message : 'A4 PDF 저장에 실패했습니다.'))
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink-2 hover:bg-lx-hover"
                 >

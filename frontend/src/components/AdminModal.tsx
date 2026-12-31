@@ -43,7 +43,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { api, authHeaders } from '../api';
+import { api, authHeaders, copyTextSafe, triggerTicketDownload } from '../api';
 import { cacheFormPdfBlob, countCachedFormPdfs, saveOfflineBundle } from '../offlineStore';
 import {
   loadUserProfile,
@@ -535,8 +535,11 @@ export const AdminModal: React.FC<Props> = ({
       if (engSt) setEngineStatus(engSt);
       if (ollamaSt) {
         setOllamaStatus(ollamaSt);
+        const installedNames = ollamaSt.installed_models.map((m) => m.name);
         setSelectedOllamaModel((prev) =>
-          prev || ollamaSt.installed_models[0]?.name || ollamaSt.recommended_default || 'gemma3:4b'
+          installedNames.includes(prev) || installedNames.includes(`${prev}:latest`)
+            ? prev
+            : ollamaSt.installed_models[0]?.name || prev || ollamaSt.recommended_default || 'gemma3:4b'
         );
       }
       setConnectionMode(cliCfg.connection_mode || 'auto');
@@ -670,9 +673,14 @@ export const AdminModal: React.FC<Props> = ({
   }, [activeNotebook]);
 
   const copyText = (key: string, text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(''), 1800);
+    void copyTextSafe(text).then((ok) => {
+      if (ok) {
+        setCopiedKey(key);
+        setTimeout(() => setCopiedKey(''), 1800);
+      } else {
+        setMsg('복사 실패: 브라우저 클립보드 권한을 확인하거나 직접 선택해 복사해 주세요.');
+      }
+    });
   };
 
   const handleSaveSettings = async (
@@ -1150,7 +1158,8 @@ export const AdminModal: React.FC<Props> = ({
     if (!showRecoveryCardModal) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        e.stopPropagation();
+        e.preventDefault();
+        e.stopImmediatePropagation();
         setShowRecoveryCardModal(false);
       }
     };
@@ -1305,11 +1314,23 @@ export const AdminModal: React.FC<Props> = ({
 
           {/* Fixed-Height Scrollable Body with Persistent Right Scrollbar */}
           <div className="settings-scroll min-h-0 min-w-0 flex-1 overflow-y-scroll bg-lx-surface px-5 py-4 sm:px-6 sm:py-5">
-          {msg && (
-            <div className="mb-4 rounded-xl border border-lx-accent-border bg-lx-accent/[0.06] px-3.5 py-2.5 text-xs font-medium text-lx-ink">
-              {msg}
-            </div>
-          )}
+          {msg && (() => {
+            const isErrMsg = /(실패|오류|불가|없습니다|못했|error|fail)/i.test(msg);
+            return (
+              <div
+                className={`mb-4 flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                  isErrMsg
+                    ? 'border-lx-danger-ink/30 bg-lx-danger-bg text-lx-danger-ink'
+                    : 'border-lx-accent-border bg-lx-accent/[0.06] text-lx-ink'
+                }`}
+              >
+                <span className="min-w-0 flex-1">{msg}</span>
+                <button type="button" onClick={() => setMsg('')} aria-label="알림 닫기" className="shrink-0 opacity-70 hover:opacity-100">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            );
+          })()}
 
           {loading ? (
             <div className="space-y-3 py-6" aria-label="설정 불러오는 중">
@@ -2913,11 +2934,23 @@ export const AdminModal: React.FC<Props> = ({
                         {!dev.revoked_at ? (
                           <button
                             type="button"
-                            onClick={async () => {
-                              await api.revokeDeviceSession(dev.device_id);
-                              setDeviceSessions((prev) => prev.filter((x) => x.device_id !== dev.device_id));
-                              setMsg(`기기 "${dev.device_name || dev.device_id}" 세션을 폐기하고 오프라인 캐시 삭제 신호를 전송했습니다.`);
-                            }}
+                            onClick={() =>
+                              setConfirmState({
+                                title: '기기 접근 차단',
+                                description: `"${dev.device_name || dev.device_id}" 기기의 세션을 즉시 폐기하고 접근을 차단하시겠습니까?`,
+                                confirmLabel: '접근 차단',
+                                tone: 'danger',
+                                action: async () => {
+                                  try {
+                                    await api.revokeDeviceSession(dev.device_id);
+                                    setDeviceSessions((prev) => prev.filter((x) => x.device_id !== dev.device_id));
+                                    setMsg(`기기 "${dev.device_name || dev.device_id}" 세션을 폐기하고 오프라인 캐시 삭제 신호를 전송했습니다.`);
+                                  } catch (err) {
+                                    setMsg(err instanceof Error ? err.message : '기기 접근 차단 실패');
+                                  }
+                                },
+                              })
+                            }
                             className="chip-nowrap rounded-md border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-danger-ink hover:bg-lx-danger-bg"
                           >
                             접근 차단
@@ -2973,20 +3006,28 @@ export const AdminModal: React.FC<Props> = ({
                     type="file"
                     accept=".lexpack,.zip"
                     className="hidden"
-                    onChange={async (e) => {
+                    onChange={(e) => {
                       const f = e.target.files?.[0];
                       e.target.value = '';
                       if (!f) return;
-                      setEmergencyBusy(true);
-                      try {
-                        const res = await api.restoreEmergencyKit(f, emergencyPassphrase);
-                        setMsg(res.message || '비상 키트 복원이 완료되었습니다.');
-                        onNotebooksChanged();
-                      } catch (err) {
-                        setMsg(err instanceof Error ? err.message : '비상 키트 복원 실패');
-                      } finally {
-                        setEmergencyBusy(false);
-                      }
+                      setConfirmState({
+                        title: '비상 키트(.lexpack) 복원',
+                        description: `"${f.name}" 파일로 교회 데이터를 복원하시겠습니까? 기존 자료가 덮어씌워질 수 있습니다.`,
+                        confirmLabel: '복원 실행',
+                        tone: 'danger',
+                        action: async () => {
+                          setEmergencyBusy(true);
+                          try {
+                            const res = await api.restoreEmergencyKit(f, emergencyPassphrase);
+                            setMsg(res.message || '비상 키트 복원이 완료되었습니다.');
+                            onNotebooksChanged();
+                          } catch (err) {
+                            setMsg(err instanceof Error ? err.message : '비상 키트 복원 실패');
+                          } finally {
+                            setEmergencyBusy(false);
+                          }
+                        },
+                      });
                     }}
                   />
                   <button
@@ -3016,12 +3057,12 @@ export const AdminModal: React.FC<Props> = ({
                           type="button"
                           onClick={async () => {
                             if (!emergencyExportRes.recovery_key) return;
-                            try {
-                              await navigator.clipboard.writeText(emergencyExportRes.recovery_key);
+                            const ok = await copyTextSafe(emergencyExportRes.recovery_key);
+                            if (ok) {
                               setCopiedRecoveryKey(true);
                               setTimeout(() => setCopiedRecoveryKey(false), 1800);
-                            } catch {
-                              // fallback ignored
+                            } else {
+                              setMsg('복사 실패: 복구 키를 직접 선택해 복사해 주세요.');
                             }
                           }}
                           className="chip-nowrap inline-flex items-center gap-1 rounded border border-lx-border bg-lx-rail px-2.5 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover"
@@ -3033,12 +3074,18 @@ export const AdminModal: React.FC<Props> = ({
                     )}
                     <div className="flex flex-wrap items-center gap-3 pt-0.5">
                       {emergencyExportRes.bundle_download_url && (
-                        <a
-                          href={emergencyExportRes.bundle_download_url}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void triggerTicketDownload(
+                              emergencyExportRes.bundle_download_url!,
+                              `lexia_emergency_kit_${new Date().toISOString().slice(0, 10)}.lexpack`
+                            )
+                          }
                           className="inline-flex items-center gap-1 font-semibold underline"
                         >
                           <Download className="h-3.5 w-3.5" /> .lexpack 파일 다운로드
-                        </a>
+                        </button>
                       )}
                       {emergencyExportRes.recovery_card_html && (
                         <button
@@ -3185,7 +3232,23 @@ export const AdminModal: React.FC<Props> = ({
                   {auditLogs.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => void api.clearAuditLogs().then(() => setAuditLogs([]))}
+                      onClick={() =>
+                        setConfirmState({
+                          title: '사용 기록 비우기',
+                          description: `기록된 보안 감사 로그 ${auditLogs.length}건을 모두 삭제하시겠습니까?`,
+                          confirmLabel: '모두 비우기',
+                          tone: 'warning',
+                          action: async () => {
+                            try {
+                              await api.clearAuditLogs();
+                              setAuditLogs([]);
+                              setMsg('감사 로그를 모두 비웠습니다.');
+                            } catch (err) {
+                              setMsg(err instanceof Error ? err.message : '감사 로그 삭제 실패');
+                            }
+                          },
+                        })
+                      }
                       className="chip-nowrap text-[11.5px] font-medium text-lx-muted hover:text-red-600"
                     >
                       기록 비우기
@@ -3216,7 +3279,7 @@ export const AdminModal: React.FC<Props> = ({
                 </div>
               </div>
             </div>
-          ) : (
+          ) : tab === 'notebooks' && isAdmin ? (
             <AdminNotebooksTab
               activeNotebook={activeNotebook}
               notebooks={notebooks}
@@ -3236,6 +3299,10 @@ export const AdminModal: React.FC<Props> = ({
               handleCreateBackup={handleCreateBackup}
               handleRestoreBackup={handleRestoreBackup}
             />
+          ) : (
+            <div className="rounded-xl border border-lx-border bg-lx-rail p-6 text-center text-xs text-lx-muted">
+              이 설정 항목을 표시할 수 없습니다. 잠시 후 다시 시도하거나 좌측 메뉴에서 다른 항목을 선택해 주세요.
+            </div>
           )}
           </div>
         </div>
@@ -3270,7 +3337,10 @@ export const AdminModal: React.FC<Props> = ({
           aria-modal="true"
           aria-label="교회 금고 비상 복구 카드"
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          onClick={() => setShowRecoveryCardModal(false)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowRecoveryCardModal(false);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.stopPropagation();
@@ -3291,11 +3361,25 @@ export const AdminModal: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    try {
-                      recoveryCardIframeRef.current?.contentWindow?.print();
-                    } catch {
-                      // fallback download if print blocked
+                    const win = recoveryCardIframeRef.current?.contentWindow;
+                    if (win && typeof win.print === 'function') {
+                      try {
+                        win.focus();
+                        win.print();
+                        return;
+                      } catch {
+                        // fall through to HTML download
+                      }
                     }
+                    const blob = new Blob([emergencyExportRes.recovery_card_html || ''], { type: 'text/html;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'lexia_recovery_card.html';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    window.setTimeout(() => URL.revokeObjectURL(url), 3000);
                   }}
                   className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-accent px-3 py-1.5 text-xs font-semibold text-lx-accent-ink hover:bg-lx-accent-hover"
                 >
@@ -3305,7 +3389,10 @@ export const AdminModal: React.FC<Props> = ({
                 <button
                   type="button"
                   aria-label="복구 카드 닫기"
-                  onClick={() => setShowRecoveryCardModal(false)}
+                  onClick={(e) => {
+            e.stopPropagation();
+            setShowRecoveryCardModal(false);
+          }}
                   className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
                 >
                   <X className="h-4 w-4" />

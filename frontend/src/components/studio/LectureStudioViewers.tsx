@@ -14,7 +14,7 @@ import {
   Square,
   Users,
 } from 'lucide-react';
-import { api, triggerTicketDownload } from '../../api';
+import { api, copyTextSafe, triggerTicketDownload } from '../../api';
 import type { StudioArtifactDetail } from '../../types';
 
 interface BaseViewerProps {
@@ -490,12 +490,10 @@ export const LectureCueCardViewer: React.FC<BaseViewerProps> = ({ artifact, onOp
   const [copiedKakao, setCopiedKakao] = useState(false);
 
   const handleCopyKakao = async () => {
-    try {
-      await navigator.clipboard.writeText(kakaoNotice);
+    const ok = await copyTextSafe(kakaoNotice);
+    if (ok) {
       setCopiedKakao(true);
       setTimeout(() => setCopiedKakao(false), 1800);
-    } catch {
-      /* ignore */
     }
   };
 

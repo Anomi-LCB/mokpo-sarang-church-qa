@@ -1304,7 +1304,48 @@ class LectureStore:
         forked["version"] = 1
         forked["forked_from_id"] = src["id"]
         forked["forked_from_author"] = src.get("owner_label") or "교역자"
-        return self.create_plan(forked)
+        new_plan = self.create_plan(forked)
+
+        # Copy physical visual assets and rewrite URLs to the new plan ID so forked images never 403/404
+        try:
+            import shutil
+            from core.lecture_media import get_plan_assets_dir
+
+            old_id = str(src["id"])
+            new_id = str(new_plan["id"])
+            old_prefix = f"/api/lecture/plans/{old_id}/assets/"
+            new_prefix = f"/api/lecture/plans/{new_id}/assets/"
+            src_assets_dir = get_plan_assets_dir(old_id)
+            if src_assets_dir.exists() and any(src_assets_dir.iterdir()):
+                dst_assets_dir = get_plan_assets_dir(new_id)
+                dst_assets_dir.mkdir(parents=True, exist_ok=True)
+                for f in src_assets_dir.iterdir():
+                    if f.is_file():
+                        shutil.copy2(str(f), str(dst_assets_dir / f.name))
+
+            def _rewrite_url(val: Any) -> Any:
+                return val.replace(old_prefix, new_prefix) if isinstance(val, str) and old_prefix in val else val
+
+            new_assets = [
+                {**a, "url": _rewrite_url(a.get("url"))} if isinstance(a, dict) else a
+                for a in (new_plan.get("visual_assets") or [])
+            ]
+            new_blocks = [
+                {**b, "image_url": _rewrite_url(b.get("image_url"))} if isinstance(b, dict) else b
+                for b in (new_plan.get("blocks") or [])
+            ]
+            new_info = dict(new_plan.get("infographic") or {})
+            if "illustration_url" in new_info:
+                new_info["illustration_url"] = _rewrite_url(new_info.get("illustration_url"))
+            refreshed = self.update_plan(
+                new_id,
+                {"visual_assets": new_assets, "blocks": new_blocks, "infographic": new_info},
+            )
+            if refreshed:
+                return refreshed
+        except Exception:
+            pass
+        return new_plan
 
     def clone_plan(self, plan_id: str, owner_id: str, owner_label: str, group_id: str = "") -> dict[str, Any] | None:
         return self.fork_plan(plan_id, owner_id=owner_id, owner_label=owner_label, group_id=group_id)

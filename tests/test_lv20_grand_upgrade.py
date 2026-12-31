@@ -303,3 +303,88 @@ def test_ppt_themes_generate_distinct_structural_layouts() -> None:
     assert seq_p[1] == "pull_quote"
     assert seq_n[1] == "stat_trio"
     assert seq_s[1] == "quadrant_matrix"
+
+
+def test_fork_plan_copies_disk_assets_and_rewrites_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CHURCH_SEARCH_DATA_DIR", str(tmp_path))
+    from core.lecture_media import get_plan_assets_dir
+
+    lec_store = LectureStore(db_path=tmp_path / "church_search.db")
+    try:
+        src = lec_store.create_plan({"title": "원본 강의안", "doc_id": "d1", "doc_title": "교재"})
+        old_id = str(src["id"])
+        src_dir = get_plan_assets_dir(old_id)
+        src_dir.mkdir(parents=True, exist_ok=True)
+        asset_bytes = b"\x89PNG\r\n\x1a\nmock-asset"
+        (src_dir / "cover.png").write_bytes(asset_bytes)
+
+        old_url = f"/api/lecture/plans/{old_id}/assets/cover.png"
+        lec_store.update_plan(
+            old_id,
+            {
+                "visual_assets": [{"id": "a1", "title": "표지", "url": old_url}],
+                "blocks": [
+                    {"id": "b1", "type": "thesis", "title": "개요", "body": "본문", "image_url": old_url},
+                    {"id": "b2", "type": "private_note", "title": "비공개", "body": "메모", "private": True},
+                ],
+                "infographic": {"illustration_url": old_url},
+            },
+        )
+
+        forked = lec_store.fork_plan(old_id, owner_id="u2", owner_label="팀원B")
+        assert forked is not None
+        new_id = str(forked["id"])
+        assert new_id != old_id
+        expected_url = f"/api/lecture/plans/{new_id}/assets/cover.png"
+
+        # Disk file copied
+        dst_file = get_plan_assets_dir(new_id) / "cover.png"
+        assert dst_file.exists()
+        assert dst_file.read_bytes() == asset_bytes
+
+        # All references rewritten and private note stripped
+        assert forked["visual_assets"][0]["url"] == expected_url
+        assert len(forked["blocks"]) == 1
+        assert forked["blocks"][0]["image_url"] == expected_url
+        assert forked["infographic"]["illustration_url"] == expected_url
+    finally:
+        shared_pool.close_all()
+
+
+def test_ticket_auth_allowlist_for_studio_std_backups_notebooks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from starlette.requests import Request
+    from server.auth import AuthUser, PinAuthManager
+
+    monkeypatch.setenv("CHURCH_SEARCH_DATA_DIR", str(tmp_path))
+    db = Database(db_path=tmp_path / "church_search.db")
+    try:
+        mgr = PinAuthManager(db)
+        user = AuthUser(role="admin", label="테스트관리자", owner_id="adm_1")
+        ticket = mgr.issue_file_ticket(user)
+
+        def _req(method: str, path: str) -> Request:
+            scope = {
+                "type": "http",
+                "method": method,
+                "path": path,
+                "query_string": f"ticket={ticket}".encode("ascii"),
+                "headers": [],
+                "client": ("127.0.0.1", 12345),
+            }
+            return Request(scope)
+
+        for allowed in (
+            "/api/studio/artifacts/art_1/export/pdf",
+            "/api/std/submissions/sub_1/file",
+            "/api/admin/backups/bk_1/download",
+            "/api/notebooks/nb_1/export",
+        ):
+            authed = mgr.get_user_from_request(_req("GET", allowed))
+            assert authed is not None and authed.owner_id == "adm_1", f"Expected ticket allowed for GET {allowed}"
+
+        # Non-GET method and unallowlisted endpoints must be rejected
+        assert mgr.get_user_from_request(_req("POST", "/api/studio/artifacts/generate")) is None
+        assert mgr.get_user_from_request(_req("GET", "/api/admin/settings")) is None
+        assert mgr.get_user_from_request(_req("GET", "/api/lecture/plans/p1/snapshots")) is None
+    finally:
+        shared_pool.close_all()

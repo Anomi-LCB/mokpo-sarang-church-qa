@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -84,6 +84,27 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
   const [aiInput, setAiInput] = useState('');
   const [slashBlockId, setSlashBlockId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!slashBlockId) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement | null)?.closest('[data-slash-menu="true"]')) {
+        setSlashBlockId(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSlashBlockId(null);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [slashBlockId]);
+
   const totalMin = blocks.reduce((acc, b) => acc + (b.minutes || 0), 0);
   // Calm Korean pulpit/lecture speaking cadence (~330 non-whitespace chars/min, excluding private_note)
   const spokenChars = blocks
@@ -108,7 +129,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
     <div
       ref={scrollRef}
       onDragOver={handleDragOverList}
-      className="h-full min-w-0 flex-1 overflow-y-auto bg-white px-7 py-6 pb-24 bg-lx-subtle"
+      className="h-full min-w-0 flex-1 overflow-y-auto bg-lx-subtle px-7 py-6 pb-24"
     >
       <div className="mx-auto max-w-[780px]">
         {/* Header */}
@@ -116,9 +137,10 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onCycleStatus}
-              title="클릭하여 진행 상태 전환"
-              className={`rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold transition hover:opacity-85 ${sm.cls}`}
+              disabled={readOnly}
+              onClick={() => { if (!readOnly) onCycleStatus(); }}
+              title={readOnly ? '읽기 전용 공유 강의안' : '클릭하여 진행 상태 전환'}
+              className={`rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold transition hover:opacity-85 disabled:cursor-default ${sm.cls}`}
             >
               {sm.label}
             </button>
@@ -155,16 +177,24 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
               )}
             </div>
             {forkedFromAuthor && (
-              <span className="rounded bg-lx-subtle px-2 py-0.5 text-[11.5px] text-lx-muted bg-lx-rail">
+              <span className="rounded bg-lx-rail px-2 py-0.5 text-[11.5px] text-lx-muted">
                 원작: {forkedFromAuthor}
               </span>
             )}
           </div>
           <textarea
             rows={1}
+            spellCheck={false}
             value={title}
             readOnly={readOnly}
             disabled={readOnly}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            }}
             onChange={(e) => {
               if (readOnly) return;
               onTitleChange(e.target.value);
@@ -239,9 +269,6 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       }
                     }}
                     onDragEnd={() => {
-                      if (dragIdx !== null && overIdx !== null && dragIdx !== overIdx) {
-                        onReorderBlocks(dragIdx, overIdx);
-                      }
                       setDragIdx(null);
                       setOverIdx(null);
                     }}
@@ -318,7 +345,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       type="button"
                       disabled={readOnly || i === 0}
                       onClick={() => onMoveBlock(blk.id, -1)}
-                      className="rounded border border-lx-border bg-white p-1 text-lx-muted hover:bg-lx-hover disabled:opacity-30 dark:border-white/12 bg-lx-surface"
+                      className="rounded border border-lx-border bg-lx-surface p-1 text-lx-muted hover:bg-lx-hover disabled:opacity-30"
                       title="위로 이동"
                     >
                       <ArrowUp className="h-3 w-3" />
@@ -327,7 +354,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       type="button"
                       disabled={readOnly || i === blocks.length - 1}
                       onClick={() => onMoveBlock(blk.id, 1)}
-                      className="rounded border border-lx-border bg-white p-1 text-lx-muted hover:bg-lx-hover disabled:opacity-30 dark:border-white/12 bg-lx-surface"
+                      className="rounded border border-lx-border bg-lx-surface p-1 text-lx-muted hover:bg-lx-hover disabled:opacity-30"
                       title="아래로 이동"
                     >
                       <ArrowDown className="h-3 w-3" />
@@ -339,7 +366,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                         className={`rounded border p-1 transition ${
                           blk.locked_by_human
                             ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-600/40 dark:bg-amber-950/30 dark:text-amber-300'
-                            : 'border-lx-border bg-white text-lx-muted hover:bg-lx-hover dark:border-white/12 bg-lx-surface'
+                            : 'border-lx-border bg-lx-surface text-lx-muted hover:bg-lx-hover'
                         }`}
                         title={blk.locked_by_human ? '잠금 해제 (밀도 변환 대상에 포함)' : '잠금 (밀도 변환 시 보호)'}
                       >
@@ -350,7 +377,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenVisualForBlock(blk.id)}
-                        className="inline-flex items-center gap-1 rounded border border-lx-border bg-white px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover dark:border-white/12 bg-lx-surface text-lx-ink-2"
+                        className="inline-flex items-center gap-1 rounded border border-lx-border bg-lx-surface px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
                         title="이 블록에 이미지·카드뉴스 만들기/삽입"
                       >
                         <ImageIcon className="h-3 w-3" /> 이미지
@@ -360,7 +387,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       <button
                         type="button"
                         onClick={() => setOpenAiId((cur) => (cur === blk.id ? null : blk.id))}
-                        className="inline-flex items-center gap-1 rounded border border-lx-accent-border bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90 border-lx-accent-border bg-lx-accent-soft text-lx-accent"
+                        className="inline-flex items-center gap-1 rounded border border-lx-accent-border bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
                       >
                         <Feather className="h-3 w-3" /> AI 다듬기
                       </button>
@@ -369,7 +396,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteBlock(blk.id)}
-                        className="rounded border border-lx-border bg-white p-1 text-lx-faint hover:border-lx-danger-ink/40 hover:text-lx-danger-ink dark:border-white/12 bg-lx-surface"
+                        className="rounded border border-lx-border bg-lx-surface p-1 text-lx-faint hover:border-lx-danger-ink/40 hover:text-lx-danger-ink"
                         title="블록 삭제"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -429,6 +456,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       <AuthImg
                         src={blk.image_url}
                         alt={blk.image_caption || blk.title || '삽입 이미지'}
+                        fallbackClassName="min-h-[160px] w-full"
                         className="max-h-64 rounded object-contain"
                         loading="lazy"
                       />
@@ -486,7 +514,10 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                     className="w-full resize-none rounded bg-transparent px-1 py-1 text-[13.5px] leading-[1.7] text-lx-ink lx-focus-ring focus:bg-lx-subtle text-lx-ink focus:bg-lx-subtle"
                   />
                   {slashBlockId === blk.id && (
-                    <div className="absolute left-1 top-8 z-20 w-52 rounded-[8px] border border-lx-border bg-white p-1 shadow-lg dark:border-white/12 bg-lx-subtle">
+                    <div
+                      data-slash-menu="true"
+                      className="absolute left-1 top-8 z-20 w-52 rounded-[8px] border border-lx-border bg-lx-elevated p-1 shadow-lg"
+                    >
                       <div className="px-2 py-1 text-[11.5px] font-semibold text-lx-faint">블록 빠른 삽입</div>
                       {BLOCK_TYPE_ORDER.map((bt) => (
                         <button
@@ -540,7 +571,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                 {openAiId === blk.id && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="mt-3 rounded-[8px] border border-lx-border bg-lx-subtle p-3 dark:border-white/12 bg-lx-subtle"
+                    className="mt-3 rounded-[8px] border border-lx-border bg-lx-subtle p-3"
                   >
                     <div className="mb-2 flex items-center justify-between text-[12px] font-bold">
                       <span className="flex items-center gap-1 text-lx-accent">
@@ -571,7 +602,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                             onTriggerBlockAi(blk.id, act);
                             setOpenAiId(null);
                           }}
-                          className="rounded-full border border-lx-border-strong bg-white px-2.5 py-1 text-[11.5px] font-medium hover:border-lx-accent hover:text-lx-accent border-lx-border bg-lx-surface"
+                          className="rounded-full border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-medium text-lx-ink hover:border-lx-accent hover:text-lx-accent"
                         >
                           {lbl}
                         </button>
@@ -583,7 +614,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                         value={aiInput}
                         onChange={(e) => setAiInput(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && aiInput.trim()) {
+                          if (e.key === 'Enter' && aiInput.trim() && aiBusyBlockId !== blk.id) {
                             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                             onTriggerBlockAi(blk.id, 'custom', aiInput.trim());
                             setAiInput('');
@@ -591,7 +622,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                           }
                         }}
                         placeholder="예: 원문 p.11~14 반영해서 직분자 예화 1개 추가해 줘"
-                        className="h-8 flex-1 rounded-[6px] border border-lx-border-strong bg-white px-2.5 text-[12px] lx-focus-ring border-lx-border bg-lx-surface"
+                        className="h-8 flex-1 rounded-[6px] border border-lx-border bg-lx-surface px-2.5 text-[12px] lx-focus-ring"
                       />
                       <button
                         type="button"
@@ -601,7 +632,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                           setAiInput('');
                           setOpenAiId(null);
                         }}
-                        className="rounded-[6px] bg-lx-ink px-3 text-[12px] font-semibold text-lx-surface disabled:opacity-40 bg-lx-ink "
+                        className="rounded-[6px] bg-lx-ink px-3 text-[12px] font-semibold text-lx-surface disabled:opacity-40"
                       >
                         제안 받기
                       </button>
@@ -619,7 +650,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                 {showDiffHere && pendingDiff && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="mt-3 rounded-[8px] border border-lx-accent-border bg-lx-accent-soft p-3 border-lx-accent-border bg-lx-accent-soft"
+                    className="mt-3 rounded-[8px] border border-lx-accent-border bg-lx-accent-soft p-3"
                   >
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-[11.5px] font-bold text-lx-accent">
@@ -628,11 +659,11 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       <span className="text-[11.5px] text-lx-muted">{pendingDiff.ai_engine}</span>
                     </div>
                     <div className="grid gap-2 md:grid-cols-2">
-                      <div className="rounded bg-white/80 p-2 text-[12px] text-lx-muted bg-lx-subtle text-lx-muted">
+                      <div className="rounded bg-lx-subtle p-2 text-[12px] text-lx-muted">
                         <div className="mb-1 text-[11.5px] font-bold">기존 내용</div>
                         <div className="whitespace-pre-wrap">{pendingDiff.original_body || '(비어 있음)'}</div>
                       </div>
-                      <div className="rounded border border-lx-accent-border bg-white p-2 text-[12px] text-lx-ink bg-lx-subtle text-lx-ink">
+                      <div className="rounded border border-lx-accent-border bg-lx-elevated p-2 text-[12px] text-lx-ink">
                         <div className="mb-1 text-[11.5px] font-bold text-lx-accent">AI 새 제안</div>
                         <div className="whitespace-pre-wrap">{pendingDiff.proposed_body}</div>
                       </div>
@@ -641,21 +672,21 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       <button
                         type="button"
                         onClick={() => onApplyDiff('cancel')}
-                        className="rounded-[6px] border border-lx-border-strong bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover border-lx-border bg-lx-surface text-lx-ink"
+                        className="rounded-[6px] border border-lx-border bg-lx-surface px-2.5 py-1 text-[11.5px] font-medium text-lx-ink hover:bg-lx-hover"
                       >
                         취소
                       </button>
                       <button
                         type="button"
                         onClick={() => onApplyDiff('append')}
-                        className="rounded-[6px] border border-lx-accent bg-white px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent hover:bg-lx-accent-soft text-lx-accent"
+                        className="rounded-[6px] border border-lx-accent bg-lx-surface px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent hover:bg-lx-accent-soft"
                       >
                         아래에 덧붙이기
                       </button>
                       <button
                         type="button"
                         onClick={() => onApplyDiff('replace')}
-                        className="rounded-[6px] bg-lx-ink px-3 py-1 text-[11.5px] font-semibold text-lx-surface hover:opacity-90 bg-lx-ink "
+                        className="rounded-[6px] bg-lx-ink px-3 py-1 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
                       >
                         교체 적용
                       </button>
@@ -681,7 +712,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
               className={`rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition ${
                 bt === 'private_note'
                   ? 'bg-lx-warn-bg text-lx-warn-ink hover:opacity-90'
-                  : 'bg-lx-subtle text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink bg-lx-rail text-lx-ink-2'
+                  : 'bg-lx-rail text-lx-ink-2 hover:bg-lx-hover hover:text-lx-ink'
               }`}
             >
               {BLOCK_TYPE_META[bt].label}

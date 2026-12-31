@@ -1667,8 +1667,41 @@ async def generate_visual_asset(
         asset["status_message"] = f"AI 배경 생성 실패로 기본 에디토리얼 디자인으로 대체했습니다 ({ai_error})."
     assets = list(plan.get("visual_assets") or [])
     assets.insert(0, asset)
-    store.update_plan(plan["id"], {"visual_assets": assets[:40]})
+    store.update_plan(
+        plan["id"],
+        {"visual_assets": _trim_assets_preserving_referenced(assets, plan.get("blocks") or [], plan.get("infographic"), 40)},
+    )
     return asset
+
+
+def _trim_assets_preserving_referenced(
+    assets: list[dict[str, Any]],
+    blocks: list[dict[str, Any]],
+    infographic: dict[str, Any] | None = None,
+    cap: int = 40,
+) -> list[dict[str, Any]]:
+    """Keep newest `cap` assets PLUS any older asset still referenced by a block or infographic."""
+    referenced: set[str] = set()
+    for b in blocks:
+        if isinstance(b, dict):
+            aid = str(b.get("image_asset_id") or "").strip()
+            if aid:
+                referenced.add(aid)
+    if isinstance(infographic, dict):
+        iaid = str(infographic.get("illustration_asset_id") or "").strip()
+        if iaid:
+            referenced.add(iaid)
+    kept: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, a in enumerate(assets):
+        aid = str(a.get("id") or "")
+        if aid and aid in seen:
+            continue
+        if idx < cap or (aid and aid in referenced):
+            kept.append(a)
+            if aid:
+                seen.add(aid)
+    return kept
 
 
 BLOCK_PRESET_MAP: dict[str, str] = {
@@ -1749,7 +1782,7 @@ async def batch_generate_block_visuals(
         blk["image_caption"] = asset["title"]
         attached_block_ids.append(str(blk.get("id") or ""))
 
-    final_assets = current_assets[:40]
+    final_assets = _trim_assets_preserving_referenced(current_assets, blocks, plan.get("infographic"), 40)
     refreshed = store.update_plan(plan["id"], {"blocks": blocks, "visual_assets": final_assets}) or {
         **plan,
         "blocks": blocks,
@@ -1818,7 +1851,10 @@ def save_uploaded_visual_asset(
     }
     assets = list(plan.get("visual_assets") or [])
     assets.insert(0, asset)
-    store.update_plan(plan["id"], {"visual_assets": assets[:40]})
+    store.update_plan(
+        plan["id"],
+        {"visual_assets": _trim_assets_preserving_referenced(assets, plan.get("blocks") or [], plan.get("infographic"), 40)},
+    )
     return asset
 
 

@@ -15,10 +15,14 @@ export const AdminPinConfirmModal: React.FC<Props> = ({ title, targetName, onCon
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onClose();
+      if (e.key === 'Escape' && !busy) {
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [busy, onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -40,7 +44,10 @@ export const AdminPinConfirmModal: React.FC<Props> = ({ title, targetName, onCon
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      onClick={() => !busy && onClose()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!busy) onClose();
+      }}
     >
       <div
         role="dialog"

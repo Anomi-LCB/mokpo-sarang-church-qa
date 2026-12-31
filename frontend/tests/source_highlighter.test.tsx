@@ -56,6 +56,19 @@ describe('highlighterPalette helpers', () => {
     expect(segs.find((s) => s.highlight?.id === 'h1')?.highlight?.color).toBe('emerald');
     expect(segs.find((s) => s.highlight?.id === 'h2')?.highlight?.color).toBe('rose');
   });
+
+  it('matches highlights across newline and multi-space PDF reflow differences', () => {
+    const segs = splitTextByHighlights(
+      '우리는 성령님의 조명하심과 문맥을 따라\n말씀을 깊이 읽고   묵상합니다.',
+      [
+        { id: 'h_reflow', quote: '문맥을 따라 말씀을 깊이 읽고 묵상합니다.', color: 'violet' },
+      ]
+    );
+    const hits = segs.filter((s) => s.highlight);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].highlight?.color).toBe('violet');
+    expect(hits[0].text).toContain('문맥을 따라');
+  });
 });
 
 describe('SourceReaderPane direct highlighter controls', () => {

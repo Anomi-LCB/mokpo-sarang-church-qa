@@ -17,7 +17,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { api } from '../../api';
+import { api, authHeaders } from '../../api';
 import { ConfirmModal } from '../ConfirmModal';
 import { QualityAuditModal } from '../QualityAuditModal';
 import type {
@@ -164,9 +164,32 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [saveState]);
 
+  const [confirmDeletePlan, setConfirmDeletePlan] = useState<LecturePlan | null>(null);
+  const [confirmDeleteCourse, setConfirmDeleteCourse] = useState<LectureCourse | null>(null);
+  const [generatingWeekNo, setGeneratingWeekNo] = useState<number | null>(null);
+
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      const pending = pendingSaveRef.current;
+      if (pending) {
+        pendingSaveRef.current = null;
+        try {
+          void fetch(`/api/lecture/plans/${encodeURIComponent(pending.planId)}/blocks`, {
+            method: 'PATCH',
+            keepalive: true,
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({
+              blocks: pending.blocks,
+              title: pending.title,
+              bound_docs: pending.boundDocs,
+            }),
+          }).catch(() => {});
+        } catch {
+          // best-effort unload flush
+        }
+      }
     };
   }, []);
 
@@ -183,6 +206,14 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   const [toolsAnchor, setToolsAnchor] = useState<{ top: number; right: number } | null>(null);
   const toolsBtnRef = useRef<HTMLButtonElement>(null);
   const [densityConfirm, setDensityConfirm] = useState<string | null>(null);
+  useEffect(() => {
+    if (!densityConfirm) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDensityConfirm(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [densityConfirm]);
   const [showLectern, setShowLectern] = useState(false);
   const [showTocModal, setShowTocModal] = useState(false);
   const [showBlueprintModal, setShowBlueprintModal] = useState(false);
@@ -317,26 +348,30 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
 
   // Select Plan (flushes prior plan edits first & guards against stale async overwrite)
   const openPlan = async (planId: string) => {
-    if (activePlanIdRef.current && activePlanIdRef.current !== planId) {
-      await flushAutosave();
+    try {
+      if (activePlanIdRef.current && activePlanIdRef.current !== planId) {
+        await flushAutosave();
+      }
+      const reqSeq = ++openPlanSeqRef.current;
+      setActiveCourseId(null);
+      const res = await api.lectureGetPlan(planId);
+      if (openPlanSeqRef.current !== reqSeq) return;
+      const p = res.plan;
+      activePlanIdRef.current = p.id;
+      setActivePlan(p);
+      setDraftTitle(p.title);
+      setDraftBlocks(p.blocks || []);
+      setFocusedBlockId(p.blocks?.[0]?.id || null);
+      setActiveBookId(p.doc_id || activeBookId);
+      setSourcePage(p.page_start || 1);
+      setPendingDiff(null);
+      undoRef.current = [];
+      redoRef.current = [];
+      setSaveState('saved');
+      setPlans((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '강의안을 불러오지 못했습니다.');
     }
-    const reqSeq = ++openPlanSeqRef.current;
-    setActiveCourseId(null);
-    const res = await api.lectureGetPlan(planId);
-    if (openPlanSeqRef.current !== reqSeq) return;
-    const p = res.plan;
-    activePlanIdRef.current = p.id;
-    setActivePlan(p);
-    setDraftTitle(p.title);
-    setDraftBlocks(p.blocks || []);
-    setFocusedBlockId(p.blocks?.[0]?.id || null);
-    setActiveBookId(p.doc_id || activeBookId);
-    setSourcePage(p.page_start || 1);
-    setPendingDiff(null);
-    undoRef.current = [];
-    redoRef.current = [];
-    setSaveState('saved');
-    setPlans((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
   };
 
   const handleClosePlan = async () => {
@@ -452,6 +487,14 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
 
   // Insert Quote from Left Source Reader
   const handleInsertQuote = (para: LecturePageParagraph, bookTitle: string, docId: string) => {
+    if (!activePlan) {
+      toast('먼저 강의안을 열거나 새로 만든 뒤 인용을 넣어 주세요.');
+      return;
+    }
+    if (isReadOnlyBankPlan) {
+      toast('읽기 전용 공유 강의안은 복제 후 편집할 수 있습니다.');
+      return;
+    }
     const newBlk: LectureBlock = {
       id: `blk_${Date.now()}`,
       type: para.kind === 'verse' ? 'scripture' : 'quote',
@@ -597,27 +640,34 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
   );
 
   const generateWeekPlan = async (wk: LectureCourseWeek) => {
-    if (!activeCourse) return;
+    if (!activeCourse || generatingWeekNo !== null) return;
     const primaryDoc = wk.chapter_refs?.[0]?.doc_id || activeCourse.doc_id;
+    setGeneratingWeekNo(wk.week_no);
     toast(`${wk.week_no}주차 초안을 생성 중입니다...`);
-    const res = await api.lectureGeneratePlan({
-      doc_id: primaryDoc,
-      bound_doc_ids: (activeCourse.bound_docs || []).map((b) => b.doc_id),
-      chapter_index: wk.chapter_refs?.[0]?.chapter_index,
-      page_start: wk.page_start,
-      page_end: wk.page_end,
-      generation_mode: 'fast_draft',
-      lecture_mode: activeCourse.lecture_mode || 'discipleship',
-      density: 'pulpit_spoken',
-      audience_preset: activeCourse.audience_preset || 'discipleship',
-      duration_minutes: activeCourse.duration_minutes || 50,
-      course_id: activeCourse.id,
-      week_no: wk.week_no,
-      use_ai: true,
-    });
-    await loadWorkspace();
-    await openPlan(res.plan.id);
-    toast(`${wk.week_no}주차 강의안을 생성했습니다.`);
+    try {
+      const res = await api.lectureGeneratePlan({
+        doc_id: primaryDoc,
+        bound_doc_ids: (activeCourse.bound_docs || []).map((b) => b.doc_id),
+        chapter_index: wk.chapter_refs?.[0]?.chapter_index,
+        page_start: wk.page_start,
+        page_end: wk.page_end,
+        generation_mode: 'fast_draft',
+        lecture_mode: activeCourse.lecture_mode || 'discipleship',
+        density: 'pulpit_spoken',
+        audience_preset: activeCourse.audience_preset || 'discipleship',
+        duration_minutes: activeCourse.duration_minutes || 50,
+        course_id: activeCourse.id,
+        week_no: wk.week_no,
+        use_ai: true,
+      });
+      await loadWorkspace();
+      await openPlan(res.plan.id);
+      toast(`${wk.week_no}주차 강의안을 생성했습니다.`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '주차 강의안 초안 생성에 실패했습니다.');
+    } finally {
+      setGeneratingWeekNo(null);
+    }
   };
 
   // Click outside or Escape closes export & tools dropdowns
@@ -664,32 +714,51 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         ownerId={auth.owner_id || ''}
         activePlanId={activePlan?.id || null}
         activeCourseId={activeCourseId}
-        onSelectPlan={(id) => void openPlan(id)}
-        onSelectCourse={(cid) => setActiveCourseId(cid)}
-        onOpenNewLecture={() => setCreateModalKind('lecture')}
-        onOpenNewSeries={() => setCreateModalKind('series')}
-        onForkPlan={async (id) => {
-          const res = await api.lectureForkPlan(id);
-          await loadWorkspace();
-          await openPlan(res.plan.id);
-          toast('내 작업실로 안전하게 복제했습니다 (원작자 메모 제외됨).');
+        onSelectPlan={(id) => {
+          onCloseMobileSidebar?.();
+          void openPlan(id);
         }}
-        onDeletePlan={async (id) => {
-          await api.lectureDeletePlan(id);
-          if (activePlan?.id === id) setActivePlan(null);
-          await loadWorkspace();
-          toast('강의안을 삭제했습니다.');
+        onSelectCourse={(cid) => {
+          onCloseMobileSidebar?.();
+          setActiveCourseId(cid);
+        }}
+        onOpenNewLecture={() => {
+          onCloseMobileSidebar?.();
+          setCreateModalKind('lecture');
+        }}
+        onOpenNewSeries={() => {
+          onCloseMobileSidebar?.();
+          setCreateModalKind('series');
+        }}
+        onForkPlan={async (id) => {
+          try {
+            const res = await api.lectureForkPlan(id);
+            await loadWorkspace();
+            await openPlan(res.plan.id);
+            onCloseMobileSidebar?.();
+            toast('내 작업실로 안전하게 복제했습니다 (원작자 메모 제외됨).');
+          } catch (e) {
+            toast(e instanceof Error ? e.message : '강의안 복제에 실패했습니다.');
+          }
+        }}
+        onDeletePlan={(id) => {
+          const target = plans.find((p) => p.id === id);
+          if (target) setConfirmDeletePlan(target);
         }}
         onForkCourse={async (cid) => {
-          const res = await api.lectureForkCourse(cid);
-          await loadWorkspace();
-          setActiveCourseId(res.course.id);
-          toast('시리즈를 내 작업실로 복제했습니다.');
+          try {
+            const res = await api.lectureForkCourse(cid);
+            await loadWorkspace();
+            setActiveCourseId(res.course.id);
+            onCloseMobileSidebar?.();
+            toast('시리즈를 내 작업실로 복제했습니다.');
+          } catch (e) {
+            toast(e instanceof Error ? e.message : '시리즈 복제에 실패했습니다.');
+          }
         }}
-        onDeleteCourse={async (cid) => {
-          await api.lectureDeleteCourse(cid);
-          if (activeCourseId === cid) setActiveCourseId(null);
-          await loadWorkspace();
+        onDeleteCourse={(cid) => {
+          const target = courses.find((c) => c.id === cid);
+          if (target) setConfirmDeleteCourse(target);
         }}
         folders={folders}
         selectedFolderId={selectedFolderId}
@@ -699,16 +768,22 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
         boundDocs={boundDocs}
         activeBookId={activeBookId}
         onSelectBook={(did) => {
+          setActiveCourseId(null);
           setActiveBookId(did);
           setSourcePage(1);
+          setMobilePane('source');
+          onCloseMobileSidebar?.();
         }}
         onToggleBindBook={toggleBindBook}
         blueprint={blueprint}
         activePage={sourcePage}
         onJumpToChapter={(pg, did) => {
+          setActiveCourseId(null);
           setActiveBookId(did);
           setSourcePage(pg);
           setPulsedExcerpt('');
+          setMobilePane('source');
+          onCloseMobileSidebar?.();
         }}
         onOpenTocEditor={() => setShowTocModal(true)}
         onOpenBlueprint={() => setShowBlueprintModal(true)}
@@ -751,11 +826,19 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               <>
                 <select
                   value={activePlan.lecture_mode}
+                  disabled={isReadOnlyBankPlan}
                   onChange={async (e) => {
-                    const res = await api.lectureUpdatePlan(activePlan.id, { lecture_mode: e.target.value });
-                    setActivePlan(res.plan);
+                    if (isReadOnlyBankPlan) return;
+                    try {
+                      await flushAutosave();
+                      const res = await api.lectureUpdatePlan(activePlan.id, { lecture_mode: e.target.value });
+                      setActivePlan(res.plan);
+                      setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
+                    } catch (err) {
+                      toast(err instanceof Error ? err.message : '강의 유형 변경에 실패했습니다.');
+                    }
                   }}
-                  className="lx-focus-ring h-7 max-w-[148px] truncate rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] text-lx-ink"
+                  className="lx-focus-ring h-7 max-w-[148px] truncate rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] text-lx-ink disabled:opacity-55"
                 >
                   {(meta?.lecture_modes || []).map((m) => (
                     <option key={m.id} value={m.id}>{m.label}</option>
@@ -767,11 +850,12 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                     <button
                       key={d.id}
                       type="button"
-                      title={d.label}
+                      disabled={isReadOnlyBankPlan}
+                      title={isReadOnlyBankPlan ? '읽기 전용 공유 강의안은 복제 후 변경하세요.' : d.label}
                       onClick={() => {
-                        if (d.id !== activePlan.density) setDensityConfirm(d.id);
+                        if (!isReadOnlyBankPlan && d.id !== activePlan.density) setDensityConfirm(d.id);
                       }}
-                      className={`chip-nowrap rounded-[4px] px-2 py-0.5 text-[11.5px] font-medium transition ${
+                      className={`chip-nowrap rounded-[4px] px-2 py-0.5 text-[11.5px] font-medium transition disabled:opacity-50 ${
                         activePlan.density === d.id
                           ? 'bg-lx-elevated text-lx-ink shadow-[var(--lx-shadow-xs)]'
                           : 'text-lx-muted hover:text-lx-ink'
@@ -934,19 +1018,29 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
             course={activeCourse}
             groups={groups}
             isReadOnly={Boolean(activeCourse.owner_id && activeCourse.owner_id !== auth.owner_id && auth.role !== 'admin')}
+            generatingWeekNo={generatingWeekNo}
+            onClose={() => setActiveCourseId(null)}
             onUpdateCurriculum={async (next, extra) => {
-              const res = await api.lectureUpdateCourse(activeCourse.id, { curriculum: next, ...(extra || {}) });
-              setCourses((prev) => prev.map((c) => (c.id === res.course.id ? res.course : c)));
+              try {
+                const res = await api.lectureUpdateCourse(activeCourse.id, { curriculum: next, ...(extra || {}) });
+                setCourses((prev) => prev.map((c) => (c.id === res.course.id ? res.course : c)));
+              } catch (e) {
+                toast(e instanceof Error ? e.message : '커리큘럼 저장에 실패했습니다.');
+              }
             }}
             onOpenWeekPlan={(wk) => {
               if (wk.plan_id) void openPlan(wk.plan_id);
             }}
             onGenerateWeekPlan={(wk) => void generateWeekPlan(wk)}
             onForkCourse={async () => {
-              const res = await api.lectureForkCourse(activeCourse.id);
-              await loadWorkspace();
-              setActiveCourseId(res.course.id);
-              toast('시리즈를 내 작업실로 복제했습니다.');
+              try {
+                const res = await api.lectureForkCourse(activeCourse.id);
+                await loadWorkspace();
+                setActiveCourseId(res.course.id);
+                toast('시리즈를 내 작업실로 복제했습니다.');
+              } catch (e) {
+                toast(e instanceof Error ? e.message : '시리즈 복제에 실패했습니다.');
+              }
             }}
           />
         ) : (
@@ -998,6 +1092,29 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               </div>
             )}
 
+            {/* Mobile (< lg) Quick Create Bar when no plan is open */}
+            {!activePlan && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-rail px-3 py-2 lg:hidden">
+                <span className="truncate text-[12px] font-medium text-lx-ink-2">새 강의안으로 집필 시작</span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalKind('lecture')}
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink"
+                  >
+                    <Plus className="h-3 w-3" /> 새 강의안
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalKind('series')}
+                    className="chip-nowrap rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink"
+                  >
+                    시리즈
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div ref={splitContainerRef} className="flex min-w-0 flex-1 overflow-hidden">
               {/* Left: Source Reader */}
               <div
@@ -1022,6 +1139,8 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                     setPulsedExcerpt('');
                   }}
                   pulsedExcerpt={pulsedExcerpt}
+                  readOnly={isReadOnlyBankPlan}
+                  onToast={toast}
                   onInsertQuote={handleInsertQuote}
                   onOpenViewer={onOpenViewer}
                 />
@@ -1093,9 +1212,15 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                     status={activePlan.status}
                     onCycleStatus={async () => {
                       if (isReadOnlyBankPlan) return;
-                      const nextStatus = STATUS_META[activePlan.status]?.next || 'draft';
-                      const res = await api.lectureUpdatePlan(activePlan.id, { status: nextStatus });
-                      setActivePlan(res.plan);
+                      try {
+                        await flushAutosave();
+                        const nextStatus = STATUS_META[activePlan.status]?.next || 'draft';
+                        const res = await api.lectureUpdatePlan(activePlan.id, { status: nextStatus });
+                        setActivePlan(res.plan);
+                        setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
+                      } catch (e) {
+                        toast(e instanceof Error ? e.message : '상태 변경에 실패했습니다.');
+                      }
                     }}
                     targetMinutes={activePlan.duration_minutes}
                     blocks={draftBlocks}
@@ -1188,7 +1313,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                   </div>
                 </div>
               ) : (
-              <div className="flex flex-1 flex-col items-center justify-center bg-lx-surface px-6 text-center">
+              <div className="hidden flex-1 flex-col items-center justify-center bg-lx-surface px-6 text-center lg:flex">
                 <div className="max-w-lg space-y-3">
                   <div className="font-mono text-[11.5px] font-semibold tracking-[0.14em] text-lx-accent">
                     LECTURE STUDIO · 원문 공동 집필
@@ -1285,7 +1410,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
       {/* Density Safe-Transform Confirm Bar */}
       {densityConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" onClick={() => setDensityConfirm(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[440px] rounded-[12px] border border-lx-border bg-white p-5 shadow-xl dark:border-white/12 bg-lx-subtle">
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[440px] rounded-[12px] border border-lx-border bg-lx-elevated p-5 shadow-xl">
             <h3 className="text-[15px] font-bold">출력 밀도 안전 전환</h3>
             <p className="mt-2 text-[12.5px] leading-[1.6] text-lx-muted">
               직접 수정하신 블록과 강사 전용 메모는 기본적으로 보호됩니다. 변환 직전 현재 원고는 스냅샷으로 자동 백업됩니다.
@@ -1295,7 +1420,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
               <button
                 type="button"
                 onClick={() => void handleDensityTransform(false)}
-                className="rounded bg-lx-ink px-3.5 py-1.5 text-[12px] font-semibold text-lx-surface bg-lx-ink "
+                className="rounded bg-lx-ink px-3.5 py-1.5 text-[12px] font-semibold text-lx-surface"
               >
                 강사 수정 블록 보호하고 변환
               </button>
@@ -1303,6 +1428,50 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmDeletePlan)}
+        title="강의안 삭제"
+        description={`'${confirmDeletePlan?.title || ''}' 강의안을 영구 삭제하시겠습니까?`}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setConfirmDeletePlan(null)}
+        onConfirm={async () => {
+          if (!confirmDeletePlan) return;
+          const targetId = confirmDeletePlan.id;
+          setConfirmDeletePlan(null);
+          try {
+            await api.lectureDeletePlan(targetId);
+            if (activePlan?.id === targetId) setActivePlan(null);
+            await loadWorkspace();
+            toast('강의안을 삭제했습니다.');
+          } catch (e) {
+            toast(e instanceof Error ? e.message : '강의안 삭제에 실패했습니다.');
+          }
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteCourse)}
+        title="시리즈 과정 삭제"
+        description={`'${confirmDeleteCourse?.title || ''}' 시리즈를 삭제하시겠습니까?`}
+        confirmLabel="삭제"
+        tone="danger"
+        onCancel={() => setConfirmDeleteCourse(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteCourse) return;
+          const targetId = confirmDeleteCourse.id;
+          setConfirmDeleteCourse(null);
+          try {
+            await api.lectureDeleteCourse(targetId);
+            if (activeCourseId === targetId) setActiveCourseId(null);
+            await loadWorkspace();
+            toast('시리즈를 삭제했습니다.');
+          } catch (e) {
+            toast(e instanceof Error ? e.message : '시리즈 삭제에 실패했습니다.');
+          }
+        }}
+      />
 
       {/* Modals */}
       <LecternViewModal
@@ -1426,8 +1595,10 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
           <div className="px-1.5 pb-1 text-[11.5px] font-semibold text-lx-faint">공유 범위</div>
           <div className="px-1 pb-1">
             <select
+              disabled={isReadOnlyBankPlan}
               value={activePlan.group_id ? `group:${activePlan.group_id}` : activePlan.is_shared ? 'team' : 'private'}
               onChange={async (e) => {
+                if (isReadOnlyBankPlan) return;
                 const v = e.target.value;
                 const patch =
                   v === 'private'
@@ -1435,10 +1606,15 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                     : v === 'team'
                       ? { is_shared: true, group_id: '' }
                       : { is_shared: false, group_id: v.slice(6) };
-                const res = await api.lectureUpdatePlan(activePlan.id, patch);
-                setActivePlan(res.plan);
-                setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
-                toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
+                try {
+                  await flushAutosave();
+                  const res = await api.lectureUpdatePlan(activePlan.id, patch);
+                  setActivePlan(res.plan);
+                  setPlans((prev) => prev.map((x) => (x.id === res.plan.id ? res.plan : x)));
+                  toast(v === 'private' ? '나만 보기로 변경했습니다.' : v === 'team' ? '전체 팀 강의 은행에 공유했습니다.' : '선택 그룹에 공유했습니다.');
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : '공유 범위 변경에 실패했습니다.');
+                }
               }}
               aria-label="공유 범위 변경"
               className="lx-focus-ring h-8 w-full rounded-[6px] border border-lx-border bg-lx-surface px-2 text-[12px] font-medium text-lx-ink"
@@ -1629,6 +1805,21 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
           const updated = { ...activePlan, visual_assets: nextAssets };
           setActivePlan(updated);
           setPlans((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+        }}
+        onAssetDeleted={(assetId) => {
+          if (!activePlan) return;
+          const touched = draftBlocks.some((b) => b.image_asset_id === assetId);
+          if (!touched) return;
+          const next = draftBlocks.map((b) =>
+            b.image_asset_id === assetId
+              ? { ...b, image_asset_id: '', image_url: '', image_caption: '' }
+              : b
+          );
+          setDraftBlocks(next);
+          scheduleAutosave(next, draftTitle);
+        }}
+        onFlushAutosave={async () => {
+          await flushAutosave();
         }}
         onPlanUpdated={(updatedPlan) => {
           pushUndo(draftBlocks);

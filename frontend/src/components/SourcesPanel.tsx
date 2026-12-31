@@ -116,10 +116,21 @@ export const SourcesPanel: React.FC<Props> = memo(({
   const [shareMenuSessionId, setShareMenuSessionId] = useState<string | null>(null);
   const [docMenuId, setDocMenuId] = useState<string | null>(null);
   useEffect(() => {
-    if (!docMenuId) return;
-    const onDocClick = () => setDocMenuId(null);
+    setError('');
+    setDocMenuId(null);
+    setShareMenuSessionId(null);
+  }, [notebookId]);
+  useEffect(() => {
+    if (!docMenuId && !shareMenuSessionId) return;
+    const onDocClick = () => {
+      setDocMenuId(null);
+      setShareMenuSessionId(null);
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDocMenuId(null);
+      if (e.key === 'Escape') {
+        setDocMenuId(null);
+        setShareMenuSessionId(null);
+      }
     };
     window.addEventListener('click', onDocClick);
     window.addEventListener('keydown', onKey);
@@ -127,7 +138,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
       window.removeEventListener('click', onDocClick);
       window.removeEventListener('keydown', onKey);
     };
-  }, [docMenuId]);
+  }, [docMenuId, shareMenuSessionId]);
   const [updateTarget, setUpdateTarget] = useState<DocumentItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null);
   const [sourcesCollapsed, setSourcesCollapsed] = useState<boolean>(() => {
@@ -260,7 +271,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
     await onRenameSession(sessionId, trimmed);
   };
 
-  const renderDocRow = (doc: DocumentItem, isPinnedSection: boolean) => {
+  const renderDocRow = (doc: DocumentItem, isPinnedSection: boolean, flipMenuUp = false) => {
     const selected = selectedDocIdSet.has(doc.id);
     const isAdminPin = Boolean(doc.is_pinned_default);
     const isUserPin = userPinnedIds.has(doc.id);
@@ -337,7 +348,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
         {/* Inline hover actions on desktop, always visible on touch/mobile (< lg) */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`flex shrink-0 items-center gap-0.5 transition-opacity ${menuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-100 lg:opacity-0 lg:pointer-events-none lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto'}`}
+          className={`flex shrink-0 items-center gap-0.5 transition-opacity ${menuOpen ? 'opacity-100 pointer-events-auto' : 'mac-hover-reveal'}`}
         >
           <button
             type="button"
@@ -367,7 +378,9 @@ export const SourcesPanel: React.FC<Props> = memo(({
         {menuOpen && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute right-1 top-[calc(100%+2px)] z-30 w-36 rounded-[8px] border border-lx-border bg-white p-1 shadow-[0_8px_20px_rgba(0,0,0,0.12)]"
+            className={`absolute right-1 z-30 w-36 rounded-[8px] border border-lx-border bg-lx-elevated p-1 shadow-[0_8px_20px_rgba(0,0,0,0.14)] ${
+              flipMenuUp ? 'bottom-[calc(100%+2px)]' : 'top-[calc(100%+2px)]'
+            }`}
           >
             <button
               type="button"
@@ -508,7 +521,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
               </div>
 
               {canModify && (
-                <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity lg:opacity-0 lg:pointer-events-none lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto">
+                <div className="flex shrink-0 items-center gap-1 transition-opacity mac-hover-reveal">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -554,7 +567,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
         {showShareMenu && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="mt-1 space-y-0.5 rounded-xl border border-black/[0.1] bg-white p-1.5 shadow-lg"
+            className="mt-1 space-y-0.5 rounded-xl border border-lx-border bg-lx-elevated p-1.5 shadow-lg"
           >
             <p className="px-2 py-0.5 text-[11.5px] font-semibold text-lx-faint">공유 범위 선택</p>
             <button
@@ -628,7 +641,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
         setDragging(true);
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragging(false);
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
       }}
       onDrop={(e) => {
         if (!isAdmin) return;
@@ -674,8 +687,11 @@ export const SourcesPanel: React.FC<Props> = memo(({
             </div>
           )}
           {error && (
-            <div className="mt-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11.5px] text-red-700">
-              {error}
+            <div className="mt-1.5 flex items-start justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11.5px] text-red-700">
+              <span className="min-w-0 flex-1">{error}</span>
+              <button type="button" onClick={() => setError('')} aria-label="오류 닫기" className="shrink-0 rounded p-0.5 hover:bg-red-100">
+                <X className="h-3 w-3" />
+              </button>
             </div>
           )}
         </div>
@@ -812,7 +828,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                         <Pin className="h-2.5 w-2.5 text-lx-accent" />
                         <span>고정됨</span>
                       </p>
-                      {pinnedDocs.map((doc) => renderDocRow(doc, true))}
+                      {pinnedDocs.map((doc, idx) => renderDocRow(doc, true, loadedDocs.length === 0 && idx >= pinnedDocs.length - 2 && pinnedDocs.length >= 3))}
                     </div>
                   )}
 
@@ -821,7 +837,7 @@ export const SourcesPanel: React.FC<Props> = memo(({
                       {pinnedDocs.length > 0 && (
                         <p className="px-1.5 text-[11.5px] font-semibold text-lx-faint">작업대 자료</p>
                       )}
-                      {loadedDocs.map((doc) => renderDocRow(doc, false))}
+                      {loadedDocs.map((doc, idx) => renderDocRow(doc, false, idx >= loadedDocs.length - 2 && shelfDocs.length >= 3))}
                     </div>
                   )}
                 </div>
@@ -953,8 +969,13 @@ export const SourcesPanel: React.FC<Props> = memo(({
         onConfirm={async () => {
           if (!deleteSessionTarget) return;
           const sid = deleteSessionTarget.id;
-          setDeleteSessionTarget(null);
-          await onDeleteSession(sid);
+          try {
+            await onDeleteSession(sid);
+            setDeleteSessionTarget(null);
+          } catch (err) {
+            setDeleteSessionTarget(null);
+            setError(err instanceof Error ? err.message : '대화 기록을 삭제하지 못했습니다.');
+          }
         }}
       />
     </div>

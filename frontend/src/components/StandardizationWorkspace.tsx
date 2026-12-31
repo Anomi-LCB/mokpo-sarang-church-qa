@@ -75,6 +75,7 @@ import { SubmissionExplorerPane } from './std/SubmissionExplorerPane';
 import { StdProposalCompareModal } from './StdProposalCompareModal';
 import { StdBlastRadiusModal } from './std/StdBlastRadiusModal';
 import { StdCreateBoardModal } from './std/StdCreateBoardModal';
+import { AuthImg } from './ui/AuthImg';
 import { LxEmptyState, LxSkeleton } from './ui/LxPrimitives';
 import {
   IMAGE_EXTS,
@@ -241,6 +242,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   } | null>(null);
   const [diffModalState, setDiffModalState] = useState<{ title: string; diff: StdDiffReport } | null>(null);
   const [previewPub, setPreviewPub] = useState<StdPublication | null>(null);
+  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const pollFailCountRef = useRef(0);
   const [publishReplaceMap, setPublishReplaceMap] = useState<Record<string, string>>({});
   const [stdQualityModal, setStdQualityModal] = useState<QualityAuditReport | null>(null);
   const [checkingStdQuality, setCheckingStdQuality] = useState(false);
@@ -371,6 +376,56 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     return boards.filter((b) => b.group_id === groupFilter);
   }, [boards, groupFilter]);
 
+  useEffect(() => {
+    if (!previewPub?.id) {
+      setPreviewHtml('');
+      setPreviewError('');
+      setPreviewLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setPreviewLoading(true);
+    setPreviewError('');
+    setPreviewHtml('');
+    fetch(`/api/std/publications/${encodeURIComponent(previewPub.id)}/preview`, {
+      headers: authHeaders(),
+      credentials: 'include',
+      signal: ctrl.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`미리보기를 불러오지 못했습니다 (HTTP ${res.status}).`);
+        }
+        return res.text();
+      })
+      .then((html) => {
+        if (!ctrl.signal.aborted) setPreviewHtml(html);
+      })
+      .catch((err) => {
+        if (!ctrl.signal.aborted) {
+          setPreviewError(err instanceof Error ? err.message : '미리보기 로드 실패');
+        }
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setPreviewLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [previewPub?.id]);
+
+  const openConfigModal = async () => {
+    if (stdConfig) {
+      setShowConfigModal(true);
+      return;
+    }
+    try {
+      const cfg = await api.stdGetConfig();
+      setStdConfig(cfg);
+      setShowConfigModal(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '표준화실 설정을 불러오지 못했습니다.');
+    }
+  };
+
   const openCreateBoardModal = () => {
     if (!isAdmin && leaderGroups.length > 0 && !newGroupId) {
       setNewGroupId(leaderGroups[0].id);
@@ -378,9 +433,9 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     setShowCreateModal(true);
   };
 
-  const handleSelectBoard = async (bid: string) => {
-    setShowGlobalMemoryView(false);
-    setActiveBoardId(bid);
+  const resetBoardTransientState = () => {
+    stopBulkPoll();
+    setBulkJob(null);
     setSelectedSubIds([]);
     setSubPage(1);
     setSubSearch('');
@@ -390,7 +445,16 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     setSubDupOnly(false);
     setExpandedSubId('');
     setFullTextBySubId({});
+    setPreviewPub(null);
+    setPreviewHtml('');
+    setPreviewError('');
     setError('');
+  };
+
+  const handleSelectBoard = async (bid: string) => {
+    setShowGlobalMemoryView(false);
+    setActiveBoardId(bid);
+    resetBoardTransientState();
     try {
       const d = await api.stdGetBoard(bid);
       setDetail(d);
@@ -469,9 +533,11 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const pollBulkJob = useCallback(
     (jobId: string, initialBoardId: string) => {
       stopBulkPoll();
+      pollFailCountRef.current = 0;
       const tick = async () => {
         try {
           const j = await api.getJob(jobId);
+          pollFailCountRef.current = 0;
           setBulkJob({
             id: j.id,
             status: j.status,
@@ -499,13 +565,30 @@ export const StandardizationWorkspace: React.FC<Props> = ({
             flashNotice(j.message || '작업이 취소되었습니다.');
             return;
           }
+          if (j.status === 'interrupted' || j.status === 'partial_error') {
+            stopBulkPoll();
+            await refreshActiveBoard(initialBoardId);
+            setError(
+              j.error ||
+                j.message ||
+                (j.status === 'interrupted'
+                  ? '이전 작업이 중단되었습니다. [실패 재시도] 또는 다시 업로드를 진행해 주세요.'
+                  : '일부 파일 처리에 실패했습니다. [실패 재시도]로 복구할 수 있습니다.')
+            );
+            return;
+          }
           if (j.status === 'error') {
             stopBulkPoll();
             setError(j.error || j.message || '대량 처리 중 오류가 발생했습니다.');
             return;
           }
         } catch {
-          // transient poll failure; retry
+          pollFailCountRef.current += 1;
+          if (pollFailCountRef.current >= 5) {
+            stopBulkPoll();
+            setError('작업 진행률 조회에 연속 5회 실패했습니다. 새로고침 후 다시 확인해 주세요.');
+            return;
+          }
         }
         bulkPollTimerRef.current = window.setTimeout(() => void tick(), 700);
       };
@@ -513,6 +596,48 @@ export const StandardizationWorkspace: React.FC<Props> = ({
     },
     [refreshActiveBoard]
   );
+
+  useEffect(() => {
+    if (!activeBoardId) return;
+    let alive = true;
+    api
+      .listStdJobs(activeBoardId)
+      .then((res) => {
+        if (!alive || !Array.isArray(res.jobs) || res.jobs.length === 0) return;
+        const latest = res.jobs[0] as Record<string, unknown>;
+        const st = String(latest.status || '');
+        const jid = String(latest.id || '');
+        if (!jid || !['running', 'interrupted', 'partial_error'].includes(st)) return;
+        const total = Number(latest.total_count ?? latest.total ?? 0);
+        const done = Number(latest.done_count ?? latest.processed ?? 0);
+        const failed = Number(latest.error_count ?? latest.failed ?? 0);
+        setBulkJob({
+          id: jid,
+          status: st,
+          progress: total > 0 ? Math.min(100, Math.round(((done + failed) / total) * 100)) : 0,
+          processed: done + failed,
+          total,
+          succeeded: done,
+          failed,
+          message:
+            st === 'running'
+              ? '진행 중인 대량 작업을 이어서 추적합니다...'
+              : st === 'interrupted'
+                ? '서버 재시작 등으로 중단된 작업이 있습니다.'
+                : `일부 항목(${failed}건)이 실패했습니다.`,
+          error: String(latest.error_msg || ''),
+        });
+        if (st === 'running') {
+          pollBulkJob(jid, activeBoardId);
+        }
+      })
+      .catch(() => {
+        // ignore transient job check failures
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeBoardId, pollBulkJob]);
 
   const addQueuedFiles = (incoming: FileList | File[] | Array<{ file: File; relPath?: string }>) => {
     const arr: Array<File | { file: File; relPath?: string }> = Array.isArray(incoming)
@@ -1035,7 +1160,12 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
   const handleCreateManualProposal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeBoardId || !propTitle.trim() || !propOptA.trim() || busy) return;
+    if (!activeBoardId || busy) return;
+    if (!propTitle.trim() || !propOptA.trim()) {
+      setError('안건 제목과 A안 내용을 모두 입력해 주세요.');
+      return;
+    }
+    setError('');
     setBusy(true);
     try {
       const opts = [{ label: 'A안', title: propOptA.trim(), content_md: propOptA.trim() }];
@@ -1354,9 +1484,16 @@ export const StandardizationWorkspace: React.FC<Props> = ({
   const handleRetryFailedJob = async (jobId: string) => {
     if (retryingJob) return;
     setRetryingJob(true);
+    setError('');
     try {
-      await api.stdRetryFailedJob(jobId);
-      flashNotice('실패한 항목의 재처리를 요청했습니다.');
+      const res = await api.stdRetryFailedJob(jobId);
+      if (res.retried === 0) {
+        flashNotice('재시도할 실패 항목이 없습니다.');
+      } else if (res.failed > 0) {
+        setError(`재시도 ${res.retried}건 중 성공 ${res.succeeded}건, 여전히 실패 ${res.failed}건입니다.`);
+      } else {
+        flashNotice(`재시도 ${res.retried}건 모두 성공 (${res.succeeded}건 처리됨).`);
+      }
       await refreshActiveBoard();
     } catch (err) {
       setError(err instanceof Error ? err.message : '실패 항목 재시도에 실패했습니다.');
@@ -1760,8 +1897,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`chip-nowrap rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${STATUS_META[detail.board.status].pill}`}>
-                      {STATUS_META[detail.board.status].label}
+                    <span className={`chip-nowrap rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${(STATUS_META[detail.board.status] || STATUS_META.collecting).pill}`}>
+                      {(STATUS_META[detail.board.status] || STATUS_META.collecting).label}
                     </span>
                     {detail.board.group_id && (
                       <span className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent-ink">
@@ -1839,7 +1976,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                       aria-label="진행 단계"
                       value={detail.board.status}
                       onChange={(e) =>
-                        void api.stdUpdateBoard(detail.board.id, { status: e.target.value }).then(() => refreshActiveBoard())
+                        void api
+                          .stdUpdateBoard(detail.board.id, { status: e.target.value })
+                          .then(() => refreshActiveBoard())
+                          .catch((err) => setError(err instanceof Error ? err.message : '진행 단계 변경 실패'))
                       }
                       className="rounded-lg border border-black/[0.1] bg-lx-surface px-2.5 py-1.5 text-xs font-semibold text-lx-ink"
                     >
@@ -1860,6 +2000,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                 : 'AI 자동 배치가 꺼지고 수동 승인 모드로 전환되었습니다.'
                             );
                           })
+                          .catch((err) => setError(err instanceof Error ? err.message : 'AI 자동배치 변경 실패'))
                       }
                       className={`chip-nowrap rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
                         detail.board.auto_route_enabled
@@ -2032,6 +2173,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         className="hidden"
                         onChange={(e) => {
                           if (e.target.files?.length) addQueuedFiles(e.target.files);
+                          e.target.value = '';
                         }}
                       />
                       <input
@@ -2042,6 +2184,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                         className="hidden"
                         onChange={(e) => {
                           if (e.target.files?.length) addQueuedFiles(e.target.files);
+                          e.target.value = '';
                         }}
                       />
 
@@ -2234,7 +2377,10 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => setBulkJob(null)}
+                                onClick={() => {
+                                  stopBulkPoll();
+                                  setBulkJob(null);
+                                }}
                                 aria-label="진행률 닫기"
                                 className="rounded p-0.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
                               >
@@ -2583,8 +2729,8 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                       title="이미지 크게 보기"
                                       className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-lx-border bg-lx-subtle transition hover:opacity-90"
                                     >
-                                      <img
-                                        src={safeAssetUrl(`/api/std/submissions/${encodeURIComponent(s.id)}/file`)}
+                                      <AuthImg
+                                        src={`/api/std/submissions/${encodeURIComponent(s.id)}/file`}
                                         alt={s.title}
                                         className="h-full w-full object-cover"
                                         loading="lazy"
@@ -3140,6 +3286,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                                                   void refreshActiveBoard();
                                                   flashNotice(`"${opt.title}"이(가) 최종 표준안으로 채택되었습니다.`);
                                                 })
+                                                .catch((err) => setError(err instanceof Error ? err.message : '최종 채택 실패'))
                                             }
                                             className="chip-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium text-emerald-800 hover:bg-emerald-50"
                                           >
@@ -3221,10 +3368,13 @@ export const StandardizationWorkspace: React.FC<Props> = ({
                           type="button"
                           disabled={busy}
                           onClick={() =>
-                            void api.stdScanMemory(detail.board.id).then((r) => {
-                              void refreshActiveBoard();
-                              flashNotice(`전체 보류 기억 스캔 완료: 이 게시글과 연관된 항목 ${r.matched.length}건 확인`);
-                            })
+                            void api
+                              .stdScanMemory(detail.board.id)
+                              .then((r) => {
+                                void refreshActiveBoard();
+                                flashNotice(`전체 보류 기억 스캔 완료: 이 게시글과 연관된 항목 ${r.matched.length}건 확인`);
+                              })
+                              .catch((err) => setError(err instanceof Error ? err.message : '보류 기억 스캔 실패'))
                           }
                           className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-lx-ink hover:bg-lx-hover"
                         >
@@ -3691,13 +3841,23 @@ export const StandardizationWorkspace: React.FC<Props> = ({
 
                               {/* Live HTML Publication Preview Frame */}
                               {previewPub?.id === pub.id && (
-                                <div className="overflow-hidden rounded-xl border border-black/[0.12] bg-lx-subtle p-2">
-                                  <iframe
-                                    title={`${pub.title} 미리보기`}
-                                    sandbox="allow-same-origin"
-                                    src={`/api/std/publications/${pub.id}/preview`}
-                                    className="h-[520px] w-full rounded-lg bg-white"
-                                  />
+                                <div className="relative overflow-hidden rounded-xl border border-black/[0.12] bg-lx-subtle p-2">
+                                  {previewLoading ? (
+                                    <div className="flex h-[520px] items-center justify-center rounded-lg bg-lx-surface p-6">
+                                      <LxSkeleton lines={6} />
+                                    </div>
+                                  ) : previewError ? (
+                                    <div className="flex h-[240px] flex-col items-center justify-center gap-2 rounded-lg bg-lx-danger-bg p-6 text-xs text-lx-danger-ink">
+                                      <span>{previewError}</span>
+                                    </div>
+                                  ) : (
+                                    <iframe
+                                      title={`${pub.title} 미리보기`}
+                                      sandbox="allow-same-origin"
+                                      srcDoc={previewHtml}
+                                      className="h-[520px] w-full rounded-lg bg-white"
+                                    />
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -3745,7 +3905,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           onSubmit={handleCreateBoard}
           onOpenConfig={() => {
             setShowCreateModal(false);
-            setShowConfigModal(true);
+            void openConfigModal();
           }}
           onClose={() => setShowCreateModal(false)}
         />
@@ -3842,7 +4002,7 @@ export const StandardizationWorkspace: React.FC<Props> = ({
           if (id === activeBoardId) {
             setActiveBoardId('');
             setDetail(null);
-            setSelectedSubIds([]);
+            resetBoardTransientState();
           }
           try {
             await api.stdDeleteBoard(id);
