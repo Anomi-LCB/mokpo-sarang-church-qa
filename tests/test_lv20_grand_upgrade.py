@@ -268,3 +268,38 @@ def test_lecture_studio_pack_modular_roundtrip(tmp_path: Path, monkeypatch: pyte
     assert callable(lsp.export_lecture_glossary_docx)
     assert callable(lsp.export_lecture_liturgy_docx)
     shared_pool.close_all()
+
+
+def test_ppt_themes_generate_distinct_structural_layouts() -> None:
+    from core.ppt_architect import build_flagship_deck
+
+    corpus = {
+        "topic": "장로 임직과 당회 운영 기준",
+        "docs": [{"id": "d1", "title": "교회 정관", "category": "정관", "page_count": 20}],
+        "forms": [],
+        "chunks": [
+            {
+                "doc_id": "d1",
+                "doc_title": "교회 정관",
+                "category": "정관",
+                "page_start": i + 1,
+                "heading": f"제{i + 1}조(기준)",
+                "content": f"제{i + 1}조 당회 의결은 재적 과반수 출석과 3분의 2 찬성으로 확정하며 기한은 30일 이내이다.",
+            }
+            for i in range(6)
+        ],
+    }
+    _, p_parchment, _, _ = build_flagship_deck(corpus, "정관", {"format_id": "sanctuary_parchment", "length": "기본값"})
+    _, p_navy, _, _ = build_flagship_deck(corpus, "정관", {"format_id": "executive_navy", "length": "기본값"})
+    _, p_swiss, _, _ = build_flagship_deck(corpus, "정관", {"format_id": "swiss_vermilion", "length": "기본값"})
+
+    seq_p = [s["layout"] for s in p_parchment["slides"]]
+    seq_n = [s["layout"] for s in p_navy["slides"]]
+    seq_s = [s["layout"] for s in p_swiss["slides"]]
+
+    assert seq_p != seq_n
+    assert seq_n != seq_s
+    assert seq_p != seq_s
+    assert seq_p[1] == "pull_quote"
+    assert seq_n[1] == "stat_trio"
+    assert seq_s[1] == "quadrant_matrix"

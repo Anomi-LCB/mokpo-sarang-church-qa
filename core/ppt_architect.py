@@ -105,6 +105,8 @@ PPT_THEMES: dict[str, dict[str, str]] = {
         "id": "keynote_ivory",
         "label": "에디토리얼 아이보리",
         "desc": "Monocle · Apple 감성의 따뜻한 종이 여백과 정갈한 남색 포인트",
+        "structure_tag": "잡지 · 비대칭 분할형",
+        "ai_structure_guide": "좌측 대형 헤드라인 / 우측 번호형(01·02·03) 비대칭 분할, 여백과 인용 리듬 중심",
         "bg": "#F7F5F0",
         "cover_bg": "#F4F2EC",
         "cover_ink": "#14171F",
@@ -126,6 +128,8 @@ PPT_THEMES: dict[str, dict[str, str]] = {
         "id": "executive_navy",
         "label": "컨설팅 네이비",
         "desc": "McKinsey · Economist 스타일의 명쾌한 권위와 결재 보고 톤",
+        "structure_tag": "결재 · 표·차트 보고형",
+        "ai_structure_guide": "상단 결론형 제목 + 핵심 KPI 3종 + 비교표·막대·도넛 차트 + 판단 흐름 중심",
         "bg": "#FFFFFF",
         "cover_bg": "#0E223D",
         "cover_ink": "#FFFFFF",
@@ -147,6 +151,8 @@ PPT_THEMES: dict[str, dict[str, str]] = {
         "id": "dark_keynote",
         "label": "프리젠테이션 다크",
         "desc": "Apple · Samsung 대형 강단용 옵시디언 배경과 높은 가독성",
+        "structure_tag": "강단 · 빅넘버 무대형",
+        "ai_structure_guide": "풀스크린 중앙 초대형 숫자(hero_metric) + 호흡 전환 슬라이드 + 강한 여백",
         "bg": "#0B0E14",
         "cover_bg": "#090D14",
         "cover_ink": "#F4F1EA",
@@ -168,6 +174,8 @@ PPT_THEMES: dict[str, dict[str, str]] = {
         "id": "kinfolk_sage",
         "label": "킨포크 세이지",
         "desc": "킨포크 매거진 감성의 리넨 톤과 깊은 포레스트·테라코타 절제미",
+        "structure_tag": "매거진 · 포토·여백형",
+        "ai_structure_guide": "이미지 스포트라이트 + 원문 인용구 + 차분한 스토리 대조와 호흡 슬라이드",
         "bg": "#F3F1EA",
         "cover_bg": "#E9E6DC",
         "cover_ink": "#1B2420",
@@ -189,6 +197,8 @@ PPT_THEMES: dict[str, dict[str, str]] = {
         "id": "swiss_vermilion",
         "label": "스위스 모던",
         "desc": "Pentagram · NYT 스타일의 갤러리 화이트와 강렬한 버밀리온 포인트",
+        "structure_tag": "그리드 · 4분면·스텝형",
+        "ai_structure_guide": "2×2 4분면 매트릭스 + 스텝 레일 + 위계 구조도 중심의 모듈형 그리드",
         "bg": "#FAFAFA",
         "cover_bg": "#101114",
         "cover_ink": "#FAFAFA",
@@ -210,6 +220,8 @@ PPT_THEMES: dict[str, dict[str, str]] = {
         "id": "sanctuary_parchment",
         "label": "클래식 양피지",
         "desc": "신학 모노그래프·강해 설교에 어울리는 고전 버건디와 앤티크 골드",
+        "structure_tag": "서책 · 중앙 인용형",
+        "ai_structure_guide": "중앙 인용구(pull_quote) + 계보/위계도 + 좌우 신학 대조 + 서책 주석 구조",
         "bg": "#F2ECE1",
         "cover_bg": "#2B191C",
         "cover_ink": "#F7F1E5",
@@ -226,6 +238,39 @@ PPT_THEMES: dict[str, dict[str, str]] = {
         "kicker": "#9A742E",
         "bar_muted": "#D8CDBA",
         "takeaway_bg": "#E8E0D2",
+    },
+}
+
+THEME_LAYOUT_BLUEPRINTS: dict[str, dict[str, list[str]]] = {
+    "sanctuary_parchment": {
+        "short": ["pull_quote", "contrast_duet", "hierarchy_tree"],
+        "medium": ["pull_quote", "hierarchy_tree", "asymmetric_split", "contrast_duet", "comparison_matrix", "section_breather"],
+        "long": ["pull_quote", "hierarchy_tree", "asymmetric_split", "contrast_duet", "image_spotlight", "comparison_matrix", "process_rail", "section_breather", "stat_trio"],
+    },
+    "keynote_ivory": {
+        "short": ["asymmetric_split", "process_rail", "image_spotlight"],
+        "medium": ["asymmetric_split", "image_spotlight", "process_rail", "pull_quote", "comparison_matrix", "stat_trio"],
+        "long": ["asymmetric_split", "image_spotlight", "process_rail", "pull_quote", "stat_trio", "visual_bar_chart", "comparison_matrix", "contrast_duet", "hierarchy_tree"],
+    },
+    "dark_keynote": {
+        "short": ["hero_metric", "image_spotlight", "stat_trio"],
+        "medium": ["hero_metric", "stat_trio", "image_spotlight", "section_breather", "pull_quote", "decision_flow"],
+        "long": ["hero_metric", "image_spotlight", "stat_trio", "section_breather", "visual_bar_chart", "donut_composition", "pull_quote", "decision_flow", "contrast_duet"],
+    },
+    "executive_navy": {
+        "short": ["stat_trio", "comparison_matrix", "visual_bar_chart"],
+        "medium": ["stat_trio", "comparison_matrix", "visual_bar_chart", "donut_composition", "decision_flow", "quadrant_matrix"],
+        "long": ["stat_trio", "comparison_matrix", "visual_bar_chart", "donut_composition", "hierarchy_tree", "decision_flow", "quadrant_matrix", "process_rail", "image_spotlight"],
+    },
+    "kinfolk_sage": {
+        "short": ["image_spotlight", "pull_quote", "process_rail"],
+        "medium": ["image_spotlight", "pull_quote", "section_breather", "asymmetric_split", "contrast_duet", "process_rail"],
+        "long": ["image_spotlight", "pull_quote", "section_breather", "asymmetric_split", "contrast_duet", "process_rail", "donut_composition", "hierarchy_tree", "comparison_matrix"],
+    },
+    "swiss_vermilion": {
+        "short": ["quadrant_matrix", "process_rail", "hero_metric"],
+        "medium": ["quadrant_matrix", "process_rail", "hero_metric", "comparison_matrix", "hierarchy_tree", "visual_bar_chart"],
+        "long": ["quadrant_matrix", "process_rail", "hero_metric", "comparison_matrix", "hierarchy_tree", "visual_bar_chart", "donut_composition", "decision_flow", "image_spotlight"],
     },
 }
 
@@ -1162,9 +1207,95 @@ def build_flagship_deck(
         }
     ]
 
-    # Autonomous archetype-tailored multi-modal slide blueprints
+    def _mk_hero_metric_slide(tag: str) -> dict[str, Any]:
+        primary_val = all_metrics[0] if all_metrics else f"{len(citations)}건"
+        primary_lbl = "핵심 기준 수치" if all_metrics else "검증 원문 근거"
+        pts = _split_sentences((c0 or {}).get("content") or "", limit=3, max_len=56)
+        return {
+            "layout": "hero_metric",
+            "index_tag": tag,
+            "metric_value": primary_val,
+            "metric_label": primary_lbl,
+            "title": _extract_action_title((c0 or {}).get("heading") or "", (c0 or {}).get("content") or "", "핵심 기준 한눈에 보기"),
+            "bullets": pts or [f"검증 문서 {len(docs)}권 기준 핵심 조항 요약"],
+            "citation": _make_colophon(c0, nb_name),
+            "doc_id": (c0 or {}).get("doc_id", ""),
+            "page_start": (c0 or {}).get("page_start", 1),
+            "speaker_notes": f"무대 화면 중앙의 핵심 수치 '{primary_val}'에 시선을 집중시키며 배경을 설명합니다.",
+        }
+
+    def _mk_asymmetric_slide(tag: str) -> dict[str, Any]:
+        sents = _split_sentences((c1 or {}).get("content") or "", limit=3, max_len=62)
+        rows = [{"label": f"요점 0{i + 1}", "detail": s} for i, s in enumerate(sents)]
+        if not rows:
+            rows = [{"label": "요점 01", "detail": _clean_line((c1 or {}).get("heading") or subject, 56)}]
+        return {
+            "layout": "asymmetric_split",
+            "index_tag": tag,
+            "title": _extract_action_title((c1 or {}).get("heading") or "", (c1 or {}).get("content") or "", "핵심 구조 분할 정리"),
+            "lead": _clean_line((c1 or {}).get("doc_title") or subject, 44),
+            "rows": rows,
+            "bullets": [r["detail"] for r in rows[:3]],
+            "citation": _make_colophon(c1, nb_name),
+            "doc_id": (c1 or {}).get("doc_id", ""),
+            "page_start": (c1 or {}).get("page_start", 1),
+            "speaker_notes": "좌측 핵심 명제와 우측 번호형 요점을 비대칭 분할로 읽어 나갑니다.",
+        }
+
+    def _mk_breather_slide(tag: str) -> dict[str, Any]:
+        return {
+            "layout": "section_breather",
+            "index_tag": tag,
+            "title": _extract_action_title((c2 or {}).get("heading") or "", (c2 or {}).get("content") or "", "핵심 전환점"),
+            "subtitle": f"{nb_name}  ·  원문 흐름 전환",
+            "bullets": [],
+            "citation": _make_colophon(c2, nb_name),
+            "doc_id": (c2 or {}).get("doc_id", ""),
+            "page_start": (c2 or {}).get("page_start", 1),
+            "speaker_notes": "청중의 호흡을 잠시 고르고 다음 장의 핵심 적용으로 넘어가는 전환 슬라이드입니다.",
+        }
+
+    _builder_map = {
+        "stat_trio": _mk_stat_trio_slide,
+        "image_spotlight": _mk_image_slide,
+        "hierarchy_tree": _mk_hierarchy_slide,
+        "visual_bar_chart": _mk_bar_slide,
+        "donut_composition": _mk_donut_slide,
+        "pull_quote": _mk_quote_slide,
+        "comparison_matrix": _mk_matrix_slide,
+        "decision_flow": _mk_decision_slide,
+        "quadrant_matrix": _mk_quadrant_slide,
+        "process_rail": _mk_process_slide,
+        "contrast_duet": _mk_contrast_slide,
+        "hero_metric": _mk_hero_metric_slide,
+        "asymmetric_split": _mk_asymmetric_slide,
+        "section_breather": _mk_breather_slide,
+    }
+    _layout_labels = {
+        "stat_trio": "핵심 지표",
+        "image_spotlight": "핵심 장면",
+        "hierarchy_tree": "구조·위계도",
+        "visual_bar_chart": "근거 비중",
+        "donut_composition": "구성 비율",
+        "pull_quote": "원문 인용",
+        "comparison_matrix": "기준 대조표",
+        "decision_flow": "판단 흐름",
+        "quadrant_matrix": "4분면 매트릭스",
+        "process_rail": "진행 단계",
+        "contrast_duet": "좌우 대조",
+        "hero_metric": "핵심 수치",
+        "asymmetric_split": "핵심 분할",
+        "section_breather": "호흡 전환",
+    }
+
+    # Theme-driven structural rhythm when user explicitly picks a presentation style
     arch_id = archetype["id"]
-    if scale == "short":
+    if req_theme in THEME_LAYOUT_BLUEPRINTS:
+        seq = THEME_LAYOUT_BLUEPRINTS[req_theme][scale]
+        for sidx, lkey in enumerate(seq, 1):
+            bfn = _builder_map.get(lkey, _mk_asymmetric_slide)
+            slides.append(bfn(f"{sidx:02d}  {_layout_labels.get(lkey, '핵심')}"))
+    elif scale == "short":
         # 5 slides total (Cover + 3 multi-modal + Closing)
         if arch_id == "sacred_literary":
             slides.extend([_mk_image_slide("01  핵심 장면"), _mk_quote_slide("02  원문 문장"), _mk_process_slide("03  묵상 흐름")])
@@ -1755,7 +1886,8 @@ async def enhance_flagship_deck_with_ai(
 - 카드 박스 남발 금지, 한 슬라이드에 1개의 결론만, 제목은 36자 이내 결론형 문장
 - 원문에 없는 숫자·날짜·조항 창작 금지 (cite_index는 제공된 번호만 사용)
 
-[문서 결] {arch_label} / [테마] {theme['label']} / [어조] {tone}
+[문서 결] {arch_label} / [테마] {theme['label']} ({theme.get('structure_tag', '')}) / [어조] {tone}
+[선택 스타일 구조 방향] {theme.get('ai_structure_guide', '주제에 맞는 시각 레이아웃을 교차 배치하세요.')}
 [자율 멀티모달 원칙]
 - 이미지(image_spotlight, 최대 2장), 네이티브 표(comparison_matrix), 편집 가능 차트(visual_bar_chart, donut_composition), 구조 도해(hierarchy_tree, quadrant_matrix, decision_flow, process_rail), 인포그래픽(stat_trio, hero_metric), 인용(pull_quote)을 내용에 맞게 자율 조합하세요.
 [사용 가능 layout 16종]

@@ -27,6 +27,7 @@ interface SlideThemePreviewPalette {
   accent: string;
   kicker: string;
   bar_muted: string;
+  structureTag: string;
   signature: 'editorial' | 'consulting' | 'dark' | 'kinfolk' | 'swiss' | 'parchment';
 }
 
@@ -41,6 +42,7 @@ const SLIDE_THEME_PREVIEW_PALETTES: Record<string, SlideThemePreviewPalette> = {
     accent: '#163B5C',
     kicker: '#8A6A32',
     bar_muted: '#D8D4CA',
+    structureTag: '잡지 · 비대칭 분할형',
     signature: 'editorial',
   },
   executive_navy: {
@@ -53,6 +55,7 @@ const SLIDE_THEME_PREVIEW_PALETTES: Record<string, SlideThemePreviewPalette> = {
     accent: '#1858A8',
     kicker: '#A98223',
     bar_muted: '#D4DEE8',
+    structureTag: '결재 · 표·차트 보고형',
     signature: 'consulting',
   },
   dark_keynote: {
@@ -65,6 +68,7 @@ const SLIDE_THEME_PREVIEW_PALETTES: Record<string, SlideThemePreviewPalette> = {
     accent: '#6AB4F5',
     kicker: '#DFB977',
     bar_muted: '#232E40',
+    structureTag: '강단 · 빅넘버 무대형',
     signature: 'dark',
   },
   kinfolk_sage: {
@@ -77,6 +81,7 @@ const SLIDE_THEME_PREVIEW_PALETTES: Record<string, SlideThemePreviewPalette> = {
     accent: '#355C4B',
     kicker: '#9A5739',
     bar_muted: '#D1CFC4',
+    structureTag: '매거진 · 포토·여백형',
     signature: 'kinfolk',
   },
   swiss_vermilion: {
@@ -89,6 +94,7 @@ const SLIDE_THEME_PREVIEW_PALETTES: Record<string, SlideThemePreviewPalette> = {
     accent: '#C83E2B',
     kicker: '#C83E2B',
     bar_muted: '#E1DFDB',
+    structureTag: '그리드 · 4분면·스텝형',
     signature: 'swiss',
   },
   sanctuary_parchment: {
@@ -101,6 +107,7 @@ const SLIDE_THEME_PREVIEW_PALETTES: Record<string, SlideThemePreviewPalette> = {
     accent: '#6B2737',
     kicker: '#9A742E',
     bar_muted: '#D8CDBA',
+    structureTag: '서책 · 중앙 인용형',
     signature: 'parchment',
   },
 };
@@ -111,7 +118,7 @@ const SlideThemePreview: React.FC<{ themeId: string }> = ({ themeId }) => {
   return (
     <div
       className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border"
-      style={{ borderColor: p.rule, backgroundColor: p.cover_bg }}
+      style={{ borderColor: p.rule, backgroundColor: p.bg }}
       aria-hidden="true"
     >
       <svg
@@ -119,107 +126,185 @@ const SlideThemePreview: React.FC<{ themeId: string }> = ({ themeId }) => {
         className="block h-full w-full"
         preserveAspectRatio="xMidYMid slice"
       >
-        {/* Cover canvas */}
-        <rect x="0" y="0" width="160" height="90" fill={p.cover_bg} />
-
-        {/* Subtle theme-specific editorial geometry */}
-        {p.signature === 'editorial' && (
-          <>
-            <line x1="12" y1="13" x2="148" y2="13" stroke={p.rule} strokeWidth="0.7" />
-            <line x1="12" y1="78" x2="80" y2="78" stroke={p.rule} strokeWidth="0.7" />
-          </>
-        )}
-        {p.signature === 'consulting' && (
-          <>
-            <rect x="0" y="0" width="4" height="90" fill={p.kicker} />
-            <line x1="14" y1="15" x2="146" y2="15" stroke={p.cover_sub} strokeOpacity="0.24" strokeWidth="0.7" />
-            <line x1="14" y1="77" x2="72" y2="77" stroke={p.accent} strokeWidth="1.2" />
-          </>
-        )}
-        {p.signature === 'dark' && (
-          <>
-            <circle cx="132" cy="18" r="32" fill={p.accent} fillOpacity="0.1" />
-            <circle cx="28" cy="76" r="24" fill={p.kicker} fillOpacity="0.06" />
-            <line x1="12" y1="14" x2="148" y2="14" stroke={p.rule} strokeWidth="0.7" />
-          </>
-        )}
-        {p.signature === 'kinfolk' && (
-          <>
-            <rect x="7" y="7" width="146" height="76" fill="none" stroke={p.rule} strokeWidth="0.65" />
-            <rect x="13" y="13" width="10" height="10" rx="5" fill={p.accent} fillOpacity="0.22" />
-          </>
-        )}
-        {p.signature === 'swiss' && (
-          <>
-            <rect x="12" y="11" width="16" height="3" fill={p.accent} />
-            <line x1="12" y1="20" x2="148" y2="20" stroke={p.cover_sub} strokeOpacity="0.2" strokeWidth="0.6" />
-            <line x1="88" y1="0" x2="88" y2="90" stroke={p.cover_sub} strokeOpacity="0.12" strokeWidth="0.6" />
-          </>
-        )}
+        {/* 1. 클래식 양피지 — 서책 · 중앙 정렬 인용 + 좌우 2단 주석 */}
         {p.signature === 'parchment' && (
           <>
-            <rect x="6" y="6" width="148" height="78" fill="none" stroke={p.kicker} strokeOpacity="0.45" strokeWidth="0.7" />
-            <rect x="9" y="9" width="142" height="72" fill="none" stroke={p.kicker} strokeOpacity="0.22" strokeWidth="0.5" />
+            <rect x="0" y="0" width="160" height="90" fill={p.cover_bg} />
+            <rect x="6" y="6" width="148" height="78" fill="none" stroke={p.kicker} strokeOpacity="0.65" strokeWidth="0.9" />
+            <rect x="9.5" y="9.5" width="141" height="71" fill="none" stroke={p.kicker} strokeOpacity="0.3" strokeWidth="0.5" />
+            {/* Centered monograph ornament + quote */}
+            <line x1="62" y1="19" x2="98" y2="19" stroke={p.kicker} strokeWidth="0.8" />
+            <circle cx="80" cy="19" r="1.8" fill={p.kicker} />
+            <text x="80" y="34" textAnchor="middle" fill={p.kicker} fontSize="13" fontFamily="serif">“</text>
+            <rect x="34" y="36" width="92" height="4.2" rx="1" fill={p.cover_ink} />
+            <rect x="46" y="43" width="68" height="4.2" rx="1" fill={p.cover_ink} fillOpacity="0.88" />
+            <rect x="64" y="51" width="32" height="2" rx="1" fill={p.kicker} />
+            {/* Two classical commentary columns */}
+            <line x1="20" y1="58" x2="140" y2="58" stroke={p.cover_sub} strokeOpacity="0.28" strokeWidth="0.5" />
+            <rect x="22" y="63" width="52" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.72" />
+            <rect x="22" y="68" width="44" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.5" />
+            <rect x="22" y="73" width="38" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.35" />
+            <line x1="80" y1="62" x2="80" y2="76" stroke={p.kicker} strokeOpacity="0.38" strokeWidth="0.6" />
+            <rect x="86" y="63" width="52" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.72" />
+            <rect x="86" y="68" width="46" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.5" />
+            <rect x="86" y="73" width="32" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.35" />
           </>
         )}
 
-        {/* Cover kicker */}
-        <rect
-          x={p.signature === 'kinfolk' ? 28 : 13}
-          y={p.signature === 'swiss' ? 28 : 22}
-          width="24"
-          height="2.4"
-          rx="1.2"
-          fill={p.kicker}
-        />
+        {/* 2. 에디토리얼 아이보리 — 잡지 · 좌 헤드라인 / 우 01·02·03 번호 분할 */}
+        {p.signature === 'editorial' && (
+          <>
+            <rect x="0" y="0" width="160" height="90" fill={p.bg} />
+            <line x1="11" y1="12" x2="149" y2="12" stroke={p.ink} strokeWidth="0.8" />
+            <rect x="11" y="7" width="22" height="2.4" rx="1" fill={p.kicker} />
+            <rect x="135" y="7" width="14" height="2.2" rx="1" fill={p.rule} />
+            {/* Left headline pillar (42%) */}
+            <rect x="11" y="23" width="50" height="5.4" rx="1.2" fill={p.ink} />
+            <rect x="11" y="31" width="42" height="5.4" rx="1.2" fill={p.ink} />
+            <rect x="11" y="39" width="30" height="5.4" rx="1.2" fill={p.accent} />
+            <rect x="11" y="51" width="48" height="2.2" rx="1" fill={p.cover_sub} fillOpacity="0.65" />
+            <rect x="11" y="56" width="40" height="2.2" rx="1" fill={p.cover_sub} fillOpacity="0.5" />
+            <rect x="11" y="67" width="24" height="10" rx="2" fill={p.bar_muted} fillOpacity="0.65" />
+            <rect x="15" y="70.5" width="14" height="2.8" rx="0.8" fill={p.accent} />
+            {/* Vertical editorial rule */}
+            <line x1="69" y1="19" x2="69" y2="79" stroke={p.rule} strokeWidth="0.8" />
+            {/* Right numbered rows 01 / 02 / 03 */}
+            {[24, 43, 62].map((y, idx) => (
+              <g key={y}>
+                <text x="77" y={y + 6} fill={p.kicker} fontSize="7.5" fontWeight="700" fontFamily="monospace">
+                  0{idx + 1}
+                </text>
+                <rect x="92" y={y} width="46" height="3.2" rx="0.9" fill={p.ink} />
+                <rect x="92" y={y + 6} width="54" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.55" />
+                <rect x="92" y={y + 10.5} width="38" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.35" />
+                {idx < 2 && <line x1="77" y1={y + 15.5} x2="149" y2={y + 15.5} stroke={p.rule} strokeWidth="0.6" />}
+              </g>
+            ))}
+          </>
+        )}
 
-        {/* Cover title lines */}
-        <rect x="13" y="34" width="66" height="6.2" rx="1.6" fill={p.cover_ink} />
-        <rect x="13" y="44" width="48" height="6.2" rx="1.6" fill={p.cover_ink} fillOpacity="0.9" />
+        {/* 3. 프리젠테이션 다크 — 강단 · 풀스크린 중앙 빅넘버 + 하단 3 KPI */}
+        {p.signature === 'dark' && (
+          <>
+            <rect x="0" y="0" width="160" height="90" fill={p.cover_bg} />
+            <circle cx="80" cy="36" r="36" fill={p.accent} fillOpacity="0.14" />
+            <circle cx="132" cy="18" r="20" fill={p.kicker} fillOpacity="0.08" />
+            {/* Centered Big Hero Metric */}
+            <rect x="64" y="13" width="32" height="2.2" rx="1" fill={p.kicker} />
+            <text x="80" y="45" textAnchor="middle" fill={p.cover_ink} fontSize="29" fontWeight="800" fontFamily="sans-serif">
+              92
+            </text>
+            <rect x="44" y="51" width="72" height="3" rx="1" fill={p.accent} fillOpacity="0.88" />
+            <rect x="56" y="57" width="48" height="2" rx="1" fill={p.cover_sub} fillOpacity="0.55" />
+            {/* Bottom 3 clean stage KPI bars */}
+            <line x1="16" y1="66" x2="144" y2="66" stroke={p.rule} strokeWidth="0.7" />
+            {[16, 62, 108].map((x, idx) => (
+              <g key={x}>
+                <rect x={x} y="71" width={idx === 1 ? 26 : 20} height="4.2" rx="1" fill={idx === 0 ? p.accent : p.cover_ink} />
+                <rect x={x} y="78" width="34" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.5" />
+              </g>
+            ))}
+          </>
+        )}
 
-        {/* Cover subtitle lines */}
-        <rect x="13" y="56" width="54" height="2.4" rx="1.2" fill={p.cover_sub} fillOpacity="0.75" />
-        <rect x="13" y="61.5" width="38" height="2.4" rx="1.2" fill={p.cover_sub} fillOpacity="0.55" />
+        {/* 4. 컨설팅 네이비 — 결재 · 상단 네이비 헤더 + 좌 표 + 우 차트/도넛 + 결론 바 */}
+        {p.signature === 'consulting' && (
+          <>
+            <rect x="0" y="0" width="160" height="90" fill={p.bg} />
+            <rect x="0" y="0" width="160" height="17" fill={p.cover_bg} />
+            <rect x="0" y="0" width="4" height="90" fill={p.kicker} />
+            <rect x="11" y="5" width="58" height="3.2" rx="1" fill={p.cover_ink} />
+            <rect x="11" y="10.5" width="36" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.8" />
+            <rect x="128" y="6" width="22" height="5" rx="1.5" fill={p.accent} />
+            {/* Left: compact 3-row consulting matrix */}
+            <rect x="11" y="23" width="76" height="8" fill={p.accent} fillOpacity="0.14" />
+            <line x1="11" y1="23" x2="87" y2="23" stroke={p.accent} strokeWidth="1" />
+            {[31, 43, 55, 67].map((y, idx) => (
+              <g key={y}>
+                <line x1="11" y1={y} x2="87" y2={y} stroke={p.rule} strokeWidth="0.6" />
+                {idx < 3 && (
+                  <>
+                    <rect x="14" y={y + 4} width="22" height="2.4" rx="0.7" fill={p.ink} fillOpacity="0.75" />
+                    <rect x="42" y={y + 4} width="16" height="2.4" rx="0.7" fill={p.accent} fillOpacity="0.75" />
+                    <rect x="65" y={y + 4} width="16" height="2.4" rx="0.7" fill={p.bar_muted} />
+                  </>
+                )}
+              </g>
+            ))}
+            {/* Right: donut + mini bar chart */}
+            <circle cx="122" cy="37" r="11" fill="none" stroke={p.bar_muted} strokeWidth="4.2" />
+            <circle
+              cx="122"
+              cy="37"
+              r="11"
+              fill="none"
+              stroke={p.accent}
+              strokeWidth="4.2"
+              strokeDasharray="44 69"
+              transform="rotate(-90 122 37)"
+            />
+            <rect x="96" y="54" width="52" height="3.2" rx="1" fill={p.bar_muted} />
+            <rect x="96" y="54" width="39" height="3.2" rx="1" fill={p.accent} />
+            <rect x="96" y="61" width="52" height="3.2" rx="1" fill={p.bar_muted} />
+            <rect x="96" y="61" width="26" height="3.2" rx="1" fill={p.kicker} />
+            {/* Bottom takeaway strip */}
+            <rect x="11" y="73" width="139" height="10" rx="1.8" fill={p.cover_bg} />
+            <rect x="17" y="77" width="84" height="2.4" rx="0.8" fill={p.cover_ink} fillOpacity="0.88" />
+          </>
+        )}
 
-        {/* Soft shadow behind overlapping interior slide */}
-        <rect x="78" y="30" width="76" height="53" rx="3.5" fill="#000000" fillOpacity="0.18" />
+        {/* 5. 킨포크 세이지 — 매거진 · 좌 풀하이트 포토 프레임 + 우 여백 스토리 */}
+        {p.signature === 'kinfolk' && (
+          <>
+            <rect x="0" y="0" width="160" height="90" fill={p.bg} />
+            <rect x="6" y="6" width="148" height="78" fill="none" stroke={p.rule} strokeWidth="0.6" />
+            {/* Left full-height editorial photo frame */}
+            <rect x="13" y="13" width="66" height="64" rx="2.5" fill={p.accent} fillOpacity="0.22" />
+            <circle cx="31" cy="31" r="8" fill={p.kicker} fillOpacity="0.45" />
+            <path d="M13 65 L35 44 L51 58 L64 49 L79 65 L79 77 L13 77 Z" fill={p.accent} fillOpacity="0.58" />
+            <path d="M13 71 L45 55 L79 71 L79 77 L13 77 Z" fill={p.accent} fillOpacity="0.85" />
+            {/* Right serene story column with ample whitespace */}
+            <rect x="91" y="21" width="18" height="2.2" rx="1" fill={p.kicker} />
+            <rect x="91" y="29" width="46" height="4.8" rx="1.2" fill={p.ink} />
+            <rect x="91" y="36.5" width="34" height="4.8" rx="1.2" fill={p.ink} fillOpacity="0.85" />
+            <line x1="91" y1="47" x2="114" y2="47" stroke={p.kicker} strokeWidth="0.9" />
+            <rect x="91" y="53" width="50" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.6" />
+            <rect x="91" y="58.5" width="44" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.45" />
+            <rect x="91" y="64" width="36" height="2" rx="0.8" fill={p.cover_sub} fillOpacity="0.32" />
+          </>
+        )}
 
-        {/* Interior slide miniature */}
-        <rect
-          x="76"
-          y="28"
-          width="76"
-          height="52"
-          rx="3"
-          fill={p.bg}
-          stroke={p.rule}
-          strokeWidth="0.8"
-        />
-
-        {/* Interior slide header */}
-        <rect x="82" y="34" width="14" height="1.8" rx="0.9" fill={p.kicker} />
-        <rect x="82" y="39" width="38" height="3.2" rx="1" fill={p.ink} />
-        <line x1="82" y1="45.5" x2="146" y2="45.5" stroke={p.rule} strokeWidth="0.6" />
-
-        {/* Interior hairline rows */}
-        <rect x="82" y="50" width="28" height="2" rx="0.8" fill={p.ink} fillOpacity="0.6" />
-        <line x1="82" y1="54.5" x2="112" y2="54.5" stroke={p.rule} strokeWidth="0.55" />
-        <rect x="82" y="58" width="24" height="2" rx="0.8" fill={p.ink} fillOpacity="0.48" />
-        <line x1="82" y1="62.5" x2="112" y2="62.5" stroke={p.rule} strokeWidth="0.55" />
-        <rect x="82" y="66" width="20" height="2" rx="0.8" fill={p.ink} fillOpacity="0.38" />
-
-        {/* Mini proportional horizontal bar chart */}
-        <rect x="119" y="50" width="27" height="3.4" rx="1" fill={p.bar_muted} />
-        <rect x="119" y="50" width="21" height="3.4" rx="1" fill={p.accent} />
-
-        <rect x="119" y="57.5" width="27" height="3.4" rx="1" fill={p.bar_muted} />
-        <rect x="119" y="57.5" width="15" height="3.4" rx="1" fill={p.accent} fillOpacity="0.8" />
-
-        <rect x="119" y="65" width="27" height="3.4" rx="1" fill={p.bar_muted} />
-        <rect x="119" y="65" width="9" height="3.4" rx="1" fill={p.kicker} />
-
-        {/* Tiny slide page index */}
-        <rect x="139" y="73.5" width="7" height="1.8" rx="0.9" fill={p.rule} />
+        {/* 6. 스위스 모던 — 그리드 · 버밀리온 블록 + 2×2 4분면 매트릭스 */}
+        {p.signature === 'swiss' && (
+          <>
+            <rect x="0" y="0" width="160" height="90" fill={p.bg} />
+            {/* Bold Swiss top left accent block */}
+            <rect x="0" y="0" width="44" height="90" fill={p.cover_bg} />
+            <rect x="9" y="10" width="18" height="6" fill={p.accent} />
+            <rect x="9" y="24" width="26" height="4.2" fill={p.cover_ink} />
+            <rect x="9" y="31" width="20" height="4.2" fill={p.cover_ink} fillOpacity="0.85" />
+            <rect x="9" y="66" width="24" height="2" fill={p.cover_sub} fillOpacity="0.6" />
+            <rect x="9" y="71" width="16" height="2" fill={p.accent} />
+            {/* Sharp 2×2 Quadrant Matrix */}
+            <line x1="102" y1="10" x2="102" y2="80" stroke={p.ink} strokeWidth="0.85" />
+            <line x1="53" y1="45" x2="151" y2="45" stroke={p.ink} strokeWidth="0.85" />
+            {[
+              { x: 56, y: 13, focus: true, lbl: '01' },
+              { x: 106, y: 13, focus: false, lbl: '02' },
+              { x: 56, y: 49, focus: false, lbl: '03' },
+              { x: 106, y: 49, focus: false, lbl: '04' },
+            ].map((q) => (
+              <g key={q.lbl}>
+                {q.focus && <rect x={q.x - 1} y={q.y - 1} width="43" height="29" fill={p.accent} fillOpacity="0.12" />}
+                <text x={q.x + 2} y={q.y + 8} fill={q.focus ? p.accent : p.ink} fontSize="7" fontWeight="800" fontFamily="monospace">
+                  {q.lbl}
+                </text>
+                <rect x={q.x + 2} y={q.y + 13} width="32" height="2.4" fill={p.ink} fillOpacity="0.8" />
+                <rect x={q.x + 2} y={q.y + 19} width="24" height="2" fill={p.ink} fillOpacity="0.4" />
+              </g>
+            ))}
+          </>
+        )}
       </svg>
     </div>
   );
@@ -388,19 +473,24 @@ export const StudioCustomizeModal: React.FC<StudioCustomizeModalProps> = ({
                           }`}
                         >
                           <SlideThemePreview themeId={fmt.id} />
-                          <div className="mt-2 flex items-center justify-between gap-2 px-1 pb-0.5">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="truncate text-[12.5px] font-bold text-lx-ink">
-                                {fmt.label}
-                              </span>
-                              {fmt.badge && (
-                                <span className="shrink-0 rounded-md bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-semibold leading-none text-lx-ink-2">
-                                  {fmt.badge}
+                          <div className="mt-2 flex items-start justify-between gap-2 px-1 pb-0.5">
+                            <div className="min-w-0">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="truncate text-[12.5px] font-bold text-lx-ink">
+                                  {fmt.label}
                                 </span>
-                              )}
+                                {fmt.badge && (
+                                  <span className="shrink-0 rounded-md bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-semibold leading-none text-lx-ink-2">
+                                    {fmt.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-[11.5px] font-medium text-lx-muted">
+                                {SLIDE_THEME_PREVIEW_PALETTES[fmt.id]?.structureTag || '편집형 레이아웃'}
+                              </p>
                             </div>
                             <span
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
+                              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
                                 active
                                   ? 'border-lx-accent bg-lx-accent text-lx-accent-ink'
                                   : 'border-lx-border-strong bg-lx-elevated'
