@@ -213,6 +213,8 @@ def gather_lecture_studio_corpus(
         raw_hls = lecture_store.list_source_highlights(plan_id)
         for h in raw_hls:
             item = dict(h)
+            if str(item.get("note") or "").startswith("__pdf_rect__:"):
+                continue
             item.setdefault("text", str(item.get("quote") or item.get("text") or "").strip())
             if item["text"]:
                 highlights.append(item)

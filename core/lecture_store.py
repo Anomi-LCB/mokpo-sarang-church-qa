@@ -1578,7 +1578,7 @@ class LectureStore:
         color: str = "amber",
         owner_id: str = "",
     ) -> dict[str, Any]:
-        safe_color = color if color in ("amber", "sky", "emerald", "rose") else "amber"
+        safe_color = color if color in ("amber", "sky", "emerald", "rose", "violet") else "amber"
         hid = f"hl_{uuid.uuid4().hex[:10]}"
         now = _now_iso()
         with self.write_tx() as conn:

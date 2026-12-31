@@ -15,6 +15,14 @@ import {
 import { api } from '../../api';
 import type { LectureBoundDoc, LecturePageContent, LecturePageParagraph } from '../../types';
 import { LxSkeleton, reflowKoreanPdfText } from '../ui/LxPrimitives';
+import {
+  HIGHLIGHTER_COLORS,
+  type HighlighterColorId,
+  encodePdfRectNote,
+  getHighlighterMeta,
+  parsePdfRectNote,
+  splitTextByHighlights,
+} from './highlighterPalette';
 
 interface SourceReaderPaneProps {
   planId?: string;
@@ -52,8 +60,44 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
 }) => {
   const [highlights, setHighlights] = useState<SourceHighlightItem[]>([]);
   const [hlBusy, setHlBusy] = useState(false);
+  const [highlightMode, setHighlightMode] = useState(false);
+  const [activeHlColor, setActiveHlColor] = useState<HighlighterColorId>(() => {
+    try {
+      const saved = localStorage.getItem('lexia_hl_color');
+      if (saved && ['amber', 'emerald', 'sky', 'rose', 'violet'].includes(saved)) {
+        return saved as HighlighterColorId;
+      }
+    } catch {
+      /* ignore */
+    }
+    return 'amber';
+  });
+  const [selectionPopup, setSelectionPopup] = useState<{
+    text: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [pdfDragRect, setPdfDragRect] = useState<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
+  const readingBodyRef = useRef<HTMLDivElement | null>(null);
+  const pdfWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const selectHlColor = (cid: HighlighterColorId) => {
+    setActiveHlColor(cid);
+    try {
+      localStorage.setItem('lexia_hl_color', cid);
+    } catch {
+      /* ignore */
+    }
+  };
 
   useEffect(() => {
+    setSelectionPopup(null);
+    setPdfDragRect(null);
     if (!planId || !activeBookId) {
       setHighlights([]);
       return;
@@ -72,7 +116,30 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
     };
   }, [planId, activeBookId, pageNo]);
 
-  const handleSaveHighlight = async (quoteText: string, color: string = 'amber') => {
+  useEffect(() => {
+    if (!selectionPopup) return;
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (!el?.closest('[data-hl-popup="true"]')) {
+        setSelectionPopup(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectionPopup(null);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [selectionPopup]);
+
+  const handleSaveHighlight = async (
+    quoteText: string,
+    color: string = activeHlColor,
+    note: string = ''
+  ) => {
     if (!planId || !activeBookId || !quoteText.trim() || hlBusy) return;
     setHlBusy(true);
     try {
@@ -80,6 +147,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
         doc_id: activeBookId,
         page_no: pageNo,
         quote: quoteText.trim().slice(0, 600),
+        note,
         color,
       });
       if (res.highlight) setHighlights((prev) => [...prev, res.highlight]);
@@ -88,6 +156,109 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
     } finally {
       setHlBusy(false);
     }
+  };
+
+  const textHighlights = highlights.filter((h) => !parsePdfRectNote(h.note));
+  const pdfHighlights = highlights
+    .map((h) => ({ hl: h, rect: parsePdfRectNote(h.note) }))
+    .filter((item): item is { hl: SourceHighlightItem; rect: NonNullable<ReturnType<typeof parsePdfRectNote>> } =>
+      Boolean(item.rect)
+    );
+
+  const handleTextMouseUp = () => {
+    if (!planId || !activeBookId || typeof window === 'undefined') return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const picked = sel.toString().replace(/\s+/g, ' ').trim();
+    if (picked.length < 2) return;
+    const container = readingBodyRef.current;
+    if (container && sel.anchorNode && !container.contains(sel.anchorNode)) return;
+
+    if (highlightMode) {
+      sel.removeAllRanges();
+      setSelectionPopup(null);
+      void handleSaveHighlight(picked, activeHlColor);
+      return;
+    }
+
+    try {
+      const range = sel.getRangeAt(0);
+      const r = range.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return;
+      const x = Math.max(96, Math.min(window.innerWidth - 96, r.left + r.width / 2));
+      const y = Math.max(52, r.top - 10);
+      setSelectionPopup({ text: picked, x, y });
+    } catch {
+      setSelectionPopup(null);
+    }
+  };
+
+  const getRelPdfPoint = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = pdfWrapRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const handlePdfPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!highlightMode || !planId || !activeBookId || e.button !== 0) return;
+    const pt = getRelPdfPoint(e);
+    if (!pt) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setPdfDragRect({ startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y });
+  };
+
+  const handlePdfPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pdfDragRect) return;
+    const pt = getRelPdfPoint(e);
+    if (!pt) return;
+    setPdfDragRect((prev) => (prev ? { ...prev, curX: pt.x, curY: pt.y } : null));
+  };
+
+  const handlePdfPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pdfDragRect) return;
+    const pt = getRelPdfPoint(e) || { x: pdfDragRect.curX, y: pdfDragRect.curY };
+    const x = Math.min(pdfDragRect.startX, pt.x);
+    const y = Math.min(pdfDragRect.startY, pt.y);
+    const w = Math.abs(pt.x - pdfDragRect.startX);
+    const h = Math.abs(pt.y - pdfDragRect.startY);
+    setPdfDragRect(null);
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    if (w >= 0.02 || h >= 0.012) {
+      const safeW = Math.max(0.025, w);
+      const safeH = Math.max(0.018, h);
+      void handleSaveHighlight(
+        `p.${pageNo} PDF 영역 형광펜`,
+        activeHlColor,
+        encodePdfRectNote({ x, y, w: safeW, h: safeH })
+      );
+    }
+  };
+
+  const renderHighlightedText = (text: string) => {
+    const segments = splitTextByHighlights(text, textHighlights);
+    if (segments.length === 1 && !segments[0].highlight) return text;
+    return segments.map((seg, idx) => {
+      if (!seg.highlight) return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
+      const meta = getHighlighterMeta(seg.highlight.color);
+      return (
+        <mark
+          key={`${seg.highlight.id}_${idx}`}
+          className={`rounded-[3px] px-0.5 ${meta.markClass}`}
+        >
+          {seg.text}
+        </mark>
+      );
+    });
   };
 
   const handleRemoveHighlight = async (hid: string) => {
@@ -448,6 +619,52 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
             </>
           )}
 
+          {planId && activeBookId && (
+            <>
+              <span className="mx-1 h-4 w-px bg-lx-border" aria-hidden="true" />
+              <div
+                className="inline-flex items-center gap-1 rounded-[8px] border border-lx-border bg-lx-rail px-1.5 py-0.5"
+                role="group"
+                aria-label="형광펜 도구 및 색상 선택"
+              >
+                <button
+                  type="button"
+                  aria-pressed={highlightMode}
+                  onClick={() => setHighlightMode((v) => !v)}
+                  title={highlightMode ? '형광펜 직접 긋기 끄기' : '형광펜 직접 긋기 켜기 (드래그)'}
+                  className={`lx-focus-ring chip-nowrap inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-semibold transition ${
+                    highlightMode
+                      ? 'bg-lx-ink text-lx-surface shadow-[var(--lx-shadow-xs)]'
+                      : 'text-lx-ink-2 hover:bg-lx-elevated hover:text-lx-ink'
+                  }`}
+                >
+                  <Highlighter className="h-3 w-3 shrink-0" />
+                  <span>형광펜</span>
+                </button>
+                <div className="flex items-center gap-1 pl-0.5">
+                  {HIGHLIGHTER_COLORS.map((c) => {
+                    const selected = activeHlColor === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-label={`형광펜 색상 ${c.label}`}
+                        aria-pressed={selected}
+                        title={c.label}
+                        onClick={() => selectHlColor(c.id)}
+                        className={`lx-focus-ring h-3.5 w-3.5 rounded-full transition ${c.dotClass} ${
+                          selected
+                            ? 'scale-110 ring-2 ring-lx-ink ring-offset-1 ring-offset-lx-rail'
+                            : 'opacity-75 hover:opacity-100'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
           {onOpenViewer && activeBookId && (
             <button
               type="button"
@@ -462,7 +679,58 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
       </div>
 
       {/* Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+      <div className="relative min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+        {highlightMode && planId && activeBookId && (
+          <div className="mx-auto mb-3 flex max-w-[760px] items-center justify-between gap-2 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[11.5px] text-lx-ink-2 shadow-[var(--lx-shadow-xs)]">
+            <span className="inline-flex items-center gap-2">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${getHighlighterMeta(activeHlColor).dotClass}`}
+                aria-hidden="true"
+              />
+              <span>
+                {viewMode === 'image'
+                  ? `PDF 위를 드래그하면 ${getHighlighterMeta(activeHlColor).label} 형광펜이 직접 그어집니다.`
+                  : `텍스트 위를 드래그하면 ${getHighlighterMeta(activeHlColor).label} 형광펜이 바로 칠해집니다.`}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setHighlightMode(false)}
+              className="lx-focus-ring chip-nowrap rounded px-1.5 py-0.5 font-semibold text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+            >
+              완료
+            </button>
+          </div>
+        )}
+
+        {selectionPopup && (
+          <div
+            data-hl-popup="true"
+            style={{ left: `${selectionPopup.x}px`, top: `${selectionPopup.y}px` }}
+            className="fixed z-50 flex -translate-x-1/2 -translate-y-full items-center gap-1.5 rounded-full border border-lx-border bg-lx-elevated px-2.5 py-1.5 shadow-[var(--lx-shadow-popover)]"
+          >
+            <Highlighter className="h-3.5 w-3.5 shrink-0 text-lx-muted" />
+            {HIGHLIGHTER_COLORS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                aria-label={`${c.label} 형광펜 칠하기`}
+                title={`${c.label} 형광펜`}
+                onClick={() => {
+                  const txt = selectionPopup.text;
+                  selectHlColor(c.id);
+                  setSelectionPopup(null);
+                  window.getSelection()?.removeAllRanges();
+                  void handleSaveHighlight(txt, c.id);
+                }}
+                className={`lx-focus-ring h-4 w-4 rounded-full transition hover:scale-110 ${c.dotClass} ${
+                  activeHlColor === c.id ? 'ring-2 ring-lx-ink ring-offset-1' : ''
+                }`}
+              />
+            ))}
+          </div>
+        )}
+
         {!activeBookId ? (
           <div className="flex h-full items-center justify-center text-[12.5px] text-lx-faint">
             좌측 [교재 · 목차]에서 교재를 선택하세요.
@@ -475,11 +743,63 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                 <div>PDF 페이지 렌더링 중...</div>
               </div>
             ) : imgUrl ? (
-              <img
-                src={imgUrl}
-                alt={`${activeBookTitle} p.${pageNo}`}
-                className="max-w-full rounded-xl border border-lx-border bg-white shadow-sm"
-              />
+              <div
+                ref={pdfWrapRef}
+                onPointerDown={handlePdfPointerDown}
+                onPointerMove={handlePdfPointerMove}
+                onPointerUp={handlePdfPointerUp}
+                className={`relative inline-block select-none overflow-hidden rounded-xl border border-lx-border bg-white shadow-sm ${
+                  highlightMode ? 'cursor-crosshair touch-none' : ''
+                }`}
+              >
+                <img
+                  src={imgUrl}
+                  alt={`${activeBookTitle} p.${pageNo}`}
+                  draggable={false}
+                  className="block max-w-full"
+                />
+                {pdfHighlights.map(({ hl, rect }) => {
+                  const meta = getHighlighterMeta(hl.color);
+                  return (
+                    <div
+                      key={hl.id}
+                      style={{
+                        left: `${rect.x * 100}%`,
+                        top: `${rect.y * 100}%`,
+                        width: `${rect.w * 100}%`,
+                        height: `${rect.h * 100}%`,
+                      }}
+                      className={`group/hl absolute rounded-[3px] border mix-blend-multiply ${meta.pdfFillClass}`}
+                    >
+                      <button
+                        type="button"
+                        aria-label="PDF 형광펜 삭제"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleRemoveHighlight(hl.id);
+                        }}
+                        className="absolute -right-2 -top-2 hidden h-4 w-4 items-center justify-center rounded-full bg-lx-ink text-[11.5px] leading-none text-lx-surface shadow group-hover/hl:flex"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+                {pdfDragRect && (
+                  <div
+                    style={{
+                      left: `${Math.min(pdfDragRect.startX, pdfDragRect.curX) * 100}%`,
+                      top: `${Math.min(pdfDragRect.startY, pdfDragRect.curY) * 100}%`,
+                      width: `${Math.abs(pdfDragRect.curX - pdfDragRect.startX) * 100}%`,
+                      height: `${Math.abs(pdfDragRect.curY - pdfDragRect.startY) * 100}%`,
+                    }}
+                    className={`pointer-events-none absolute rounded-[3px] border mix-blend-multiply ${
+                      getHighlighterMeta(activeHlColor).pdfFillClass
+                    }`}
+                  />
+                )}
+              </div>
             ) : (
               <div className="py-16 text-[12.5px] text-lx-faint">PDF 원본 이미지를 표시할 수 없습니다.</div>
             )}
@@ -510,7 +830,13 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
             </div>
 
             {/* Scrollable Reading Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-7">
+            <div
+              ref={readingBodyRef}
+              onMouseUp={handleTextMouseUp}
+              className={`min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-7 ${
+                highlightMode ? 'cursor-text selection:bg-amber-200/70' : ''
+              }`}
+            >
               {(pageData?.paragraphs || []).length === 0 ? (
                 <div className="py-10 text-center text-[12.5px] text-lx-faint">
                   이 페이지에 추출된 텍스트가 없습니다. 상단 [PDF] 보기로 전환해 확인해 보세요.
@@ -527,7 +853,10 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                       <div
                         key={para.id}
                         ref={isPulsed ? pulsedRef : undefined}
-                        onClick={() => setSelectedParaId((cur) => (cur === para.id ? null : para.id))}
+                        onClick={() => {
+                          if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) return;
+                          setSelectedParaId((cur) => (cur === para.id ? null : para.id));
+                        }}
                         className={`group relative cursor-pointer rounded-lg border px-3 py-2 transition ${
                           isPulsed
                             ? 'lx-citation-pulse border-lx-warn-ink/40 bg-lx-warn-bg'
@@ -547,7 +876,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                               style={{ fontSize: `${fontSize}px` }}
                               className="font-serif leading-[1.88] text-lx-ink"
                             >
-                              {para.text}
+                              {renderHighlightedText(para.text)}
                             </div>
                           </div>
                         ) : (
@@ -555,7 +884,7 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                             style={{ fontSize: `${fontSize}px` }}
                             className="font-serif leading-[1.88] text-lx-ink-2"
                           >
-                            {reflowKoreanPdfText(para.text)}
+                            {renderHighlightedText(reflowKoreanPdfText(para.text))}
                           </p>
                         )}
 
@@ -584,10 +913,17 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                             <button
                               type="button"
                               disabled={hlBusy}
-                              onClick={() => void handleSaveHighlight(para.text, 'amber')}
-                              title="이 문단 형광펜 저장 (Logos 하이라이트)"
-                              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 transition hover:border-lx-warn-ink/40 hover:bg-lx-warn-bg hover:text-lx-warn-ink disabled:opacity-50"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleSaveHighlight(para.text, activeHlColor);
+                              }}
+                              title={`선택한 색상(${getHighlighterMeta(activeHlColor).label})으로 문단 형광펜 저장`}
+                              className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 transition hover:border-lx-border-strong hover:bg-lx-hover hover:text-lx-ink disabled:opacity-50"
                             >
+                              <span
+                                className={`h-2 w-2 rounded-full ${getHighlighterMeta(activeHlColor).dotClass}`}
+                                aria-hidden="true"
+                              />
                               <Highlighter className="h-3 w-3" /> 형광펜
                             </button>
                           )}
@@ -598,25 +934,35 @@ export const SourceReaderPane: React.FC<SourceReaderPaneProps> = ({
                   {highlights.length > 0 && (
                     <div className="mt-4 space-y-1.5 rounded-xl border border-lx-border bg-lx-rail p-3">
                       <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-lx-ink">
-                        <Highlighter className="h-3.5 w-3.5 text-lx-warn-ink" />
+                        <Highlighter className="h-3.5 w-3.5 text-lx-muted" />
                         <span>이 페이지 하이라이트 ({highlights.length})</span>
                       </div>
-                      {highlights.map((hl) => (
-                        <div
-                          key={hl.id}
-                          className="flex items-start justify-between gap-2 rounded-lg border border-lx-warn-ink/25 bg-lx-warn-bg/45 px-2.5 py-1.5 text-[11.5px]"
-                        >
-                          <p className="line-clamp-2 text-lx-ink">{hl.quote}</p>
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveHighlight(hl.id)}
-                            aria-label="하이라이트 삭제"
-                            className="shrink-0 rounded p-0.5 text-lx-muted hover:text-lx-danger-ink"
+                      {highlights.map((hl) => {
+                        const meta = getHighlighterMeta(hl.color);
+                        return (
+                          <div
+                            key={hl.id}
+                            className={`flex items-start justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px] ${meta.cardClass}`}
                           >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="flex min-w-0 items-start gap-2">
+                              <span
+                                className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${meta.dotClass}`}
+                                title={meta.label}
+                                aria-hidden="true"
+                              />
+                              <p className="line-clamp-2 text-lx-ink">{hl.quote}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveHighlight(hl.id)}
+                              aria-label="하이라이트 삭제"
+                              className="shrink-0 rounded p-0.5 text-lx-muted hover:text-lx-danger-ink"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
