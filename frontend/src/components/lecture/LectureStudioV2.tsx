@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Undo2,
+  X,
 } from 'lucide-react';
 import { api } from '../../api';
 import { ConfirmModal } from '../ConfirmModal';
@@ -336,6 +337,28 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
     redoRef.current = [];
     setSaveState('saved');
     setPlans((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
+  };
+
+  const handleClosePlan = async () => {
+    try {
+      await flushAutosave();
+    } catch {
+      /* ignore transient flush error */
+    }
+    pendingSaveRef.current = null;
+    setActivePlan(null);
+    setPendingDiff(null);
+    setMobilePane('editor');
+    toast('현재 강의안을 저장하고 닫았습니다. 좌측 [목차·강의]에서 언제든 다시 열 수 있습니다.');
+  };
+
+  const handleOpenNewPlanFromCurrentBook = async () => {
+    try {
+      await flushAutosave();
+    } catch {
+      /* ignore */
+    }
+    setCreateModalKind('lecture');
   };
 
   // Debounced 0.8s Autosave (increments saveSeqRef immediately so earlier in-flight saves can't clobber 'dirty')
@@ -874,6 +897,29 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                   <span>내보내기</span>
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
+
+                <span className="mx-0.5 h-4 w-px bg-lx-border" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  onClick={() => void handleOpenNewPlanFromCurrentBook()}
+                  title="현재 강의안 자동 저장 후 새 강의안 만들기"
+                  className="lx-focus-ring chip-nowrap inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-ink transition hover:bg-lx-hover"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">새 강의안</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleClosePlan()}
+                  aria-label="현재 강의안 저장 후 닫기"
+                  title="저장 후 닫기"
+                  className="lx-focus-ring chip-nowrap inline-flex h-7 items-center gap-1 rounded-[6px] border border-lx-border bg-lx-elevated px-2 text-[11.5px] font-medium text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">닫기</span>
+                </button>
               </>
             )}
           </div>
@@ -1007,7 +1053,36 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
 
               {/* Right: Editable Block Canvas OR First-Run Guide */}
               {activePlan ? (
-                <div className={`min-w-0 flex-1 overflow-hidden ${mobilePane !== 'editor' ? 'hidden lg:flex' : 'flex'}`}>
+                <div className={`min-w-0 flex-1 flex-col overflow-hidden ${mobilePane !== 'editor' ? 'hidden lg:flex' : 'flex'}`}>
+                  {Boolean(activeBookId && activePlan.doc_id && activeBookId !== activePlan.doc_id) && (
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lx-accent-border bg-lx-accent-soft/75 px-4 py-2 text-[12px] text-lx-ink">
+                      <span className="min-w-0">
+                        왼쪽에 열린{' '}
+                        <strong className="font-semibold text-lx-accent">
+                          &apos;{allBooks.find((b) => b.doc_id === activeBookId)?.title || '다른 교재'}&apos;
+                        </strong>{' '}
+                        책으로 새 강의안을 만드시겠어요? <span className="text-lx-muted">(현재 강의안은 자동 저장됨)</span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenNewPlanFromCurrentBook()}
+                          className="lx-focus-ring chip-nowrap inline-flex items-center gap-1 rounded-md bg-lx-accent px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent-ink transition hover:opacity-90"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>이 교재로 새 강의안</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleClosePlan()}
+                          className="lx-focus-ring chip-nowrap rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
+                        >
+                          현재 강의안 닫기
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex min-h-0 flex-1 overflow-hidden">
                   <BlockEditorPane
                     title={draftTitle}
                     onTitleChange={(t) => {
@@ -1110,6 +1185,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
                     onApplyDiff={handleApplyDiff}
                     forkedFromAuthor={activePlan.forked_from_author}
                   />
+                  </div>
                 </div>
               ) : (
               <div className="flex flex-1 flex-col items-center justify-center bg-lx-surface px-6 text-center">
