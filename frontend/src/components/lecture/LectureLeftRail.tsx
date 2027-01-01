@@ -90,7 +90,8 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
   onUploadBookFile,
 }) => {
   const [secOpen, setSecOpen] = useState({ series: true, single: true, bank: true });
-  const [showBindPicker, setShowBindPicker] = useState(false);
+  const [bookListOpen, setBookListOpen] = useState(true);
+  const [boundOnly, setBoundOnly] = useState(false);
   const [uploading, setUploading] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
@@ -102,6 +103,41 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
   const bankPlans = plans.filter((p) => !isMine(p) && (p.is_shared || !!p.group_id));
   const bankCourses = courses.filter((c) => !isMine(c) && (c.is_shared || !!c.group_id));
   const boundSet = new Set(boundDocs.map((d) => d.doc_id));
+  const folderBookIds = new Set(books.map((b) => b.doc_id));
+  const folderBookMap = new Map(books.map((b) => [b.doc_id, b]));
+  const toFallbackSummary = (bd: LectureBoundDoc): LectureBookSummary => ({
+    doc_id: bd.doc_id,
+    title: bd.title,
+    category: '',
+    folder_id: '',
+    page_count: 0,
+    file_type: '',
+    has_blueprint: false,
+    blueprint_status: '',
+    chapter_count: 0,
+    analyzed_chapters: 0,
+    toc_source: '',
+    toc_locked: false,
+    ai_engine: '',
+    updated_at: '',
+  });
+  const crossFolderBound = boundDocs
+    .filter((bd) => !folderBookIds.has(bd.doc_id))
+    .map((bd) => ({ book: toFallbackSummary(bd), isOtherFolder: true }));
+  const visibleBooks: Array<{ book: LectureBookSummary; isOtherFolder: boolean }> = boundOnly
+    ? boundDocs.map((bd) => {
+        const match = folderBookMap.get(bd.doc_id);
+        return { book: match || toFallbackSummary(bd), isOtherFolder: !match };
+      })
+    : [
+        ...crossFolderBound,
+        ...books
+          .filter((b) => boundSet.has(b.doc_id))
+          .map((book) => ({ book, isOtherFolder: false })),
+        ...books
+          .filter((b) => !boundSet.has(b.doc_id))
+          .map((book) => ({ book, isOtherFolder: false })),
+      ];
 
   return (
     <aside className="fixed inset-y-0 left-0 z-40 flex h-full w-[264px] max-w-[85vw] shrink-0 flex-col border-r border-lx-border bg-lx-rail shadow-xl lg:static lg:z-auto lg:w-[264px] xl:w-[280px] lg:shadow-none">
@@ -368,7 +404,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                       type="button"
                       disabled={uploading}
                       onClick={() => uploadInputRef.current?.click()}
-                      className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-lx-accent hover:underline disabled:opacity-50 text-lx-accent"
+                      className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-lx-accent hover:underline disabled:opacity-50"
                     >
                       <Upload className="h-3 w-3" /> {uploading ? '업로드 중…' : '교재 추가'}
                     </button>
@@ -389,50 +425,77 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
               </select>
             </div>
 
-            {/* Bound Multi-Book Chips */}
+            {/* Unified Bound-Book Checklist (checked & cross-folder items float to top; no redundant chip cloud) */}
             <div>
-              <div className="mb-1 flex items-center justify-between px-0.5">
-                <span className="text-[11.5px] font-semibold text-lx-muted">연결 교재 ({boundDocs.length}권)</span>
+              <div className="mb-1 flex items-center justify-between gap-1 px-0.5">
                 <button
                   type="button"
-                  onClick={() => setShowBindPicker((v) => !v)}
-                  className="text-[11.5px] font-semibold text-lx-accent hover:underline text-lx-accent"
+                  onClick={() => setBookListOpen((v) => !v)}
+                  className="lx-focus-ring flex items-center gap-1 rounded px-0.5 text-[11.5px] font-semibold text-lx-muted hover:text-lx-ink"
                 >
-                  {showBindPicker ? '닫기' : '+ 교재 연결'}
+                  {bookListOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                  <span>연결 교재 ({boundDocs.length}권)</span>
                 </button>
-              </div>
-              <div className="flex flex-wrap gap-1 px-0.5">
-                {boundDocs.map((bd) => (
+                {boundDocs.length > 0 && (
                   <button
-                    key={bd.doc_id}
                     type="button"
-                    onClick={() => onSelectBook(bd.doc_id)}
-                    className={`max-w-full truncate rounded-full border px-2 py-0.5 text-[11.5px] font-medium transition ${
-                      bd.doc_id === activeBookId
-                        ? 'border-lx-ink bg-lx-ink text-lx-surface border-lx-ink bg-lx-ink '
-                        : 'border-lx-accent-border bg-lx-accent-soft text-lx-accent border-lx-accent-border bg-lx-accent-soft text-lx-accent'
+                    onClick={() => {
+                      setBoundOnly((v) => !v);
+                      setBookListOpen(true);
+                    }}
+                    className={`lx-focus-ring rounded-full px-2 py-0.5 text-[11.5px] font-semibold transition ${
+                      boundOnly
+                        ? 'bg-lx-accent-soft text-lx-accent ring-1 ring-lx-accent-border'
+                        : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
                     }`}
-                    title={bd.title}
                   >
-                    {bd.title}
+                    연결만
                   </button>
-                ))}
+                )}
               </div>
-              {showBindPicker && (
-                <div className="mt-2 max-h-44 overflow-y-auto rounded-[6px] border border-lx-border bg-lx-subtle p-1.5">
-                  {books.map((b) => (
-                    <label
-                      key={b.doc_id}
-                      className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[11.5px] hover:bg-lx-hover dark:hover:bg-white/6"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={boundSet.has(b.doc_id)}
-                        onChange={() => onToggleBindBook(b)}
-                      />
-                      <span className="truncate">{b.title}</span>
-                    </label>
-                  ))}
+              {bookListOpen && (
+                <div className="max-h-52 space-y-0.5 overflow-y-auto rounded-[6px] border border-lx-border bg-lx-subtle p-1">
+                  {visibleBooks.length === 0 ? (
+                    <div className="px-2 py-2 text-center text-[11.5px] text-lx-faint">
+                      표시할 교재가 없습니다.
+                    </div>
+                  ) : (
+                    visibleBooks.map(({ book: b, isOtherFolder }) => {
+                      const isBound = boundSet.has(b.doc_id);
+                      const isActive = b.doc_id === activeBookId;
+                      return (
+                        <div
+                          key={b.doc_id}
+                          className={`flex items-center gap-1.5 rounded-[5px] px-1.5 py-1 transition ${
+                            isActive
+                              ? 'bg-lx-elevated font-semibold text-lx-ink ring-1 ring-lx-accent-border'
+                              : 'text-lx-ink-2 hover:bg-lx-hover'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isBound}
+                            onChange={() => onToggleBindBook(b)}
+                            aria-label={`${b.title} 교재 연결`}
+                            className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-lx-accent"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onSelectBook(b.doc_id)}
+                            title={b.title}
+                            className="lx-focus-ring flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded text-left text-[11.5px]"
+                          >
+                            <span className="truncate">{b.title}</span>
+                            {isOtherFolder && (
+                              <span className="shrink-0 rounded bg-lx-pill px-1.5 py-0.5 text-[11.5px] font-normal text-lx-muted">
+                                다른 폴더
+                              </span>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               )}
             </div>
@@ -449,7 +512,7 @@ export const LectureLeftRail: React.FC<LectureLeftRailProps> = ({
                     type="button"
                     onClick={onOpenBlueprint}
                     disabled={!activeBookId}
-                    className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-lx-accent hover:underline disabled:opacity-40 text-lx-accent"
+                    className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-lx-accent hover:underline disabled:opacity-40"
                     title="저자 의도 해부 지도 보기 · AI 정밀 해부"
                   >
                     <ScanText className="h-3 w-3" /> 해부
