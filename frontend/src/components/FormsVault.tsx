@@ -263,7 +263,7 @@ export const FormsVault: React.FC<Props> = memo(({ forms, onOpenViewer, onOpenAu
           )}
         </div>
 
-        <div className="scroll-fade-r flex gap-1 overflow-x-auto pb-0.5">
+        <div className="flex flex-wrap gap-1">
           {categories.map((cat) => (
             <button
               key={cat}

@@ -284,7 +284,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                 )}
 
                 {/* Block Meta + Hover Actions */}
-                <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <select
                       value={blk.type}
@@ -295,7 +295,7 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                         onUpdateBlock(blk.id, { type: nt, private: nt === 'private_note' });
                       }}
                       onClick={(e) => e.stopPropagation()}
-                      className={`rounded-md border px-1.5 py-0.5 text-[11.5px] font-semibold lx-focus-ring disabled:cursor-default ${
+                      className={`chip-nowrap shrink-0 rounded-md border px-1.5 py-0.5 text-[11.5px] font-semibold lx-focus-ring disabled:cursor-default ${
                         isPrivate
                           ? 'border-lx-scripture-rule/50 bg-lx-scripture-bg text-lx-scripture-ink'
                           : 'border-lx-border bg-lx-rail text-lx-ink-2'
@@ -377,19 +377,19 @@ export const BlockEditorPane: React.FC<BlockEditorPaneProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenVisualForBlock(blk.id)}
-                        className="inline-flex items-center gap-1 rounded border border-lx-border bg-lx-surface px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
+                        className="chip-nowrap shrink-0 inline-flex items-center gap-1 rounded border border-lx-border bg-lx-surface px-2 py-0.5 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
                         title="이 블록에 이미지·카드뉴스 만들기/삽입"
                       >
-                        <ImageIcon className="h-3 w-3" /> 이미지
+                        <ImageIcon className="h-3 w-3 shrink-0" /> 이미지
                       </button>
                     )}
                     {!isPrivate && !readOnly && (
                       <button
                         type="button"
                         onClick={() => setOpenAiId((cur) => (cur === blk.id ? null : blk.id))}
-                        className="inline-flex items-center gap-1 rounded border border-lx-accent-border bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
+                        className="chip-nowrap shrink-0 inline-flex items-center gap-1 rounded border border-lx-accent-border bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent hover:opacity-90"
                       >
-                        <Feather className="h-3 w-3" /> AI 다듬기
+                        <Feather className="h-3 w-3 shrink-0" /> AI 다듬기
                       </button>
                     )}
                     {!readOnly && (

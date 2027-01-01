@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, Check, Download, ShieldCheck } from 'lucide-react';
 import type { StudioArtifactDetail } from '../../types';
 
@@ -47,6 +47,10 @@ export const GovernanceBriefViewer: React.FC<Props> = ({
 
   const [checked, setChecked] = useState<Record<number, boolean>>({});
 
+  useEffect(() => {
+    setChecked({});
+  }, [artifact.id]);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -83,6 +87,7 @@ export const GovernanceBriefViewer: React.FC<Props> = ({
               {bodies.length > 0 ? ` · 심의 ${bodies.join(', ')}` : ''}
             </p>
           </div>
+          <div className="max-w-full overflow-x-auto">
           <table className="shrink-0 border-collapse text-center text-[11.5px]">
             <thead>
               <tr>
@@ -111,6 +116,7 @@ export const GovernanceBriefViewer: React.FC<Props> = ({
               </tr>
             </thead>
           </table>
+          </div>
         </div>
 
         {/* Executive Summary Box */}
@@ -241,13 +247,15 @@ export const GovernanceBriefViewer: React.FC<Props> = ({
                   <li key={ci}>
                     <button
                       type="button"
+                      role="checkbox"
+                      aria-checked={done}
                       onClick={() => setChecked((prev) => ({ ...prev, [ci]: !prev[ci] }))}
                       className="lx-focus-ring flex w-full items-start gap-2.5 rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-left text-[12.5px] transition hover:bg-lx-hover"
                     >
                       <span
                         className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                           done
-                            ? 'border-lx-positive-ink bg-lx-positive-ink text-white'
+                            ? 'border-lx-positive-ink bg-lx-positive-ink text-lx-surface'
                             : 'border-lx-border-strong bg-lx-surface'
                         }`}
                       >
@@ -270,19 +278,28 @@ export const GovernanceBriefViewer: React.FC<Props> = ({
             <h3 className="text-[13px] font-bold text-lx-ink">첨부 서식</h3>
             <div className="flex flex-wrap gap-2">
               {forms.map((f, fi) => (
-                <button
-                  key={fi}
-                  type="button"
-                  onClick={() =>
-                    onOpenViewer(String(f.doc_id || ''), Number(f.page_start || 1), String(f.title || ''))
-                  }
-                  className="lx-focus-ring inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[12px] text-lx-ink hover:border-lx-accent-border hover:text-lx-accent"
-                >
-                  <span>{String(f.title || '')}</span>
-                  <span className="font-mono text-[11.5px] text-lx-muted">
-                    p.{String(f.page_start || 1)}
+                f.doc_id ? (
+                  <button
+                    key={fi}
+                    type="button"
+                    onClick={() =>
+                      onOpenViewer(String(f.doc_id || ''), Number(f.page_start || 1), String(f.title || ''))
+                    }
+                    className="lx-focus-ring inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[12px] text-lx-ink hover:border-lx-accent-border hover:text-lx-accent"
+                  >
+                    <span>{String(f.title || '')}</span>
+                    <span className="font-mono text-[11.5px] text-lx-muted">
+                      p.{String(f.page_start || 1)}
+                    </span>
+                  </button>
+                ) : (
+                  <span
+                    key={fi}
+                    className="inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1 text-[12px] text-lx-ink"
+                  >
+                    <span>{String(f.title || '')}</span>
                   </span>
-                </button>
+                )
               ))}
             </div>
           </section>

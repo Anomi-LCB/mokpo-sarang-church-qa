@@ -124,6 +124,7 @@ const IconTipBtn: React.FC<{
   danger?: boolean;
   disabled?: boolean;
   badge?: number;
+  hideTip?: boolean;
   onClick?: () => void;
   children: React.ReactNode;
 }> = ({
@@ -134,6 +135,7 @@ const IconTipBtn: React.FC<{
   danger = false,
   disabled = false,
   badge,
+  hideTip = false,
   onClick,
   children,
 }) => (
@@ -160,14 +162,16 @@ const IconTipBtn: React.FC<{
         </span>
       )}
     </button>
-    <div
-      role="tooltip"
-      className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 whitespace-nowrap rounded-md bg-lx-ink px-2 py-1 text-[11.5px] font-medium text-lx-surface opacity-0 shadow-lg transition duration-100 group-hover/tip:visible group-hover/tip:opacity-100 ${
-        align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
-      }`}
-    >
-      {tip}
-    </div>
+    {!hideTip && tip && (
+      <div
+        role="tooltip"
+        className={`pointer-events-none invisible absolute top-full z-50 mt-1.5 whitespace-nowrap rounded-md bg-lx-ink px-2 py-1 text-[11.5px] font-medium text-lx-surface opacity-0 shadow-lg transition duration-100 group-hover/tip:visible group-hover/tip:opacity-100 ${
+          align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
+        }`}
+      >
+        {tip}
+      </div>
+    )}
   </div>
 );
 
@@ -323,13 +327,16 @@ export const LibraryFolderManager: React.FC<Props> = ({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowMdMenu(false);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setShowMdMenu(false);
+      }
     };
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [showMdMenu]);
   const [tagEditDoc, setTagEditDoc] = useState<DocumentItem | null>(null);
@@ -412,21 +419,27 @@ export const LibraryFolderManager: React.FC<Props> = ({
   // Close popovers on outside click / Escape
   useEffect(() => {
     if (!showSortMenu && !openStatusDocId) return;
-    const onDown = () => {
-      setShowSortMenu(false);
-      setOpenStatusDocId(null);
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (showSortMenu && !target?.closest('[data-sort-menu="true"]')) {
+        setShowSortMenu(false);
+      }
+      if (openStatusDocId && !target?.closest('[data-status-menu="true"]')) {
+        setOpenStatusDocId(null);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setShowSortMenu(false);
         setOpenStatusDocId(null);
       }
     };
-    window.addEventListener('click', onDown);
-    window.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('click', onDown);
-      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [showSortMenu, openStatusDocId]);
 
@@ -1664,16 +1677,20 @@ export const LibraryFolderManager: React.FC<Props> = ({
               )}
 
               {/* Sort Icon Button + Compact Popover */}
-              <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <div className="relative" data-sort-menu="true" onClick={(e) => e.stopPropagation()}>
                 <IconTipBtn
                   tip={`정렬: ${SORT_LABELS[sortBy]}`}
                   active={showSortMenu}
-                  onClick={() => setShowSortMenu((v) => !v)}
+                  hideTip={showSortMenu}
+                  onClick={() => {
+                    setShowSortMenu((v) => !v);
+                    setShowMdMenu(false);
+                  }}
                 >
                   <ArrowUpDown className="h-3.5 w-3.5" />
                 </IconTipBtn>
                 {showSortMenu && (
-                  <div className="absolute top-full right-0 z-50 mt-1.5 w-52 rounded-lg border border-lx-border bg-white p-1 shadow-xl">
+                  <div className="absolute top-full right-0 z-50 mt-1.5 w-52 rounded-lg border border-lx-border bg-lx-elevated p-1 shadow-xl">
                     {(['manual', 'priority', 'recent', 'title'] as SortMode[]).map((mode) => (
                       <button
                         key={mode}
@@ -1817,7 +1834,8 @@ export const LibraryFolderManager: React.FC<Props> = ({
                   }}
                 />
                 <IconTipBtn
-                  tip={showMdMenu ? '' : 'Markdown (.md.gz) · 초경량 저장 최적화'}
+                  tip="Markdown (.md.gz) · 초경량 저장 최적화"
+                  hideTip={showMdMenu}
                   active={showMdMenu}
                   onClick={() => {
                     const next = !showMdMenu;
@@ -2648,7 +2666,7 @@ export const LibraryFolderManager: React.FC<Props> = ({
                       )}
 
                       {/* Unified Status Control (필수 · 고정 · 불러오기 · 내리기 통합) */}
-                      <div className="relative" onClick={(e) => e.stopPropagation()}>
+                      <div className="relative" data-status-menu="true" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           disabled={busyDocId === doc.id}

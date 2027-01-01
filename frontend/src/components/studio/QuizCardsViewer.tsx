@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, Download, Eye, RotateCw } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Download, RotateCw } from 'lucide-react';
 import type { StudioArtifactDetail } from '../../types';
 
 export interface QuizItem {
@@ -22,31 +22,40 @@ interface Props {
 }
 
 export const QuizCardsViewer: React.FC<Props> = ({ artifact, renderCitationButton, onExportHtml }) => {
+  const p = (artifact.payload || {}) as Record<string, unknown>;
+  const quiz = Array.isArray(p.quiz) ? (p.quiz as QuizItem[]) : [];
+  const cards = Array.isArray(p.cards)
+    ? (p.cards as Array<{
+        id: string;
+        card_no?: number;
+        category_tag?: string;
+        headline?: string;
+        question: string;
+        hint?: string;
+        answer: string;
+        explanation: string;
+        key_quote?: string;
+        doc_id: string;
+        doc_title: string;
+        page_start: number;
+      }>)
+    : [];
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
-  const [quizTab, setQuizTab] = useState<'cards' | 'mc'>('cards');
+  const [quizTab, setQuizTab] = useState<'cards' | 'mc'>(() => (cards.length === 0 && quiz.length > 0 ? 'mc' : 'cards'));
   const [cardViewMode, setCardViewMode] = useState<'focus' | 'grid'>('focus');
   const [activeCardIdx, setActiveCardIdx] = useState(0);
   const [flippedCardIds, setFlippedCardIds] = useState<Record<string, boolean>>({});
   const [cardMarks, setCardMarks] = useState<Record<string, 'ok' | 'retry'>>({});
-  const p = (artifact.payload || {}) as Record<string, unknown>;
 
-      const quiz = Array.isArray(p.quiz) ? (p.quiz as QuizItem[]) : [];
-      const cards = Array.isArray(p.cards)
-        ? (p.cards as Array<{
-            id: string;
-            card_no?: number;
-            category_tag?: string;
-            headline?: string;
-            question: string;
-            hint?: string;
-            answer: string;
-            explanation: string;
-            key_quote?: string;
-            doc_id: string;
-            doc_title: string;
-            page_start: number;
-          }>)
-        : [];
+  useEffect(() => {
+    setQuizAnswers({});
+    setQuizTab(cards.length === 0 && quiz.length > 0 ? 'mc' : 'cards');
+    setCardViewMode('focus');
+    setActiveCardIdx(0);
+    setFlippedCardIds({});
+    setCardMarks({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [artifact.id]);
       const glossary = Array.isArray(p.glossary)
         ? (p.glossary as Array<{ term: string; definition: string; doc_id: string; doc_title: string; page_start: number }>)
         : [];
@@ -67,6 +76,7 @@ export const QuizCardsViewer: React.FC<Props> = ({ artifact, renderCitationButto
             aria-label={`퀴즈 카드 ${idx + 1} 뒤집기`}
             onClick={() => toggleFlip(c.id)}
             onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 toggleFlip(c.id);
@@ -76,8 +86,11 @@ export const QuizCardsViewer: React.FC<Props> = ({ artifact, renderCitationButto
           >
             <div className={`lx-flip-card ${flipped ? 'is-flipped' : ''}`}>
               {/* Front: News Card Question */}
-              <div className="lx-flip-face flex flex-col justify-between rounded-2xl border border-lx-border border-t-[5px] border-t-lx-accent bg-lx-surface p-5 shadow-md">
-                <div>
+              <div
+                aria-hidden={flipped}
+                className="lx-flip-face flex flex-col justify-between rounded-2xl border border-lx-border border-t-[5px] border-t-lx-accent bg-lx-surface p-5 shadow-md"
+              >
+                <div className="min-h-0 flex-1 overflow-y-auto">
                   <div className="flex items-center justify-between gap-2">
                     <span className="rounded-full bg-lx-accent-soft px-2.5 py-0.5 text-[11.5px] font-bold text-lx-accent">
                       {c.category_tag || '핵심 점검'}
@@ -108,7 +121,10 @@ export const QuizCardsViewer: React.FC<Props> = ({ artifact, renderCitationButto
               </div>
 
               {/* Back: Answer + Grounded Explanation */}
-              <div className="lx-flip-face lx-flip-back flex flex-col justify-between rounded-2xl border border-lx-accent-border border-t-[5px] border-t-lx-scripture-rule bg-lx-rail p-5 shadow-md">
+              <div
+                aria-hidden={!flipped}
+                className="lx-flip-face lx-flip-back flex flex-col justify-between rounded-2xl border border-lx-accent-border border-t-[5px] border-t-lx-scripture-rule bg-lx-rail p-5 shadow-md"
+              >
                 <div className="min-h-0 overflow-y-auto">
                   <div className="flex items-center justify-between gap-2">
                     <span className="rounded-full bg-lx-positive-bg px-2.5 py-0.5 text-[11.5px] font-bold text-lx-positive-ink">
@@ -133,6 +149,7 @@ export const QuizCardsViewer: React.FC<Props> = ({ artifact, renderCitationButto
                 >
                   <button
                     type="button"
+                    tabIndex={flipped ? 0 : -1}
                     onClick={() => {
                       setCardMarks((prev) => ({ ...prev, [c.id]: 'ok' }));
                       if (cardViewMode === 'focus' && activeCardIdx < cards.length - 1) {
@@ -141,7 +158,7 @@ export const QuizCardsViewer: React.FC<Props> = ({ artifact, renderCitationButto
                     }}
                     className={`lx-focus-ring flex-1 rounded-lg px-2.5 py-1.5 text-[12px] font-bold transition ${
                       mark === 'ok'
-                        ? 'bg-lx-positive-ink text-white'
+                        ? 'bg-lx-positive-ink text-lx-surface'
                         : 'bg-lx-positive-bg text-lx-positive-ink hover:opacity-85'
                     }`}
                   >
@@ -149,6 +166,7 @@ export const QuizCardsViewer: React.FC<Props> = ({ artifact, renderCitationButto
                   </button>
                   <button
                     type="button"
+                    tabIndex={flipped ? 0 : -1}
                     onClick={() => {
                       setCardMarks((prev) => ({ ...prev, [c.id]: 'retry' }));
                       if (cardViewMode === 'focus' && activeCardIdx < cards.length - 1) {
@@ -157,7 +175,7 @@ export const QuizCardsViewer: React.FC<Props> = ({ artifact, renderCitationButto
                     }}
                     className={`lx-focus-ring flex-1 rounded-lg px-2.5 py-1.5 text-[12px] font-bold transition ${
                       mark === 'retry'
-                        ? 'bg-lx-danger-ink text-white'
+                        ? 'bg-lx-danger-ink text-lx-surface'
                         : 'bg-lx-danger-bg text-lx-danger-ink hover:opacity-85'
                     }`}
                   >

@@ -30,6 +30,7 @@ export const StdBlastRadiusModal: React.FC<Props> = ({
     if (!open || !boardId) return;
     let active = true;
     setLoading(true);
+    setReport(null);
     setError('');
     setFlagDone(false);
     api
@@ -53,11 +54,11 @@ export const StdBlastRadiusModal: React.FC<Props> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !flagBusy) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, flagBusy, onClose]);
 
   if (!open) return null;
 
@@ -84,6 +85,8 @@ export const StdBlastRadiusModal: React.FC<Props> = ({
         .join('\n');
       await onCreateFollowupFlag(summary);
       setFlagDone(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '수정 플래그 생성에 실패했습니다.');
     } finally {
       setFlagBusy(false);
     }
@@ -92,7 +95,7 @@ export const StdBlastRadiusModal: React.FC<Props> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
-      onClick={onClose}
+      onClick={() => !flagBusy && onClose()}
     >
       <div
         role="dialog"
@@ -116,9 +119,10 @@ export const StdBlastRadiusModal: React.FC<Props> = ({
           </div>
           <button
             type="button"
+            disabled={flagBusy}
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+            className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>

@@ -9,12 +9,17 @@ interface Props {
 }
 
 export const StdProposalCompareModal: React.FC<Props> = ({ proposal, onClose }) => {
-  const opts = proposal.options || [];
+  const opts = useMemo(() => proposal.options || [], [proposal.options]);
   const defaultRight = opts.find((o) => o.is_ai_improved)?.id || opts[1]?.id || opts[0]?.id || '';
   const defaultLeft = opts.find((o) => o.id !== defaultRight)?.id || opts[0]?.id || '';
 
   const [leftId, setLeftId] = useState(defaultLeft);
   const [rightId, setRightId] = useState(defaultRight);
+
+  useEffect(() => {
+    setLeftId((cur) => (opts.some((o) => o.id === cur) ? cur : defaultLeft));
+    setRightId((cur) => (opts.some((o) => o.id === cur) ? cur : defaultRight));
+  }, [opts, defaultLeft, defaultRight]);
 
   const leftOpt = useMemo(() => opts.find((o) => o.id === leftId) || opts[0], [opts, leftId]);
   const rightOpt = useMemo(() => opts.find((o) => o.id === rightId) || opts[1] || opts[0], [opts, rightId]);
@@ -110,6 +115,11 @@ export const StdProposalCompareModal: React.FC<Props> = ({ proposal, onClose }) 
         </div>
 
         {/* Side-by-Side Diff Columns */}
+        {opts.length < 2 ? (
+          <div className="flex flex-1 items-center justify-center p-10 text-center text-xs text-lx-muted">
+            비교할 후보안이 2개 이상 필요합니다.
+          </div>
+        ) : (
         <div className="grid flex-1 grid-cols-1 divide-y divide-lx-border overflow-y-auto sm:grid-cols-2 sm:divide-x sm:divide-y-0">
           <div className="min-w-0 space-y-1.5 p-4">
             <p className="mb-2 text-xs font-semibold text-lx-ink">
@@ -155,6 +165,7 @@ export const StdProposalCompareModal: React.FC<Props> = ({ proposal, onClose }) 
             )}
           </div>
         </div>
+        )}
 
         <div className="flex items-center justify-between gap-2 border-t border-lx-border bg-lx-rail px-5 py-3">
           <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-lx-muted">

@@ -92,6 +92,24 @@ export const AudioOverviewViewer: React.FC<Props> = ({
   const activeTurnRef = useRef<HTMLDivElement | null>(null);
   const cancelSpeechRef = useRef(false);
 
+  // Reset playback state & stop audio/TTS when switching artifacts
+  useEffect(() => {
+    cancelSpeechRef.current = true;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    setPlaying(false);
+    setActiveTurnIdx(0);
+    setCurrentMs(0);
+    setDurationMs(Number(p.duration_ms || 0));
+    setSynthErr(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [artifact.id]);
+
   // Authenticated Blob fetch for neural WAV playback
   useEffect(() => {
     let alive = true;
@@ -99,6 +117,7 @@ export const AudioOverviewViewer: React.FC<Props> = ({
     if (!audioReady || !audioUrl) {
       setBlobUrl('');
       setBlobErr(null);
+      setLoadingBlob(false);
       return;
     }
     setLoadingBlob(true);
@@ -121,6 +140,7 @@ export const AudioOverviewViewer: React.FC<Props> = ({
       });
     return () => {
       alive = false;
+      setLoadingBlob(false);
       if (localUrl) {
         try {
           URL.revokeObjectURL(localUrl);
@@ -164,6 +184,9 @@ export const AudioOverviewViewer: React.FC<Props> = ({
   };
 
   const playSpeechFrom = (startIdx: number) => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
     if (typeof window === 'undefined' || !('speechSynthesis' in window) || !dialogue.length) return;
     window.speechSynthesis.cancel();
     cancelSpeechRef.current = false;
@@ -192,8 +215,10 @@ export const AudioOverviewViewer: React.FC<Props> = ({
   const handleTogglePlay = () => {
     if (blobUrl && audioRef.current) {
       if (audioRef.current.paused) {
-        void audioRef.current.play();
-        setPlaying(true);
+        void audioRef.current
+          .play()
+          .then(() => setPlaying(true))
+          .catch(() => setPlaying(false));
       } else {
         audioRef.current.pause();
         setPlaying(false);
@@ -221,17 +246,26 @@ export const AudioOverviewViewer: React.FC<Props> = ({
   };
 
   const seekToTurn = (idx: number) => {
+    if (dialogue.length === 0) return;
     const safeIdx = Math.max(0, Math.min(idx, dialogue.length - 1));
     setActiveTurnIdx(safeIdx);
-    if (blobUrl && audioRef.current && timings.length > 0) {
-      const targetTurnNo = dialogue[safeIdx]?.turn;
-      const t = timings.find((item) => item.turn === targetTurnNo) || timings[safeIdx];
-      if (t) {
-        audioRef.current.currentTime = t.start_ms / 1000;
-        setCurrentMs(t.start_ms);
-        void audioRef.current.play();
-        setPlaying(true);
+    if (blobUrl && audioRef.current) {
+      if (timings.length > 0) {
+        const targetTurnNo = dialogue[safeIdx]?.turn;
+        const t = timings.find((item) => item.turn === targetTurnNo) || timings[safeIdx];
+        if (t) {
+          audioRef.current.currentTime = t.start_ms / 1000;
+          setCurrentMs(t.start_ms);
+        }
+      } else if (durationMs > 0) {
+        const approxMs = Math.round((safeIdx / dialogue.length) * durationMs);
+        audioRef.current.currentTime = approxMs / 1000;
+        setCurrentMs(approxMs);
       }
+      void audioRef.current
+        .play()
+        .then(() => setPlaying(true))
+        .catch(() => setPlaying(false));
       return;
     }
     playSpeechFrom(safeIdx);
@@ -266,6 +300,9 @@ export const AudioOverviewViewer: React.FC<Props> = ({
 
   const handleSynthesize = async () => {
     const preset = VOICE_PRESETS.find((v) => v.id === voicePresetId) || VOICE_PRESETS[0];
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
     stopSpeech();
     setSynthBusy(true);
     setSynthErr(null);
@@ -396,8 +433,22 @@ export const AudioOverviewViewer: React.FC<Props> = ({
             <svg
               viewBox="0 0 600 56"
               preserveAspectRatio="none"
-              className="h-12 w-full cursor-pointer"
+              className="lx-focus-ring h-12 w-full cursor-pointer rounded"
               onClick={handleWaveformClick}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  const dir = e.key === 'ArrowRight' ? 1 : -1;
+                  if (blobUrl && audioRef.current && durationMs > 0) {
+                    const nextMs = Math.max(0, Math.min(durationMs, currentMs + dir * 5000));
+                    audioRef.current.currentTime = nextMs / 1000;
+                    setCurrentMs(nextMs);
+                  } else if (dialogue.length > 0) {
+                    seekToTurn(activeTurnIdx + dir);
+                  }
+                }
+              }}
+              tabIndex={0}
               role="slider"
               aria-label="오디오 재생 위치"
               aria-valuemin={0}
@@ -487,6 +538,11 @@ export const AudioOverviewViewer: React.FC<Props> = ({
 
       {/* Synchronized Karaoke Transcript */}
       <div className="space-y-2.5">
+        {dialogue.length === 0 && (
+          <div className="rounded-2xl border border-lx-border bg-lx-surface px-4 py-10 text-center text-[13px] text-lx-muted">
+            표시할 팟캐스트 대사가 없습니다.
+          </div>
+        )}
         {dialogue.map((t, idx) => {
           const isHostA = t.voice_role === 'host_a';
           const isActive = idx === activeTurnIdx;
@@ -495,8 +551,17 @@ export const AudioOverviewViewer: React.FC<Props> = ({
             <div
               key={t.turn}
               ref={isActive ? activeTurnRef : null}
+              role="button"
+              tabIndex={0}
               onClick={() => seekToTurn(idx)}
-              className={`cursor-pointer rounded-2xl border p-3.5 transition ${
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  seekToTurn(idx);
+                }
+              }}
+              className={`lx-focus-ring cursor-pointer rounded-2xl border p-3.5 transition ${
                 isActive
                   ? 'border-lx-accent bg-lx-accent-soft/65 shadow-[var(--lx-shadow-xs)]'
                   : 'border-lx-border bg-lx-surface hover:border-lx-border-strong'

@@ -23,7 +23,7 @@ export const PolicyTranspilerModal: React.FC<Props> = ({
   const [selectedPubId, setSelectedPubId] = useState('');
   const [selectedDocId, setSelectedDocId] = useState('');
   const [targetAudience, setTargetAudience] = useState<'officer_training' | 'congregation' | 'new_staff'>('officer_training');
-  const [durationMinutes, setDurationMinutes] = useState(40);
+  const [durationInput, setDurationInput] = useState('40');
   const [loadingList, setLoadingList] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -33,23 +33,27 @@ export const PolicyTranspilerModal: React.FC<Props> = ({
     let active = true;
     setLoadingList(true);
     setError('');
+    setSelectedDocId('');
+    setSelectedPubId('');
     Promise.all([
-      api.stdListBoards().catch(() => [] as StdBoard[]),
-      api.listDocuments(notebookId).catch(() => [] as DocumentItem[]),
+      api.stdListBoards(),
+      api.listDocuments(notebookId),
     ])
       .then(async ([boards, docList]) => {
         if (!active) return;
         setDocs(docList);
-        if (docList.length > 0 && !selectedDocId) setSelectedDocId(docList[0].id);
+        if (docList.length > 0) setSelectedDocId(docList[0].id);
+        const pubResults = await Promise.allSettled(
+          boards.slice(0, 12).map((b: StdBoard) =>
+            api.stdGetBoard(b.id).then((det) => ({ board: b, pubs: det.publications || [] }))
+          )
+        );
         const pubAcc: Array<StdPublication & { board_title?: string }> = [];
-        for (const b of boards.slice(0, 12)) {
-          try {
-            const det = await api.stdGetBoard(b.id);
-            for (const p of det.publications || []) {
-              pubAcc.push({ ...p, board_title: b.title });
+        for (const r of pubResults) {
+          if (r.status === 'fulfilled') {
+            for (const p of r.value.pubs) {
+              pubAcc.push({ ...p, board_title: r.value.board.title });
             }
-          } catch {
-            // ignore
           }
         }
         if (!active) return;
@@ -59,6 +63,11 @@ export const PolicyTranspilerModal: React.FC<Props> = ({
           setSourceKind('pub');
         } else {
           setSourceKind('doc');
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof Error ? err.message : '문서 목록을 불러오지 못했습니다.');
         }
       })
       .finally(() => {
@@ -83,6 +92,8 @@ export const PolicyTranspilerModal: React.FC<Props> = ({
   const handleTranspile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    const clampedDuration = Math.max(10, Math.min(180, Number(durationInput) || 40));
+    setDurationInput(String(clampedDuration));
     setBusy(true);
     setError('');
     try {
@@ -90,7 +101,7 @@ export const PolicyTranspilerModal: React.FC<Props> = ({
         pub_id: sourceKind === 'pub' ? selectedPubId : undefined,
         doc_id: sourceKind === 'doc' ? selectedDocId : undefined,
         target_audience: targetAudience,
-        duration_minutes: durationMinutes,
+        duration_minutes: clampedDuration,
       });
       onTranspiled(res.plan);
       onClose();
@@ -171,7 +182,11 @@ export const PolicyTranspilerModal: React.FC<Props> = ({
                 </button>
               </div>
 
-              {sourceKind === 'pub' ? (
+              {publications.length === 0 && docs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-lx-border-strong p-6 text-center text-xs text-lx-muted">
+                  변환할 규정집 편찬본이나 서고 문서가 없습니다. 먼저 자료를 등록해 주세요.
+                </div>
+              ) : sourceKind === 'pub' ? (
                 <label className="block text-xs font-semibold text-lx-ink">
                   원본 규정집 판본 선택
                   <select
@@ -224,8 +239,12 @@ export const PolicyTranspilerModal: React.FC<Props> = ({
                     type="number"
                     min={10}
                     max={180}
-                    value={durationMinutes}
-                    onChange={(e) => setDurationMinutes(Math.max(10, Number(e.target.value) || 40))}
+                    value={durationInput}
+                    onChange={(e) => setDurationInput(e.target.value)}
+                    onBlur={() => {
+                      const clamped = Math.max(10, Math.min(180, Number(durationInput) || 40));
+                      setDurationInput(String(clamped));
+                    }}
                     className="mt-1 w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-2 text-xs text-lx-ink"
                   />
                 </label>

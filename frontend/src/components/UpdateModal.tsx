@@ -41,17 +41,29 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
   const installerAsset = latest?.assets?.win_installer_exe || null;
 
   useEffect(() => {
+    setProgress(info.progress);
+  }, [info.progress]);
+
+  useEffect(() => {
     if (progress.status !== 'downloading' && progress.status !== 'verifying') return;
+    let fails = 0;
     const timer = window.setInterval(() => {
       void api
         .getUpdateStatus()
         .then((res) => {
+          fails = 0;
           setProgress(res.progress);
           if (res.progress.status === 'error' && res.progress.error) {
             setErrMsg(res.progress.error);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          fails += 1;
+          if (fails >= 3) {
+            window.clearInterval(timer);
+            setErrMsg('업데이트 상태를 불러오지 못했습니다. 네트워크 연결을 확인 후 다시 시도해 주세요.');
+          }
+        });
     }, 650);
     return () => window.clearInterval(timer);
   }, [progress.status]);
@@ -80,6 +92,17 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
     }, 1500);
     return () => window.clearInterval(timer);
   }, [restarting, info.current_version]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (!busy && (!restarting || restartStalled)) onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [busy, restarting, restartStalled, onClose]);
 
   if (!latest) return null;
 
@@ -114,10 +137,14 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
   };
 
   const handleSkip = async () => {
+    if (busy || restarting) return;
+    setBusy(true);
     try {
       await api.skipUpdateVersion(latest.version);
     } catch {
       // still save local skip
+    } finally {
+      setBusy(false);
     }
     onSkipped(latest.version);
     onClose();
@@ -125,30 +152,22 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
 
   const canAutoApply = Boolean(patchAsset?.url);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="새 버전 업데이트 안내"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-5"
       onClick={() => {
-        if (!restarting || restartStalled) onClose();
+        if (!busy && (!restarting || restartStalled)) onClose();
       }}
     >
       <div
-        className="modal-enter flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-label="새 버전 업데이트 안내"
+        className="modal-enter flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-black/[0.08] bg-lx-surface px-5 py-3.5">
+        <div className="flex items-center justify-between gap-2 border-b border-lx-border bg-lx-surface px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lx-accent-soft text-lx-accent">
               <ArrowUpCircle className="h-4 w-4" />
@@ -202,8 +221,8 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
                 </a>
               )}
             </div>
-            <div className="max-h-60 overflow-y-auto rounded-xl border border-black/[0.08] bg-lx-surface p-3.5 leading-relaxed text-lx-ink">
-              <MarkdownView content={latest.notes_md} size="compact" />
+            <div className="max-h-60 overflow-y-auto rounded-xl border border-lx-border bg-lx-surface p-3.5 leading-relaxed text-lx-ink">
+              <MarkdownView content={latest.notes_md || ''} size="compact" />
             </div>
           </div>
 
@@ -213,7 +232,7 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
             progress.status === 'ready' ||
             progress.status === 'applying' ||
             restarting) && (
-            <div className="space-y-2 rounded-xl border border-black/[0.08] bg-white p-3.5">
+            <div className="space-y-2 rounded-xl border border-lx-border bg-lx-surface p-3.5">
               <div className="flex items-center justify-between text-xs font-semibold text-lx-ink">
                 <span className="inline-flex items-center gap-1.5">
                   {progress.status === 'ready' && !restarting ? (
@@ -244,13 +263,13 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
           )}
 
           {statusMsg && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
+            <div className="rounded-xl border border-lx-positive-ink/25 bg-lx-positive-bg px-3.5 py-2 text-xs text-lx-positive-ink">
               {statusMsg}
             </div>
           )}
 
           {restartStalled && (
-            <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+            <div className="space-y-2 rounded-xl border border-lx-warn-ink/25 bg-lx-warn-bg px-3.5 py-2.5 text-xs text-lx-warn-ink">
               <p className="font-semibold">자동 재시작이 지연되고 있습니다.</p>
               <p className="text-[11.5px] leading-relaxed">
                 Windows 권한 확인(UAC) 창이 뒤편에 숨어 있거나 취소된 경우일 수 있습니다. 작업표시줄의 방패 아이콘을 확인하시거나, 바탕화면의 <strong>LEXIA (렉시아)</strong> 아이콘을 다시 실행해 주세요. (기존 문서·DB는 자동 백업되어 안전합니다.)
@@ -267,30 +286,32 @@ export const UpdateModal: React.FC<Props> = ({ info, isAdmin, onSkipped, onClose
           )}
 
           {errMsg && (
-            <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <div className="flex items-start gap-2 rounded-xl border border-lx-danger-ink/25 bg-lx-danger-bg px-3.5 py-2 text-xs text-lx-danger-ink">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{errMsg}</span>
             </div>
           )}
         </div>
 
         {/* Footer — User-Optional Choices */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] bg-lx-surface px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-lx-border bg-lx-surface px-5 py-3">
           <div className="flex items-center gap-1.5">
             {!restarting && (
               <>
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => void handleSkip()}
-                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-lx-muted hover:bg-black/[0.05] hover:text-lx-ink"
+                  className="chip-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-lx-muted hover:bg-lx-hover hover:text-lx-ink disabled:opacity-40"
                 >
                   <SkipForward className="h-3.5 w-3.5" />
                   <span>이 버전 건너뛰기</span>
                 </button>
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={onClose}
-                  className="chip-nowrap rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-medium text-lx-ink-2 hover:bg-lx-hover"
+                  className="chip-nowrap rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs font-medium text-lx-ink-2 hover:bg-lx-hover disabled:opacity-40"
                 >
                   나중에
                 </button>

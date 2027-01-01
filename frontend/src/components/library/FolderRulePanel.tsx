@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { GitBranch, X } from 'lucide-react';
 import type { LibraryFolder } from '../../types';
+import { ConfirmModal } from '../ConfirmModal';
 
 export interface FolderRuleDraft {
   recursive_include: boolean;
@@ -31,6 +32,17 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
   onApplyRulesRecursive,
   onClose,
 }) => {
+  const [confirmRecursiveOpen, setConfirmRecursiveOpen] = useState(false);
+
+  const handleSaveWithClamp = () => {
+    const rawPrio = ruleDraft.default_priority.trim();
+    if (rawPrio !== '') {
+      const n = Math.max(0, Math.min(100, Number(rawPrio) || 0));
+      setRuleDraft((p) => ({ ...p, default_priority: String(n) }));
+    }
+    onSaveRules();
+  };
+
   return (
     <div className="rounded-lg border border-lx-border bg-lx-subtle p-3.5 text-[12px]">
       <div className="flex items-center justify-between">
@@ -39,16 +51,19 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
         </div>
         <button
           type="button"
+          disabled={savingRules}
           onClick={onClose}
-          className="rounded p-1 text-lx-muted hover:bg-lx-hover"
+          aria-label="규칙 패널 닫기"
+          className="rounded p-1 text-lx-muted hover:bg-lx-hover disabled:opacity-40"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
       <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-        <label className="flex items-center gap-2 rounded-md border border-lx-border bg-white px-2.5 py-2 font-medium text-lx-ink-2">
+        <label className="flex items-center gap-2 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-2 font-medium text-lx-ink-2">
           <input
             type="checkbox"
+            disabled={savingRules}
             checked={ruleDraft.recursive_include}
             onChange={(e) =>
               setRuleDraft((p) => ({ ...p, recursive_include: e.target.checked }))
@@ -57,9 +72,10 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           <span>기본으로 하위 폴더 재귀 포함</span>
         </label>
 
-        <label className="flex items-center gap-2 rounded-md border border-lx-border bg-white px-2.5 py-2 font-medium text-lx-ink-2">
+        <label className="flex items-center gap-2 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-2 font-medium text-lx-ink-2">
           <input
             type="checkbox"
+            disabled={savingRules}
             checked={ruleDraft.inherit_rules}
             onChange={(e) =>
               setRuleDraft((p) => ({ ...p, inherit_rules: e.target.checked }))
@@ -68,14 +84,15 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           <span>상위 폴더 규칙 자동 상속</span>
         </label>
 
-        <label className="flex items-center justify-between gap-2 rounded-md border border-lx-border bg-white px-2.5 py-1.5 font-medium text-lx-ink-2">
+        <label className="flex items-center justify-between gap-2 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1.5 font-medium text-lx-ink-2">
           <span>최대 재귀 깊이</span>
           <select
+            disabled={savingRules}
             value={ruleDraft.max_depth}
             onChange={(e) =>
               setRuleDraft((p) => ({ ...p, max_depth: Number(e.target.value) || 0 }))
             }
-            className="rounded border border-lx-border bg-lx-surface px-2 py-0.5 text-[11.5px]"
+            className="rounded border border-lx-border bg-lx-surface px-2 py-0.5 text-[11.5px] text-lx-ink"
           >
             <option value={0}>무제한</option>
             <option value={1}>1단계 (직속만)</option>
@@ -89,12 +106,13 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           <span>기본 분류(카테고리)</span>
           <input
             type="text"
+            disabled={savingRules}
             value={ruleDraft.default_category}
             onChange={(e) =>
               setRuleDraft((p) => ({ ...p, default_category: e.target.value }))
             }
             placeholder="예: 행정 규정, 제자훈련"
-            className="w-full rounded-md border border-lx-border bg-white px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
+            className="w-full rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
           />
         </label>
 
@@ -104,18 +122,27 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
             type="number"
             min={0}
             max={100}
+            disabled={savingRules}
             value={ruleDraft.default_priority}
             onChange={(e) =>
               setRuleDraft((p) => ({ ...p, default_priority: e.target.value }))
             }
+            onBlur={() => {
+              const raw = ruleDraft.default_priority.trim();
+              if (raw !== '') {
+                const clamped = Math.max(0, Math.min(100, Number(raw) || 0));
+                setRuleDraft((p) => ({ ...p, default_priority: String(clamped) }));
+              }
+            }}
             placeholder="비우면 유지"
-            className="w-full rounded-md border border-lx-border bg-white px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
+            className="w-full rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
           />
         </label>
 
         <label className="block space-y-1 text-[11.5px] font-semibold text-lx-ink-2">
           <span>필수 고정 규칙</span>
           <select
+            disabled={savingRules}
             value={ruleDraft.auto_pin}
             onChange={(e) =>
               setRuleDraft((p) => ({
@@ -123,7 +150,7 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
                 auto_pin: e.target.value as 'none' | 'true' | 'false',
               }))
             }
-            className="w-full rounded-md border border-lx-border bg-white px-2.5 py-1.5 text-[12px] font-normal text-lx-ink"
+            className="w-full rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[12px] font-normal text-lx-ink"
           >
             <option value="none">기존 상태 유지</option>
             <option value="true">필수 고정 (ON)</option>
@@ -135,12 +162,13 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
           <span>제외 폴더·파일 패턴 (쉼표 구분)</span>
           <input
             type="text"
+            disabled={savingRules}
             value={ruleDraft.exclude_patterns}
             onChange={(e) =>
               setRuleDraft((p) => ({ ...p, exclude_patterns: e.target.value }))
             }
             placeholder="예: 백업, 임시, 초안, .git"
-            className="w-full rounded-md border border-lx-border bg-white px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
+            className="w-full rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[12px] font-normal text-lx-ink lx-focus-ring focus:border-lx-ink"
           />
         </label>
       </div>
@@ -149,21 +177,35 @@ export const FolderRulePanel: React.FC<FolderRulePanelProps> = ({
         <button
           type="button"
           disabled={savingRules}
-          onClick={onSaveRules}
-          className="rounded-md bg-lx-ink px-3 py-1.5 text-[11.5px] font-semibold text-lx-surface hover:bg-lx-ink disabled:opacity-45"
+          onClick={handleSaveWithClamp}
+          className="rounded-md bg-lx-ink px-3 py-1.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90 disabled:opacity-45"
         >
           {savingRules ? '저장 중...' : '폴더 설정 저장'}
         </button>
         <button
           type="button"
           disabled={savingRules}
-          onClick={onApplyRulesRecursive}
-          className="inline-flex items-center gap-1 rounded-md border border-lx-ink bg-white px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-45"
+          onClick={() => setConfirmRecursiveOpen(true)}
+          className="inline-flex items-center gap-1 rounded-md border border-lx-ink bg-lx-elevated px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-45"
         >
           <GitBranch className="h-3.5 w-3.5" />
           <span>하위 폴더·자료에 일괄 재귀 적용</span>
         </button>
       </div>
+
+      <ConfirmModal
+        open={confirmRecursiveOpen}
+        title="하위 폴더·자료 일괄 재귀 적용"
+        description={`'${selectedFolder.name}'의 분류·중요도·고정 규칙을 모든 하위 폴더와 자료에 덮어씌우시겠습니까?`}
+        confirmLabel="일괄 적용"
+        tone="warning"
+        busy={savingRules}
+        onCancel={() => setConfirmRecursiveOpen(false)}
+        onConfirm={() => {
+          setConfirmRecursiveOpen(false);
+          onApplyRulesRecursive();
+        }}
+      />
     </div>
   );
 };

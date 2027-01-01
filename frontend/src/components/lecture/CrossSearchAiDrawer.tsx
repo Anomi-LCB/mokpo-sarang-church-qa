@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, Feather, Layers, Loader2, Plus, Search, X } from 'lucide-react';
 import { api } from '../../api';
 import { LectureStudioPanel } from './LectureStudioPanel';
@@ -53,6 +53,18 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
   const [searching, setSearching] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && typeof window !== 'undefined' && window.innerWidth < 1024) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const runSearch = async () => {
@@ -95,7 +107,13 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
   };
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 flex h-full w-[320px] max-w-[90vw] shrink-0 flex-col border-l border-lx-border bg-lx-rail shadow-xl lg:static lg:z-auto lg:shadow-none">
+    <>
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 top-[48px] z-30 bg-black/25 backdrop-blur-[1px] lg:hidden"
+      />
+      <aside className="fixed top-[48px] bottom-0 right-0 z-40 flex w-[320px] max-w-[90vw] shrink-0 flex-col border-l border-lx-border bg-lx-rail shadow-xl lg:static lg:top-auto lg:bottom-auto lg:z-auto lg:h-full lg:shadow-none">
       {/* Unified Two-Tab Header matching Admin Q&A Studio */}
       <div className="flex shrink-0 items-center border-b border-lx-border px-1">
         <div className="flex min-w-0 flex-1">
@@ -171,7 +189,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                     type="button"
                     disabled={aiBusy}
                     onClick={() => onTriggerBlockAi(focusedBlock.id, act)}
-                    className="rounded-full border border-lx-border bg-lx-subtle px-2.5 py-0.5 text-[11.5px] font-medium text-lx-ink hover:border-lx-accent hover:text-lx-accent disabled:opacity-50 dark:border-white/12 bg-lx-rail text-lx-ink"
+                    className="rounded-full border border-lx-border bg-lx-rail px-2.5 py-0.5 text-[11.5px] font-medium text-lx-ink hover:border-lx-accent hover:text-lx-accent disabled:opacity-50"
                   >
                     {lbl}
                   </button>
@@ -190,7 +208,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                     }
                   }}
                   placeholder="예: p.11~14 근거로 깊이 보강"
-                  className="h-7 flex-1 rounded-[6px] border border-lx-border bg-lx-subtle px-2 text-[11.5px] lx-focus-ring dark:border-white/12 bg-lx-rail"
+                  className="h-7 flex-1 rounded-[6px] border border-lx-border bg-lx-rail px-2 text-[11.5px] lx-focus-ring"
                 />
                 <button
                   type="button"
@@ -199,7 +217,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                     onTriggerBlockAi(focusedBlock.id, 'custom', customPrompt.trim());
                     setCustomPrompt('');
                   }}
-                  className="rounded-[6px] bg-lx-ink px-2.5 text-[11.5px] font-semibold text-lx-surface disabled:opacity-40 bg-lx-ink "
+                  className="rounded-[6px] bg-lx-ink px-2.5 text-[11.5px] font-semibold text-lx-surface disabled:opacity-40"
                 >
                   {aiBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : '지시'}
                 </button>
@@ -210,7 +228,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
 
         {/* Multi-Book Cross-Search & Scripture Lookup */}
         <div>
-          <div className="mb-2 flex items-center gap-1 rounded-[7px] border border-lx-border bg-lx-pill p-0.5 dark:border-white/10 bg-lx-pill">
+          <div className="mb-2 flex items-center gap-1 rounded-[7px] border border-lx-border bg-lx-pill p-0.5">
             <button
               type="button"
               onClick={() => {
@@ -326,7 +344,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                           score: 1,
                         })
                       }
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-lx-ink px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90 bg-lx-ink "
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-lx-ink px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
                     >
                       <Plus className="h-3 w-3" /> 추가
                     </button>
@@ -379,7 +397,7 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => onInsertCrossHit(h)}
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-lx-ink px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90 bg-lx-ink "
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-lx-ink px-1.5 py-0.5 text-[11.5px] font-semibold text-lx-surface hover:opacity-90"
                     >
                       <Plus className="h-3 w-3" /> 추가
                     </button>
@@ -400,5 +418,6 @@ export const CrossSearchAiDrawer: React.FC<CrossSearchAiDrawerProps> = ({
       </div>
       )}
     </aside>
+    </>
   );
 };

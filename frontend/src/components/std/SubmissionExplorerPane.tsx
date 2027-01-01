@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../../api';
 
@@ -55,8 +56,19 @@ export const SubmissionExplorerPane: React.FC<Props> = ({
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [clusters, setClusters] = useState<Array<{ key: string; count: number }>>([]);
+  const [showAllClusters, setShowAllClusters] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const [engine, setEngine] = useState<'fts5' | 'like' | 'index'>('index');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setQueryInput('');
+    setDebouncedQ('');
+    setCluster('all');
+    setPage(1);
+    setSelected({});
+    setShowAllClusters(false);
+  }, [boardId]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -95,7 +107,9 @@ export const SubmissionExplorerPane: React.FC<Props> = ({
     return () => {
       alive = false;
     };
-  }, [boardId, debouncedQ, cluster, page, pageSize, sort, refreshTick]);
+  }, [boardId, debouncedQ, cluster, page, pageSize, sort, refreshTick, retryTick]);
+
+  const unfilteredTotal = clusters.reduce((acc, cl) => acc + (cl.count || 0), 0) || total;
 
   const selectedIds = Object.keys(selected).filter((id) => selected[id]);
   const allVisibleSelected = items.length > 0 && items.every((it) => selected[it.id]);
@@ -119,15 +133,29 @@ export const SubmissionExplorerPane: React.FC<Props> = ({
       {/* Header & FTS5 Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+          <div className="relative w-full sm:w-56">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-lx-muted" />
             <input
               type="text"
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
               placeholder="FTS5 전문 검색"
-              className="lx-focus-ring w-56 rounded-lg border border-lx-border bg-lx-elevated py-1.5 pl-8 pr-3 text-[12px] text-lx-ink placeholder:text-lx-muted"
+              className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-elevated py-1.5 pl-8 pr-7 text-[12px] text-lx-ink placeholder:text-lx-muted"
             />
+            {queryInput && (
+              <button
+                type="button"
+                aria-label="검색어 지우기"
+                onClick={() => {
+                  setQueryInput('');
+                  setDebouncedQ('');
+                  setPage(1);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-lx-muted hover:bg-lx-hover hover:text-lx-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
           <select
             value={sort}
@@ -166,10 +194,7 @@ export const SubmissionExplorerPane: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
-                onDeleteSelected(selectedIds);
-                setSelected({});
-              }}
+              onClick={() => onDeleteSelected(selectedIds)}
               className="lx-focus-ring inline-flex items-center gap-1 rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-2.5 py-1 text-[11.5px] font-semibold text-lx-danger-ink hover:opacity-90"
             >
               <Trash2 className="h-3 w-3" />
@@ -194,9 +219,9 @@ export const SubmissionExplorerPane: React.FC<Props> = ({
                 : 'bg-lx-pill text-lx-ink-2 hover:bg-lx-hover'
             }`}
           >
-            전체 ({total})
+            전체 ({unfilteredTotal})
           </button>
-          {clusters.slice(0, 12).map((cl) => (
+          {(showAllClusters ? clusters : clusters.slice(0, 12)).map((cl) => (
             <button
               key={cl.key}
               type="button"
@@ -213,12 +238,28 @@ export const SubmissionExplorerPane: React.FC<Props> = ({
               {cl.key} ({cl.count})
             </button>
           ))}
+          {clusters.length > 12 && (
+            <button
+              type="button"
+              onClick={() => setShowAllClusters((v) => !v)}
+              className="lx-focus-ring rounded-full border border-lx-border bg-lx-elevated px-2.5 py-0.5 text-[11.5px] font-medium text-lx-muted hover:text-lx-ink"
+            >
+              {showAllClusters ? '접기' : `+${clusters.length - 12}개 더보기`}
+            </button>
+          )}
         </div>
       )}
 
       {error && (
-        <div className="rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-[12px] text-lx-danger-ink">
-          {error}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-[12px] text-lx-danger-ink">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setRetryTick((t) => t + 1)}
+            className="lx-focus-ring rounded border border-lx-danger-ink/30 bg-lx-elevated px-2 py-0.5 text-[11.5px] font-semibold text-lx-danger-ink hover:bg-lx-hover"
+          >
+            다시 시도
+          </button>
         </div>
       )}
 

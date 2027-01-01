@@ -89,13 +89,31 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
   const [err, setErr] = useState('');
 
   const handleSave = async () => {
+    const cleanCats = categories.filter((c) => c.name.trim());
+    const cleanWorkTypes = workTypes.filter((w) => w.trim());
+    const cleanPresets = presets.filter((p) => p.name.trim() && p.slots.some((s) => s.trim()));
+    if (cleanCats.length === 0) {
+      setErr('최소 1개 이상의 분류·부서를 입력하세요.');
+      setTab('categories');
+      return;
+    }
+    if (cleanWorkTypes.length === 0) {
+      setErr('최소 1개 이상의 작업 형태를 입력하세요.');
+      setTab('categories');
+      return;
+    }
+    if (cleanPresets.length === 0) {
+      setErr('최소 1개 이상의 결재선 프리셋(이름·결재 단계 포함)을 입력하세요.');
+      setTab('approvals');
+      return;
+    }
     setSaving(true);
     setErr('');
     try {
       const saved = await api.stdSaveConfig({
-        categories: categories.filter((c) => c.name.trim()),
-        work_types: workTypes.filter((w) => w.trim()),
-        approval_presets: presets.filter((p) => p.name.trim() && p.slots.some((s) => s.trim())),
+        categories: cleanCats,
+        work_types: cleanWorkTypes,
+        approval_presets: cleanPresets,
         pdf_template: tpl,
       });
       onSaved(saved);
@@ -105,6 +123,22 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDeletePreset = (deletedId: string) => {
+    const nextPresets = presets.filter((x) => x.id !== deletedId);
+    const fallbackId = nextPresets[0]?.id || '';
+    setPresets(nextPresets);
+    setCategories((prev) =>
+      prev.map((c) =>
+        c.approval_preset_id === deletedId ? { ...c, approval_preset_id: fallbackId } : c
+      )
+    );
+    setTpl((prev) =>
+      prev.default_approval_preset_id === deletedId
+        ? { ...prev, default_approval_preset_id: fallbackId }
+        : prev
+    );
   };
 
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
@@ -169,9 +203,10 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
           </div>
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
             aria-label="닫기"
-            className="rounded-lg p-1.5 text-lx-muted hover:bg-black/[0.06]"
+            className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -346,8 +381,18 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                     type="text"
                     value={newWorkType}
                     onChange={(e) => setNewWorkType(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                        e.preventDefault();
+                        const val = newWorkType.trim();
+                        if (val && !workTypes.includes(val)) {
+                          setWorkTypes([...workTypes, val]);
+                          setNewWorkType('');
+                        }
+                      }
+                    }}
                     placeholder="새 작업 형태 추가 (예: 교역자 사역 지침서)"
-                    className="min-w-0 flex-1 rounded-lg border border-black/[0.1] px-3 py-1.5 text-xs"
+                    className="min-w-0 flex-1 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs text-lx-ink"
                   />
                   <button
                     type="button"
@@ -413,7 +458,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                             name="default_ap_preset"
                             checked={tpl.default_approval_preset_id === p.id}
                             onChange={() => setTpl({ ...tpl, default_approval_preset_id: p.id })}
-                            className="accent-[#0f4c81]"
+                            className="accent-lx-accent"
                           />
                           <span>기본 결재선</span>
                         </label>
@@ -421,8 +466,9 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                       {presets.length > 1 && (
                         <button
                           type="button"
-                          onClick={() => setPresets(presets.filter((_, i) => i !== idx))}
-                          className="rounded-lg p-1.5 text-lx-faint hover:bg-red-50 hover:text-red-600"
+                          aria-label={`${p.name} 결재선 삭제`}
+                          onClick={() => handleDeletePreset(p.id)}
+                          className="rounded-lg p-1.5 text-lx-faint hover:bg-lx-danger-bg hover:text-lx-danger-ink"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -636,13 +682,13 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                   </div>
                 </div>
 
-                <div className="space-y-2 border-t border-black/[0.06] pt-3 sm:col-span-2">
+                <div className="space-y-2 border-t border-lx-border pt-3 sm:col-span-2">
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-lx-ink">
                     <input
                       type="checkbox"
                       checked={tpl.show_cover_approval_box}
                       onChange={(e) => setTpl({ ...tpl, show_cover_approval_box: e.target.checked })}
-                      className="accent-[#18181b]"
+                      className="accent-lx-accent"
                     />
                     <span>PDF 공식 표지에 교회 결재란(결재선 박스) 함께 표시</span>
                   </label>
@@ -651,7 +697,7 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
                       type="checkbox"
                       checked={tpl.show_delegation_footnote}
                       onChange={(e) => setTpl({ ...tpl, show_delegation_footnote: e.target.checked })}
-                      className="accent-[#18181b]"
+                      className="accent-lx-accent"
                     />
                     <span>표지·서식 하단에 위임전결 대결 및 부서 합의 주석 표시</span>
                   </label>
@@ -670,12 +716,12 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] bg-lx-surface px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-lx-border bg-lx-surface px-5 py-3">
           <button
             type="button"
             disabled={saving}
             onClick={() => void handleReset()}
-            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-medium text-lx-ink-2 hover:bg-lx-hover"
+            className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs font-medium text-lx-ink-2 hover:bg-lx-hover disabled:opacity-45"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>{tpl.church_name || '표준'} 기본값 복원</span>
@@ -684,8 +730,9 @@ export const StdConfigModal: React.FC<Props> = ({ config, onSaved, onClose }) =>
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={saving}
               onClick={onClose}
-              className="chip-nowrap rounded-lg px-3.5 py-2 text-xs font-medium text-lx-muted hover:bg-black/[0.05]"
+              className="chip-nowrap rounded-lg px-3.5 py-2 text-xs font-medium text-lx-muted hover:bg-lx-hover disabled:opacity-40"
             >
               취소
             </button>

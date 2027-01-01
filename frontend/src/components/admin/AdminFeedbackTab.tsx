@@ -130,16 +130,18 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                disabled={feedbackInbox.items.length === 0}
                 onClick={handleExportFeedbackJson}
-                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover disabled:opacity-45"
               >
                 <Download className="h-3 w-3" />
                 <span>JSON 내보내기</span>
               </button>
               <button
                 type="button"
+                disabled={busyAction}
                 onClick={() => void handleUnlockCreatorInbox(unlockedCreatorPin, feedbackFilter)}
-                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover"
+                className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] font-medium text-lx-ink-2 hover:bg-lx-hover disabled:opacity-45"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>새로고침</span>
@@ -176,15 +178,17 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                         )}
                       </div>
                       <p className="mt-1 text-[11.5px] text-lx-faint">
-                        {item.reporter_label} · {item.client_ip} · {item.created_at.slice(0, 16).replace('T', ' ')}
+                        {item.reporter_label} · {item.client_ip} · {String(item.created_at || '').slice(0, 16).replace('T', ' ')}
                         {item.app_version ? ` · v${item.app_version}` : ''}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <select
+                        aria-label="제보 처리 상태"
+                        disabled={busyAction}
                         value={item.status}
                         onChange={(e) => void handleUpdateFeedbackItem(item.id, e.target.value as FeedbackStatus)}
-                        className="rounded-md border border-black/[0.1] bg-lx-surface px-2 py-1 text-[11.5px] font-medium text-lx-ink"
+                        className="rounded-md border border-lx-border bg-lx-surface px-2 py-1 text-[11.5px] font-medium text-lx-ink disabled:opacity-45"
                       >
                         <option value="open">접수됨</option>
                         <option value="reviewing">검토 중</option>
@@ -192,9 +196,10 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                       </select>
                       <button
                         type="button"
+                        disabled={busyAction}
                         onClick={() => void handleDeleteFeedbackItem(item.id)}
                         aria-label="제보 삭제"
-                        className="rounded p-1 text-lx-faint hover:bg-red-50 hover:text-red-600"
+                        className="rounded p-1 text-lx-faint hover:bg-lx-danger-bg hover:text-lx-danger-ink disabled:opacity-45"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -223,7 +228,7 @@ export const AdminFeedbackTab: React.FC<AdminFeedbackTabProps> = ({
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleUpdateFeedbackItem(item.id, undefined, feedbackNotes[item.id] ?? '')}
-                      className="chip-nowrap rounded-md bg-lx-ink px-2.5 py-1 text-[11.5px] font-medium text-lx-surface hover:opacity-90"
+                      className="chip-nowrap rounded-md bg-lx-ink px-2.5 py-1 text-[11.5px] font-medium text-lx-surface hover:opacity-90 disabled:opacity-45"
                     >
                       메모 저장
                     </button>

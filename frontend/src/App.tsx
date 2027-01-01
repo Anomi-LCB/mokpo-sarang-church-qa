@@ -218,6 +218,7 @@ export function App() {
     }
   });
   const [lectureMobileRailOpen, setLectureMobileRailOpen] = useState(false);
+  const [lectureMobileRightOpen, setLectureMobileRightOpen] = useState(false);
   const [showLectureRightDrawer, setShowLectureRightDrawer] = useState<boolean>(() => {
     try {
       return localStorage.getItem('church_search_show_lecture_right') !== '0';
@@ -279,6 +280,7 @@ export function App() {
         setMobileDrawer('none');
         setStdMobileRailOpen(false);
         setLectureMobileRailOpen(false);
+        setLectureMobileRightOpen(false);
       }
     };
     sync();
@@ -287,17 +289,18 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (mobileDrawer === 'none' && !stdMobileRailOpen && !lectureMobileRailOpen) return;
+    if (mobileDrawer === 'none' && !stdMobileRailOpen && !lectureMobileRailOpen && !lectureMobileRightOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileDrawer('none');
         setStdMobileRailOpen(false);
         setLectureMobileRailOpen(false);
+        setLectureMobileRightOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mobileDrawer, stdMobileRailOpen, lectureMobileRailOpen]);
+  }, [mobileDrawer, stdMobileRailOpen, lectureMobileRailOpen, lectureMobileRightOpen]);
 
   const sidebarVisible = isDesktopLg
     ? showSidebar
@@ -350,6 +353,9 @@ export function App() {
 
   const switchWorkspace = useCallback(
     (next: 'qa' | 'std' | 'lecture') => {
+      setLectureMobileRightOpen(false);
+      setLectureMobileRailOpen(false);
+      setStdMobileRailOpen(false);
       runViewTransition(() => setWorkspace(next));
     },
     [runViewTransition]
@@ -418,7 +424,11 @@ export function App() {
       return;
     }
     if (!isDesktopLg) {
-      setLectureMobileRailOpen((v) => !v);
+      setLectureMobileRailOpen((v) => {
+        const next = !v;
+        if (next) setLectureMobileRightOpen(false);
+        return next;
+      });
       return;
     }
     setShowLectureSidebar((prev) => {
@@ -1533,6 +1543,27 @@ export function App() {
     setAutofillTarget(form);
   }, []);
 
+  const effectiveLectureRightOpen = isDesktopLg ? showLectureRightDrawer : lectureMobileRightOpen;
+  const toggleLectureRightDrawer = useCallback(() => {
+    if (!isDesktopLg) {
+      setLectureMobileRightOpen((v) => {
+        const next = !v;
+        if (next) setLectureMobileRailOpen(false);
+        return next;
+      });
+      return;
+    }
+    setShowLectureRightDrawer((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem('church_search_show_lecture_right', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, [isDesktopLg]);
+
   if (auth === null) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-lx-canvas px-4">
@@ -1610,9 +1641,9 @@ export function App() {
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-lx-canvas">
       <LxLiveRegion />
       {/* LEXIA v12.0 Calm 4-Slot Monograph Header (48px) */}
-      <header className="safe-top safe-x relative z-50 flex min-h-[48px] shrink-0 items-center justify-between gap-2 border-b border-lx-border bg-lx-canvas px-2.5 py-1 sm:px-4">
+      <header className="safe-top safe-x relative z-50 flex min-h-[48px] shrink-0 items-center justify-between gap-1 border-b border-lx-border bg-lx-canvas px-2 py-1 sm:gap-2 sm:px-4">
         {/* Left: Sidebar Toggle + L-Folio Brand + Sole Workspace Switcher (NO overflow-x-auto so tooltips never clip!) */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
           <ToolbarTip label={leftRailTip} align="left">
             <button
               type="button"
@@ -1649,7 +1680,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => switchWorkspace('qa')}
-                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-[11.5px] transition sm:px-2.5 sm:text-[12px] ${
                     workspace === 'qa'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
                       : 'font-medium text-lx-muted hover:text-lx-ink'
@@ -1663,7 +1694,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => switchWorkspace('std')}
-                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-[11.5px] transition sm:px-2.5 sm:text-[12px] ${
                     workspace === 'std'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
                       : 'font-medium text-lx-muted hover:text-lx-ink'
@@ -1677,7 +1708,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => switchWorkspace('lecture')}
-                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] transition ${
+                  className={`chip-nowrap inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-[11.5px] transition sm:px-2.5 sm:text-[12px] ${
                     workspace === 'lecture'
                       ? 'bg-lx-elevated font-semibold text-lx-ink shadow-[var(--lx-shadow-xs)]'
                       : 'font-medium text-lx-muted hover:text-lx-ink'
@@ -1741,8 +1772,8 @@ export function App() {
             </ToolbarTip>
           )}
 
-          {/* Slot 1.5: Interactive Onboarding Guide */}
-          <ToolbarTip label="사용 가이드" align="right">
+          {/* Slot 1.5: Interactive Onboarding Guide (hidden on narrow mobile, available inside menu) */}
+          <ToolbarTip label="사용 가이드" align="right" className="hidden sm:inline-flex">
             <button
               type="button"
               onClick={() => setShowOnboarding(true)}
@@ -1884,6 +1915,18 @@ export function App() {
                       role="menuitem"
                       onClick={() => {
                         setShowStudioMenu(false);
+                        setShowOnboarding(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink sm:hidden"
+                    >
+                      <HelpCircle className="h-4 w-4 shrink-0 text-lx-muted" />
+                      <span>사용 가이드</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowStudioMenu(false);
                         setShowFeedbackModal(true);
                       }}
                       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-lx-ink-2 transition hover:bg-lx-hover hover:text-lx-ink"
@@ -1967,28 +2010,18 @@ export function App() {
           )}
           {workspace === 'lecture' && (
             <ToolbarTip
-              label={showLectureRightDrawer ? '강의 스튜디오 · 교차검색 패널 접기' : '강의 스튜디오 · 교차검색 패널 열기'}
+              label={effectiveLectureRightOpen ? '강의 스튜디오 · 교차검색 패널 접기' : '강의 스튜디오 · 교차검색 패널 열기'}
               align="right"
             >
               <button
                 type="button"
-                onClick={() =>
-                  setShowLectureRightDrawer((v) => {
-                    const next = !v;
-                    try {
-                      localStorage.setItem('church_search_show_lecture_right', next ? '1' : '0');
-                    } catch {
-                      // ignore
-                    }
-                    return next;
-                  })
-                }
-                aria-label={showLectureRightDrawer ? '강의 스튜디오 · 교차검색 패널 접기' : '강의 스튜디오 · 교차검색 패널 열기'}
+                onClick={toggleLectureRightDrawer}
+                aria-label={effectiveLectureRightOpen ? '강의 스튜디오 · 교차검색 패널 접기' : '강의 스튜디오 · 교차검색 패널 열기'}
                 className={`inline-flex rounded-md p-1.5 transition ${
-                  showLectureRightDrawer ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
+                  effectiveLectureRightOpen ? 'text-lx-ink hover:bg-lx-hover' : 'text-lx-muted hover:bg-lx-hover hover:text-lx-ink'
                 }`}
               >
-                {showLectureRightDrawer ? <PanelRightClose className="h-[18px] w-[18px]" /> : <PanelRight className="h-[18px] w-[18px]" />}
+                {effectiveLectureRightOpen ? <PanelRightClose className="h-[18px] w-[18px]" /> : <PanelRight className="h-[18px] w-[18px]" />}
               </button>
             </ToolbarTip>
           )}
@@ -2083,18 +2116,8 @@ export function App() {
             refreshTick={lectureRefreshTick}
             sidebarOpen={isDesktopLg ? showLectureSidebar : lectureMobileRailOpen}
             onCloseMobileSidebar={() => setLectureMobileRailOpen(false)}
-            rightDrawerOpen={showLectureRightDrawer}
-            onToggleRightDrawer={() =>
-              setShowLectureRightDrawer((v) => {
-                const next = !v;
-                try {
-                  localStorage.setItem('church_search_show_lecture_right', next ? '1' : '0');
-                } catch {
-                  // ignore
-                }
-                return next;
-              })
-            }
+            rightDrawerOpen={effectiveLectureRightOpen}
+            onToggleRightDrawer={toggleLectureRightDrawer}
             onOpenViewer={(docId, pageNo, highlightText) =>
               setViewerTarget({ docId, pageNo, highlightText })
             }

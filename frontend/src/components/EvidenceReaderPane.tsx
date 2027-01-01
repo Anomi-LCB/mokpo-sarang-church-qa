@@ -52,17 +52,23 @@ export const EvidenceReaderPane: React.FC<Props> = ({
     let alive = true;
     setLoading(true);
     setError('');
+    setPageText('');
+    setPageTotal(1);
+    setHasOriginalPdf(false);
     api
       .getPageDetail(cur.doc_id, Math.max(1, cur.page_start || 1))
       .then((res) => {
         if (!alive) return;
         setPageText(res.text || '');
         setPageTotal(res.page_count || res.page_no || 1);
-        setHasOriginalPdf(Boolean(res.has_original));
+        const hasOrig = Boolean(res.has_original);
+        setHasOriginalPdf(hasOrig);
+        if (!hasOrig) setViewMode('text');
       })
       .catch((e) => {
         if (!alive) return;
         setError(e instanceof Error ? e.message : '원문을 불러오지 못했습니다.');
+        setViewMode('text');
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -74,7 +80,8 @@ export const EvidenceReaderPane: React.FC<Props> = ({
 
   if (!cur) return null;
 
-  const pdfImgUrl = `/api/documents/${encodeURIComponent(cur.doc_id)}/page/${Math.max(1, cur.page_start || 1)}.png?dpi=140`;
+  const displayPage = Math.max(1, cur.page_start || 1);
+  const pdfImgUrl = `/api/documents/${encodeURIComponent(cur.doc_id)}/page/${displayPage}.png?dpi=140`;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-lx-rail text-lx-ink">
@@ -89,7 +96,7 @@ export const EvidenceReaderPane: React.FC<Props> = ({
           </div>
           <div className="mt-0.5 flex items-center gap-2 text-[11.5px] text-lx-muted">
             <span className="font-mono tabular-nums-safe">
-              p.{cur.page_start} / {pageTotal}
+              p.{displayPage} / {pageTotal}
             </span>
             {cur.heading && <span className="truncate">· {cur.heading}</span>}
           </div>
@@ -99,7 +106,7 @@ export const EvidenceReaderPane: React.FC<Props> = ({
             type="button"
             title="전체 창으로 열기"
             aria-label="전체 창으로 열기"
-            onClick={() => onPopOut(cur.doc_id, cur.page_start, cur.excerpt)}
+            onClick={() => onPopOut(cur.doc_id, displayPage, cur.excerpt)}
             className="lx-focus-ring rounded-md p-1.5 text-lx-muted transition hover:bg-lx-hover hover:text-lx-ink"
           >
             <ExternalLink className="h-3.5 w-3.5" />
@@ -191,7 +198,11 @@ export const EvidenceReaderPane: React.FC<Props> = ({
           </div>
         ) : (
           <div className="rounded-xl border border-lx-border bg-lx-surface p-3.5 text-[12.5px] leading-[1.78] text-lx-ink-2 whitespace-pre-wrap break-words">
-            {cur.excerpt ? renderHighlightedText(pageText, cur.excerpt.slice(0, 28)) : pageText}
+            {pageText.trim()
+              ? cur.excerpt
+                ? renderHighlightedText(pageText, cur.excerpt.slice(0, 28))
+                : pageText
+              : <span className="text-lx-muted">이 페이지에서 추출된 텍스트가 없습니다. 원본 보기 탭을 확인해 주세요.</span>}
           </div>
         )}
       </div>

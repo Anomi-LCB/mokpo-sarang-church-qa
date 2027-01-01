@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
 } from 'lucide-react';
+import { copyTextSafe } from '../../api';
 import type { StdDiffReport } from '../../types';
 import { diffTokensLcs } from '../../utils/lcsDiff';
 
@@ -87,12 +88,12 @@ export const ClauseDiffWorkbench: React.FC<Props> = ({ diffReport }) => {
           `| ${r.article} | ${r.status} | ${(r.before || '').replace(/\n/g, ' ').replace(/\|/g, '/')} | ${(r.after || '').replace(/\n/g, ' ').replace(/\|/g, '/')} |`
       ),
     ].join('\n');
-    try {
-      await navigator.clipboard.writeText(md);
+    const ok = await copyTextSafe(md);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore
+    } else {
+      window.dispatchEvent(new CustomEvent('lexia:notice', { detail: '표 복사에 실패했습니다. 직접 선택해 복사해 주세요.' }));
     }
   };
 
@@ -204,7 +205,13 @@ export const ClauseDiffWorkbench: React.FC<Props> = ({ diffReport }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-lx-border">
-              {filtered.map((r, idx) => {
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="px-4 py-8 text-center text-lx-muted">
+                    선택한 구분에 해당하는 조항이 없습니다.
+                  </td>
+                </tr>
+              ) : filtered.map((r, idx) => {
                 const diff = renderInlineWordDiff(r.before || '', r.after || '');
                 const focused = idx === activeIdx;
                 return (
@@ -245,6 +252,11 @@ export const ClauseDiffWorkbench: React.FC<Props> = ({ diffReport }) => {
       ) : (
         /* Unified GitHub-PR Style View */
         <div className="space-y-2.5">
+          {filtered.length === 0 && (
+            <div className="rounded-xl border border-dashed border-lx-border-strong px-4 py-8 text-center text-[12px] text-lx-muted">
+              선택한 구분에 해당하는 조항이 없습니다.
+            </div>
+          )}
           {filtered.map((r, idx) => {
             const focused = idx === activeIdx;
             return (

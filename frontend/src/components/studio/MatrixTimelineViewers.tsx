@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   Calendar,
@@ -32,6 +32,11 @@ export const MatrixViewer: React.FC<MatrixProps> = ({ artifact, onOpenViewer }) 
   const [query, setQuery] = useState('');
   const [diffOnly, setDiffOnly] = useState(false);
 
+  useEffect(() => {
+    setQuery('');
+    setDiffOnly(false);
+  }, [artifact.id]);
+
   const hasPivot = pivotCols.length >= 2 && pivotRows.length > 0;
   const q = query.trim().toLowerCase();
 
@@ -40,9 +45,9 @@ export const MatrixViewer: React.FC<MatrixProps> = ({ artifact, onOpenViewer }) 
       if (diffOnly && !r.has_diff) return false;
       if (!q) return true;
       return (
-        r.criterion.toLowerCase().includes(q) ||
-        (r.cells || []).some((c) => c.toLowerCase().includes(q)) ||
-        (r.summary || '').toLowerCase().includes(q)
+        String(r.criterion ?? '').toLowerCase().includes(q) ||
+        (r.cells || []).some((c) => String(c ?? '').toLowerCase().includes(q)) ||
+        String(r.summary ?? '').toLowerCase().includes(q)
       );
     });
   }, [pivotRows, diffOnly, q]);
@@ -171,22 +176,33 @@ export const MatrixViewer: React.FC<MatrixProps> = ({ artifact, onOpenViewer }) 
                     {String(r.summary || '')}
                   </td>
                   <td className="px-3 py-2.5 align-top font-mono text-[11.5px]">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenViewer(
-                          String(r.doc_id || ''),
-                          Number(r.page_start || 1),
-                          String(r.clause || '')
-                        )
-                      }
-                      className="lx-focus-ring text-lx-accent hover:underline"
-                    >
-                      p.{String(r.page_start || 1)}
-                    </button>
+                    {r.doc_id ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenViewer(
+                            String(r.doc_id || ''),
+                            Number(r.page_start || 1),
+                            String(r.clause || '')
+                          )
+                        }
+                        className="lx-focus-ring text-lx-accent hover:underline"
+                      >
+                        p.{String(r.page_start || 1)}
+                      </button>
+                    ) : (
+                      <span className="text-lx-muted">-</span>
+                    )}
                   </td>
                 </tr>
               ))}
+              {filteredLegacy.length === 0 && (
+                <tr>
+                  <td colSpan={Math.max(1, legacyCols.length)} className="px-4 py-8 text-center text-lx-muted">
+                    조건에 맞는 비교 항목이 없습니다.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -227,6 +243,10 @@ export const TimelineViewer: React.FC<TimelineProps> = ({
   );
   const [checked, setChecked] = useState<Record<number, boolean>>({});
 
+  useEffect(() => {
+    setChecked({});
+  }, [artifact.id]);
+
   const grouped = useMemo(() => {
     const map = new Map<string, Array<{ idx: number; step: TimelineStep }>>();
     steps.forEach((step, idx) => {
@@ -260,6 +280,11 @@ export const TimelineViewer: React.FC<TimelineProps> = ({
       </div>
 
       <div className="space-y-4">
+        {grouped.length === 0 && (
+          <div className="rounded-2xl border border-lx-border bg-lx-surface px-4 py-10 text-center text-[13px] text-lx-muted">
+            표시할 타임라인 단계가 없습니다.
+          </div>
+        )}
         {grouped.map(([phaseLabel, items]) => (
           <div key={phaseLabel} className="space-y-2">
             <div className="inline-flex rounded-md bg-lx-accent-soft px-2.5 py-1 text-[11.5px] font-bold text-lx-accent">
@@ -286,13 +311,15 @@ export const TimelineViewer: React.FC<TimelineProps> = ({
                       <div className="flex min-w-0 items-start gap-2.5">
                         <button
                           type="button"
+                          role="checkbox"
+                          aria-checked={isDone}
                           onClick={() =>
                             setChecked((prev) => ({ ...prev, [idx]: !prev[idx] }))
                           }
                           aria-label="단계 완료 표시"
                           className={`lx-focus-ring mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition ${
                             isDone
-                              ? 'border-lx-positive-ink bg-lx-positive-ink text-white'
+                              ? 'border-lx-positive-ink bg-lx-positive-ink text-lx-surface'
                               : 'border-lx-border-strong bg-lx-elevated'
                           }`}
                         >

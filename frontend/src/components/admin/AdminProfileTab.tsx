@@ -29,93 +29,102 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">성명</label>
+            <label htmlFor="prof-name" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">성명</label>
             <input
+              id="prof-name"
               type="text"
               value={userProfile.name}
               onChange={(e) => setUserProfile({ ...userProfile, name: e.target.value })}
               placeholder="예: 홍길동"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">직분 · 직책</label>
+            <label htmlFor="prof-pos" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">직분 · 직책</label>
             <input
+              id="prof-pos"
               type="text"
               value={userProfile.position}
               onChange={(e) => setUserProfile({ ...userProfile, position: e.target.value })}
               placeholder="예: 부목사, 장로, 안수집사, 권사, 행정간사"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">소속 부서 · 교구 · 셀</label>
+            <label htmlFor="prof-dept" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">소속 부서 · 교구 · 셀</label>
             <input
+              id="prof-dept"
               type="text"
               value={userProfile.department}
               onChange={(e) => setUserProfile({ ...userProfile, department: e.target.value })}
               placeholder="예: 행정실, 교육선교국, 1교구"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">생년월일</label>
+            <label htmlFor="prof-birth" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">생년월일</label>
             <input
+              id="prof-birth"
               type="text"
               value={userProfile.birthDate}
               onChange={(e) => setUserProfile({ ...userProfile, birthDate: e.target.value })}
               placeholder="예: 1985-05-12"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">입사년월일</label>
+            <label htmlFor="prof-hire" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">입사년월일</label>
             <input
+              id="prof-hire"
               type="text"
               value={userProfile.hireDate}
               onChange={(e) => setUserProfile({ ...userProfile, hireDate: e.target.value })}
               placeholder="예: 2021-03-01"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">연락처</label>
+            <label htmlFor="prof-phone" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">연락처</label>
             <input
+              id="prof-phone"
               type="text"
               value={userProfile.phone}
               onChange={(e) => setUserProfile({ ...userProfile, phone: e.target.value })}
               placeholder="예: 010-1234-5678"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">이메일 (선택)</label>
+            <label htmlFor="prof-email" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">이메일 (선택)</label>
             <input
+              id="prof-email"
               type="text"
               value={userProfile.email}
               onChange={(e) => setUserProfile({ ...userProfile, email: e.target.value })}
               placeholder="example@church.org"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">기본 수신처</label>
+            <label htmlFor="prof-recipient" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">기본 수신처</label>
             <input
+              id="prof-recipient"
               type="text"
               value={userProfile.recipient}
               onChange={(e) => setUserProfile({ ...userProfile, recipient: e.target.value })}
               placeholder="예: ○○교회 당회장 귀하"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">주소 (선택)</label>
+            <label htmlFor="prof-address" className="mb-1 block text-[11.5px] font-medium text-lx-ink-2">주소 (선택)</label>
             <input
+              id="prof-address"
               type="text"
               value={userProfile.address}
               onChange={(e) => setUserProfile({ ...userProfile, address: e.target.value })}
               placeholder="주소 입력 (선택)"
-              className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-2 text-xs"
+              className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-2 text-xs text-lx-ink"
             />
           </div>
         </div>
@@ -273,9 +282,10 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             </button>
           </div>
           {userProfile.extras.map((ex, i) => (
-            <div key={i} className="flex items-center gap-1.5">
+            <div key={i} className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
               <input
                 type="text"
+                aria-label="추가 항목명"
                 value={ex.label}
                 onChange={(e) =>
                   setUserProfile({
@@ -284,10 +294,11 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
                   })
                 }
                 placeholder="항목명 (예: 임직일)"
-                className="w-32 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                className="w-32 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-xs text-lx-ink"
               />
               <input
                 type="text"
+                aria-label="추가 항목 값"
                 value={ex.value}
                 onChange={(e) =>
                   setUserProfile({
@@ -296,17 +307,18 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
                   })
                 }
                 placeholder="값"
-                className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs"
+                className="min-w-0 flex-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-xs text-lx-ink"
               />
               <button
                 type="button"
+                aria-label="추가 항목 삭제"
                 onClick={() =>
                   setUserProfile({
                     ...userProfile,
                     extras: userProfile.extras.filter((_, idx) => idx !== i),
                   })
                 }
-                className="rounded p-1 text-lx-faint hover:bg-red-50 hover:text-red-600"
+                className="rounded p-1 text-lx-faint hover:bg-lx-danger-bg hover:text-lx-danger-ink"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -319,7 +331,7 @@ export const AdminProfileTab: React.FC<AdminProfileTabProps> = ({
             type="checkbox"
             checked={userProfile.autoApply}
             onChange={(e) => setUserProfile({ ...userProfile, autoApply: e.target.checked })}
-            className="accent-[#18181b]"
+            className="accent-lx-accent"
           />
           <span>서식 작성 창을 열 때 내 기본 정보 자동으로 채워 넣기</span>
         </label>

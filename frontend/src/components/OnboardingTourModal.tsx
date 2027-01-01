@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -113,29 +113,32 @@ export const OnboardingTourModal: React.FC<Props> = ({ open, onClose, onNavigate
     setStep(0);
   }, [open]);
 
-  const finishAndClose = () => {
+  const finishAndClose = useCallback(() => {
     try {
       localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
     } catch {
       /* ignore storage errors */
     }
     onClose();
-  };
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         finishAndClose();
       } else if (e.key === 'ArrowRight') {
+        e.stopPropagation();
         setStep((s) => Math.min(SLIDES.length - 1, s + 1));
       } else if (e.key === 'ArrowLeft') {
+        e.stopPropagation();
         setStep((s) => Math.max(0, s - 1));
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, finishAndClose]);
 
   if (!open) return null;
   const cur = SLIDES[step] || SLIDES[0];
@@ -155,16 +158,18 @@ export const OnboardingTourModal: React.FC<Props> = ({ open, onClose, onNavigate
   return (
     <div
       className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-      aria-label="LEXIA 사용 가이드"
       onClick={(e) => {
         if (e.target === e.currentTarget) finishAndClose();
       }}
     >
-      <div className="w-full max-w-[540px] overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated shadow-[var(--lx-shadow-lg)]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="LEXIA 사용 가이드"
+        className="flex max-h-[90dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-lx-border bg-lx-elevated shadow-[var(--lx-shadow-popover)]"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-lx-border px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-lx-border px-5 py-3.5">
           <div className="flex items-center gap-2">
             <span className="rounded-md bg-lx-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-lx-accent">
               가이드 {cur.badge}
@@ -181,7 +186,7 @@ export const OnboardingTourModal: React.FC<Props> = ({ open, onClose, onNavigate
         </div>
 
         {/* Body */}
-        <div className="space-y-4 px-6 py-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
           <div className="flex items-start gap-3.5">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-lx-accent-soft">
               {renderSlideIcon(cur.id)}
@@ -257,7 +262,7 @@ export const OnboardingTourModal: React.FC<Props> = ({ open, onClose, onNavigate
                 onClick={() => setStep(idx)}
                 aria-label={`${idx + 1}단계`}
                 className={`h-1.5 rounded-full transition-all ${
-                  idx === step ? 'w-5 bg-lx-accent' : 'w-1.5 bg-black/15 hover:bg-black/30'
+                  idx === step ? 'w-5 bg-lx-accent' : 'w-1.5 bg-lx-border-strong hover:bg-lx-muted'
                 }`}
               />
             ))}

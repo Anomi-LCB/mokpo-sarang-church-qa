@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CheckCircle2, AlertTriangle, Copy, X } from 'lucide-react';
+import { copyTextSafe } from '../api';
 import type { QualityAuditReport } from '../types';
 
 const DOMAIN_LABELS: Record<string, string> = {
@@ -33,20 +34,27 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
 }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
   const [copied, setCopied] = useState(false);
 
-  const handleCopyIssues = () => {
+  const handleCopyIssues = async () => {
     const lines = report.below_95.map((it) => `- ${it.label} (${it.score.toFixed(0)}점): ${it.advice}`);
     const text = `[${title} 품질 보완 체크리스트 (${report.overall_score.toFixed(1)}점)]\n${lines.join('\n')}`;
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    const ok = await copyTextSafe(text);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } else {
+      window.dispatchEvent(new CustomEvent('lexia:notice', { detail: '클립보드 복사에 실패했습니다. 직접 선택해 복사해 주세요.' }));
+    }
   };
 
   const passed = report.passed_95;
@@ -139,10 +147,10 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
                         {sc.toFixed(1)}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-lx-pill bg-lx-pill">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-lx-pill">
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${
-                          ok ? 'bg-lx-accent bg-lx-accent' : 'bg-amber-500'
+                          ok ? 'bg-lx-accent' : 'bg-amber-500'
                         }`}
                         style={{ width: `${Math.max(4, Math.min(100, sc))}%` }}
                       />
@@ -154,7 +162,7 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
           </div>
 
           {/* Actionable Weak Items */}
-          <div className="space-y-2 border-t border-lx-border pt-4 border-lx-border">
+          <div className="space-y-2 border-t border-lx-border pt-4">
             <h4 className="text-[11.5px] font-semibold text-lx-ink-2">
               95점 미만 진단 항목 ({report.below_95.length}건)
             </h4>
@@ -163,7 +171,7 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
                 모든 {report.criteria_count}개 항목이 95점 이상입니다. 출판·배포 기준을 충족했습니다.
               </div>
             ) : (
-              <div className="divide-y divide-[#eceae4] rounded-lg border border-lx-border dark:divide-[#333330] border-lx-border">
+              <div className="divide-y divide-lx-border rounded-lg border border-lx-border">
                 {report.below_95.map((item) => (
                   <div key={item.id} className="px-3.5 py-2.5">
                     <div className="flex items-center justify-between gap-2 text-[12px]">
@@ -174,7 +182,7 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
                         {item.score.toFixed(0)}점
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11.5px] leading-relaxed text-lx-muted text-lx-faint">
+                    <p className="mt-0.5 text-[11.5px] leading-relaxed text-lx-muted">
                       {item.advice}
                     </p>
                   </div>
@@ -184,12 +192,12 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
           </div>
         </div>
         {/* Sticky Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-lx-border bg-lx-surface px-5 py-3 border-lx-border bg-lx-elevated">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-lx-border bg-lx-elevated px-5 py-3">
           {report.below_95.length > 0 ? (
             <button
               type="button"
-              onClick={handleCopyIssues}
-              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-[12px] font-medium text-lx-ink hover:bg-lx-hover"
+              onClick={() => void handleCopyIssues()}
+              className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[12px] font-medium text-lx-ink hover:bg-lx-hover"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copied ? '복사됨' : `보완 항목 복사 (${report.below_95.length})`}</span>
@@ -200,7 +208,7 @@ export const QualityAuditModal: React.FC<QualityAuditModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="chip-nowrap rounded-lg bg-lx-ink px-4 py-1.5 text-[12px] font-semibold text-lx-surface hover:bg-black"
+            className="chip-nowrap rounded-lg bg-lx-ink px-4 py-1.5 text-[12px] font-semibold text-lx-surface hover:opacity-90"
           >
             닫기
           </button>

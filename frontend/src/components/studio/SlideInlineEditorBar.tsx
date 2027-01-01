@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -63,6 +63,12 @@ export const SlideInlineEditorBar: React.FC<Props> = ({
   onSave,
 }) => {
   const bullets = Array.isArray(slide.bullets) ? (slide.bullets as string[]) : [];
+  const bulletsJoined = bullets.join('\n');
+  const [bulletsDraft, setBulletsDraft] = useState(bulletsJoined);
+
+  useEffect(() => {
+    setBulletsDraft(bulletsJoined);
+  }, [slideIndex, bulletsJoined]);
 
   return (
     <div className="space-y-2.5">
@@ -186,12 +192,17 @@ export const SlideInlineEditorBar: React.FC<Props> = ({
             <span className="text-[11.5px] font-semibold text-lx-muted">본문 요점 (줄바꿈 구분)</span>
             <textarea
               rows={3}
-              value={bullets.join('\n')}
-              onChange={(e) =>
-                onUpdateSlide({
-                  bullets: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean),
-                })
-              }
+              value={bulletsDraft}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setBulletsDraft(raw);
+                onUpdateSlide({ bullets: raw.split('\n') });
+              }}
+              onBlur={() => {
+                const cleaned = bulletsDraft.split('\n').map((s) => s.trim()).filter(Boolean);
+                setBulletsDraft(cleaned.join('\n'));
+                onUpdateSlide({ bullets: cleaned });
+              }}
               className="lx-focus-ring w-full rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-[12.5px] leading-relaxed text-lx-ink"
             />
           </label>

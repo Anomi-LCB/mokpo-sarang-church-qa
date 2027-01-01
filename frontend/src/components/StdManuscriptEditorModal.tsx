@@ -94,6 +94,9 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
   const [showLivePreview, setShowLivePreview] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [auditErr, setAuditErr] = useState('');
+  const [confirmDeleteArt, setConfirmDeleteArt] = useState<{ cIdx: number; aIdx: number; label: string } | null>(null);
+  const [confirmDeleteForm, setConfirmDeleteForm] = useState<{ fIdx: number; title: string } | null>(null);
 
   useEffect(() => {
     setLiveAudit(lawAudit);
@@ -103,6 +106,7 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
     if (!showLivePreview || !boardId) return;
     const timer = window.setTimeout(() => {
       setPreviewBusy(true);
+      setAuditErr('');
       api
         .stdPreviewManuscript(boardId, {
           version_label: ver,
@@ -110,7 +114,9 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
           law_audit: liveAudit as Array<Record<string, unknown>>,
         })
         .then((res) => setPreviewHtml(res.html || ''))
-        .catch(() => {})
+        .catch((err) => {
+          setAuditErr(err instanceof Error ? err.message : '미리보기 생성에 실패했습니다.');
+        })
         .finally(() => setPreviewBusy(false));
     }, 420);
     return () => window.clearTimeout(timer);
@@ -119,6 +125,7 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
   const handleRevalidateAudit = async () => {
     if (!boardId) return;
     setPreviewBusy(true);
+    setAuditErr('');
     try {
       const res = await api.stdPreviewManuscript(boardId, {
         version_label: ver,
@@ -130,8 +137,8 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
         setLiveAudit(res.law_audit as typeof liveAudit);
       }
       if (res.html) setPreviewHtml(res.html);
-    } catch {
-      // ignore
+    } catch (err) {
+      setAuditErr(err instanceof Error ? err.message : '법규 위계 재검증에 실패했습니다.');
     } finally {
       setPreviewBusy(false);
     }
@@ -146,13 +153,18 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (confirmDiscardOpen) setConfirmDiscardOpen(false);
-        else requestClose();
+        if (confirmDeleteArt) setConfirmDeleteArt(null);
+        else if (confirmDeleteForm) setConfirmDeleteForm(null);
+        else if (confirmDiscardOpen) setConfirmDiscardOpen(false);
+        else if (!finalizing) {
+          if (isDirty) setConfirmDiscardOpen(true);
+          else onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [confirmDeleteArt, confirmDeleteForm, confirmDiscardOpen, finalizing, isDirty, onClose]);
 
   const updateChapter = (cIdx: number, patch: Partial<StdManuscriptDraft['chapters'][number]>) => {
     setIsDirty(true);
@@ -263,9 +275,10 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
             )}
             <button
               type="button"
+              disabled={finalizing}
               onClick={requestClose}
               aria-label="닫기"
-              className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover"
+              className="rounded-lg p-1.5 text-lx-muted hover:bg-lx-hover disabled:opacity-40"
             >
               <X className="h-4 w-4" />
             </button>
@@ -283,21 +296,27 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                 setDraft({ ...draft, title: e.target.value });
               }}
               placeholder="규정집 공식 제목"
-              className="rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-lx-ink sm:col-span-6"
+              className="rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs font-semibold text-lx-ink sm:col-span-6"
             />
             <input
               type="text"
               value={draft.subtitle || ''}
-              onChange={(e) => setDraft({ ...draft, subtitle: e.target.value })}
+              onChange={(e) => {
+                setIsDirty(true);
+                setDraft({ ...draft, subtitle: e.target.value });
+              }}
               placeholder="부제목"
-              className="rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs text-lx-ink-2 sm:col-span-4"
+              className="rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs text-lx-ink-2 sm:col-span-4"
             />
             <input
               type="text"
               value={ver}
-              onChange={(e) => setVer(e.target.value)}
+              onChange={(e) => {
+                setIsDirty(true);
+                setVer(e.target.value);
+              }}
               placeholder="판본 (예: v1.0)"
-              className="rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-lx-accent sm:col-span-2"
+              className="rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs font-semibold text-lx-accent sm:col-span-2"
             />
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -305,7 +324,7 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
               type="button"
               onClick={() => setActiveTab('chapters')}
               className={`chip-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                activeTab === 'chapters' ? 'bg-lx-ink text-lx-surface' : 'bg-white text-lx-ink-2 hover:bg-black/[0.04]'
+                activeTab === 'chapters' ? 'bg-lx-ink text-lx-surface' : 'bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover'
               }`}
             >
               본문 장 · 조항 ({draft.chapters.length}개 장)
@@ -314,7 +333,7 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
               type="button"
               onClick={() => setActiveTab('forms')}
               className={`chip-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                activeTab === 'forms' ? 'bg-lx-ink text-lx-surface' : 'bg-white text-lx-ink-2 hover:bg-black/[0.04]'
+                activeTab === 'forms' ? 'bg-lx-ink text-lx-surface' : 'bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover'
               }`}
             >
               표준 서식 ({(draft.standard_forms || []).length}종)
@@ -323,10 +342,10 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
               type="button"
               onClick={() => setActiveTab('audit')}
               className={`chip-nowrap inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                activeTab === 'audit' ? 'bg-lx-accent text-lx-accent-ink' : 'bg-white text-lx-ink-2 hover:bg-black/[0.04]'
+                activeTab === 'audit' ? 'bg-lx-accent text-lx-accent-ink' : 'bg-lx-elevated text-lx-ink-2 hover:bg-lx-hover'
               }`}
             >
-              <span>법규 위계 감사 ({lawAudit.length}건)</span>
+              <span>법규 위계 감사 ({liveAudit.length}건)</span>
               {conflictCnt > 0 && (
                 <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11.5px] font-semibold text-white">충돌 {conflictCnt}</span>
               )}
@@ -337,33 +356,42 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
           </div>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        {/* Scrollable Body + Side-by-Side A4 Live Preview (available on ALL tabs) */}
+        <div className={`min-h-0 flex-1 overflow-hidden ${showLivePreview ? 'grid grid-cols-1 lg:grid-cols-2' : 'flex flex-col'}`}>
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
+          {auditErr && (
+            <div className="rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-xs text-lx-danger-ink">
+              {auditErr}
+            </div>
+          )}
           {activeTab === 'chapters' && (
             <>
-              <div className="rounded-xl border border-black/[0.08] bg-lx-surface p-3.5 space-y-1.5">
+              <div className="rounded-xl border border-lx-border bg-lx-surface p-3.5 space-y-1.5">
                 <label className="text-[11.5px] font-semibold text-lx-ink-2">표지 요약문</label>
                 <textarea
                   rows={2}
                   value={draft.executive_summary || ''}
-                  onChange={(e) => setDraft({ ...draft, executive_summary: e.target.value })}
-                  className="w-full rounded-lg border border-black/[0.1] bg-white p-2.5 text-xs leading-relaxed"
+                  onChange={(e) => {
+                    setIsDirty(true);
+                    setDraft({ ...draft, executive_summary: e.target.value });
+                  }}
+                  className="w-full rounded-lg border border-lx-border bg-lx-elevated p-2.5 text-xs leading-relaxed text-lx-ink"
                 />
               </div>
 
               {draft.chapters.map((ch, cIdx) => (
-                <div key={cIdx} className="rounded-xl border border-black/[0.09] bg-white p-4 space-y-3">
+                <div key={cIdx} className="rounded-xl border border-lx-border bg-lx-elevated p-4 space-y-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
                       value={ch.title}
                       onChange={(e) => updateChapter(cIdx, { title: e.target.value })}
-                      className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-lx-surface px-3 py-1.5 text-xs font-bold text-lx-ink"
+                      className="min-w-0 flex-1 rounded-lg border border-lx-border bg-lx-surface px-3 py-1.5 text-xs font-bold text-lx-ink"
                     />
                     <button
                       type="button"
                       onClick={() => addArticle(cIdx)}
-                      className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-lx-accent hover:bg-lx-accent-soft"
+                      className="chip-nowrap inline-flex items-center gap-1 rounded-lg border border-lx-border bg-lx-elevated px-2.5 py-1.5 text-[11.5px] font-semibold text-lx-accent hover:bg-lx-accent-soft"
                     >
                       <Plus className="h-3 w-3" />
                       <span>조항 추가</span>
@@ -372,25 +400,26 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
 
                   <div className="space-y-2.5">
                     {ch.articles.map((art, aIdx) => (
-                      <div key={aIdx} className="rounded-lg border border-black/[0.07] bg-lx-surface p-3 space-y-2">
+                      <div key={aIdx} className="rounded-lg border border-lx-border bg-lx-surface p-3 space-y-2">
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
                             value={art.number}
                             onChange={(e) => updateArticle(cIdx, aIdx, { number: e.target.value })}
-                            className="w-20 rounded-md border border-black/[0.1] bg-white px-2 py-1 text-xs font-bold text-lx-accent"
+                            className="w-20 rounded-md border border-lx-border bg-lx-elevated px-2 py-1 text-xs font-bold text-lx-accent"
                           />
                           <input
                             type="text"
                             value={art.title}
                             onChange={(e) => updateArticle(cIdx, aIdx, { title: e.target.value })}
-                            className="min-w-0 flex-1 rounded-md border border-black/[0.1] bg-white px-2.5 py-1 text-xs font-semibold text-lx-ink"
+                            className="min-w-0 flex-1 rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-xs font-semibold text-lx-ink"
                           />
                           <button
                             type="button"
-                            onClick={() => removeArticle(cIdx, aIdx)}
+                            onClick={() => setConfirmDeleteArt({ cIdx, aIdx, label: `${art.number} ${art.title}` })}
                             title="조항 삭제"
-                            className="rounded p-1 text-lx-faint hover:bg-red-50 hover:text-red-600"
+                            aria-label={`${art.number} 조항 삭제`}
+                            className="rounded p-1 text-lx-faint hover:bg-lx-danger-bg hover:text-lx-danger-ink"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -400,14 +429,14 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                           value={art.body}
                           onChange={(e) => updateArticle(cIdx, aIdx, { body: e.target.value })}
                           placeholder="조항 본문"
-                          className="w-full rounded-md border border-black/[0.1] bg-white p-2 text-xs leading-relaxed"
+                          className="w-full rounded-md border border-lx-border bg-lx-elevated p-2 text-xs leading-relaxed text-lx-ink"
                         />
                         <input
                           type="text"
                           value={art.practical_tip || ''}
                           onChange={(e) => updateArticle(cIdx, aIdx, { practical_tip: e.target.value })}
                           placeholder="실무 가이드 한 줄 메모 (선택)"
-                          className="w-full rounded-md border border-black/[0.08] bg-white px-2.5 py-1 text-[11.5px] text-lx-ink-2"
+                          className="w-full rounded-md border border-lx-border bg-lx-elevated px-2.5 py-1 text-[11.5px] text-lx-ink-2"
                         />
                       </div>
                     ))}
@@ -419,13 +448,14 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
 
           {activeTab === 'forms' && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <p className="text-xs text-lx-ink-2">
                   편찬 완료 후 오른쪽 [서식·표 보관함]에 1클릭 등록하여 전 교역자가 바로 작성·출력할 수 있습니다.
                 </p>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setIsDirty(true);
                     setDraft((prev) => ({
                       ...prev,
                       standard_forms: [
@@ -436,8 +466,8 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                           fields: ['작성일', '소속 부서', '성명 / 직분', '연락처', '상세 내용 및 사유'],
                         },
                       ],
-                    }))
-                  }
+                    }));
+                  }}
                   className="chip-nowrap inline-flex items-center gap-1 rounded-lg bg-lx-ink px-3 py-1.5 text-xs font-semibold text-lx-surface"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -445,23 +475,19 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                 </button>
               </div>
               {(draft.standard_forms || []).map((fm, fIdx) => (
-                <div key={fIdx} className="rounded-xl border border-black/[0.08] bg-lx-surface p-4 space-y-2.5">
+                <div key={fIdx} className="rounded-xl border border-lx-border bg-lx-surface p-4 space-y-2.5">
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
                       value={fm.title}
                       onChange={(e) => updateForm(fIdx, { title: e.target.value })}
-                      className="min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold"
+                      className="min-w-0 flex-1 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs font-semibold text-lx-ink"
                     />
                     <button
                       type="button"
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          standard_forms: (prev.standard_forms || []).filter((_, i) => i !== fIdx),
-                        }))
-                      }
-                      className="rounded p-1.5 text-lx-faint hover:bg-red-50 hover:text-red-600"
+                      aria-label={`${fm.title} 서식 삭제`}
+                      onClick={() => setConfirmDeleteForm({ fIdx, title: fm.title })}
+                      className="rounded p-1.5 text-lx-faint hover:bg-lx-danger-bg hover:text-lx-danger-ink"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -471,7 +497,7 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                     value={fm.purpose || ''}
                     onChange={(e) => updateForm(fIdx, { purpose: e.target.value })}
                     placeholder="서식 용도"
-                    className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs"
+                    className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs text-lx-ink"
                   />
                   <div>
                     <label className="mb-1 block text-[11.5px] font-medium text-lx-muted">
@@ -481,7 +507,7 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                       values={fm.fields || []}
                       onCommit={(nextFields) => updateForm(fIdx, { fields: nextFields })}
                       placeholder="성명, 소속, 사유, 날짜..."
-                      className="w-full rounded-lg border border-black/[0.1] bg-white px-3 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-xs text-lx-ink"
                     />
                   </div>
                 </div>
@@ -491,29 +517,28 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
 
           {activeTab === 'audit' && (
             <div className="space-y-2.5">
-              {lawAudit.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-black/[0.12] p-8 text-center text-xs text-lx-faint">
-                  상위 법규 대조 결과가 없습니다.
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+                <span className="text-[11.5px] font-semibold text-lx-muted">
+                  4등급 규범 위계 자동 감사 (헌법 &gt; 정관 &gt; 시행세칙 &gt; 내규·초안)
+                </span>
+                {boardId && (
+                  <button
+                    type="button"
+                    disabled={previewBusy}
+                    onClick={() => void handleRevalidateAudit()}
+                    className="lx-focus-ring inline-flex items-center gap-1 rounded-lg border border-lx-accent-border bg-lx-accent-soft px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${previewBusy ? 'animate-pulse' : ''}`} />
+                    <span>재검증</span>
+                  </button>
+                )}
+              </div>
+              {liveAudit.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-lx-border-strong p-8 text-center text-xs text-lx-faint">
+                  상위 법규 대조 결과가 없습니다. 위 재검증 버튼을 눌러 감사를 실행할 수 있습니다.
                 </div>
               ) : (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-                  <span className="text-[11.5px] font-semibold text-lx-muted">
-                    4등급 규범 위계 자동 감사 (헌법 &gt; 정관 &gt; 시행세칙 &gt; 내규·초안)
-                  </span>
-                  {boardId && (
-                    <button
-                      type="button"
-                      disabled={previewBusy}
-                      onClick={() => void handleRevalidateAudit()}
-                      className="lx-focus-ring inline-flex items-center gap-1 rounded-lg border border-lx-accent-border bg-lx-accent-soft px-2.5 py-1 text-[11.5px] font-semibold text-lx-accent disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${previewBusy ? 'animate-pulse' : ''}`} />
-                      <span>재검증</span>
-                    </button>
-                  )}
-                </div>
-                {liveAudit.map((la, i) => {
+                liveAudit.map((la, i) => {
                   const isConflict = la.status.includes('충돌') || la.severity === 'critical';
                   const isWarn = la.status.includes('권고') || la.status.includes('보완') || la.severity === 'warning';
                   return (
@@ -536,12 +561,12 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                           <ShieldCheck className="h-4 w-4 text-lx-positive-ink" />
                         )}
                         <span
-                          className={`chip-nowrap rounded px-2 py-0.5 text-[11.5px] font-bold ${
+                          className={`chip-nowrap rounded border px-2 py-0.5 text-[11.5px] font-bold ${
                             isConflict
-                              ? 'bg-lx-danger-ink text-white'
+                              ? 'border-lx-danger-ink/25 bg-lx-danger-bg text-lx-danger-ink'
                               : isWarn
-                                ? 'bg-lx-warn-ink text-white'
-                                : 'bg-lx-positive-ink text-white'
+                                ? 'border-lx-warn-ink/25 bg-lx-warn-bg text-lx-warn-ink'
+                                : 'border-lx-positive-ink/25 bg-lx-positive-bg text-lx-positive-ink'
                           }`}
                         >
                           {la.status}
@@ -561,46 +586,51 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
                       )}
                     </div>
                   );
-                })}
-                {showLivePreview && (
-                  <div className="mt-4 overflow-hidden rounded-xl border border-lx-border bg-white">
-                    <div className="flex items-center justify-between border-b border-lx-border bg-lx-rail px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink">
-                      <span>실시간 A4 조판 미리보기</span>
-                      {previewBusy && <span className="text-lx-muted">갱신 중…</span>}
-                    </div>
-                    <iframe
-                      title="A4 미리보기"
-                      sandbox="allow-same-origin"
-                      srcDoc={previewHtml || '<p style="padding:24px;font-family:sans-serif;color:#64748b;">미리보기를 불러오는 중…</p>'}
-                      className="h-[460px] w-full border-0 bg-white"
-                    />
-                  </div>
-                )}
-                </>
+                })
               )}
             </div>
           )}
         </div>
+        {showLivePreview && (
+          <div className="flex min-h-[280px] flex-col overflow-hidden border-t border-lx-border bg-white lg:border-t-0 lg:border-l">
+            <div className="flex shrink-0 items-center justify-between border-b border-lx-border bg-lx-rail px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink">
+              <span>실시간 A4 조판 미리보기</span>
+              {previewBusy && <span className="text-lx-muted">갱신 중…</span>}
+            </div>
+            <iframe
+              title="A4 미리보기"
+              sandbox="allow-same-origin"
+              srcDoc={previewHtml || '<p style="padding:24px;font-family:sans-serif;color:#64748b;">미리보기를 불러오는 중…</p>'}
+              className="min-h-0 flex-1 w-full border-0 bg-white"
+            />
+          </div>
+        )}
+        </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.08] bg-lx-surface px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-lx-border bg-lx-surface px-5 py-3">
           <span className="text-[11.5px] text-lx-muted">
             최종 조판 시 PDF · Word(.docx) · 한글(.hwpx) 3종이 동시 생성됩니다.
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={finalizing}
               onClick={requestClose}
-              className="chip-nowrap rounded-lg px-3.5 py-2 text-xs font-medium text-lx-muted hover:bg-lx-hover"
+              className="chip-nowrap rounded-lg px-3.5 py-2 text-xs font-medium text-lx-muted hover:bg-lx-hover disabled:opacity-40"
             >
               취소
             </button>
             <button
               type="button"
               disabled={finalizing}
-              onClick={() => {
-                setIsDirty(false);
-                onFinalize(draft, ver);
+              onClick={async () => {
+                try {
+                  await onFinalize(draft, ver);
+                  setIsDirty(false);
+                } catch (err) {
+                  setAuditErr(err instanceof Error ? err.message : '최종 조판에 실패했습니다.');
+                }
               }}
               className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-lx-accent px-4 py-2 text-xs font-semibold text-lx-accent-ink hover:opacity-90 disabled:opacity-50"
             >
@@ -610,6 +640,36 @@ export const StdManuscriptEditorModal: React.FC<EditorProps> = ({
           </div>
         </div>
       </div>
+      <ConfirmModal
+        open={Boolean(confirmDeleteArt)}
+        title="조항 삭제"
+        description={`'${confirmDeleteArt?.label || ''}' 조항을 삭제하시겠습니까?`}
+        confirmLabel="삭제"
+        tone="danger"
+        onConfirm={() => {
+          if (confirmDeleteArt) removeArticle(confirmDeleteArt.cIdx, confirmDeleteArt.aIdx);
+          setConfirmDeleteArt(null);
+        }}
+        onCancel={() => setConfirmDeleteArt(null)}
+      />
+      <ConfirmModal
+        open={Boolean(confirmDeleteForm)}
+        title="표준 서식 삭제"
+        description={`'${confirmDeleteForm?.title || ''}' 서식을 삭제하시겠습니까?`}
+        confirmLabel="삭제"
+        tone="danger"
+        onConfirm={() => {
+          if (confirmDeleteForm) {
+            setIsDirty(true);
+            setDraft((prev) => ({
+              ...prev,
+              standard_forms: (prev.standard_forms || []).filter((_, i) => i !== confirmDeleteForm.fIdx),
+            }));
+          }
+          setConfirmDeleteForm(null);
+        }}
+        onCancel={() => setConfirmDeleteForm(null)}
+      />
       <ConfirmModal
         open={confirmDiscardOpen}
         title="저장하지 않은 수정 내용이 있습니다"

@@ -785,10 +785,13 @@ html.dark textarea::placeholder {
 /* Force A4 editorial paper surface & ink tokens to remain light archival paper regardless of global theme */
 [data-paper="a4"] {
   --lx-canvas: #f5f5f4;
+  --lx-rail: #f5f5f4;
   --lx-surface: #ffffff;
   --lx-surface-subtle: #fafaf9;
   --lx-surface-muted: #fafaf9;
   --lx-surface-elevated: #ffffff;
+  --lx-surface-hover: rgba(17, 24, 39, 0.045);
+  --lx-surface-pill: #eeeeec;
   --lx-ink-primary: #18181b;
   --lx-ink-secondary: #3f3f46;
   --lx-ink-muted: #52525b;
@@ -798,6 +801,14 @@ html.dark textarea::placeholder {
   --lx-accent: #0f4c81;
   --lx-accent-hover: #0c3d68;
   --lx-accent-ink: #ffffff;
+  --lx-accent-soft: rgba(15, 76, 129, 0.085);
+  --lx-accent-border: rgba(15, 76, 129, 0.25);
+  --lx-positive-bg: #ecfdf5;
+  --lx-positive-ink: #047857;
+  --lx-warn-bg: #fffbeb;
+  --lx-warn-ink: #b45309;
+  --lx-danger-bg: #fef2f2;
+  --lx-danger-ink: #b91c1c;
   color: #18181b;
   color-scheme: light;
 }
@@ -856,12 +867,14 @@ html.dark textarea::placeholder {
     color: #111827;
   }
 
-  [data-modal="studio-artifact"] {
+  [data-modal="studio-artifact"],
+  [data-modal="std-diff"] {
     position: static;
     background: #ffffff;
     padding: 0;
   }
-  [data-modal="studio-artifact"] > div {
+  [data-modal="studio-artifact"] > div,
+  [data-modal="std-diff"] > div {
     position: static;
     height: auto;
     max-height: none;

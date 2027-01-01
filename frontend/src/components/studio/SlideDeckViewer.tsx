@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api';
 import { AuthImg } from '../ui/AuthImg';
+import { ConfirmModal } from '../ConfirmModal';
 import { SlideInlineEditorBar } from './SlideInlineEditorBar';
 import type { StudioArtifactDetail } from '../../types';
 
@@ -37,7 +38,17 @@ export const SlideDeckViewer: React.FC<Props> = ({
   const [slideDirty, setSlideDirty] = useState(false);
   const [slideSaving, setSlideSaving] = useState(false);
   const [slideSavedMsg, setSlideSavedMsg] = useState<string | null>(null);
+  const [confirmDeleteSlideIdx, setConfirmDeleteSlideIdx] = useState<number | null>(null);
   const p = (liveArtifact.payload || {}) as Record<string, unknown>;
+
+  useEffect(() => {
+    setOverrideThemeId('');
+    setSlideDirty(false);
+    setActiveSlideIdx(0);
+    setSlideEditing(false);
+    setSlideArtError('');
+    setConfirmDeleteSlideIdx(null);
+  }, [liveArtifact.id]);
 
   useEffect(() => {
     onFullscreenChange?.(isSlideFullscreen);
@@ -48,14 +59,18 @@ export const SlideDeckViewer: React.FC<Props> = ({
       ? liveArtifact.payload.slides.length
       : 0;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape' && isSlideFullscreen) {
         e.stopPropagation();
         setIsSlideFullscreen(false);
         return;
       }
-      const tag = (e.target as HTMLElement | null)?.tagName || '';
-      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-      if (slidesLen > 0 && !typing) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName || '';
+      const typing =
+        tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target?.isContentEditable);
+      if (slidesLen > 0 && !typing && confirmDeleteSlideIdx === null) {
         if (e.key === 'ArrowRight') setActiveSlideIdx((i) => Math.min(slidesLen - 1, i + 1));
         if (e.key === 'ArrowLeft') setActiveSlideIdx((i) => Math.max(0, i - 1));
         if (e.key === 'f' || e.key === 'F') {
@@ -66,17 +81,24 @@ export const SlideDeckViewer: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isSlideFullscreen, liveArtifact.payload]);
+  }, [isSlideFullscreen, liveArtifact.payload, confirmDeleteSlideIdx]);
 
   const handleSaveSlides = async (
     nextSlides?: Array<Record<string, unknown>>,
     nextThemeId?: string
   ) => {
-    const slidesToSave =
+    const rawSlides =
       nextSlides ||
       (Array.isArray(liveArtifact.payload?.slides)
         ? (liveArtifact.payload.slides as Array<Record<string, unknown>>)
         : []);
+    const slidesToSave = rawSlides.map((s, idx) => ({
+      ...s,
+      slide_no: idx + 1,
+      ...(Array.isArray(s.bullets)
+        ? { bullets: (s.bullets as unknown[]).map((b) => String(b ?? '').trim()).filter(Boolean) }
+        : {}),
+    }));
     const effTheme = nextThemeId || overrideThemeId || undefined;
     setSlideSaving(true);
     setSlideArtError('');
@@ -107,9 +129,41 @@ export const SlideDeckViewer: React.FC<Props> = ({
         prompt,
         use_ai: true,
       });
-      if (res.artifact) setLiveArtifact(res.artifact);
-    } catch {
-      setSlideArtError('이미지 재생성에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+      if (res.artifact) {
+        if (slideDirty) {
+          const remoteSlides = Array.isArray(res.artifact.payload?.slides)
+            ? (res.artifact.payload.slides as Array<Record<string, unknown>>)
+            : [];
+          const hit = remoteSlides.find((rs) => Number(rs.slide_no) === slideNo);
+          const mergedUrl = hit?.illustration_url;
+          if (mergedUrl) {
+            setLiveArtifact((prev) => {
+              const curSlides = Array.isArray(prev.payload?.slides)
+                ? (prev.payload.slides as Array<Record<string, unknown>>)
+                : [];
+              return {
+                ...prev,
+                payload: {
+                  ...(prev.payload || {}),
+                  slides: curSlides.map((cs, i) =>
+                    Number(cs.slide_no || i + 1) === slideNo
+                      ? { ...cs, illustration_url: mergedUrl }
+                      : cs
+                  ),
+                },
+              };
+            });
+          }
+        } else {
+          setLiveArtifact(res.artifact);
+        }
+      }
+    } catch (err) {
+      setSlideArtError(
+        err instanceof Error && err.message
+          ? err.message
+          : '이미지 재생성에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+      );
     } finally {
       setRegenSlideNo(null);
     }
@@ -120,43 +174,43 @@ export const SlideDeckViewer: React.FC<Props> = ({
         keynote_ivory: {
           id: 'keynote_ivory', label: '에디토리얼 아이보리',
           bg: '#F7F5F0', cover_bg: '#F4F2EC', cover_ink: '#14171F', cover_sub: '#535B68',
-          breather_bg: '#1B2A3D', breather_ink: '#F6F3EC', card_bg: '#FFFFFF', card_border: '#DDD9CF',
-          rule: '#D2CDC2', ink: '#14171F', muted: '#5C6470', accent: '#163B5C',
+          breather_bg: '#1B2A3D', breather_ink: '#F6F3EC', breather_sub: '#CBD5E1', card_bg: '#FFFFFF', card_border: '#DDD9CF',
+          rule: '#D2CDC2', ink: '#14171F', muted: '#5C6470', accent: '#163B5C', accent_ink: '#FFFFFF',
           accent_soft: '#E3EAF1', kicker: '#8A6A32', bar_muted: '#D8D4CA', takeaway_bg: '#EEECE5',
         },
         executive_navy: {
           id: 'executive_navy', label: '컨설팅 네이비',
           bg: '#FFFFFF', cover_bg: '#0E223D', cover_ink: '#FFFFFF', cover_sub: '#C8D6E8',
-          breather_bg: '#0E223D', breather_ink: '#FFFFFF', card_bg: '#F4F7FA', card_border: '#D1DCE9',
-          rule: '#CBD6E2', ink: '#0F1E33', muted: '#52627A', accent: '#1858A8',
+          breather_bg: '#0E223D', breather_ink: '#FFFFFF', breather_sub: '#C8D6E8', card_bg: '#F4F7FA', card_border: '#D1DCE9',
+          rule: '#CBD6E2', ink: '#0F1E33', muted: '#52627A', accent: '#1858A8', accent_ink: '#FFFFFF',
           accent_soft: '#E4EEF9', kicker: '#A98223', bar_muted: '#D4DEE8', takeaway_bg: '#EDF3FA',
         },
         dark_keynote: {
           id: 'dark_keynote', label: '프리젠테이션 다크',
           bg: '#0B0E14', cover_bg: '#090D14', cover_ink: '#F4F1EA', cover_sub: '#A9B5C7',
-          breather_bg: '#151D2B', breather_ink: '#F4F1EA', card_bg: '#141B27', card_border: '#263245',
-          rule: '#283448', ink: '#F4F1EA', muted: '#9AA6B8', accent: '#6AB4F5',
+          breather_bg: '#151D2B', breather_ink: '#F4F1EA', breather_sub: '#B6C2D4', card_bg: '#141B27', card_border: '#263245',
+          rule: '#283448', ink: '#F4F1EA', muted: '#9AA6B8', accent: '#6AB4F5', accent_ink: '#0B1220',
           accent_soft: '#192C42', kicker: '#DFB977', bar_muted: '#232E40', takeaway_bg: '#141E2D',
         },
         kinfolk_sage: {
           id: 'kinfolk_sage', label: '킨포크 세이지',
           bg: '#F3F1EA', cover_bg: '#E9E6DC', cover_ink: '#1B2420', cover_sub: '#4E5C55',
-          breather_bg: '#23352D', breather_ink: '#F4F2EC', card_bg: '#FAF9F5', card_border: '#D4D1C5',
-          rule: '#C8C5B8', ink: '#1B2420', muted: '#56635C', accent: '#355C4B',
+          breather_bg: '#23352D', breather_ink: '#F4F2EC', breather_sub: '#CBD8D1', card_bg: '#FAF9F5', card_border: '#D4D1C5',
+          rule: '#C8C5B8', ink: '#1B2420', muted: '#56635C', accent: '#355C4B', accent_ink: '#FFFFFF',
           accent_soft: '#DFE8E2', kicker: '#9A5739', bar_muted: '#D1CFC4', takeaway_bg: '#E7E4D9',
         },
         swiss_vermilion: {
           id: 'swiss_vermilion', label: '스위스 모던',
           bg: '#FAFAFA', cover_bg: '#101114', cover_ink: '#FAFAFA', cover_sub: '#C4C7CE',
-          breather_bg: '#C83E2B', breather_ink: '#FFFFFF', card_bg: '#FFFFFF', card_border: '#DFDDD8',
-          rule: '#D0CECA', ink: '#101114', muted: '#5B606B', accent: '#C83E2B',
+          breather_bg: '#C83E2B', breather_ink: '#FFFFFF', breather_sub: '#FBE5E2', card_bg: '#FFFFFF', card_border: '#DFDDD8',
+          rule: '#D0CECA', ink: '#101114', muted: '#5B606B', accent: '#C83E2B', accent_ink: '#FFFFFF',
           accent_soft: '#F9E6E3', kicker: '#C83E2B', bar_muted: '#E1DFDB', takeaway_bg: '#F2F1EE',
         },
         sanctuary_parchment: {
           id: 'sanctuary_parchment', label: '클래식 양피지',
           bg: '#F2ECE1', cover_bg: '#2B191C', cover_ink: '#F7F1E5', cover_sub: '#D9C7BC',
-          breather_bg: '#2B191C', breather_ink: '#F7F1E5', card_bg: '#FAF6EE', card_border: '#D6CBB8',
-          rule: '#C9BBA4', ink: '#201914', muted: '#61554B', accent: '#6B2737',
+          breather_bg: '#2B191C', breather_ink: '#F7F1E5', breather_sub: '#D9C7BC', card_bg: '#FAF6EE', card_border: '#D6CBB8',
+          rule: '#C9BBA4', ink: '#201914', muted: '#61554B', accent: '#6B2737', accent_ink: '#FFFFFF',
           accent_soft: '#EDE0E3', kicker: '#9A742E', bar_muted: '#D8CDBA', takeaway_bg: '#E8E0D2',
         },
       };
@@ -182,7 +236,8 @@ export const SlideDeckViewer: React.FC<Props> = ({
         const isDarkSlide = layout === 'section_breather' || layout === 'closing_thesis';
         const slideBg = isCover ? pal.cover_bg : isDarkSlide ? pal.breather_bg : pal.bg;
         const slideInk = isCover ? pal.cover_ink : isDarkSlide ? pal.breather_ink : pal.ink;
-        const slideSub = isCover ? pal.cover_sub : isDarkSlide ? pal.cover_sub : pal.muted;
+        const slideSub = isCover ? pal.cover_sub : isDarkSlide ? (pal.breather_sub || pal.cover_sub) : pal.muted;
+        const accentInk = pal.accent_ink || '#FFFFFF';
         const ruleCol = isCover || isDarkSlide ? (pal.id === 'keynote_ivory' || pal.id === 'kinfolk_sage' ? pal.rule : 'rgba(255,255,255,0.22)') : (pal.rule || pal.card_border);
 
         const large = mode === 'stage';
@@ -261,8 +316,8 @@ export const SlideDeckViewer: React.FC<Props> = ({
             key={si}
             data-paper="a4"
             style={{ backgroundColor: slideBg, borderColor: pal.card_border, color: slideInk }}
-            className={`flex aspect-[16/9] w-full flex-col justify-between overflow-hidden rounded-xl border shadow-sm ${
-              large ? 'p-7 sm:p-10' : 'p-4 sm:p-5'
+            className={`flex w-full flex-col justify-between overflow-hidden rounded-xl border shadow-sm ${
+              large ? 'min-h-[260px] p-4 sm:aspect-[16/9] sm:p-7 lg:p-10' : 'aspect-[16/9] p-4 sm:p-5'
             }`}
           >
             {/* Cover — Editorial Monolith (zero floating bars/pills!) */}
@@ -275,7 +330,7 @@ export const SlideDeckViewer: React.FC<Props> = ({
                   <div style={{ backgroundColor: ruleCol }} className="mt-3 h-px w-full" />
                 </div>
                 <div className="my-auto py-4">
-                  <h4 style={{ color: slideInk }} className={`font-serif font-bold leading-[1.18] tracking-[-0.02em] ${large ? 'text-[34px] sm:text-[42px]' : 'text-[20px]'}`}>
+                  <h4 style={{ color: slideInk }} className={`font-serif font-bold leading-[1.18] tracking-[-0.02em] ${large ? 'text-[22px] sm:text-[34px] lg:text-[42px]' : 'text-[20px]'}`}>
                     {String(sl.title || '')}
                   </h4>
                   {Boolean(sl.subtitle) && (
@@ -293,7 +348,7 @@ export const SlideDeckViewer: React.FC<Props> = ({
               <>
                 <div />
                 <div className="my-auto">
-                  <div style={{ color: pal.kicker }} className={`font-serif font-bold leading-none ${large ? 'text-[76px]' : 'text-[36px]'}`}>
+                  <div style={{ color: pal.kicker }} className={`font-serif font-bold leading-none ${large ? 'text-[44px] sm:text-[76px]' : 'text-[36px]'}`}>
                     {String(sl.index_tag || '02')}
                   </div>
                   <div style={{ backgroundColor: pal.kicker }} className="my-4 h-[1.5px] w-24" />
@@ -401,7 +456,7 @@ export const SlideDeckViewer: React.FC<Props> = ({
                     <div className="flex h-full items-center overflow-hidden">
                       <table className={`w-full border-collapse ${large ? 'text-[13px]' : 'text-[11.5px]'}`}>
                         <thead>
-                          <tr style={{ backgroundColor: pal.accent, color: '#FFFFFF' }}>
+                          <tr style={{ backgroundColor: pal.accent, color: accentInk }}>
                             {effHeaders.slice(0, 4).map((h, hi) => (
                               <th key={hi} className={`${large ? 'px-3 py-2' : 'px-2 py-1'} text-left font-semibold`}>
                                 {String(h)}
@@ -560,7 +615,7 @@ export const SlideDeckViewer: React.FC<Props> = ({
                       return (
                         <div className="grid h-full grid-cols-12 items-center gap-6">
                           <div className="col-span-5 flex items-center justify-center">
-                            <svg viewBox="0 0 120 120" className={large ? 'h-[230px] w-[230px]' : 'h-[120px] w-[120px]'}>
+                            <svg viewBox="0 0 120 120" className={large ? 'h-[120px] w-[120px] sm:h-[230px] sm:w-[230px]' : 'h-[120px] w-[120px]'}>
                               <circle cx="60" cy="60" r={r} fill="none" stroke={pal.bar_muted || pal.rule} strokeWidth="16" />
                               {segs.slice(0, 5).map((sg, idxS) => {
                                 const pct = Math.max(4, Math.min(100, Number(sg.pct || 20)));
@@ -676,10 +731,10 @@ export const SlideDeckViewer: React.FC<Props> = ({
                         <div className="flex h-full items-center justify-center">
                           <svg viewBox="0 0 600 220" className="h-full w-full max-w-[780px]">
                             <rect x="195" y="14" width="210" height="58" rx="10" fill={pal.accent} />
-                            <text x="300" y="39" textAnchor="middle" fill="#FFFFFF" fontSize="14" fontWeight="700">
+                            <text x="300" y="39" textAnchor="middle" fill={accentInk} fontSize="14" fontWeight="700">
                               {String(sl.root || '핵심 체계').slice(0, 14)}
                             </text>
-                            <text x="300" y="58" textAnchor="middle" fill="rgba(255,255,255,0.82)" fontSize="11.5">
+                            <text x="300" y="58" textAnchor="middle" fill={accentInk} opacity="0.82" fontSize="11.5">
                               {String(sl.root_sub || '').slice(0, 18)}
                             </text>
                             <line x1="300" y1="72" x2="300" y2="104" stroke={pal.accent} strokeWidth="2" />
@@ -765,7 +820,7 @@ export const SlideDeckViewer: React.FC<Props> = ({
                         </text>
                         <line x1="156" y1="95" x2="205" y2="95" stroke={pal.accent} strokeWidth="2.2" />
                         <polygon points="285,32 365,95 285,158 205,95" fill={pal.accent} />
-                        <text x="285" y="99" textAnchor="middle" fill="#FFFFFF" fontSize="12.5" fontWeight="700">
+                        <text x="285" y="99" textAnchor="middle" fill={accentInk} fontSize="12.5" fontWeight="700">
                           {String(sl.gate || '요건 충족?').slice(0, 11)}
                         </text>
                         <line x1="365" y1="95" x2="405" y2="95" stroke={pal.accent} strokeWidth="2.2" />
@@ -942,6 +997,9 @@ export const SlideDeckViewer: React.FC<Props> = ({
 
           {isSlideFullscreen && curSlide && (
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="슬라이드 전체화면 발표"
               className="fixed inset-0 z-[95] flex flex-col items-center justify-center bg-black/95 p-4 sm:p-8"
               onClick={() => setIsSlideFullscreen(false)}
             >
@@ -1008,9 +1066,10 @@ export const SlideDeckViewer: React.FC<Props> = ({
                   const next = [...slides];
                   const [moved] = next.splice(safeIdx, 1);
                   next.splice(target, 0, moved);
+                  const renumbered = next.map((s, idx) => ({ ...s, slide_no: idx + 1 }));
                   setLiveArtifact((prev) => ({
                     ...prev,
-                    payload: { ...(prev.payload || {}), slides: next },
+                    payload: { ...(prev.payload || {}), slides: renumbered },
                   }));
                   setActiveSlideIdx(target);
                   setSlideDirty(true);
@@ -1019,9 +1078,10 @@ export const SlideDeckViewer: React.FC<Props> = ({
                   const clone = { ...curSlide, title: `${String(curSlide.title || '')} (사본)` };
                   const next = [...slides];
                   next.splice(safeIdx + 1, 0, clone);
+                  const renumbered = next.map((s, idx) => ({ ...s, slide_no: idx + 1 }));
                   setLiveArtifact((prev) => ({
                     ...prev,
-                    payload: { ...(prev.payload || {}), slides: next },
+                    payload: { ...(prev.payload || {}), slides: renumbered },
                   }));
                   setActiveSlideIdx(safeIdx + 1);
                   setSlideDirty(true);
@@ -1038,9 +1098,10 @@ export const SlideDeckViewer: React.FC<Props> = ({
                   };
                   const next = [...slides];
                   next.splice(safeIdx + 1, 0, blank);
+                  const renumbered = next.map((s, idx) => ({ ...s, slide_no: idx + 1 }));
                   setLiveArtifact((prev) => ({
                     ...prev,
-                    payload: { ...(prev.payload || {}), slides: next },
+                    payload: { ...(prev.payload || {}), slides: renumbered },
                   }));
                   setActiveSlideIdx(safeIdx + 1);
                   setSlideEditing(true);
@@ -1048,13 +1109,7 @@ export const SlideDeckViewer: React.FC<Props> = ({
                 }}
                 onDeleteSlide={() => {
                   if (slides.length <= 1) return;
-                  const next = slides.filter((_, i) => i !== safeIdx);
-                  setLiveArtifact((prev) => ({
-                    ...prev,
-                    payload: { ...(prev.payload || {}), slides: next },
-                  }));
-                  setActiveSlideIdx(Math.max(0, Math.min(safeIdx, next.length - 1)));
-                  setSlideDirty(true);
+                  setConfirmDeleteSlideIdx(safeIdx);
                 }}
                 onSave={() => void handleSaveSlides()}
               />
@@ -1091,11 +1146,58 @@ export const SlideDeckViewer: React.FC<Props> = ({
                 </div>
               )}
             </div>
+          ) : slides.length === 0 ? (
+            <div className="rounded-2xl border border-lx-border bg-lx-surface px-4 py-12 text-center text-[13px] text-lx-muted">
+              표시할 슬라이드가 없습니다.
+            </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {slides.map((sl, si) => renderSlideCard(sl, si, 'grid'))}
+              {slides.map((sl, si) => (
+                <button
+                  key={si}
+                  type="button"
+                  onClick={() => {
+                    setActiveSlideIdx(si);
+                    setSlideViewMode('focus');
+                  }}
+                  aria-label={`슬라이드 ${si + 1} 확대 보기`}
+                  className="lx-focus-ring rounded-xl text-left transition hover:ring-2 hover:ring-lx-accent/40"
+                >
+                  {renderSlideCard(sl, si, 'grid')}
+                </button>
+              ))}
             </div>
           )}
+
+          <ConfirmModal
+            open={confirmDeleteSlideIdx !== null}
+            title="슬라이드 삭제"
+            description={
+              confirmDeleteSlideIdx !== null
+                ? `${confirmDeleteSlideIdx + 1}번 슬라이드를 삭제하시겠습니까? (저장 전까지는 다시 불러오기로 복구할 수 있습니다.)`
+                : ''
+            }
+            confirmLabel="삭제"
+            tone="danger"
+            onCancel={() => setConfirmDeleteSlideIdx(null)}
+            onConfirm={() => {
+              if (confirmDeleteSlideIdx === null || slides.length <= 1) {
+                setConfirmDeleteSlideIdx(null);
+                return;
+              }
+              const idxToDrop = confirmDeleteSlideIdx;
+              const next = slides
+                .filter((_, i) => i !== idxToDrop)
+                .map((s, idx) => ({ ...s, slide_no: idx + 1 }));
+              setLiveArtifact((prev) => ({
+                ...prev,
+                payload: { ...(prev.payload || {}), slides: next },
+              }));
+              setActiveSlideIdx(Math.max(0, Math.min(idxToDrop, next.length - 1)));
+              setSlideDirty(true);
+              setConfirmDeleteSlideIdx(null);
+            }}
+          />
         </div>
       );
 };

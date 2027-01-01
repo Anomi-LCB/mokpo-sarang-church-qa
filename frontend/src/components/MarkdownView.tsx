@@ -229,10 +229,10 @@ const MarkdownBlock = memo<{
         continue;
       }
 
-      if (line.startsWith('> ')) {
+      if (/^>\s?/.test(line)) {
         const qLines: string[] = [];
-        while (i < lines.length && lines[i].trim().startsWith('> ')) {
-          qLines.push(lines[i].trim().slice(2));
+        while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+          qLines.push(lines[i].trim().replace(/^>\s?/, ''));
           i++;
         }
         const firstLine = qLines[0] || '';
@@ -317,7 +317,7 @@ MarkdownBlock.displayName = 'MarkdownBlock';
 export const MarkdownView: React.FC<Props> = memo(({ content, size = 'default', onCitationClick }) => {
   const compact = size === 'compact';
   const chunks = useMemo(() => {
-    const normalized = content.replace(/\r\n/g, '\n');
+    const normalized = String(content ?? '').replace(/\r\n/g, '\n');
     const result: string[] = [];
     const lines = normalized.split('\n');
     let buf: string[] = [];

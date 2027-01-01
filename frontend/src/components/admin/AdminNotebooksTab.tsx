@@ -60,15 +60,18 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
   handleRestoreBackup,
 }) => {
   const [audit, setAudit] = useState<StorageAuditData | null>(null);
+  const [auditErr, setAuditErr] = useState('');
   const [storageBusy, setStorageBusy] = useState(false);
   const [storageMsg, setStorageMsg] = useState('');
+  const [storageMsgTone, setStorageMsgTone] = useState<'ok' | 'error'>('ok');
 
   const loadAudit = useCallback(async () => {
+    setAuditErr('');
     try {
       const data = await api.getStorageAudit();
       setAudit(data);
-    } catch {
-      /* ignore transient fetch errors inside modal */
+    } catch (err) {
+      setAuditErr(err instanceof Error ? err.message : '저장공간 현황을 불러오지 못했습니다.');
     }
   }, []);
 
@@ -86,8 +89,10 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
     try {
       const res = await api.updateStoragePolicy({ [key]: value });
       setAudit({ ...audit, policy: res.policy });
+      setStorageMsgTone('ok');
       setStorageMsg('저장 정책이 적용되었습니다.');
     } catch (err) {
+      setStorageMsgTone('error');
       setStorageMsg(err instanceof Error ? err.message : '정책 저장 실패');
     } finally {
       setStorageBusy(false);
@@ -110,6 +115,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
       const pdfSaved = Number(res.details?.pdf_bytes_saved || 0);
       const pdfCount = Number(res.details?.pdfs_compacted || 0);
       const ftsMigrated = Boolean(res.details?.fts_migrated_contentless);
+      setStorageMsgTone('ok');
       if (compactPdfs) {
         setStorageMsg(
           pdfCount > 0
@@ -122,6 +128,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
         );
       }
     } catch (err) {
+      setStorageMsgTone('error');
       setStorageMsg(err instanceof Error ? err.message : '최적화 실행 실패');
     } finally {
       setStorageBusy(false);
@@ -219,17 +226,17 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
       </div>
 
       {/* Storage & Ultra-Compact Datafication Dashboard */}
-      <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4">
+      <div className="space-y-3 rounded-xl border border-lx-border bg-lx-elevated p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-lx-ink">
             <Database className="h-4 w-4 text-lx-accent" />
             <span>저장공간 · 초경량 데이터화</span>
             {audit && (
               <span
-                className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${
+                className={`chip-nowrap inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold border ${
                   audit.fts_contentless
-                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70'
-                    : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80'
+                    ? 'border-lx-positive-ink/25 bg-lx-positive-bg text-lx-positive-ink'
+                    : 'border-lx-warn-ink/25 bg-lx-warn-bg text-lx-warn-ink'
                 }`}
               >
                 <CheckCircle2 className="h-3 w-3" />
@@ -247,6 +254,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
               type="button"
               disabled={storageBusy}
               onClick={() => void loadAudit()}
+              aria-label="저장공간 현황 새로고침"
               title="저장공간 현황 새로고침"
               className="rounded-md p-1 text-lx-muted hover:bg-lx-hover hover:text-lx-ink disabled:opacity-45"
             >
@@ -255,13 +263,26 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
           </div>
         </div>
 
+        {auditErr && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-lx-danger-ink/30 bg-lx-danger-bg px-3 py-2 text-[11.5px] text-lx-danger-ink">
+            <span>{auditErr}</span>
+            <button
+              type="button"
+              onClick={() => void loadAudit()}
+              className="rounded border border-lx-danger-ink/30 bg-lx-elevated px-2 py-0.5 font-semibold hover:bg-lx-hover"
+            >
+              다시 시도
+            </button>
+          </div>
+        )}
+
         {audit && (
           <>
             {/* Proportional Breakdown Bar */}
             <div className="flex h-2 w-full overflow-hidden rounded-full bg-lx-subtle">
               <div className="h-full bg-lx-accent" style={{ width: `${segDocs}%` }} title={`서고 원본 ${fmtMb(audit.docs_active_bytes)}`} />
               <div className="h-full bg-lx-positive-ink" style={{ width: `${segDb}%` }} title={`SQLite DB ${fmtMb(audit.db_bytes)}`} />
-              <div className="h-full bg-lx-accent" style={{ width: `${segMd}%` }} title={`Markdown(.md.gz) ${fmtMb(audit.markdown_bytes)}`} />
+              <div className="h-full bg-lx-brass" style={{ width: `${segMd}%` }} title={`Markdown(.md.gz) ${fmtMb(audit.markdown_bytes)}`} />
               <div className="h-full bg-lx-border-strong" style={{ width: `${segOther}%` }} title="백업·표준화·내보내기" />
             </div>
 
@@ -360,13 +381,15 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                 type="button"
                 disabled={storageBusy || busyAction}
                 onClick={() => void handleOptimize(true)}
-                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink ring-1 ring-black/[0.12] hover:bg-lx-hover disabled:opacity-45"
+                className="chip-nowrap inline-flex items-center gap-1.5 rounded-lg border border-lx-border bg-lx-elevated px-3 py-1.5 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-hover disabled:opacity-45"
               >
                 <HardDrive className="h-3.5 w-3.5" />
                 <span>기존 PDF 무손실 압축</span>
               </button>
               {storageMsg && (
-                <span className="text-[11.5px] font-medium text-lx-accent">{storageMsg}</span>
+                <span className={`text-[11.5px] font-medium ${storageMsgTone === 'error' ? 'text-lx-danger-ink' : 'text-lx-accent'}`}>
+                  {storageMsg}
+                </span>
               )}
             </div>
           </>
@@ -403,15 +426,16 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-lx-ink">{bk.name}</p>
                   <p className="text-[11.5px] text-lx-muted">
-                    {(bk.size_bytes / 1024 / 1024).toFixed(2)} MB · {bk.created_at.replace('T', ' ')}
+                    {((bk.size_bytes || 0) / 1024 / 1024).toFixed(2)} MB · {String(bk.created_at || '').replace('T', ' ')}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => void triggerTicketDownload(`/api/admin/backups/${encodeURIComponent(bk.name)}/download`)}
+                    onClick={() => void triggerTicketDownload(`/api/admin/backups/${encodeURIComponent(bk.name)}/download`, bk.name)}
+                    aria-label={`${bk.name} 백업 파일 다운로드`}
                     title="백업 파일 다운로드"
-                    className="rounded-md bg-white p-1.5 text-lx-ink-2 ring-1 ring-black/[0.08] hover:text-lx-accent"
+                    className="rounded-md border border-lx-border bg-lx-elevated p-1.5 text-lx-ink-2 hover:bg-lx-hover hover:text-lx-accent"
                   >
                     <Download className="h-3.5 w-3.5" />
                   </button>
@@ -420,7 +444,7 @@ export const AdminNotebooksTab: React.FC<AdminNotebooksTabProps> = ({
                     disabled={busyAction}
                     onClick={() => void handleRestoreBackup(bk.name)}
                     title="이 백업으로 복원"
-                    className="chip-nowrap inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11.5px] font-semibold text-lx-ink ring-1 ring-black/[0.08] hover:bg-amber-50 hover:text-amber-800"
+                    className="chip-nowrap inline-flex items-center gap-1 rounded-md border border-lx-border bg-lx-elevated px-2 py-1 text-[11.5px] font-semibold text-lx-ink hover:bg-lx-warn-bg hover:text-lx-warn-ink disabled:opacity-45"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>복원</span>

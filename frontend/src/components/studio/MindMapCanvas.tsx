@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   ChevronDown,
@@ -50,6 +50,7 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selectedLeaf, setSelectedLeaf] = useState<MindNodeLeaf | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ active: boolean; x: number; y: number; ox: number; oy: number }>({
     active: false,
     x: 0,
@@ -57,6 +58,26 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
     ox: 0,
     oy: 0,
   });
+
+  useEffect(() => {
+    setSelectedLeaf(null);
+    setCollapsed({});
+    setPan({ x: 0, y: 0 });
+    setZoom(1);
+    setSearchTerm('');
+  }, [artifact.id]);
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setZoom((z) => Math.max(0.55, Math.min(1.75, +(z + (e.deltaY < 0 ? 0.1 : -0.1)).toFixed(2))));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const q = searchTerm.trim().toLowerCase();
 
@@ -66,7 +87,7 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button, [data-mind-node]')) return;
     dragRef.current = { active: true, x: e.clientX, y: e.clientY, ox: pan.x, oy: pan.y };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -83,18 +104,12 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
     dragRef.current.active = false;
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    setZoom((z) => Math.max(0.55, Math.min(1.75, +(z + (e.deltaY < 0 ? 0.1 : -0.1)).toFixed(2))));
-  };
-
   const isLeafMatch = (leaf: MindNodeLeaf) => {
     if (!q) return false;
     return (
-      leaf.label.toLowerCase().includes(q) ||
-      leaf.detail.toLowerCase().includes(q) ||
-      (leaf.relation_tag || '').toLowerCase().includes(q)
+      String(leaf.label || '').toLowerCase().includes(q) ||
+      String(leaf.detail || '').toLowerCase().includes(q) ||
+      String(leaf.relation_tag || '').toLowerCase().includes(q)
     );
   };
 
@@ -201,13 +216,18 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
 
       {/* Interactive Pan/Zoom Canvas */}
       <div
+        ref={canvasRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onWheel={handleWheel}
-        className="relative min-h-[380px] cursor-grab overflow-hidden rounded-2xl border border-lx-border bg-lx-surface active:cursor-grabbing"
+        className="relative min-h-[380px] touch-none select-none cursor-grab overflow-hidden rounded-2xl border border-lx-border bg-lx-surface active:cursor-grabbing"
       >
+        {branches.length === 0 ? (
+          <div className="flex min-h-[380px] items-center justify-center p-6 text-[13px] text-lx-muted">
+            표시할 마인드맵 항목이 없습니다.
+          </div>
+        ) : (
         <div
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -327,14 +347,24 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
                         strokeWidth={1.4}
                       />
                       <g
-                        className="cursor-pointer"
+                        data-mind-node="1"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${leaf.label || '항목'} 상세 보기`}
+                        className="cursor-pointer lx-focus-ring"
                         onClick={() => setSelectedLeaf(leaf)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedLeaf(leaf);
+                          }
+                        }}
                       >
                         <circle
                           cx={lx}
                           cy={ly}
                           r={selectedLeaf?.id === leaf.id ? 9 : 6}
-                          fill={isLeafMatch(leaf) || selectedLeaf?.id === leaf.id ? 'var(--lx-accent)' : 'var(--lx-elevated)'}
+                          fill={isLeafMatch(leaf) || selectedLeaf?.id === leaf.id ? 'var(--lx-accent)' : 'var(--lx-surface-elevated)'}
                           stroke="var(--lx-accent)"
                           strokeWidth={1.8}
                         />
@@ -342,20 +372,30 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
                           x={lx + (lx >= radialNodes.cx ? 12 : -12)}
                           y={ly + 4}
                           textAnchor={lx >= radialNodes.cx ? 'start' : 'end'}
-                          fill="var(--lx-ink)"
+                          fill="var(--lx-ink-primary)"
                           fontSize={12}
                           fontWeight={selectedLeaf?.id === leaf.id ? 700 : 500}
                         >
-                          {leaf.label.slice(0, 18)}
+                          {String(leaf.label || '').slice(0, 18)}
                         </text>
                       </g>
                     </g>
                   ))}
                   <g
-                    className="cursor-pointer"
+                    data-mind-node="1"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${branch.label || '분기'} 접기 또는 펼치기`}
+                    className="cursor-pointer lx-focus-ring"
                     onClick={() =>
                       setCollapsed((prev) => ({ ...prev, [branch.id]: !prev[branch.id] }))
                     }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setCollapsed((prev) => ({ ...prev, [branch.id]: !prev[branch.id] }));
+                      }
+                    }}
                   >
                     <rect
                       x={bx - 68}
@@ -363,7 +403,7 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
                       width={136}
                       height={36}
                       rx={10}
-                      fill="var(--lx-elevated)"
+                      fill="var(--lx-surface-elevated)"
                       stroke="var(--lx-accent)"
                       strokeWidth={1.5}
                     />
@@ -371,11 +411,11 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
                       x={bx}
                       y={by + 4}
                       textAnchor="middle"
-                      fill="var(--lx-ink)"
+                      fill="var(--lx-ink-primary)"
                       fontSize={12}
                       fontWeight={700}
                     >
-                      {branch.label.slice(0, 12)}
+                      {String(branch.label || '').slice(0, 12)}
                     </text>
                   </g>
                 </g>
@@ -392,7 +432,7 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
                 x={radialNodes.cx}
                 y={radialNodes.cy + 5}
                 textAnchor="middle"
-                fill="#FFFFFF"
+                fill="var(--lx-accent-ink)"
                 fontSize={13}
                 fontWeight={700}
               >
@@ -401,6 +441,7 @@ export const MindMapCanvas: React.FC<Props> = ({ artifact, onOpenViewer }) => {
             </svg>
           )}
         </div>
+        )}
       </div>
 
       {/* Selected Node Detail Inspector */}

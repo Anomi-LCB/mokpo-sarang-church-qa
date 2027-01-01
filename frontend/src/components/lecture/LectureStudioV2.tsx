@@ -889,7 +889,7 @@ export const LectureStudioV2: React.FC<LectureStudioV2Props> = ({
           </div>
 
           {/* Right Zone: History | Primary Actions | Tools Menu | Export */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex max-w-full flex-wrap items-center gap-1 sm:gap-1.5">
             {activePlan && !activeCourse && (
               <>
                 <button
